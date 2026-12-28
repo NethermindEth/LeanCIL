@@ -5,9 +5,18 @@ name: ARM64 hardware
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['CIL/SIMD/AES.lean', 'Tests/AesHardware.cs', 'CIL/SIMD/Sha3.lean', 'Tests/Sha3Hardware.cs',
-      'scripts/ProbeRuntimeProfiles.cs', 'scripts/*RuntimeProfile*.cs', 'scripts/CI/RuntimeProfileValidation.cs',
-      '.github/workflows/arm64-hardware.yml']
+    paths:
+      - 'CIL/SIMD/AES.lean'
+      - 'Tests/AesHardware.cs'
+      - 'CIL/SIMD/Sha3.lean'
+      - 'Tests/Sha3Hardware.cs'
+      - 'scripts/ProbeRuntimeProfiles.cs'
+      - 'scripts/*RuntimeProfile*.cs'
+      - 'scripts/CI/RuntimeProfileValidation.cs'
+      - '.github/workflows/arm64-hardware.yml'
+      - 'scripts/Toolchain.cs'
+      - 'scripts/CI/ElanInstaller.cs'
+      - 'scripts/CI/ToolchainArchive.cs'
 
 permissions:
   contents: read
@@ -15,7 +24,7 @@ permissions:
 jobs:
   hardware:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,19 +33,15 @@ jobs:
         with:
           global-json-file: global.json
           dotnet-version: '11.0.x'
-      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
-        with:
-          auto-config: false
-          use-github-cache: false
-          use-mathlib-cache: false
+      - name: Install pinned elan and the Lean toolchain
+        timeout-minutes: 16
+        run: dotnet run --file scripts/Toolchain.cs -- install
       - name: Compare ARM64 AESE and AESMC with the Lean model
         run: dotnet run --file Tests/AesHardware.cs
       - name: Compare ARM64 EOR3, BCAX, RAX1 and XAR with the Lean model
         run: dotnet run --file Tests/Sha3Hardware.cs
       - name: Record the installed servicing runtime
-        run: |
-          mkdir -p artifacts
-          dotnet run --file scripts/ProbeRuntimeProfiles.cs -- artifacts/macos-runtime.json
+        run: dotnet run --file scripts/ProbeRuntimeProfiles.cs -- artifacts/macos-runtime.json
       - name: Check observed profiles in both validators
         run: |
           dotnet build Extractor/Extractor.csproj -c Release

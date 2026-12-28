@@ -86,6 +86,16 @@ def inlineExplicit : RawLayout :=
 example : computeLayouts [inlineExplicit] = none := by decide
 example : computeLayouts [{ inlineBytes with declaredSize := 20 }] = none := by decide
 
+/-- An `[InlineArray(2)]` ref struct whose one field is a read-only byte span. -/
+def inlineSpans : RawLayout :=
+  { identity := "Spans2", explicit := false, packing := 0, declaredSize := 0,
+    byRefLike := true, inlineLength := some 2, fields := [⟨.span 1 false, none⟩] }
+
+-- One span has one reserved slot. A repeated span has no layout, whatever its owner's use.
+example : computeLayouts [{ inlineSpans with inlineLength := some 1 }] =
+  some #[⟨⟨16, [⟨0, 16, false⟩]⟩, 8, [⟨0, 1, false⟩]⟩] := by decide
+example : computeLayouts [inlineSpans] = none := by decide
+
 /-- The second field of Leaf holds an unsigned word at byte four. -/
 private def leafWord : FieldRef :=
   { owner := .aggregate "Leaf" 0, index := 1, name := name!"word",

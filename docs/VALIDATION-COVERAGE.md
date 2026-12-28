@@ -40,7 +40,7 @@ modified output files.
 - `Tests/InstructionIndexes.cs`, `Tests/ConstrainedResolution.cs` and
   `Tests/ConsumerSupportCandidates.cs` cover identity, fresh traversal, branch/switch prefix
   bypasses, reverse-ordered chains, cycles, missing imports and support source bindings.
-- Admission finds the locals a body loads or stores by value in one pass over its instructions. In the `core` suite, `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 two-span locals built in place and requires the admission time per local to at most double. It rejects both copying such a local and passing it by value.
+- Admission finds the locals a body loads or stores by value in one pass over its instructions. In the `core` suite, `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 two-span locals built in place and requires the admission time per local to at most double. It rejects both copying such a local and passing it by value. It also rejects reading a field from a single-span holder's value and passing an inline array of two spans by value, and admits the same field read through an `in` parameter.
 - Validation, emission and exception linting each compute one reachability result per method and
   reuse it within that phase, so no analysis is cached across method mutation or profile changes.
   Feature evidence uses the same incoming states as instruction selection.

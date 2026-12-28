@@ -311,6 +311,8 @@ nothing is an error, except under `--plan`. `--changed` ignores a path under a
 paths select by file kind:
 
 - A `.lean` file selects the variants whose proof or refutation imports it, directly or not.
+  A deleted or renamed source under the proof root selects every candidate because its old
+  imports cannot be resolved in the current checkout.
 - A template selects the variants instantiated from it, a profile file the variants extracted
   with it, a catalog or a catalog family's template the gates generated from it, and the
   manifest selects every variant.
@@ -318,12 +320,14 @@ paths select by file kind:
   including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
-  in it. A variant without debug information, or with referenced assemblies, is selected.
+  in it. A variant with missing debug information, unresolved source paths or referenced
+  assemblies is selected. A deleted C# file selects every candidate.
 - A `.cs` file that declares a constant, an enum or a parameter default value, which the compiler
   copies into the IL of its users, selects every variant whose extracted assembly sits beside an
   assembly compiled from that file, as the assemblies' portable PDBs record. Matching is textual:
   `const`, `enum`, `DefaultParameterValue`, `DefaultParameterValueAttribute` and assignments
-  count even in a comment. A removed file counts as declaring an inlined value.
+  count even in a comment. An unresolved source path in a neighboring assembly's portable PDB
+  also counts as a match.
 - An assembly selects the variants extracted from it and those listing it in `references`.
 - A `.csproj`, `.props` or `.targets` file selects every candidate.
 
@@ -343,7 +347,8 @@ leancil gates manifest.json --require-results results --plan plan.json
 most `count` groups named `job-1` to `job-n`, none of them empty. It verifies nothing. Every row
 of one gate and profile is in one group, since its variants need production's extraction and
 statement. A changed path outside proofs, templates, catalogs and the manifest still builds and
-extracts the candidates to select them by their methods' sources, as in a run.
+extracts the candidates to select them by their methods' sources, as in a run. The planner
+keeps rows with missing assemblies and extracts the remaining candidates together.
 
 Each gate and profile costs the mean `elapsedSeconds` of its rows in the `--costs` results files,
 scaled to the number of its selected rows. Without a record it costs the median of its method's

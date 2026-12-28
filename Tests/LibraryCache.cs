@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/CI/CertifiedLibraryArchive.cs
 #:include ../scripts/Verification/Verification.cs
 #:include DirectoryLinks.cs
 #:include ../scripts/Checking/DeepChecks.cs
@@ -7,6 +8,8 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+
+using System.Runtime.InteropServices;
 
 // Child mode: an independent process holding the use lock of one entry until told to stop.
 if (args is ["hold-entry", var heldByChild, var childSignal, var childStop])
@@ -173,6 +176,12 @@ try
         }
         foreach (var folder in new[] { "Examples", "Tests", "Extractor", "scripts", "StrictBinding" })
             Directory.CreateDirectory(Path.Combine(fixture, folder));
+        bool consumerWorkflow = OperatingSystem.IsLinux() && inherited["GITHUB_ACTIONS"] == "true";
+        if (consumerWorkflow)
+        {
+            CopyTree(At("scripts"), Path.Combine(fixture, "scripts"));
+            File.Copy(At("Extractor/IdentityText.cs"), Path.Combine(fixture, "Extractor/IdentityText.cs"));
+        }
         void Write(string name, string text) => File.WriteAllText(Path.Combine(fixture, name), text);
         Write("lakefile.toml", "name = \"leancil\"\n\n[[lean_lib]]\nname = \"CIL\"\n" +
             "\n[[lean_lib]]\nname = \"StrictBinding\"\n" +
@@ -299,6 +308,7 @@ try
                 File.Exists(ClosureRecord(builtCache, wholeLibraryKey)))
                 throw new Exception("The whole library did not replace the closure entry or was not preferred");
             RequireRecentUse(wholeEntry);
+            if (consumerWorkflow) CheckConsumerReplay(whole);
             // Lean accepts import spellings that a pattern over source text misses, so the boundary is read
             // from compiled import headers: the same proofs are refused once the library is the closure again.
             string[] spellings =
@@ -996,18 +1006,24 @@ try
     {
         var pipeRoot = NewEvictionRoot();
         var pipeEntry = PlantEntry(pipeRoot, LibraryKeyOf('a'), Days(30));
-        var pipePackage = Path.Combine(packageOwner, "pipe");
+        var pipePackage = Path.Combine(packageOwner, "pipe package");
         Directory.CreateDirectory(pipePackage);
-        using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", Path.Combine(pipePackage, "lakefile.toml"))!)
-            mkfifo.WaitForExit();
+        var pipe = Path.Combine(pipePackage, "lakefile.toml");
+        if (MakeFifo(pipe, UnixFileMode.UserRead | UnixFileMode.UserWrite) != 0)
+            throw new IOException($"Cannot create {pipe} ({Marshal.GetLastPInvokeErrorMessage()})");
         PlantPin(pipeRoot, pipeEntry, pipePackage, 2);
         packageReadLimit = TimeSpan.FromMilliseconds(500);
         try
         {
+            var report = new PassReport();
             var pipeRead = System.Diagnostics.Stopwatch.StartNew();
-            if (EvictLibraries(pipeRoot).Count != 0 || !Directory.Exists(pipeEntry) ||
+            var evicted = EvictUnused(pipeRoot, KeyName, LibraryStaging, Days(7), library: true, report: report);
+            var pipeEntryExists = Directory.Exists(pipeEntry);
+            if (report.Unjudged != 1 || evicted.Count != 0 || !pipeEntryExists ||
                 pipeRead.Elapsed > TimeSpan.FromSeconds(30))
-                throw new Exception("A lakefile that is a named pipe delayed the pass, or its entry was removed");
+                throw new Exception("Expected one timed-out pipe read and a retained entry. " +
+                    $"Unjudged {report.Unjudged}, evicted [{string.Join(", ", evicted)}], " +
+                    $"entry present {pipeEntryExists}, elapsed {pipeRead.Elapsed}");
         }
         finally { packageReadLimit = savedReadLimit; }
     }
@@ -1323,6 +1339,26 @@ finally
     if (Directory.Exists(evictionRoots)) DeleteTree(evictionRoots);
 }
 
+// A consumer cache hit must replay the small library without falling back to a fresh build.
+static void CheckConsumerReplay(Program whole)
+{
+    var temp = Directory.CreateDirectory(At("artifacts/consumer-reuse")).FullName;
+    var published = Path.Combine(temp, "published");
+    var manifest = whole.PrepareLibrary(published);
+    var archive = Path.Combine(temp, "cached-library", CertifiedLibraryArchive.FileName);
+    var digest = CertifiedLibraryArchive.Pack(published, archive, manifest);
+    var output = Path.Combine(temp, "outputs");
+    var log = Run(["dotnet", "run", "--file", At("scripts/ConsumerWorkflow.cs"), "--", "prepare"],
+        environment: new Dictionary<string, string>
+        {
+            ["RUNNER_TEMP"] = temp, ["GITHUB_OUTPUT"] = output, ["MANIFEST"] = manifest, ["ARCHIVE"] = digest
+        });
+    if (!log.Contains("after kernel replay", StringComparison.Ordinal) ||
+        !File.ReadAllLines(output).SequenceEqual(["manifest-sha256=" + manifest, "directory=candidate"]))
+        throw new InvalidOperationException("Consumer workflow did not reuse the certified library.\n" + log);
+    Console.WriteLine("PASS consumer workflow restores and kernel-replays the certified archive");
+}
+
 // Opening or publishing an entry is a use, which eviction reads from the entry directory's write time.
 static void RequireRecentUse(string entry)
 {
@@ -1336,3 +1372,6 @@ static void ExpectRejection(Action action, string message)
     catch (InvalidOperationException error) when (error.Message.Contains(message)) { return; }
     throw new Exception("Expected rejection: " + message);
 }
+
+[DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+static extern int MakeFifo(string path, UnixFileMode mode);

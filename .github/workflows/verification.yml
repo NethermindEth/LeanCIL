@@ -36,6 +36,10 @@ jobs:
           dotnet run --file scripts/CheckDocReferences.cs
           dotnet run --file scripts/TestCheckDocReferences.cs
           dotnet run --file scripts/TestSelectVerification.cs
+          dotnet run --file scripts/TestVerificationWorkflow.cs
+          dotnet run --file scripts/TestToolchain.cs
+          dotnet run --file scripts/TestMaintenance.cs
+          dotnet run --file scripts/TestReleasePublication.cs
           dotnet run --file scripts/TestVerificationGroup.cs -c Release
           dotnet run --file scripts/TestFindCertifiedLibrary.cs
           dotnet run --file scripts/TestLibraryArchive.cs -c Release
@@ -51,16 +55,12 @@ jobs:
       - name: Select what proof cost measures
         id: cost
         if: steps.select.outputs.has-suites == 'true'
-        shell: bash
         env:
           MATRIX: ${{ steps.select.outputs.matrix }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            dotnet run --file scripts/ProofCost.cs -- sources --matrix "$MATRIX" --tree . --base HEAD^1 \
-              --output "$GITHUB_OUTPUT"
-          else
-            dotnet run --file scripts/ProofCost.cs -- sources --matrix "$MATRIX" --output "$GITHUB_OUTPUT"
-          fi
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: >-
+          dotnet run --file scripts/ProofCost.cs -- sources --matrix "$MATRIX" --tree . --base "$BASE"
+          --output "$GITHUB_OUTPUT"
       - name: Test suite helpers when the tools job will not run
         if: ${{ !cancelled() && (failure() || steps.select.outputs.has-suites != 'true') }}
         run: &suite-helper-checks |
@@ -120,57 +120,15 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: >-
           dotnet run --file scripts/FindCertifiedLibrary.cs -- --repository "$GITHUB_REPOSITORY"
-          --workflow verification.yml --head "$HEAD_SHA" --base "$(git rev-parse HEAD^1)" --output "$GITHUB_OUTPUT"
+          --workflow verification.yml --head "$HEAD_SHA" --base HEAD^1 --output "$GITHUB_OUTPUT"
           --pull-request "$PR_NUMBER"
           --event "$GITHUB_EVENT_NAME"
-      - name: Install pinned elan
-        timeout-minutes: 6
-        shell: bash
-        run: |
-          archive="$RUNNER_TEMP/elan.tar.gz"
-          curl --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 \
-            https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz \
-            --output "$archive"
-          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  $archive" | sha256sum --check --status
-          mkdir -p "$RUNNER_TEMP/elan-installer"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/elan-installer"
-          "$RUNNER_TEMP/elan-installer/elan-init" -y --default-toolchain none --no-modify-path
-          "$HOME/.elan/bin/elan" --version
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Install Lean toolchain
-        id: lean
-        timeout-minutes: 3
-        # The toolchain download fails transiently; retry once after a pause.
-        continue-on-error: true
-        shell: bash
-        run: |
-          lean --version
-          lake --version
-      - name: Wait before retrying the Lean toolchain install
-        if: steps.lean.outcome == 'failure'
-        shell: bash
-        run: sleep 30
-      - name: Retry Lean toolchain install
-        if: steps.lean.outcome == 'failure'
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          lean --version
-          lake --version
+      - name: Install pinned elan and the Lean toolchain
+        timeout-minutes: 16
+        run: dotnet run --file scripts/Toolchain.cs -- install
       - name: Package the installed Lean toolchain
         id: pack-toolchain
-        shell: bash
-        run: |
-          prefix="$(lean --print-prefix)"
-          case "$prefix" in
-            "$HOME/.elan/toolchains/"*) ;;
-            *) echo "Unexpected Lean installation: $prefix" >&2; exit 1 ;;
-          esac
-          test -x "$prefix/bin/leanchecker"
-          archive="$RUNNER_TEMP/lean-toolchain.tar.zst"
-          tar -C "$HOME" -cf - .elan/bin .elan/settings.toml "${prefix#"$HOME/"}" | zstd -T2 -6 -q > "$archive"
-          echo "sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-          echo "pin-sha256=$(sha256sum lean-toolchain | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+        run: dotnet run --file scripts/Toolchain.cs -- pack
       - name: Upload the installed Lean toolchain
         id: toolchain-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -206,33 +164,13 @@ jobs:
       # Any mismatch tries an incremental build, then a fresh one.
       - name: Reuse a donated library or build it from source
         id: certify
-        shell: bash
         env:
           DONATED_SHA256: ${{ steps.restored.outcome == 'success' && steps.donor.outputs.manifest-sha256 || '' }}
           REVIEWED_PRODUCER: ${{ steps.donor.outputs.reviewed-producer }}
-        run: |
-          mkdir -p artifacts
-          set -o pipefail
-          producer=()
-          if [ "$REVIEWED_PRODUCER" = true ]; then producer=(--producer-replayed); fi
-          if [ -n "$DONATED_SHA256" ] && dotnet run --file scripts/PrepareLibrary.cs -- artifacts/certified-library \
-              --reuse "$DONATED_SHA256" "${producer[@]}" 2>&1 | tee artifacts/verification.log; then
-            echo "reused=true" >> "$GITHUB_OUTPUT"
-          else
-            if [ -n "$DONATED_SHA256" ]; then
-              mv artifacts/certified-library artifacts/certified-library-donor
-              if dotnet run --file scripts/PrepareLibrary.cs -- artifacts/certified-library \
-                  --incremental artifacts/certified-library-donor "$DONATED_SHA256" \
-                  2>&1 | tee -a artifacts/verification.log; then
-                exit 0
-              fi
-            fi
-            rm -rf artifacts/certified-library
-            dotnet run --file scripts/PrepareLibrary.cs -- artifacts/certified-library 2>&1 | tee -a artifacts/verification.log
-          fi
+        run: dotnet run --file scripts/VerificationWorkflow.cs -- prepare
       - name: Package the certified library
         id: pack-library
-        if: steps.certify.outputs.reused != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: steps.certify.outputs.reused != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.select.outputs.has-consumer == 'true'
         env:
           MANIFEST_SHA256: ${{ steps.certify.outputs.manifest-sha256 }}
         run: >-
@@ -240,8 +178,8 @@ jobs:
           artifacts/certified-library.tar.zst "$MANIFEST_SHA256"
       - name: Upload certified library for this workflow attempt
         id: library-artifact
-        # Main must remain a donor for later PRs even when it reused a merged PR's library.
-        if: steps.certify.outputs.reused != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        # Keep main available for reuse and give the consumer fixture a producer in this run.
+        if: steps.certify.outputs.reused != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || needs.select.outputs.has-consumer == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: certified-library-${{ github.run_id }}-${{ github.run_attempt }}
@@ -291,18 +229,11 @@ jobs:
       - name: Test consumer planning and required results
         run: dotnet run --file scripts/TestConsumerWorkflow.cs
       - name: Precompile the extractor for the verification runners
-        shell: bash
-        run: |
-          ready=artifacts/verification-fixtures/Extractor
-          dotnet publish Extractor -c Release --use-current-runtime --no-self-contained \
-            -p:PublishReadyToRun=true -p:OutputPath=obj/ci-tools/ -o "$ready"
-          sample="$(mktemp -d)"
-          extract=(extract Examples/Assembly/bin/Examples.dll 'Examples.IntegerMath::AbsInt64(long)')
-          dotnet Extractor/bin/Nethermind.LeanCIL.dll "${extract[@]}" "$sample/ordinary"
-          dotnet "$ready/Nethermind.LeanCIL.dll" "${extract[@]}" "$sample/ready"
-          for source in Extracted.lean Symbols.lean; do
-            cmp "$sample/ordinary/$source" "$sample/ready/$source"
-          done
+        run: >-
+          dotnet publish Extractor -c Release --use-current-runtime --no-self-contained
+          -p:PublishReadyToRun=true -p:OutputPath=obj/ci-tools/ -o artifacts/verification-fixtures/Extractor
+      - name: Compare the precompiled extractor with the ordinary build
+        run: dotnet run --file scripts/VerificationWorkflow.cs -- compare
       - name: Build shared verification fixtures
         id: fixtures
         run: dotnet run --file scripts/PrepareFixtures.cs -- artifacts/verification-fixtures
@@ -315,6 +246,7 @@ jobs:
             Extractor/bin
             Examples/Assembly/bin
             artifacts/verification-fixtures
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 
@@ -381,36 +313,23 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.tools.outputs.artifact-id }}
-          path: .
+          digest-mismatch: error
+          path: ${{ runner.temp }}/verification-tools
 
       - name: Restore the authenticated Lean toolchain
         id: restore-toolchain
         background: true
-        shell: bash
         env:
           TOOLCHAIN_SHA256: ${{ needs.prepare.outputs.toolchain-sha256 }}
           TOOLCHAIN_PIN_SHA256: ${{ needs.prepare.outputs.toolchain-pin-sha256 }}
-        run: |
-          archive="$RUNNER_TEMP/lean-toolchain/lean-toolchain.tar.zst"
-          echo "$TOOLCHAIN_PIN_SHA256  lean-toolchain" | sha256sum --check --status
-          echo "$TOOLCHAIN_SHA256  $archive" | sha256sum --check --status
-          tar --zstd -xf "$archive" --no-same-owner -C "$HOME"
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-          "$HOME/.elan/bin/lean" --version
-          "$HOME/.elan/bin/lake" --version
+        run: dotnet run --file scripts/Toolchain.cs -- restore
 
       - name: Authenticate prepared executables
-        shell: bash
         env:
           FIXTURE_CHECKSUMS_SHA256: ${{ needs.tools.outputs.fixture-checksums-sha256 }}
-        run: |
-          echo "$FIXTURE_CHECKSUMS_SHA256  artifacts/verification-fixtures/checksums.sha256" | sha256sum --check --status
-          sha256sum --check --status artifacts/verification-fixtures/checksums.sha256
-
-      # Self-admission and the WordByte outline read the extractor itself as an IL-only input.
-      - name: Use the precompiled extractor
-        if: ${{ !contains(matrix.suites, 'blockers') && !contains(matrix.suites, 'outlines') }}
-        run: cp -R artifacts/verification-fixtures/Extractor/. Extractor/bin/
+          # Self-admission and the WordByte outline read the extractor itself as an IL-only input.
+          PRECOMPILED: ${{ !contains(matrix.suites, 'blockers') && !contains(matrix.suites, 'outlines') }}
+        run: dotnet run --file scripts/VerificationWorkflow.cs -- authenticate
 
       - name: Restore the authenticated certified library
         env:
@@ -421,13 +340,9 @@ jobs:
 
       - wait: restore-toolchain
       - name: Run verification suite
-        shell: bash
         env:
           VERIFICATION_SUITES: ${{ toJSON(matrix.suites) }}
-        run: |
-          mkdir -p artifacts
-          set -o pipefail
-          dotnet artifacts/verification-fixtures/RunVerificationGroup/RunVerificationGroup.dll 2>&1 | tee artifacts/verification.log
+        run: dotnet run --file scripts/VerificationWorkflow.cs -- run
 
       # Proof cost is no part of the suite's result: a measurement that fails leaves no rows, which
       # fails the comparison and not this job.
@@ -437,11 +352,10 @@ jobs:
         if: ${{ !cancelled() && matrix.proof }}
         continue-on-error: true
         timeout-minutes: 10
-        shell: bash
         run: >-
           dotnet artifacts/verification-fixtures/ProofCost/ProofCost.dll measure-suites --tree .
           --library artifacts/certified-library --artifacts artifacts
-          --runs artifacts/verification-suites.json --jobs "$(nproc)" --output-rows "$RUNNER_TEMP/proof-cost"
+          --runs artifacts/verification-suites.json --jobs auto --output-rows "$RUNNER_TEMP/proof-cost"
       # The matrix includes the library measurement in the estimated work of its carrier.
       - name: Measure the proof cost of the test libraries
         if: >-
@@ -449,10 +363,9 @@ jobs:
           contains(fromJSON(needs.select.outputs.cost-sources || '[]'), 'libraries') }}
         continue-on-error: true
         timeout-minutes: 20
-        shell: bash
         run: >-
           dotnet artifacts/verification-fixtures/ProofCost/ProofCost.dll measure --tree .
-          --library artifacts/certified-library --libraries --jobs "$(nproc)"
+          --library artifacts/certified-library --libraries --jobs auto
           --output "$RUNNER_TEMP/proof-cost/libraries.json"
       - name: Upload the measured proof cost rows
         if: ${{ !cancelled() && (matrix.proof || matrix.libraries) }}
@@ -532,7 +445,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           dotnet run --file scripts/ProofCost.cs -- report --sources "$SOURCES"
-          --merge-base "$(git rev-parse "$BASE")" --head-rows "$RUNNER_TEMP/head-rows"
+          --merge-base "$BASE" --head-rows "$RUNNER_TEMP/head-rows"
           --repository "$GITHUB_REPOSITORY" --workflow verification.yml --downloads "$RUNNER_TEMP/published-rows"
           --accepted scripts/ProofCost/proof-cost-accepted.json --output "$RUNNER_TEMP/proof-cost" --github-summary
           --github-output "$GITHUB_OUTPUT"
@@ -574,23 +487,13 @@ jobs:
     with:
       manifest: Examples/Gates/leancil.gates.json
       max-parallel: 1
+      reuse: true
       library-id: ${{ needs.prepare.outputs.artifact-id }}
       library-run: ${{ needs.prepare.outputs.artifact-run-id }}
       manifest-sha256: ${{ needs.prepare.outputs.manifest-sha256 }}
       archive-sha256: ${{ needs.prepare.outputs.archive-sha256 }}
-      build: |
-        cd Examples/Gates/Proofs
-        cp "$LEANCIL_ROOT/lean-toolchain" .
-        cat > lakefile.toml <<EOF
-        name = "arithmetic"
-        [[require]]
-        name = "leancil"
-        git = "$LEANCIL_ROOT"
-        rev = "$(git -C "$LEANCIL_ROOT" rev-parse HEAD)"
-        [[lean_lib]]
-        name = "SumContract"
-        EOF
-        lake update
+      build: scripts/ConsumerFixture.cs
+      after-group: scripts/ConsumerFixture.cs
 
   verify:
     name: Build and verify
@@ -626,7 +529,7 @@ jobs:
         if: needs.consumer.result == 'success'
         env:
           REPORT: ${{ needs.consumer.outputs.results-id }}
-        run: '[[ "$REPORT" =~ ^[1-9][0-9]*$ ]]'
+        run: dotnet run --file scripts/ConsumerFixture.cs -- report-id
       - name: Download the consumer fixture results
         if: needs.consumer.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -636,16 +539,9 @@ jobs:
           path: ${{ runner.temp }}/consumer-report
       - name: Require addition to verify and subtraction to refute the same contract
         if: needs.consumer.result == 'success'
-        run: |
-          jq -e '
-            .passed == true and .revision == env.GITHUB_SHA and
-            (.catalogs | length == 1) and
-            (.catalogs[0].results.rows |
-              length == 2 and
-              (.[0] | .id == "add/scalar/production" and .status == "verified") and
-              (.[1] | .id == "add/scalar/subtract" and .status == "rejected" and
-                .refutation.status == "verified" and .statement.status == "same" and .program == "passed"))
-          ' "$RUNNER_TEMP/consumer-report/results.json"
+        env:
+          REPORT: ${{ runner.temp }}/consumer-report/results.json
+        run: dotnet run --file scripts/ConsumerFixture.cs -- report
       - name: Require successful selection and every selected suite to pass
         if: always()
         env:
@@ -656,16 +552,4 @@ jobs:
           TOOLS_RESULT: ${{ needs.tools.result }}
           SUITES_RESULT: ${{ needs.suites.result }}
           CONSUMER_RESULT: ${{ needs.consumer.result }}
-        run: |
-          require_results() {
-            test "$PREPARE_RESULT" = "$1" &&
-              test "$TOOLS_RESULT" = "$1" &&
-              test "$SUITES_RESULT" = "$1" &&
-              test "$CONSUMER_RESULT" = "$2"
-          }
-          case "$SELECT_RESULT/$HAS_SUITES/$HAS_CONSUMER" in
-            success/true/true) require_results success success ;;
-            success/true/false) require_results success skipped ;;
-            success/false/false) require_results skipped skipped ;;
-            *) false ;;
-          esac
+        run: dotnet run --file scripts/SelectVerification.cs -- --require-success

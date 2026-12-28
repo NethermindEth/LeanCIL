@@ -969,9 +969,9 @@ internal static partial class ProofCostReport
         Usage:
           ProofCost.cs measure --tree <checkout> --output <json> [--library <compiled library>]
               [--libraries] [--module <name>]... [--artifacts <verification outputs>]...
-              [--work <directory>] [--jobs <count>] [--label <name>]
+              [--work <directory>] [--jobs <count|auto>] [--label <name>]
           ProofCost.cs measure-suites --tree <checkout> --runs <group runner's suite runs> --output-rows <directory>
-              --artifacts <verification outputs> [--library <compiled library>] [--jobs <count>]
+              --artifacts <verification outputs> [--library <compiled library>] [--jobs <count|auto>]
           ProofCost.cs compare --base <json>... --head <json>... [--accepted <json>]
               [--threshold-percent <number>] [--markdown <file>] [--output <json>] [--github-summary]
           ProofCost.cs sources --matrix <selection json> [--tree <checkout> --base <commit>] [--output <file>]
@@ -1013,8 +1013,12 @@ internal static partial class ProofCostReport
             var measurement = Measure(tree, One("--library"),
                 work ?? Path.ChangeExtension(Path.GetFullPath(output), ".work"),
                 options.ContainsKey("--libraries"), Many("--artifacts"), Many("--module"),
-                int.Parse(One("--jobs") ?? Math.Max(1, Environment.ProcessorCount / 2).ToString(
-                    CultureInfo.InvariantCulture), CultureInfo.InvariantCulture),
+                One("--jobs") switch
+                {
+                    null => Math.Max(1, Environment.ProcessorCount / 2),
+                    "auto" => Environment.ProcessorCount,
+                    var count => int.Parse(count, CultureInfo.InvariantCulture)
+                },
                 One("--label") ?? Execute(["git", "rev-parse", "--short=12", "HEAD"], tree).Output.Trim(), include);
             Write(output, JsonSerializer.Serialize(measurement, Json) + "\n");
             foreach (var lost in measurement.Unmeasured)
@@ -1075,7 +1079,7 @@ internal static partial class ProofCostReport
                     !VerificationSuites.ProofSuites.Contains(source)))
                     throw new ArgumentException("Unrecognized proof cost source");
                 var accepted = AcceptedIncreases();
-                var mergeBase = Required("--merge-base");
+                var mergeBase = VerificationRuns.Revision(Required("--merge-base"));
                 string[] commits = [mergeBase];
                 var measurer = MeasurerKey();
                 Func<string, (string Path, string Digest)?> download;
@@ -1149,7 +1153,7 @@ internal static partial class ProofCostReport
             case "sources":
             {
                 // Without a base every source is measured, as a manual run of the unchanged tree does.
-                var changed = One("--base") is { } before
+                var changed = One("--base") is { Length: > 0 } before
                     ? Execute(["git", "diff", "--name-only", "--no-renames", before, "HEAD"], Required("--tree"))
                         is { Code: 0 } diff ? diff.Output.Split('\n', StringSplitOptions.TrimEntries)
                         : throw new InvalidOperationException("Could not list the paths changed since " + before)

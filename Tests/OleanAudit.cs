@@ -8,6 +8,7 @@
 #:include ../scripts/Consumer/ConsumerVerification.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/LibraryAudit.cs
+#:include ../scripts/CI/ConsumerJobs.cs
 
 using System.Text.Json;
 
@@ -545,6 +546,27 @@ var cli = Execute(["dotnet", ExtractorPath, "audit-library", "--project", packag
 if (cli.Code != 1 || !WithoutStageProgress(cli.Stderr).StartsWith("Invalid: Library audit failed: No theorems under namespace prefixes: Missing", StringComparison.Ordinal) ||
     !File.Exists(cliResults) || JsonDocument.Parse(File.ReadAllText(cliResults)).RootElement.GetProperty("count").GetInt32() != 0)
     throw new InvalidOperationException($"audit-library CLI exit {cli.Code}: {cli.Output}");
+// The consumer audits one module whose theorems live under two other namespaces.
+File.WriteAllText(Path.Combine(package, "Lib.lean"), """
+    /-! The support module exposes separate model and proof namespaces. -/
+    theorem Model.zero : (0 : Nat) = 0 := rfl
+    #print axioms Model.zero
+    theorem Proof.one : (1 : Nat) = 1 := rfl
+    #print axioms Proof.one
+    """);
+var plans = Path.Combine(root, "plans");
+var jobs = new ConsumerJobs(ExtractorPath, Root, plans, Run(["git", "rev-parse", "HEAD"]).Trim());
+jobs.Plan("Examples/Gates/leancil.gates.json", "", 1, "", "", true);
+int AuditJob(string prefixes) =>
+    jobs.Run(new(0, "audit"), plans, Path.GetRelativePath(Root, package), "Lib", prefixes, false);
+if (AuditJob("Model\nProof") != 0) throw new InvalidOperationException("Supporting audit failed.");
+using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(plans, "results.json")));
+var matches = report.RootElement.GetProperty("prefixes");
+if (report.RootElement.GetProperty("count").GetInt32() != 2 ||
+    matches.GetProperty("Model").GetInt32() != 1 || matches.GetProperty("Proof").GetInt32() != 1 ||
+    AuditJob("Model\nMissing") != 1)
+    throw new InvalidOperationException("Supporting audit ignored a requested namespace.");
+Console.WriteLine("PASS consumer audit checks both theorem namespaces independently of the module name");
 Core("""
     import Lean
     def Lib.base : Nat := 1

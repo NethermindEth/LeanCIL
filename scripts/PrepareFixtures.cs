@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include CI/VerificationSteps.cs
 #:include Verification/Verification.cs
 #:include Checking/DeepChecks.cs
 #:include Checking/FailureReports.cs
@@ -45,9 +46,8 @@ File.WriteAllText(manifest, JsonSerializer.Serialize(new PreparedFixtures(
     Run(["dotnet", "--version"]).Trim(), RuntimeInformation.RuntimeIdentifier, fixtures), Json));
 // Check the executable bytes before starting the shared runner, including its manifest.
 var checksums = Path.Combine(output, "checksums.sha256");
-var lines = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories)
-    .Select(path => Sha(path) + "  " + Path.GetRelativePath(Root, path).Replace('\\', '/')).Order().ToArray();
-File.WriteAllLines(checksums, lines);
+File.WriteAllLines(checksums, VerificationSteps.Checksums(Root, output, Path.Combine(Root, "Extractor/bin"),
+    Path.Combine(Root, "Examples/Assembly/bin")));
 Console.WriteLine("Fixture manifest SHA256: " + Sha(manifest));
 if (Environment.GetEnvironmentVariable("GITHUB_OUTPUT") is { Length: > 0 } githubOutput)
     File.AppendAllText(githubOutput, "manifest-sha256=" + Sha(manifest) + "\nchecksums-sha256=" + Sha(checksums) + "\n");

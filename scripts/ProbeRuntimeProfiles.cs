@@ -79,5 +79,6 @@ foreach (var configuration in configurations)
     using var observed = JsonDocument.Parse(await stdout);
     results.Add(new { configuration = configuration.Name, observed = observed.RootElement.Clone() });
 }
+Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
 File.WriteAllText(output, JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
 Console.WriteLine($"Recorded {results.Count} fresh-process configurations in {output}");
