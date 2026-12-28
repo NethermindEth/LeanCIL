@@ -130,9 +130,9 @@ theorem lessFlag_run (frame : CIL.Safety.Frame) (memory : CIL.Safety.Memory)
         [.scalar (.i32 (if left < right then 1 else 0))]) := by
   cil_checked_steps 2
   by_cases lower : left < right
-  · rw [if_pos lower]
+  · rw [ite_eq_left lower]
     cil_checked_steps [lower]
-  · rw [if_neg lower]
+  · rw [ite_eq_right lower]
     cil_checked_steps [lower]
 #print axioms lessFlag_run
 
@@ -974,7 +974,11 @@ error itself is unchanged.
 With `cil.goals`, the observer logs the goal at each `sorry` written in the source, as a term or a
 tactic, the goal before each tactic that raised an error and each goal of an `unsolved goals`
 error, once each and in source order, as a message starting `[LeanCIL goal v1] ` and `sorry`,
-`error` or `unsolved`, followed by the goal as Lean prints it.
+`error` or `unsolved`, followed by the goal as Lean prints it. With `cil.diagnostics` also
+enabled, a stepping goal on `Extracted.program` can carry a JSON object after the kind on the
+marker line. It gives the observed method index, pc and Lean instruction where available.
+An invocation has no pc. Unsolved goals need a corresponding metavariable in the tactic tree.
+The CLI keeps this metadata separate from the displayed goal.
 
 `leancil verify --trace`, `--goals` and `--format json` add the import to the start of the
 proof's first import line, which moves no other line or column, set these options and report the
