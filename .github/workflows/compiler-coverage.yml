@@ -29,16 +29,7 @@ jobs:
         run: dotnet run --file Tests/CompilerCoverage.cs -- --latest --whole-only
       - name: Summarize coverage
         if: always()
-        shell: bash
-        run: |
-          if test -f artifacts/CompilerCoverageLatest/summary.md; then
-            cat artifacts/CompilerCoverageLatest/summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if test -f artifacts/CompilerCoverageLatest/changes.txt; then
-            printf '\n```text\n' >> "$GITHUB_STEP_SUMMARY"
-            cat artifacts/CompilerCoverageLatest/changes.txt >> "$GITHUB_STEP_SUMMARY"
-            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: dotnet run --file scripts/VerificationWorkflow.cs -- coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

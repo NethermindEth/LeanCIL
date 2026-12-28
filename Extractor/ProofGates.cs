@@ -351,7 +351,11 @@ partial class Program
 
         var changed = options.Changed.Where(path => !gates.Ignore.Any(prefix => Under(path, prefix)))
             .ToHashSet(GatePathComparer);
-        if (changed.Any(path => gates.All.Any(prefix => Under(path, prefix))))
+        if (changed.Count == 0) return null;
+        // A deleted or renamed source may have disappeared from the current PDBs or import graph.
+        bool MissingSource(string path) => (CSharpSource(path) ||
+            (Path.GetExtension(path) == ".lean" && Under(path, gates.ProofRoot))) && !File.Exists(path);
+        if (changed.Any(path => MissingSource(path) || gates.All.Any(prefix => Under(path, prefix))))
             return selected.Count == 0 ? null : selected;
         var affectedProofs = new Dictionary<string, bool>(GatePathComparer);
         bool ProofAffected(string proof)
@@ -378,10 +382,10 @@ partial class Program
             selected = [.. selected.Where(InputAffected)];
         else if (selected.Count > 0)
         {
-            PrepareGateRows(gates, selected);
-            selected = [.. selected.Where(row => row.Failed || InputAffected(row) ||
+            PrepareGateRows(gates, selected, planning: options.PlanCount is not null);
+            selected = [.. selected.Where(row => row.Failed || row.Extraction is null || InputAffected(row) ||
                 (row.Build is { } build && changed.Any(path => Under(path, Path.GetDirectoryName(build.Project)!))) ||
-                GateMethodAffected(row.Extraction!, changed))];
+                GateMethodAffected(row.Extraction, changed))];
         }
         return selected.Count == 0 ? null : selected;
     }
@@ -394,7 +398,7 @@ partial class Program
     /// Builds and extracts `selected` and the rows their program and statement comparisons need, once each, after
     /// removing each such row's earlier certificate and failure report.
     /// </summary>
-    static void PrepareGateRows(LoadedGates gates, List<GateRow> selected)
+    static void PrepareGateRows(LoadedGates gates, List<GateRow> selected, bool planning = false)
     {
         var production = gates.Rows.Where(row => row.Variant == "production")
             .ToDictionary(row => (row.Gate, row.Profile));
@@ -410,6 +414,8 @@ partial class Program
             foreach (var name in new[] { "verified.json", FailureReports.FileName })
                 if (File.Exists(Path.Combine(row.Output, name))) File.Delete(Path.Combine(row.Output, name));
         BuildGateProjects(prepared);
+        // Keep rows without an assembly in the plan. One missing DLL would force the entire batch to retry.
+        if (planning) prepared.RemoveAll(row => !File.Exists(row.Assembly));
         ExtractGateRows(prepared);
     }
 
@@ -1663,6 +1669,12 @@ partial class Program
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
+    static bool CSharpSource(string path) => Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase);
+
+    // A mapped PDB path may no longer identify the file in this checkout.
+    static bool ChangedDocument(string document, HashSet<string> paths) =>
+        !Path.IsPathFullyQualified(document) || !File.Exists(document) || paths.Contains(Path.GetFullPath(document));
+
     // PDBs only select work. Missing source information conservatively selects the method.
     static bool GateMethodAffected(GeneratedExtraction extraction, HashSet<string> changed)
     {
@@ -1670,7 +1682,7 @@ partial class Program
         var identityPath = Path.Combine(extraction.Output, "identity.json");
         using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
         if (ImportFilesOf(identity.RootElement, extraction.Output).Any(changed.Contains)) return true;
-        if (!changed.Any(path => Path.GetExtension(path) == ".cs")) return false;
+        if (!changed.Any(CSharpSource)) return false;
         if (InlinedConstantChanged(extraction.Assembly, changed)) return true;
         using var module = ModuleDefinition.ReadModule(extraction.Assembly);
         if (Symbols.Read(module, extraction.Assembly, out _) is null) return true;
@@ -1679,8 +1691,9 @@ partial class Program
         {
             if (module.LookupToken(method.GetProperty("token").GetInt32()) is not MethodDefinition definition ||
                 !definition.DebugInformation.HasSequencePoints) return true;
-            if (definition.DebugInformation.SequencePoints.Where(point => !point.IsHidden).Any(point =>
-                changed.Contains(Path.GetFullPath(point.Document.Url)))) return true;
+            var points = definition.DebugInformation.SequencePoints;
+            if (!points.Any(point => !point.IsHidden) ||
+                points.Any(point => !point.IsHidden && ChangedDocument(point.Document.Url, changed))) return true;
         }
         return false;
     }
@@ -1697,11 +1710,11 @@ partial class Program
     /// </remarks>
     static bool InlinedConstantChanged(string assembly, HashSet<string> changed)
     {
-        var declaring = changed.Where(path => Path.GetExtension(path) == ".cs" &&
+        var declaring = changed.Where(path => CSharpSource(path) &&
             (!File.Exists(path) || InlinedConstantDeclaration.IsMatch(File.ReadAllText(path))))
             .ToHashSet(GatePathComparer);
         return declaring.Count > 0 && Directory.EnumerateFiles(Path.GetDirectoryName(assembly)!, "*.dll")
-            .Any(path => SourceDocuments(path).Any(document => declaring.Contains(Path.GetFullPath(document))));
+            .Any(path => SourceDocuments(path).Any(document => ChangedDocument(document, declaring)));
     }
 
     /// <summary>A possible constant, enum or optional parameter default in a compiled source.</summary>

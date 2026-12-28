@@ -22,7 +22,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - shell: bash
+    - shell: sh
       working-directory: ${{ env.LEANCIL_ROOT }}
       env:
         CONSUMER_ROOT: ${{ inputs.consumer }}

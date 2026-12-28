@@ -23,34 +23,45 @@ inputs:
     description: Directory for this job's results.json.
     required: true
   build:
-    description: Trusted Bash commands to build assemblies and resolve the proof package.
+    description: Consumer-relative path to a trusted C# file that builds the worker inputs.
     default: ''
   audit-project:
     description: Relative path of a supporting Lake project.
     default: ''
   audit-module:
-    description: Module and theorem namespace for the supporting-library audit.
+    description: Root module for the supporting-library audit.
+    default: ''
+  audit-prefixes:
+    description: Theorem namespace prefixes, one per line. Defaults to the audit module.
     default: ''
   fresh:
     description: Force consumer replay without proof or support cache hits.
     default: 'false'
+  support:
+    description: Directory of optional portable support manifests and files.
+    default: ''
+  support-sha256:
+    description: Comma-separated trusted manifest digests from the producer.
+    default: ''
+outputs:
+  consumer-support-sha256:
+    description: Digest published by the successful verification command.
+    value: ${{ steps.verify.outputs.consumer-support-sha256 }}
 runs:
   using: composite
   steps:
     - name: Build the consumer
-      shell: bash
-      working-directory: ${{ inputs.consumer }}
+      shell: sh
+      working-directory: ${{ env.LEANCIL_ROOT }}
       env:
+        CONSUMER_ROOT: ${{ inputs.consumer }}
         LIBRARY: ${{ inputs.library }}
         MANIFEST: ${{ inputs.manifest-sha256 }}
-        BUILD: ${{ inputs.build }}
-      run: |
-        [[ -d "$LIBRARY" && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
-        actual="$(sha256sum < "$LIBRARY/cache-manifest.json")"
-        test "${actual%% *}" = "$MANIFEST"
-        bash -eo pipefail -c "$BUILD"
+        HOOK: ${{ inputs.build }}
+      run: dotnet run --file scripts/ConsumerWorkflow.cs -- build
     - name: Verify the assigned group
-      shell: bash
+      id: verify
+      shell: sh
       working-directory: ${{ env.LEANCIL_ROOT }}
       env:
         CONSUMER_ROOT: ${{ inputs.consumer }}
@@ -60,7 +71,10 @@ runs:
         OUTPUT: ${{ inputs.output }}
         AUDIT_PROJECT: ${{ inputs.audit-project }}
         AUDIT_MODULE: ${{ inputs.audit-module }}
+        AUDIT_PREFIXES: ${{ inputs.audit-prefixes }}
         FRESH: ${{ inputs.fresh }}
+        SUPPORT: ${{ inputs.support }}
+        DIGESTS: ${{ inputs.support-sha256 }}
         LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}
         LEANCIL_CERTIFIED_LIBRARY_SHA256: ${{ inputs.manifest-sha256 }}
         LEANCIL_DISABLE_SUCCESS_CACHE: 'true'

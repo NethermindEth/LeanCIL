@@ -35,14 +35,71 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     static string[] Lines(string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries |
         StringSplitOptions.TrimEntries);
 
-    /// <summary>Only catalog numbers and CLI group identifiers enter the Actions matrix.</summary>
-    internal string Plan(string manifest, string regressions, int limit, string costs, string only, bool audit)
+    /// <summary>Each requested namespace must match a theorem in the audited library.</summary>
+    internal static string[] AuditPrefixes(string project, string module, string prefixes)
     {
-        if (limit is < 1 or > MatrixLimit)
+        if (project == "" && module == "" && prefixes == "") return [];
+        if (string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(module))
+            throw new InvalidDataException("Specify both audit-project and audit-module.");
+        if (prefixes == "") return [module];
+        var names = Lines(prefixes);
+        return names.Length > 0 ? names : throw new InvalidDataException("Missing namespace in audit-prefixes.");
+    }
+
+    /// <summary>Only a complete pull request diff can narrow verification. No filter selects every row.</summary>
+    internal string[] ChangedPaths(bool enabled, string eventName, string baseSha, string headSha)
+    {
+        if (!enabled || eventName != "pull_request") return [];
+        static bool Commit(string sha) => sha.Length == 40 && sha.All(char.IsAsciiHexDigit);
+        if (Commit(baseSha) && Commit(headSha))
+        {
+            try
+            {
+                var paths = Diff(baseSha, headSha);
+                if (paths.Length > 0) return paths;
+            }
+            catch (Exception error) when (error is IOException or DecoderFallbackException or
+                System.ComponentModel.Win32Exception) { }
+        }
+        Console.WriteLine("No usable pull request diff. Planning without a changed-file filter.");
+        return [];
+    }
+
+    // Keep both sides of moves and preserve whitespace. The CLI receives each path as one argument.
+    string[] Diff(string baseSha, string headSha)
+    {
+        ProcessStartInfo start = new("git")
+        {
+            WorkingDirectory = consumer,
+            RedirectStandardOutput = true,
+            ArgumentList = { "diff", "--name-only", "--no-renames", "-z", baseSha + "..." + headSha, "--" }
+        };
+        using var git = Process.Start(start) ?? throw new IOException("Could not start git.");
+        // Leave room for the repeated --changed options. Never pass a truncated list to the planner.
+        const int argumentBudget = 16 * 1024;
+        var buffer = new byte[argumentBudget];
+        var output = git.StandardOutput.BaseStream;
+        int size = output.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+        if (size == buffer.Length) output.CopyTo(Stream.Null);
+        git.WaitForExit();
+        if (git.ExitCode != 0 || size == 0 || size == buffer.Length || buffer[size - 1] != 0) return [];
+        var paths = new UTF8Encoding(false, true).GetString(buffer, 0, size - 1).Split('\0');
+        return size + paths.Length * "--changed ./ ".Length <= argumentBudget ? paths : [];
+    }
+
+    /// <summary>Only catalog numbers and CLI group identifiers enter the Actions matrix.</summary>
+    internal Job[] Plan(string manifest, string regressions, int maxParallel, string costs, string only, bool audit,
+        int groups = 0, string[]? changed = null)
+    {
+        if (maxParallel is < 1 or > MatrixLimit)
             throw new InvalidDataException("max-parallel must be an integer between 1 and 256.");
+        if (groups == 0) groups = maxParallel;
+        if (groups is < 1 or > MatrixLimit)
+            throw new InvalidDataException("groups must be an integer between 0 and 256.");
         Directory.CreateDirectory(plans);
         List<Catalog> catalogs = [];
         List<Job> jobs = [];
+        var changes = (changed ?? []).SelectMany(path => new[] { "--changed", "./" + path }).ToArray();
         string[] paths = [manifest, .. Lines(regressions)];
         if (paths.Select(Input).Distinct(StringComparer.Ordinal).Count() != paths.Length)
             throw new InvalidDataException("Duplicate consumer manifest.");
@@ -51,28 +108,29 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
             var number = catalogs.Count + 1;
             string[] filters = number == 1 ? [.. Lines(only).SelectMany(value => new[] { "--only", value })] : [];
             var cost = costs.Length > 0 ? Path.Combine(Input(costs), number + ".json") : null;
-            if (Tool(["gates", Input(path), "--plan", limit.ToString(CultureInfo.InvariantCulture), "--format",
-                    "json", .. filters, .. cost is null ? Array.Empty<string>() : ["--costs", cost]],
+            if (Tool(["gates", Input(path), "--plan", groups.ToString(CultureInfo.InvariantCulture), "--format",
+                    "json", .. filters, .. changes, .. cost is null ? Array.Empty<string>() : ["--costs", cost]],
                     out var output) != 0)
                 throw new InvalidOperationException("Planning failed for " + path + "\n" + output);
             var plan = JsonSerializer.Deserialize<JsonElement>(output);
-            if (plan.GetProperty("revision").GetString() != revision ||
-                plan.GetProperty("selected").GetArrayLength() == 0)
-                throw new InvalidDataException("Empty selection or wrong consumer revision: " + path);
+            bool empty = plan.GetProperty("selected").GetArrayLength() == 0;
+            if (plan.GetProperty("revision").GetString() != revision || (empty && changes.Length == 0) ||
+                empty != (plan.GetProperty("groups").GetArrayLength() == 0))
+                throw new InvalidDataException("Invalid selection or wrong consumer revision: " + path);
             catalogs.Add(new(path, plan));
             int index = 0;
             foreach (var group in plan.GetProperty("groups").EnumerateArray())
             {
                 string id = "job-" + ++index;
-                if (group.GetProperty("id").GetString() != id || index > limit)
+                if (group.GetProperty("id").GetString() != id || index > groups)
                     throw new InvalidDataException("Unexpected group in " + path);
                 jobs.Add(new(number, id));
             }
         }
-        if (audit) jobs.Add(new(0, "audit"));
-        if (jobs.Count is 0 or > MatrixLimit) throw new InvalidDataException("Expected 1 to 256 jobs.");
+        if (audit && jobs.Count > 0) jobs.Add(new(0, "audit"));
+        if (jobs.Count > MatrixLimit) throw new InvalidDataException("Expected at most 256 jobs.");
         File.WriteAllText(SchedulePath, JsonSerializer.Serialize(new Schedule(revision, [.. catalogs], [.. jobs])));
-        return JsonSerializer.Serialize(new { include = jobs });
+        return [.. jobs];
     }
 
     Schedule Read()
@@ -90,15 +148,19 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     }
 
     /// <summary>Run exactly the assigned group, or the separately requested support audit.</summary>
-    internal int Run(Job job, string directory, string auditProject, string auditModule, bool fresh)
+    internal int Run(Job job, string directory, string auditProject, string auditModule,
+        string auditPrefixes, bool fresh)
     {
         var schedule = Read();
         if (!schedule.include.Contains(job)) throw new InvalidDataException("Unplanned job " + job);
         Directory.CreateDirectory(directory);
         var results = Path.Combine(directory, "results.json");
         if (job.group == "audit")
+        {
+            var prefixes = AuditPrefixes(auditProject, auditModule, auditPrefixes);
             return Invoke(["audit-library", "--project", Input(auditProject), "--module", auditModule,
-                "--prefix", auditModule, "--results", results]);
+                .. prefixes.SelectMany(name => new[] { "--prefix", name }), "--results", results]);
+        }
         var catalog = schedule.catalogs[job.catalog - 1];
         return Invoke(["gates", Input(catalog.path), "--plan-group", WritePlan(job.catalog, catalog), job.group,
             "--results", results, .. fresh ? new[] { "--fresh" } : []]);
@@ -168,11 +230,13 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     internal int Require(string downloads, string prefix, string output, string summary, string matrixResult)
     {
         var schedule = Read();
-        bool passed = matrixResult == "success";
+        bool empty = schedule.include.Length == 0;
+        bool passed = empty ? matrixResult == "skipped" && schedule.catalogs.Length > 0 : matrixResult == "success";
         var costs = Directory.CreateDirectory(Path.Combine(output, "costs")).FullName;
         List<object> reports = [];
         StringBuilder table = new("## LeanCIL verification\n\n");
-        table.AppendLine("| Catalog | Row | Status | Seconds |\n|---|---|---|---:|");
+        if (empty) table.AppendLine("No rows were selected by the changed files.");
+        else table.AppendLine("| Catalog | Row | Status | Seconds |\n|---|---|---|---:|");
         // download-artifact unpacks a single matching artifact directly under the requested path.
         string FileFor(int number, string group)
         {
@@ -196,6 +260,9 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
             var (valid, merged) = Collect(number, catalog, FileFor);
             passed &= valid;
             var selected = plan.GetProperty("selected").EnumerateArray().Select(id => id.GetString()!).ToArray();
+            if (empty)
+                passed &= selected.Length == 0 &&
+                    plan.GetProperty("selection").GetProperty("changed").GetArrayLength() > 0;
             var rows = merged.GetProperty("rows").EnumerateArray()
                 .ToDictionary(row => row.GetProperty("id").GetString()!, StringComparer.Ordinal);
             foreach (string id in selected)

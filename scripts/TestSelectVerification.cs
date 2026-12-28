@@ -5,8 +5,6 @@
 #:include CI/ExportVerificationSuites.cs
 #:include CI/VerificationSuites.cs
 
-using System.Diagnostics;
-using System.Text;
 using System.Text.RegularExpressions;
 
 var checks = 0;
@@ -482,6 +480,8 @@ Test("export leaf selection, strict files and shared inputs", () =>
         Require(Selects("Tests/FullImportVerification.cs", entry.Name), "Full change lost " + entry.Name);
     Equal(Select(["scripts/CI/ExportVerificationSuites.cs"]), allSuites);
     Equal(Select(["scripts/CI/VerificationSuites.cs"]), allSuites);
+    Equal(Select(["scripts/VerificationWorkflow.cs"]), allSuites);
+    Equal(Select(["scripts/CI/VerificationSteps.cs"]), allSuites);
     Equal(Select(["Tests/ModularStaticExports.cs"]).Order(StringComparer.Ordinal),
         ["exportsfullstatics", "exportsstatics"]);
     Equal(Select(["Tests/TransitiveImports.cs"]), ["exportstransitive"]);
@@ -571,7 +571,11 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
 {
     foreach (var path in new[] { ".github/workflows/consumer.yml", ".github/workflows/verification.yml",
         ".github/actions/setup/action.yml", "Examples/Gates/Proofs/Add.lean", "scripts/ConsumerWorkflow.cs",
-        "scripts/CI/ConsumerJobs.cs", "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
+        "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
+        "scripts/CI/ActionsApi.cs", "scripts/CI/ConsumerArtifacts.cs", "scripts/FindConsumerArtifacts.cs",
+        "scripts/CI/ConsumerReuse.cs", "scripts/CI/CertifiedLibraryArchive.cs",
+        "scripts/Toolchain.cs", "scripts/CI/ElanInstaller.cs", "scripts/CI/ToolchainArchive.cs",
+        "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
             "Consumer fixture would skip " + path);
     Require(!VerificationSelection.ConsumerFixture("pull_request", ["docs/CLI.md", "Tests/Loops.cs"]),
@@ -579,21 +583,18 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
     foreach (var trigger in new[] { "push", "workflow_dispatch" })
         Require(VerificationSelection.ConsumerFixture(trigger, []), "Missing fixture for " + trigger);
 });
-Test("required check, all 9216 actual Bash status combinations", () =>
+Test("required check, all 9216 job status combinations", () =>
 {
-    var bash = OperatingSystem.IsWindows() ? "C:/Program Files/Git/bin/bash.exe" :
-        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-            .Select(directory => Path.Combine(directory, "bash")).FirstOrDefault(File.Exists);
-    if (bash is null || !File.Exists(bash))
-        throw new InvalidOperationException("Bash is required to test the actual workflow gate");
     var workflow = File.ReadAllText(Path.Combine(root, ".github/workflows/verification.yml")).ReplaceLineEndings("\n");
-    const string marker = "        run: |\n";
-    var start = workflow.LastIndexOf(marker, StringComparison.Ordinal);
-    Require(start >= 0, "Missing workflow gate");
-    var gate = WorkflowPatterns.StepIndent.Replace(workflow[(start + marker.Length)..], "");
-    // The case statement returns the required result, so every combination can share a Bash process.
-    var script = new StringBuilder("check_gate() {\n").Append(gate).Append("\n}\n");
-    var cases = new List<(string Name, bool Expected)>();
+    Require(workflow.TrimEnd().EndsWith("run: dotnet run --file scripts/SelectVerification.cs -- --require-success",
+        StringComparison.Ordinal), "Missing required verification check.");
+    foreach (var (key, source) in new[] {
+        ("SELECT_RESULT", "select.result"), ("HAS_SUITES", "select.outputs.has-suites"),
+        ("HAS_CONSUMER", "select.outputs.has-consumer"), ("PREPARE_RESULT", "prepare.result"),
+        ("TOOLS_RESULT", "tools.result"), ("SUITES_RESULT", "suites.result"), ("CONSUMER_RESULT", "consumer.result")
+    })
+        Require(workflow.Contains(key + ": ${{ needs." + source + " }}"), "Missing status for " + key);
+    int count = 0;
     string[] statuses = ["success", "failure", "cancelled", "skipped"];
     foreach (var planned in statuses)
     foreach (var selected in new[] { "true", "false", "" })
@@ -607,42 +608,35 @@ Test("required check, all 9216 actual Bash status combinations", () =>
             ("true", "true", "success", "success", "success", "success") or
             ("true", "false", "success", "success", "success", "skipped") or
             ("false", "false", "skipped", "skipped", "skipped", "skipped");
-        cases.Add(($"{planned}/{selected}/{fixture}/{prepared}/{tools}/{result}/{consumer}", expected));
-        script.Append($"SELECT_RESULT={planned} HAS_SUITES={selected} HAS_CONSUMER={fixture} ")
-            .Append($"PREPARE_RESULT={prepared} ")
-            .Append($"TOOLS_RESULT={tools} SUITES_RESULT={result} CONSUMER_RESULT={consumer} ")
-            .Append("check_gate >&2\nprintf '%d\\n' \"$?\"\n");
+        bool passed = VerificationSelection.Passed(key => key switch
+        {
+            "SELECT_RESULT" => planned, "HAS_SUITES" => selected, "HAS_CONSUMER" => fixture,
+            "PREPARE_RESULT" => prepared, "TOOLS_RESULT" => tools, "SUITES_RESULT" => result,
+            "CONSUMER_RESULT" => consumer, _ => throw new InvalidDataException("Unexpected input " + key)
+        });
+        Require(passed == expected,
+            $"Unexpected verdict for {planned}/{selected}/{fixture}/{prepared}/{tools}/{result}/{consumer}");
+        count++;
     }
-    var command = new ProcessStartInfo(bash, "-s")
-    {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-        RedirectStandardOutput = true, RedirectStandardError = true
-    };
-    using var process = Process.Start(command) ?? throw new InvalidOperationException("Could not start Bash");
-    var stdout = process.StandardOutput.ReadToEndAsync();
-    var stderr = process.StandardError.ReadToEndAsync();
-    process.StandardInput.Write(script.ToString());
-    process.StandardInput.Close();
-    process.WaitForExit();
-    var results = stdout.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-    var diagnostics = stderr.GetAwaiter().GetResult();
-    Require(process.ExitCode == 0 && results.Length == cases.Count, $"Incomplete Bash gate results\n{diagnostics}");
-    for (var i = 0; i < cases.Count; i++)
-        Require(int.TryParse(results[i], out int status) && (status == 0) == cases[i].Expected,
-            $"Unexpected gate result for {cases[i].Name}: {results[i]}\n{diagnostics}");
+    Require(count == 9216, "Incomplete verification result matrix.");
 });
 Test("certified library binding, main republication and observability", () =>
 {
     string workflow = File.ReadAllText(Path.Combine(root, ".github/workflows/verification.yml"));
+    const string publish = "if: steps.certify.outputs.reused != 'true' || " +
+        "(github.event_name == 'push' && github.ref == 'refs/heads/main') || " +
+        "needs.select.outputs.has-consumer == 'true'";
+    Require(workflow.AsSpan().Count(publish.AsSpan()) == 2,
+        "Both packaging and upload must run for main and the consumer fixture after library reuse.");
     const string dollar = "$";
     foreach (string text in new[] {
         "needs: [select, prepare, tools]", "needs: [select, prepare, tools, suites, consumer]",
         "uses: ./.github/workflows/consumer.yml", "manifest: Examples/Gates/leancil.gates.json",
         "if: needs.select.outputs.has-consumer == 'true'",
         "artifact-ids: " + dollar + "{{ needs.consumer.outputs.results-id }}",
-        ".id == \"add/scalar/production\" and .status == \"verified\"",
-        ".id == \"add/scalar/subtract\" and .status == \"rejected\"",
-        ".refutation.status == \"verified\" and .statement.status == \"same\"",
+        "build: scripts/ConsumerFixture.cs", "after-group: scripts/ConsumerFixture.cs",
+        "run: dotnet run --file scripts/ConsumerFixture.cs -- report-id",
+        "run: dotnet run --file scripts/ConsumerFixture.cs -- report",
         "artifact-ids: " + dollar + "{{ needs.tools.outputs.artifact-id }}", "LEANCIL_PREBUILT_TOOLS: true",
         "LEANCIL_CERTIFIED_LIBRARY_SHA256: " + dollar + "{{ needs.prepare.outputs.manifest-sha256 }}",
         "artifact-ids: " + dollar + "{{ needs.prepare.outputs.artifact-id }}",
@@ -657,11 +651,14 @@ Test("certified library binding, main republication and observability", () =>
             "steps.donor.outputs.artifact-id }}",
         "artifact-run-id: " + dollar + "{{ steps.library-artifact.outputs.artifact-id && github.run_id || " +
             "steps.donor.outputs.run-id }}",
-        "if: steps.certify.outputs.reused != 'true' || " +
-            "(github.event_name == 'push' && github.ref == 'refs/heads/main')",
-        "--reuse \"" + dollar + "DONATED_SHA256\" \"" + dollar + "{producer[@]}\"",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- prepare",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- compare",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- authenticate",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- run",
+        "path: " + dollar + "{{ runner.temp }}/verification-tools",
+        "FIXTURE_CHECKSUMS_SHA256: " + dollar + "{{ needs.tools.outputs.fixture-checksums-sha256 }}",
+        "PRECOMPILED: " + dollar + "{{ !contains(matrix.suites, 'blockers') && !contains(matrix.suites, 'outlines') }}",
         "REVIEWED_PRODUCER: " + dollar + "{{ steps.donor.outputs.reviewed-producer }}",
-        "if [ \"" + dollar + "REVIEWED_PRODUCER\" = true ]; then producer=(--producer-replayed); fi",
         "name: verification-results-" + dollar + "{{ matrix.suite }}-" + dollar + "{{ github.run_attempt }}",
         // A job measures its own proof suites by the group runner's record of when each started.
         "if: " + dollar + "{{ !cancelled() && matrix.proof }}",
@@ -671,7 +668,9 @@ Test("certified library binding, main republication and observability", () =>
         "pattern: proof-cost-head-rows-*",
         // The proof cost job searches the checked-out history and authenticates rows from main.
         "fetch-depth: 12", "Compare proof cost with the nearest published rows",
-        "--merge-base \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
+        "--merge-base \"" + dollar + "BASE\"",
+        "BASE: " + dollar + "{{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}",
+        "--base HEAD^1", "--jobs auto",
         "--repository \"" + dollar + "GITHUB_REPOSITORY\" --workflow verification.yml --downloads \"" +
             dollar + "RUNNER_TEMP/published-rows\"",
         "--commit \"" + dollar + "GITHUB_SHA\"",
@@ -696,10 +695,19 @@ Test("certified library binding, main republication and observability", () =>
         Require(workflow.Contains(text, StringComparison.Ordinal), "Missing workflow binding: " + text);
     var status = File.ReadAllText(Path.Combine(root, ".github/workflows/proof-cost-status.yml"));
     Require(status.Contains("workflow_run:") && status.Contains("github.event.workflow_run.head_sha") &&
-        status.Contains("proof-cost-" + dollar + "ATTEMPT-uncompared-") && status.Contains("conclusion=neutral") &&
-        status.Contains(string.Join('|', new[] { "libraries" }.Concat(VerificationSuites.ProofSuites))) &&
+        status.Contains("github.event.workflow_run.event == 'pull_request'") &&
+        status.Contains("github.event.workflow_run.path == '.github/workflows/verification.yml'") &&
+        status.Contains("checks: write") && status.Contains("actions: read") &&
+        status.Contains("proof-cost-{attempt}-uncompared-") && status.Contains("conclusion = \"neutral\"") &&
+        status.Contains(string.Join(", ", new[] { "libraries" }.Concat(VerificationSuites.ProofSuites)
+            .Select(source => $"\"{source}\""))) &&
         !status.Contains("actions/checkout") && !status.Contains("download-artifact"),
         "The neutral check must recognize every proof source without checking out or downloading PR content");
+    var cleanup = File.ReadAllText(Path.Combine(root, ".github/workflows/cache-cleanup.yml"));
+    Require(cleanup.Contains("pull_request_target:") && cleanup.Contains("types: [closed]") &&
+        cleanup.Contains("actions: write") && cleanup.Contains("pull-requests: read") &&
+        cleanup.Contains("github.event.pull_request.number") && !cleanup.Contains("actions/checkout") &&
+        !cleanup.Contains("download-artifact"), "Only the trusted workflow may remove closed and expired PR caches");
     // A run measures only its own tree: checking out and verifying a merge base cost a shared runner
     // most of an hour.
     Require(!workflow.Contains("git worktree", StringComparison.Ordinal), "A job checks out a second tree");
@@ -713,21 +721,19 @@ Test("certified library binding, main republication and observability", () =>
     int downloadCount = downloads.Split("uses: actions/download-artifact@").Length - 1;
     Require(downloadCount == 3 && !downloads.Contains("background: true", StringComparison.Ordinal),
         "Suite downloads must finish before another step can rewrite the runner event file");
-    var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..
-        workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
-    Require(installer.Contains("/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz",
-            StringComparison.Ordinal) &&
+    const string toolchain = "dotnet run --file scripts/Toolchain.cs -- ";
+    Require(workflow.Contains(toolchain + "install") && workflow.Contains(toolchain + "pack") &&
+        suites.Contains(toolchain + "restore") && !suites.Contains(toolchain + "install"),
+        "The producer installs and packs the toolchain; workers must only restore it");
+    var installer = File.ReadAllText(Path.Combine(root, "scripts/CI/ElanInstaller.cs"));
+    Require(installer.Contains("/releases/download/v4.2.4/", StringComparison.Ordinal) &&
+        installer.Contains("elan-x86_64-unknown-linux-gnu.tar.gz", StringComparison.Ordinal) &&
         installer.Contains("42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63",
             StringComparison.Ordinal), "Elan must bind an exact release archive and digest");
-    var authenticated = installer.IndexOf("sha256sum --check --status", StringComparison.Ordinal);
-    Require(authenticated >= 0 && authenticated < installer.IndexOf("tar -xzf", StringComparison.Ordinal),
-        "Authenticate the elan archive before extracting or executing it");
     Require(!workflow.Contains("uses: leanprover/lean-action@", StringComparison.Ordinal) &&
         !installer.Contains("/latest/", StringComparison.Ordinal) &&
         !installer.Contains("/master/", StringComparison.Ordinal),
         "Toolchain preparation must not run a moving elan installer or release");
-    Require(workflow.ReplaceLineEndings("\n").Split("timeout-minutes: 3\n", StringSplitOptions.None).Length == 3,
-        "Both toolchain installation attempts must have bounded timeouts");
 });
 Test("CI and suite scripts reach no repository, package source or path outside this one", () =>
 {
@@ -818,6 +824,8 @@ static partial class ExternalSources
             "clones the dependency directories of the repository under verification into a scratch workspace",
         [("scripts/CI/CertifiedLibraryDonor.cs", "other-url")] =
             "compares a pull request side with this repository by the API URL that run metadata gives",
+        [("scripts/CI/ActionsApi.cs", "other-url")] =
+            "reads only this repository via the API and sends no token to download redirects",
         [("scripts/TestFindCertifiedLibrary.cs", "other-url")] =
             "uses other and forked repositories as fixtures that donor selection must reject",
         [("Tests/CompilerCoverage.cs", "nuget-host")] =
@@ -911,8 +919,4 @@ static partial class WorkflowPatterns
     /// <summary>A job name: its first suite, then the count of the suites packed with it.</summary>
     [GeneratedRegex(@"\A[a-z+-]+(\+\d+more)?\z")]
     internal static partial Regex JobName { get; }
-
-    /// <summary>The indentation of a line of a step's script.</summary>
-    [GeneratedRegex(@"(?m)^ {10}")]
-    internal static partial Regex StepIndent { get; }
 }

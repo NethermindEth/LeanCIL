@@ -1,7 +1,9 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include CI/CertifiedLibraryDonor.cs
+#:include CI/ActionsApi.cs
 
+using System.IO.Compression;
 using System.Text.Json;
 
 var checks = 0;
@@ -183,22 +185,117 @@ Test("transient HTTP failures retry with a fixed bound, without accepting failed
     {
         var calls = 0;
         var delays = new List<TimeSpan>();
-        var result = CertifiedLibraryDonor.Request(() => ++calls < 3
-            ? (1, "untrusted body", $"gh: Server Error (HTTP {status})") : (0, "valid", ""), delays.Add);
+        var result = ActionsApi.Request(() => ++calls < 3
+            ? (status, "untrusted body") : (200, "valid"), delays.Add);
         Require(result == "valid" && calls == 3 &&
             delays.SequenceEqual([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)]), "Incorrect retry policy");
     }
-    foreach (var error in new[] { "gh: Server Error (HTTP 502)", "gh: Not Found (HTTP 404)",
-        "gh: Forbidden (HTTP 403)", "gh: Unauthorized (HTTP 401)", "unknown failure" })
+    foreach (int status in new[] { 502, 404, 403, 401, 0, 206, 302 })
     {
         var calls = 0;
         try
         {
-            CertifiedLibraryDonor.Request(() => { calls++; return (1, "untrusted body", error); }, _ => { });
+            ActionsApi.Request(() => { calls++; return (status, "untrusted body"); }, _ => { });
             throw new Exception("Failed response accepted");
         }
-        catch (InvalidOperationException rejected) { Require(rejected.Message == error, "Lost failure reason"); }
-        Require(calls == (error.Contains("502") ? 3 : 1), "Permanent failures retried or transient bound exceeded");
+        catch (InvalidOperationException rejected)
+        {
+            Require(!rejected.Message.Contains("untrusted body") &&
+                (status == 0 || rejected.Message.Contains($"HTTP {status}")), "Unsafe or missing failure reason");
+        }
+        Require(calls == (status == 502 ? 3 : 1), "Permanent failures retried or transient bound exceeded");
+    }
+});
+
+Test("only logs and ZIPs follow one HTTPS redirect, without sending credentials to storage", () =>
+{
+    const string repository = "owner/repo";
+    const string endpoint = "repos/owner/repo/git/ref/heads/main";
+    const string secret = "test-token";
+    const string signed = "https://storage.invalid/download?key=private";
+    const string rows = """{"source":"core"}""";
+    var log = CertifiedLibraryDonor.DigestLine + Digest + "\n";
+    using var bytes = new MemoryStream();
+    using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, leaveOpen: true))
+    using (var writer = new StreamWriter(zip.CreateEntry("proof-cost-rows.json").Open()))
+        writer.Write(rows);
+
+    var destination = new Uri(signed);
+    var calls = new List<string>();
+    var zipRequested = false;
+    var fail = "";
+    HttpResponseMessage Redirect() => new(System.Net.HttpStatusCode.Redirect) { Headers = { Location = destination } };
+    using var handler = new DownloadHandler((request, cancellation) =>
+    {
+        var uri = request.RequestUri!;
+        calls.Add(uri.PathAndQuery);
+        Require(cancellation.CanBeCanceled && request.Method == HttpMethod.Get, "Expected a bounded GET");
+        if (uri.Host == "storage.invalid")
+        {
+            Require(uri.AbsoluteUri == signed && request.Headers.Authorization is null,
+                "Changed storage URL or sent a token to storage");
+            if (fail == "second") return Redirect();
+            if (fail == "cancel") throw new OperationCanceledException(signed);
+            if (fail == "connection") throw new HttpRequestException(signed);
+            if (fail == "body") return new(System.Net.HttpStatusCode.OK) { Content = new InterruptedBody(signed) };
+            return new(System.Net.HttpStatusCode.OK)
+            {
+                Content = zipRequested ? new ByteArrayContent(bytes.ToArray()) : new StringContent(log)
+            };
+        }
+        Require(uri.Host == "api.github.com" && request.Headers.Authorization?.ToString() == $"Bearer {secret}",
+            "Expected an authenticated API request");
+        if (uri.AbsolutePath == "/" + endpoint && fail != "metadata")
+            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"ref":"refs/heads/main"}""") };
+        return Redirect();
+    });
+    using var client = new HttpClient(handler);
+    var api = new ActionsApi(repository, secret, client);
+    Require(api.ReadRepository(endpoint).GetProperty("ref").GetString() == "refs/heads/main", "Missing repository ref");
+    Require(CertifiedLibraryDonor.Digest(api.JobLog(42)) == Digest, "Lost the job digest");
+    zipRequested = true;
+    var file = Path.GetTempFileName();
+    try
+    {
+        Require(api.TryDownload(71, file, warning => throw new Exception(warning)), "Missing ZIP");
+        using var archive = ZipFile.OpenRead(file);
+        using var reader = new StreamReader(archive.GetEntry("proof-cost-rows.json")!.Open());
+        Require(reader.ReadToEnd() == rows, "Corrupt artifact");
+    }
+    finally { File.Delete(file); }
+    Require(calls.SequenceEqual(["/" + endpoint, "/repos/owner/repo/actions/jobs/42/logs", destination.PathAndQuery,
+        "/repos/owner/repo/actions/artifacts/71/zip", destination.PathAndQuery]), "Unexpected request sequence");
+
+    void Unavailable(Func<string> read, int expectedCalls)
+    {
+        calls.Clear();
+        var warnings = new List<string>();
+        var results = CertifiedLibraryDonor.Available("log", () => new[] { read() }, warnings.Add);
+        Require(results.Length == 0 && calls.Count == expectedCalls && warnings.Count == 1 &&
+            !warnings[0].Contains(secret) && !warnings[0].Contains("private"), "Unsafe failure: " + fail);
+    }
+    Unavailable(() => new ActionsApi(repository, "", client).JobLog(42), 0);
+    Unavailable(() => api.Read(endpoint).GetRawText(), 0);
+    Unavailable(() => api.ReadRepository("repos/owner/repo/../other/actions/runs").GetRawText(), 0);
+    fail = "metadata";
+    Unavailable(() => api.ReadRepository(endpoint).GetRawText(), 1);
+    foreach (string failure in new[] { "second", "cancel", "connection", "body" })
+    {
+        fail = failure;
+        Unavailable(() => api.JobLog(42), 2);
+    }
+    fail = "body";
+    try
+    {
+        var warnings = new List<string>();
+        Require(!api.TryDownload(71, file, warnings.Add) && warnings.Count == 1 && !warnings[0].Contains("private"),
+            "An interrupted response must not supply a ZIP or disclose the signed URL");
+    }
+    finally { File.Delete(file); }
+    foreach (string invalid in new[] { "/elsewhere", "http://storage.invalid", "https://user@storage.invalid" })
+    {
+        destination = new Uri(invalid, UriKind.RelativeOrAbsolute);
+        Unavailable(() => api.JobLog(42), 1);
     }
 });
 
@@ -231,7 +328,7 @@ Test("an unavailable run, artifact or log cannot hide the next authenticated don
                   "run_attempt":1,"conclusion":"success"}]}
                 """);
             if (run == 1 && failure == (jobs ? "jobs" : "artifact"))
-                throw new InvalidOperationException("gh: Server Error (HTTP 502)");
+                throw new InvalidOperationException("HTTP 502");
             var response = jobs ? Json($$"""
                 {"jobs":[{"id":{{run}},"name":"Prepare certified Lean library","run_attempt":1,"conclusion":"success"}]}
                 """) : Json($$$"""
@@ -406,13 +503,13 @@ Test("only a donor that ran reviewed producer code skips replay", () =>
         Commit(mergeBase, 'a', 'e', 'f', '7');
         Commit(head, 'b', headWorkflow, headScripts, '8');
         return path => objects.TryGetValue(path, out var json) ? Json(json)
-            : throw new InvalidOperationException("gh: Not Found (HTTP 404) " + path);
+            : throw new InvalidOperationException("HTTP 404 " + path);
     }
     bool Reviewed(JsonElement run, Func<string, JsonElement> api) =>
         CertifiedLibraryDonor.ReviewedProducer(run, "owner/repo", api, _ => { });
     void Replayed(string label, JsonElement run, Func<string, JsonElement> api) =>
         Require(!Reviewed(run, api), label + " skipped replay");
-    Func<string, JsonElement> unavailable = _ => throw new InvalidOperationException("gh: Server Error (HTTP 502)");
+    Func<string, JsonElement> unavailable = _ => throw new InvalidOperationException("HTTP 502");
 
     var push = Run(trigger: "push", branch: "main", pulls: []);
     Require(Reviewed(push, Repository()) && Reviewed(push, Repository(headOnMain: "identical")),
@@ -456,3 +553,33 @@ Test("only a donor that ran reviewed producer code skips replay", () =>
     Console.WriteLine("PASS unknown merge bases, unavailable trees, other events and missing fields are replayed");
 });
 Console.WriteLine($"All {checks} certified library donor checks passed.");
+
+sealed class DownloadHandler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> respond)
+    : HttpMessageHandler
+{
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken token) =>
+        respond(request, token);
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+        throw new NotSupportedException();
+}
+
+sealed class InterruptedBody(string location) : HttpContent
+{
+    protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+        throw new Exception("Missing response body timeout");
+
+    protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context,
+        CancellationToken cancellation)
+    {
+        if (!cancellation.CanBeCanceled) throw new Exception("Missing response body timeout");
+        stream.WriteByte(1);
+        throw new OperationCanceledException(location);
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
+    }
+}

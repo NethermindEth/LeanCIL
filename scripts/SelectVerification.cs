@@ -9,6 +9,16 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
+if (args is ["--require-success"])
+{
+    if (!VerificationSelection.Passed(Environment.GetEnvironmentVariable))
+    {
+        Console.Error.WriteLine("Verification did not complete every selected job successfully.");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 for (var i = 0; i < args.Length; i++)
 {

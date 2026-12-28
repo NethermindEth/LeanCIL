@@ -10,6 +10,9 @@
 using System.IO.Compression;
 using System.Text.Json;
 
+if (args is ["--roundtrip", var bundle, var cacheRoot])
+    args = [Directory.GetFiles(bundle, "*.zip").Single(),
+        Directory.GetFiles(bundle, "certified-library-release.*.json").Single(), cacheRoot];
 if (args is [var releasedArchive, var releasedDescriptor, var releasedCache])
 {
     using var receiver = new Program();

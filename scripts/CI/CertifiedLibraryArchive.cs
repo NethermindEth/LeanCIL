@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Formats.Tar;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -38,23 +39,6 @@ static class CertifiedLibraryArchive
         }
     }
 
-    static Process Start(string[] arguments, bool input)
-    {
-        var start = new ProcessStartInfo("zstd")
-        {
-            UseShellExecute = false, RedirectStandardInput = input,
-            RedirectStandardOutput = !input, RedirectStandardError = true, CreateNoWindow = true
-        };
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        return Process.Start(start) ?? throw new InvalidOperationException("Could not start zstd");
-    }
-
-    static void Complete(Process process, Task<string> error)
-    {
-        process.WaitForExit();
-        if (process.ExitCode != 0) throw new InvalidDataException("zstd failed: " + error.GetAwaiter().GetResult());
-    }
-
     /// <summary>Streams all files, including hidden files and independent hard-link contents, into one archive.</summary>
     public static string Pack(string source, string archive, string manifestDigest)
     {
@@ -65,32 +49,32 @@ static class CertifiedLibraryArchive
         if (File.Exists(archive) || Directory.Exists(archive) || Program.Inside(source, archive))
             throw new InvalidDataException("Archive must be new and outside the library");
         Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
-        using var process = Start(["-T2", "-6", "-q", "-o", archive], input: true);
-        var error = process.StandardError.ReadToEndAsync();
+        var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            using (var writer = new TarWriter(process.StandardInput.BaseStream, TarEntryFormat.Pax, leaveOpen: true))
-            foreach (var path in Files(source))
-            {
-                using var contents = File.OpenRead(path);
-                var entry = new PaxTarEntry(TarEntryType.RegularFile, Path.GetRelativePath(source, path).Replace('\\', '/'))
-                {
-                    DataStream = contents
-                };
-                if (!OperatingSystem.IsWindows()) entry.Mode = File.GetUnixFileMode(path) & (UnixFileMode)0x1ff;
-                writer.WriteEntry(entry);
-            }
-            process.StandardInput.Close();
-            Complete(process, error);
+            using (output) WriteArchive(source, output);
             RequireDigest(Path.Combine(source, "cache-manifest.json"), manifestDigest);
             return Digest(archive);
         }
         catch
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            process.WaitForExit();
             File.Delete(archive);
             throw;
+        }
+    }
+
+    static void WriteArchive(string source, Stream output)
+    {
+        var options = new ZstandardCompressionOptions { Quality = 4, AppendChecksum = true };
+        using var compressed = new ZstandardStream(output, options, leaveOpen: true);
+        using var writer = new TarWriter(compressed, TarEntryFormat.Pax, leaveOpen: true);
+        foreach (var path in Files(source))
+        {
+            using var contents = File.OpenRead(path);
+            var name = Path.GetRelativePath(source, path).Replace('\\', '/');
+            var entry = new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = contents };
+            if (!OperatingSystem.IsWindows()) entry.Mode = File.GetUnixFileMode(path) & (UnixFileMode)0x1ff;
+            writer.WriteEntry(entry);
         }
     }
 
@@ -105,6 +89,48 @@ static class CertifiedLibraryArchive
         if (path != root && !path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new InvalidDataException("Library archive path escapes destination: " + name);
         return path;
+    }
+
+    static void Extract(string archive, string staging)
+    {
+        using var input = File.OpenRead(archive);
+        using var source = new ZstandardStream(input, CompressionMode.Decompress, leaveOpen: true);
+        using var reader = new TarReader(source, leaveOpen: true);
+        var seen = new HashSet<string>(Program.CollidingLocationComparer);
+        while (reader.GetNextEntry() is { } entry)
+        {
+            var path = EntryPath(staging, entry.Name);
+            if (!seen.Add(path)) throw new InvalidDataException("Duplicate library archive entry: " + entry.Name);
+            if (entry.EntryType == TarEntryType.Directory) Directory.CreateDirectory(path);
+            else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using (var output = new FileStream(path, FileMode.CreateNew)) entry.DataStream?.CopyTo(output);
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, entry.Mode & (UnixFileMode)0x1ff);
+            }
+            else throw new InvalidDataException("Unsupported library archive entry: " + entry.EntryType);
+        }
+
+        // TarReader stops at the first end block. Require another, allowing full zero blocks of record padding.
+        const int blockSize = 512;
+        Span<byte> block = stackalloc byte[blockSize];
+        source.ReadExactly(block);
+        while (!block.ContainsAnyExcept((byte)0))
+        {
+            int read = source.ReadAtLeast(block, blockSize, throwOnEndOfStream: false);
+            if (read == 0 && input.Position == input.Length) return;
+            if (read != blockSize) break;
+        }
+        throw new InvalidDataException("Unexpected data at the end of the library archive");
+    }
+
+    /// <summary>Consumer workers always require a packed archive and both producer digests.</summary>
+    public static void RestoreRequired(string download, string destination, string manifest, string archive)
+    {
+        const string digest = @"\A[0-9a-f]{64}\z";
+        if (!Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest))
+            throw new InvalidDataException("Expected both producer digests.");
+        Restore(download, destination, manifest, archive);
     }
 
     /// <summary>Authenticates before decompression, then publishes only a complete, path-safe library.</summary>
@@ -129,37 +155,7 @@ static class CertifiedLibraryArchive
         Directory.CreateDirectory(staging);
         try
         {
-            if (packed)
-            {
-                using var process = Start(["-d", "-q", "-c", "--", archive], input: false);
-                var error = process.StandardError.ReadToEndAsync();
-                try
-                {
-                    using var reader = new TarReader(process.StandardOutput.BaseStream, leaveOpen: true);
-                    // Entry names differing only in case are one file unless the staging volume tells case apart.
-                    var seen = new HashSet<string>(Program.CollidingLocationComparer);
-                    while (reader.GetNextEntry() is { } entry)
-                    {
-                        var path = EntryPath(staging, entry.Name);
-                        if (!seen.Add(path)) throw new InvalidDataException("Duplicate library archive entry: " + entry.Name);
-                        if (entry.EntryType == TarEntryType.Directory) Directory.CreateDirectory(path);
-                        else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                            using (var output = new FileStream(path, FileMode.CreateNew)) entry.DataStream?.CopyTo(output);
-                            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, entry.Mode & (UnixFileMode)0x1ff);
-                        }
-                        else throw new InvalidDataException("Unsupported library archive entry: " + entry.EntryType);
-                    }
-                    process.StandardOutput.BaseStream.CopyTo(Stream.Null);
-                    Complete(process, error);
-                }
-                finally
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    process.WaitForExit();
-                }
-            }
+            if (packed) Extract(archive, staging);
             else
             {
                 foreach (var path in Files(download))
