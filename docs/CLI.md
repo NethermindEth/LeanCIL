@@ -1303,9 +1303,11 @@ specification change is unknown.
 
 For a local MCP client, configure `leancil` as the command with arguments
 `obligations goals.json --mcp`. You may include `--compare earlier.json` before `--mcp`.
-The server uses MCP 2025-11-25 over standard input and output. `list_obligations` takes no
-arguments and `inspect_obligation` takes an `id`. Both return the CLI result in
-`structuredContent` and as JSON text. Each call rereads only the files selected at startup,
+The server uses MCP 2025-11-25 over standard input and output. To list goals, send
+`{"name":"list_obligations","arguments":{}}` as the parameters of `tools/call`. To look up
+one goal, use `{"name":"inspect_obligation","arguments":{"id":"..."}}` with its full ID.
+Both tools return the CLI result in `structuredContent` and as JSON text.
+Each call rereads only the files selected at startup,
 so replacing a file with a new report invalidates old IDs. The client cannot select paths,
 edit proofs or start verification. Each report is limited to 32 MiB and each request to
 16 KiB. Closing standard input ends the session.
