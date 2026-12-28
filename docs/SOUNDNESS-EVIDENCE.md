@@ -488,6 +488,10 @@ static. For each selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2
 audit follows its own scoped TypeRef and forwarding chain. It checks the defining TypeDef's
 generic parameters and the names and signatures of its instance fields in physical declaration
 order.
+For `public-key-tokens`, Lean compares each carried AssemblyRef token with the physical row and
+checks the referenced assembly's name, version, culture and token against its Assembly row.
+Lean derives a signed assembly's token from its full public key. A missing source or target
+image leaves the fact `not covered`.
 For supported explicit and sequential structs without interfaces, the audit
 compares the entire raw layout with the defining TypeDef, ClassLayout, Field and FieldLayout
 rows. It checks instance field signatures and order, packing, declared size and explicit offsets.
@@ -501,7 +505,7 @@ checks the instance constructor signature and compares the positive Int32 in the
 blob with the emitted repeat count. Other type attributes leave the layout uncovered.
 The audit compares each supported layout an import slot selected with the same rows of the
 image pinned under the recorded implementation digest. Each slot numbers its own selected
-layouts. A missing implementation pin leaves all selected layouts trusted.
+layouts. A missing implementation pin leaves `imported-layouts` marked `not covered`.
 For a supported generic selection, Lean reads the GenericParam and GenericParamConstraint
 rows of each MethodDef and its declaring TypeDef. It resolves the constraint identities,
 including the primitive arguments of a closed local interface, and compares the InterfaceImpl
