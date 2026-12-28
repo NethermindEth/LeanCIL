@@ -2,6 +2,8 @@
 #:property PublishAot=false
 #:include CI/ConsumerJobs.cs
 
+using System.Text.Json;
+
 // The same entry points are used by the reusable workflow and by standalone composite actions.
 static string Optional(string key) => Environment.GetEnvironmentVariable(key) ?? "";
 static string Input(string key) => Optional(key) is { Length: > 0 } value
@@ -14,9 +16,13 @@ switch (args)
             throw new InvalidDataException("group-timeout must be a positive number of minutes.");
         var prefixes = ConsumerJobs.AuditPrefixes(Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"),
             Optional("AUDIT_PREFIXES"));
-        var matrix = jobs.Plan(Input("MANIFEST"), Optional("REGRESSIONS"), int.Parse(Input("LIMIT")),
-            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0, int.Parse(Input("GROUP_COUNT")));
-        File.AppendAllText(Input("GITHUB_OUTPUT"), "matrix=" + matrix + "\n");
+        var paths = jobs.ChangedPaths(bool.Parse(Input("CHANGED")), Input("GITHUB_EVENT_NAME"),
+            Optional("BASE_SHA"), Optional("HEAD_SHA"));
+        var include = jobs.Plan(Input("MANIFEST"), Optional("REGRESSIONS"), int.Parse(Input("LIMIT")),
+            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0, int.Parse(Input("GROUP_COUNT")), paths);
+        var matrix = JsonSerializer.Serialize(new { include });
+        var hasWork = include.Length > 0 ? "true" : "false";
+        File.AppendAllText(Input("GITHUB_OUTPUT"), $"matrix={matrix}\nhas-work={hasWork}\n");
         return 0;
     case ["run"]:
         return jobs.Run(new(int.Parse(Input("CATALOG")), Input("GROUP")), Input("OUTPUT"),
