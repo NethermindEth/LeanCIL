@@ -29,7 +29,10 @@ inputs:
     description: Relative path of a supporting Lake project.
     default: ''
   audit-module:
-    description: Module and theorem namespace for the supporting-library audit.
+    description: Root module for the supporting-library audit.
+    default: ''
+  audit-prefixes:
+    description: Theorem namespace prefixes, one per line. Defaults to the audit module.
     default: ''
   fresh:
     description: Force consumer replay without proof or support cache hits.
@@ -60,6 +63,7 @@ runs:
         OUTPUT: ${{ inputs.output }}
         AUDIT_PROJECT: ${{ inputs.audit-project }}
         AUDIT_MODULE: ${{ inputs.audit-module }}
+        AUDIT_PREFIXES: ${{ inputs.audit-prefixes }}
         FRESH: ${{ inputs.fresh }}
         LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}
         LEANCIL_CERTIFIED_LIBRARY_SHA256: ${{ inputs.manifest-sha256 }}

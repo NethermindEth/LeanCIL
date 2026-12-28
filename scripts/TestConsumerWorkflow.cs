@@ -51,6 +51,20 @@ Expect(!restoreAction.Contains("GITHUB_ENV") && !workerAction.Contains("GITHUB_E
     workerAction.Contains("LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}") &&
     workerAction.Contains("LEANCIL_CERTIFIED_LIBRARY_SHA256: ${{ inputs.manifest-sha256 }}"),
     "the worker receives the library and expected digest directly");
+Expect(workflow.Contains("AUDIT_PREFIXES: ${{ inputs.audit-prefixes }}") &&
+    workflow[run..].Contains("audit-prefixes: ${{ inputs.audit-prefixes }}") &&
+    workerAction.Contains("AUDIT_PREFIXES: ${{ inputs.audit-prefixes }}"),
+    "the planner and worker receive the same audit prefixes");
+Expect(ConsumerJobs.AuditPrefixes("", "", "") is [] &&
+    ConsumerJobs.AuditPrefixes("Proofs", "Lib", "") is ["Lib"] &&
+    ConsumerJobs.AuditPrefixes("Proofs", "Lib", " Model\r\n\n Proof\n") is ["Model", "Proof"],
+    "audit prefixes default to the module or use the nonempty lines");
+foreach (var (project, module, prefixes) in new[] { ("", "", "Model"), ("Proofs", "", ""), ("Proofs", "Lib", " \n") })
+{
+    try { ConsumerJobs.AuditPrefixes(project, module, prefixes); }
+    catch (InvalidDataException) { continue; }
+    throw new InvalidOperationException("Incomplete supporting audit accepted.");
+}
 Expect(workflow.Contains("max-parallel: ${{ inputs.max-parallel }}") &&
     workflow.Contains("matrix-result: ${{ needs.shard.result }}") &&
     workflow.Contains("needs: [plan, shard]"), "bounded matrix and mandatory result");
