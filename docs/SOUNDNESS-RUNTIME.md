@@ -868,7 +868,8 @@ The literal image interns `""` for every method that loads `string.Empty` or cal
 A negative count throws `System.ArgumentOutOfRangeException`, and a zero count returns `string.Empty`, which the model loads as `ldstr ""` does.
 Any other count allocates through `FastAllocateString`, which throws `System.OutOfMemoryException` above `CORINFO_String_MaxLength`, 0x3FFFFFDF code units (`AllocateString` in `src/coreclr/vm/gchelpers.cpp`), and the model then fills the string with the low 16 bits of `c`.
 The model checks the operands in that order, as the runtime does.
-A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, four bytes of padding, two bytes per UTF-16 code unit and a two-byte terminator.
+A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, two bytes per UTF-16 code unit, a two-byte terminator and four bytes of padding.
+The first code unit is 4 modulo 8, as on 64-bit .NET 11, so an eight-byte aligned access there faults (`stringCharacterOffset`).
 That layout is the model's, not the runtime's object layout, so code may access only the code units (`allocateString_permitted`).
 An object reference carries no byte position, and the only reference into a created string is the span that `string.Create` gives its callback.
 A read or write through `Unsafe` just before or just after that span faults, since .NET 11 keeps the string's length and terminator there.

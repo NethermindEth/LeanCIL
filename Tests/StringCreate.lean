@@ -265,7 +265,7 @@ theorem zero_length :
 theorem enters_callback :
     entered (stringCreateStep callback catalog 5 frame (operands 3) interned) =
       some (1,
-        [.object .null, .bufferSpan ⟨.address ⟨1, 8⟩, 3, 2, true⟩, .scalar (.i32 65)],
+        [.object .null, .bufferSpan ⟨.address ⟨1, 4⟩, 3, 2, true⟩, .scalar (.i32 65)],
         [.object (.address ⟨1, 0⟩)]) := by
   decide +kernel
 
@@ -282,19 +282,40 @@ private def refusal {α : Type} : Checked α → Option Fault
   | .ok _ => none
   | .error fault => some fault
 
-/-- The callback may read and write the string's one code unit, at offset 8.
-    The padding just before it, the length and the terminator just after it refuse both.
+/-- The callback may read and write the string's one code unit, at offset 4.
+    The length before it and the terminator and padding after it refuse both.
     On .NET 11 those bytes hold other values than the model's layout gives them. -/
 theorem callback_authority :
     (match stringCreateStep callback catalog 5 frame (operands 1) interned with
-      | .ok (.call _ _ _ memory) => [0, 6, 8, 10].map fun offset =>
+      | .ok (.call _ _ _ memory) => [0, 2, 4, 6, 8].map fun offset =>
         (refusal (read memory ⟨1, offset⟩ 2 1), refusal (write memory ⟨1, offset⟩ [65, 0] 1))
       | _ => []) =
-      [(some .unreadable, some .unwritable), (some .unreadable, some .unwritable),
-        (none, none), (some .unreadable, some .unwritable)] := by
+      [(some .unreadable, some .unwritable), (some .unreadable, some .unwritable), (none, none),
+        (some .unreadable, some .unwritable), (some .unreadable, some .unwritable)] := by
   decide +kernel
 
 #print axioms callback_authority
+
+/-- The fault of `Unsafe.InitBlock(ref characters[index], 1, 8)` in a callback over six units.
+    The outer option is `none` when the callback is not entered with a span. -/
+private def fillFault (index : Nat) : Option (Option ExecutionFault) :=
+  match stringCreateStep callback catalog 5 frame (operands 6) interned with
+  | .ok (.call _ (_ :: .bufferSpan ⟨.address first, _, width, _⟩ :: _) _ memory) =>
+    let target := { first with offset := first.offset + index * width }
+    match initBlockBytes defaultBlockAlignment
+        [.scalar (.i32 8), .scalar (.i32 1), .reference (.address target)] memory with
+    | .ok _ => some none
+    | .error fault => some (some fault)
+  | _ => none
+
+/-- `characters[0]` is 4 modulo 8, so an aligned block write there faults.
+    Two characters later the address is a multiple of 8, and the write succeeds. -/
+theorem callback_block_alignment :
+    fillFault 0 = some (some (.memory .alignment (.address ⟨1, 4⟩) 8)) ∧
+    fillFault 2 = some none := by
+  decide +kernel
+
+#print axioms callback_block_alignment
 
 /-- `String.Create` under `tail.` faults, and another method under a catalog link faults. -/
 example : callbackCall (stringCreateMethod state) catalog true 5 frame (operands 3) interned =

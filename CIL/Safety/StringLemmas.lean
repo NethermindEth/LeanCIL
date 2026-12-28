@@ -41,7 +41,7 @@ theorem allocateString_effect {memory result : Memory} {units : List Nat} {strin
 #print axioms allocateString_effect
 
 /-- The code units of a created string are a writable span of the fresh instance.
-    Each takes two bytes, after the string's length and padding. -/
+    Each takes two bytes, after the string's length. -/
 theorem allocateString_characters {memory result : Memory} {units : List Nat}
     {string : Reference} (success : allocateString memory units = .ok (string, result))
     (short : units.length < 2 ^ 31) :
@@ -66,14 +66,14 @@ theorem allocateString_characters {memory result : Memory} {units : List Nat}
       have size := stringBytes_length units
       simp only [SpanView.validate, liveAllocation, limitAuthority, same, arrayMemory, found,
         stringCharacterOffset, nativeLimit, size, Bind.bind, Except.bind, Pure.pure, Except.pure]
-      simp [show units.length < 2 ^ 31 from short, show 8 < 2 ^ 64 by omega,
-        show 8 + units.length * 2 < 2 ^ 64 by omega,
-        show 8 + units.length * 2 ≤ 10 + 2 * units.length by omega]
+      simp [show units.length < 2 ^ 31 from short, show 4 < 2 ^ 64 by omega,
+        show 4 + units.length * 2 < 2 ^ 64 by omega,
+        show 4 + units.length * 2 ≤ 10 + 2 * units.length by omega]
 
 #print axioms allocateString_characters
 
 /-- Code may read and write exactly the code units of a created string.
-    The length and padding before them and the terminator after them grant no access. -/
+    The length before them and the terminator and padding after them grant no access. -/
 theorem allocateString_permitted {memory result : Memory} {units : List Nat}
     {string : Reference} (success : allocateString memory units = .ok (string, result))
     (writing : Bool) (offset : Nat) :

@@ -53,7 +53,7 @@ private def filled : Option (List (BitVec 8)) :=
   | _ => none
 
 /-- `Repeat(2, 'A')` returns a fresh string of length two whose code units are both `A`. -/
-theorem fills : filled = some [2, 0, 0, 0, 0, 0, 0, 0, 65, 0, 65, 0, 0, 0] := by
+theorem fills : filled = some [2, 0, 0, 0, 65, 0, 65, 0, 0, 0, 0, 0, 0, 0] := by
   cil_kernel_rfl
 
 #print axioms fills

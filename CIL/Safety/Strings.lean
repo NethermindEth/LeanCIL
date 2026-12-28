@@ -7,8 +7,9 @@ import CIL.StringLimits
 
 A string is an instance of CoreLib's `System.String` on the checked heap.
 It is laid out as a loader-owned literal is (`CIL/Safety/LiteralImage.lean`).
-Its UTF-16 length takes four bytes, followed by four bytes of padding.
-Two bytes per code unit and a two-byte terminator follow.
+Its UTF-16 length takes four bytes, followed by two bytes per code unit.
+A two-byte terminator and four bytes of padding follow.
+The code units start at the alignment they have on 64-bit .NET 11 (`stringCharacterOffset`).
 `allocateString` charges the heap budget and writes the string's bytes.
 Code may access the code units alone, since the layout around them is the model's.
 `newString` models an interpolation whose result has an unknown size and opaque contents.
@@ -31,12 +32,12 @@ def newString (memory : Memory) : ExecutionResult (Reference × Memory) :=
   | none => allocateObject memory stringType 0
 
 /-- The bytes of a string of the UTF-16 code `units`.
-    They are its length, four bytes of padding, two bytes per code unit and a zero terminator. -/
+    They are its length, two bytes per code unit, a zero terminator and four bytes of padding. -/
 def stringBytes (units : List Nat) : List (BitVec 8) :=
-  numberBytes units.length 4 ++ [0, 0, 0, 0] ++ units.flatMap (fun unit => numberBytes unit 2) ++
-    [0, 0]
+  numberBytes units.length 4 ++ units.flatMap (fun unit => numberBytes unit 2) ++ [0, 0] ++
+    [0, 0, 0, 0]
 
-/-- The length field, padding and terminator take ten bytes besides two per code unit. -/
+/-- The length field, terminator and padding take ten bytes besides two per code unit. -/
 theorem stringBytes_length (units : List Nat) :
     (stringBytes units).length = 10 + 2 * units.length := by
   have payload (units : List Nat) :
@@ -52,8 +53,10 @@ theorem stringBytes_length (units : List Nat) :
 
 #print axioms stringBytes_length
 
-/-- The offset of a string's first code unit, after its length and padding. -/
-def stringCharacterOffset : Nat := 8
+/-- The offset of a string's first code unit, just after its length.
+    On 64-bit .NET 11 the length is 8 bytes after the object reference and the code units are 12.
+    Objects are aligned to 8 bytes, so the first code unit's address is 4 modulo 8. -/
+def stringCharacterOffset : Nat := 4
 
 /-- A fresh string of the code `units`: an instance of `stringType` that holds `stringBytes units`.
     Its bytes are charged to the heap budget, and exceeding it is `allocationFailure`.
