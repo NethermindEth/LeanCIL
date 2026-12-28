@@ -40,6 +40,7 @@ A library built in the current run, or downloaded with a release, is replayed.
 
 The whole-library cache key identifies build inputs. It does not guarantee reproducible
 compiled bytes. Two builds can embed different absolute source paths in their `.olean` files.
+Even a generated binder name can differ between otherwise equivalent declarations.
 The [library manifest](CONSUMERS.md#compiled-library-identity) binds one build's exact files.
 The verifier checks path-bearing bytes just like every other byte.
 

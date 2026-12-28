@@ -12,11 +12,12 @@
 using System.Text.Json;
 
 using var verification = new Program();
-verification.Library(Inputs(At("CIL.lean")));
+var library = verification.Library(Inputs(At("CIL.lean")));
 var root = Path.Combine(Path.GetTempPath(), "leancil-inspection-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
 {
+    CheckComparisonEquations();
     var marker = Path.Combine(root, "initializer-ran");
     var source = Path.Combine(root, "Inspection.lean");
     var compiled = Path.Combine(root, "Inspection.olean");
@@ -102,3 +103,27 @@ try
     Console.WriteLine("PASS native consumer imports, fingerprints and initializer isolation");
 }
 finally { Directory.Delete(root, recursive: true); }
+
+// The equation binders in BaseStep must be independent of which comparison proof runs first.
+void CheckComparisonEquations()
+{
+    const string module = "CIL.Embedding.BaseStep";
+    const string relative = "CIL/Embedding/BaseStep.lean";
+    var source = Path.Combine(root, relative);
+    Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+    File.Copy(At(relative), source);
+    var compiled = Path.ChangeExtension(source, ".olean");
+    SortedDictionary<string, string> Fingerprint(string threads)
+    {
+        var output = Run(["lean", threads, "--root=" + root, "-o", compiled, source],
+            leanPath: verification.SessionLeanPath(library));
+        if (output.Contains("sorryAx", StringComparison.Ordinal))
+            throw new InvalidOperationException("Admitted declaration in " + module);
+        return verification.PortableConsumerModuleParts(root, new() { [module] = compiled })[module];
+    }
+    var serial = Fingerprint("-j1");
+    var parallel = Fingerprint("-j2");
+    if (!serial.ContainsKey(".olean") || !Same(serial, parallel))
+        throw new InvalidOperationException("BaseStep fingerprints depend on the elaboration thread count.");
+    Console.WriteLine("PASS BaseStep has the same canonical fingerprints with one and two threads");
+}

@@ -699,7 +699,9 @@ module therefore changes nothing verification reads, and a certificate depends o
 The whole-library cache key covers the framework sources and build configuration, the
 runtime identifier, the Lean compiler and checker binaries, and the cache format. Independent
 builds can have the same key and different compiled bytes. For example, a module may record
-the absolute path of its source in a temporary build directory.
+the absolute path of its source in a temporary build directory. A generated binder name can
+also depend on which command first requests an equation. Canonical fingerprints omit stored
+linter diagnostics but retain declaration names, binder names and proof terms.
 
 Keep each build with its own `cache-manifest.json` and the trusted digest or local receipt
 for that manifest. A different build's digest cannot authenticate changed files, even if
