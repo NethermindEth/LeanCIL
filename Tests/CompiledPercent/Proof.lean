@@ -178,12 +178,13 @@ def ManagedCallerValid : Prop :=
 /-- The evidence emitted by the runtime binder passes each ordinary caller validator. -/
 theorem managedCallerValid : ManagedCallerValid := by
   have selected : managedCaller = some callerPair := by cil_kernel_rfl
+  have declarations : Extracted.boundPackage.root.2.externalCalls = [] := by cil_kernel_rfl
   refine ⟨_, _, selected, ?_⟩
   intro all slots targets constants imports
   unfold MethodEvidenceValid
   rw [targets, constants, imports]
   refine ⟨?_, ?_, ?_, ?_, of_decide_eq_true (congrFun callerCalls slots), ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, callerBody, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, callerBody, ?_, ?_, ?_, ⟨?_, by rw [declarations]; rfl⟩⟩
   all_goals first | cil_kernel_rfl | decide +kernel
 
 #print axioms managedCallerValid
