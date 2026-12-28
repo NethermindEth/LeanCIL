@@ -869,7 +869,9 @@ A negative count throws `System.ArgumentOutOfRangeException`, and a zero count r
 Any other count allocates through `FastAllocateString`, which throws `System.OutOfMemoryException` above `CORINFO_String_MaxLength`, 0x3FFFFFDF code units (`AllocateString` in `src/coreclr/vm/gchelpers.cpp`), and the model then fills the string with the low 16 bits of `c`.
 The model checks the operands in that order, as the runtime does.
 A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, four bytes of padding, two bytes per UTF-16 code unit and a two-byte terminator.
-That layout is the model's, not the runtime's object layout; an object reference carries no byte position, so no code reads a string's bytes, and the layout only records which code units the string holds.
+That layout is the model's, not the runtime's object layout, so code may access only the code units (`allocateString_permitted`).
+An object reference carries no byte position, and the only reference into a created string is the span that `string.Create` gives its callback.
+A read or write through `Unsafe` just before or just after that span faults, since .NET 11 keeps the string's length and terminator there.
 Running out of budget is the model's `allocationFailure`, which is not a CLR exception.
 
 `string.Create(int length, TState state, SpanAction<char, TState> action)` of System.Runtime, under `call` without `tail.`, runs as .NET 11's `string.Create` ([StringCreate](../Examples/Proofs/StringCreate.lean)).
@@ -907,6 +909,7 @@ The decoder folds the window into the `ldftn` alone, whose method pointer is the
 Lean checks the window's shape: the store names the cache the window loads, both static fields belong to the lambda's declaring class, the branch lands on the call, the constructor is the delegate's `(object, native int)` constructor, the delegate is the call's last parameter, and no branch or handler enters the window.
 The fold is equivalent to the runtime's run when both delegates the window can pass invoke the same method with an equivalent receiver, which needs two facts about the whole module that the extractor checks and Lean trusts (`DelegateCaches`).
 Every load and store of the cache in the module is a window of the same lambda and singleton, so the cache holds null or such a delegate.
+The search resolves only references that name a static field of a private nested class, so other code in the module may use fields of unpinned assemblies.
 The singleton is a `static readonly` field of the lambda's class that only that class's static constructor stores, and that constructor is [unobservable](SOUNDNESS-SPEC.md), so the delegate's receiver is a field-less `<>c` instance that the lambda never reads.
 The extractor requires a private compiler-generated nested class, shared fields and no `UnsafeAccessor` methods in the module.
 As with readonly storage, the model excludes writes from outside the module through reflection or other unmodeled access.
