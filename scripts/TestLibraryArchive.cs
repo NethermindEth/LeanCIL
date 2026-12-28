@@ -55,16 +55,23 @@ void Run(string executable, params string[] arguments)
 }
 try
 {
-    if (OperatingSystem.IsLinux()) Run("ln", executable, Path.Combine(source, "hard-link"));
+    if (OperatingSystem.IsLinux())
+        Require(TryHardLink(executable, Sha(executable), Path.Combine(source, "hard link & alias")),
+            "Could not create the hard-link fixture");
     Reject("archive inside the library", () => CertifiedLibraryArchive.Pack(source,
         Path.Combine(source, "nested", CertifiedLibraryArchive.FileName), manifest), "outside the library");
     // An archive spelled through a link into the library would be packed into itself.
-    var intoSource = Path.Combine(root, "into-source");
-    if (TryLinkDirectory(intoSource, source))
+    var intoSource = Path.Combine(root, "into source & %TEMP%");
+    var junction = OperatingSystem.IsWindows() && TryJunction(intoSource, source);
+    if (OperatingSystem.IsWindows() && !junction)
+        Console.WriteLine("SKIP junction fixture: trying a directory symbolic link instead");
+    if (junction || TryLinkDirectory(intoSource, source))
     {
+        Require(File.Exists(Path.Combine(intoSource, "cache-manifest.json")), "Link did not resolve to the library");
         Reject("archive reached through a link into the library", () => CertifiedLibraryArchive.Pack(source,
             Path.Combine(intoSource, CertifiedLibraryArchive.FileName), manifest), "outside the library");
         Directory.Delete(intoSource);
+        Require(File.Exists(executable), "Unlinking removed the target");
     }
     else Console.WriteLine("SKIP archive reached through a link: no directory link or junction could be made");
     var digest = CertifiedLibraryArchive.Pack(source, archive, manifest);
