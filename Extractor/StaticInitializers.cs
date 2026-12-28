@@ -4,21 +4,20 @@ using Mono.Cecil.Cil;
 namespace Nethermind.LeanCIL;
 
 /// <summary>
-/// Static constructors that no extracted method can observe, whose owners therefore need no initialization assumption.
+/// Static constructors whose execution time no extracted method can observe.
 /// </summary>
 /// <remarks>
 /// Such a constructor only stores fresh instances of field-less classes into static readonly fields of its own type.
-/// A load of any static field of the owner still needs the initialization assumption.
-/// Without one, the stored references are never observed.
+/// A checked singleton getter observes the stored object through a caller binding.
+/// Other loads still require an explicit initialization assumption.
 /// Creating each instance runs only <c>System.Object::.ctor()</c>, which has no effect.
 /// Only the exact instantiation whose initializer is running may have a static constructor.
-/// Whenever the runtime runs the constructor, it changes nothing a proof can see.
 /// Only allocation and stack exhaustion could make it fail, and the deployment provides both resources.
 /// </remarks>
 internal static class StaticInitializers
 {
     /// <summary>
-    /// The initializer may only create unobservable instances and store them in its own readonly fields.
+    /// The initializer may only create fresh fieldless instances and store them in its own readonly fields.
     /// </summary>
     internal static bool Unobservable(TypeDefinition owner)
     {

@@ -390,9 +390,10 @@ supplies through external assembly probing is used at the host's address, which 
 descriptors in one memory; it neither merges memories nor infers disjointness from different keys.
 First-use absence and repeated-call world-validity are distinct caller premises.
 
-Constructor-initialized readonly values require named initialization assumptions and no later
-unmodeled mutation. Recognizing unconditional permitted initializer stores and faithfully decoding
-metadata are trusted. All sites of a static identity must agree on the descriptor.
+Constructor-initialized readonly values other than the singleton slots below require named initialization assumptions.
+Every readonly value requires that unmodeled code leave it unchanged.
+Recognizing unconditional permitted initializer stores and faithfully decoding metadata are trusted.
+All sites of a static identity must agree on the descriptor.
 `StaticValuesValid` checks literal bytes or executes the recorded initializer once per field
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
@@ -402,6 +403,21 @@ invariants are unchanged. A load reads the slot's reference through the array-fi
 proof holds for every array the caller binds, including one that aliases another binding.
 Direct element stores outside constructors require this binding. The caller supplies the
 current contents, which can differ from the constructor's values.
+
+A [closed generic singleton getter](OPCODES.md#closed-generic-singleton-getters) reads a caller-bound reference.
+The extractor checks that the nongeneric owner only constructs fresh fieldless instances and stores them in its own readonly fields.
+The loaded private field receives a single `newobj` of its exact closed class, with no other store or address taking.
+The module must declare no `UnsafeAccessor` method.
+Each instance constructor only invokes `System.Object::.ctor()`.
+The runtime must supply enough resources for initialization and preserve the stored identities.
+This makes the time of initialization unobservable, so no named initialization assumption is needed.
+The caller supplies the initialized slot, even when the flag is passed.
+
+Lean checks the field operand and the closed return type, and requires one opaque reference slot with zero placeholder bytes.
+The extractor remains trusted for the constructor pattern and field flags.
+`staticLoad` requires a live object at offset zero whose runtime type is exactly the declared class, with no modeled bases or field storage.
+Bindings for the same identity must agree on that object, and another static identity may not bind it.
+Each successful read returns the existing reference without allocating or changing the binding.
 
 A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
 when its static constructor stores a new array of constant length, zeroed, filled only from field
@@ -641,7 +657,7 @@ against a pinned catalog class that is no interface
 ([DogTest](../Examples/Proofs/DogTest.lean), [DogCast](../Examples/Proofs/DogCast.lean)).
 
 Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
-It rejects a generic class except as the [receiver](#closed-generic-class-receivers) of its instance methods.
+Generic classes are supported as [instance receivers](#closed-generic-class-receivers) and as results of [singleton getters](OPCODES.md#closed-generic-singleton-getters).
 It rejects `newobj` of an abstract class, byrefs to class instances, addresses of class fields other than [struct-typed fields](#struct-typed-class-fields), and element addresses and typed element accesses on arrays of class references.
 It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types except for those struct-typed fields.
 It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
@@ -667,9 +683,10 @@ The definition's raw method records it as the generic definition applied to the 
 Metadata binding checks that class against the declaring `TypeDef` and the count of its `GenericParam` rows, and instantiation closes it at the arguments (`instantiateMethod`).
 A call site must name that closed class (`calleeMatchesSite`), whose receiver takes the stack kind of an object reference (`receiverKind`), and an unprefixed `callvirt` checks it for null.
 
-Such an instance is only ever a reference its caller supplies, whose runtime type the model never inspects.
-The extractor rejects by name the construction of a generic class, access to its fields, its virtual methods, and parameters and results of its type.
-A field of its type holds an opaque reference, which no call takes as its receiver.
+Such a receiver is a caller-supplied reference whose runtime class the method does not inspect.
+The extractor rejects construction of a generic class in the extracted code, access to its fields, its virtual methods and parameters of its type.
+Only [direct singleton getters](OPCODES.md#closed-generic-singleton-getters) may return one.
+An instance field of its type holds an opaque reference, which no call takes as its receiver.
 The extractor rejects locals of that type.
 The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 ## Lists

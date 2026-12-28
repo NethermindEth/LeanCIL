@@ -15,6 +15,7 @@ internal static partial class StaticValues
         readonly Dictionary<MethodDefinition, MethodDefinition?> initializerStatics = new();
         readonly Dictionary<string, MethodSpecialization> specializations = new(StringComparer.Ordinal);
         FieldUses? stores;
+        FieldUses? slotAddresses;
 
         internal MethodDefinition Specialize(MethodReference reference, string architecture)
         {
@@ -52,6 +53,13 @@ internal static partial class StaticValues
             stores ??= FieldUses.Scan(module.GetTypes().SelectMany(type => type.Methods)
                 .Where(method => method.HasBody), Code.Stsfld);
             return stores.First(field, constructor);
+        }
+
+        internal MethodDefinition? SlotAddress(FieldDefinition field)
+        {
+            slotAddresses ??= FieldUses.Scan(module.GetTypes().SelectMany(type => type.Methods)
+                .Where(method => method.HasBody), Code.Ldsflda);
+            return slotAddresses.First(field);
         }
 
         internal MethodDefinition? InitializerStaticAccess(MethodDefinition initializer)

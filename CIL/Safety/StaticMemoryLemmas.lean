@@ -287,6 +287,7 @@ theorem staticLoad_contract (body : CIL.Method) (pc : Nat) (stack : List Value)
             · first
                 | (apply staticLoadedValue_valid; assumption)
                 | (apply loadArraySlot_valid; assumption)
+                | (apply loadSlot_valid; assumption)
             · exact retained
       | cases h
       | split at h
@@ -367,7 +368,7 @@ theorem staticAddress_site {body : CIL.Method} {pc : Nat} {descriptor : CIL.Stat
 
 #print axioms staticAddress_site
 
-/-- A loaded static field value is a scalar or an array, never a home. -/
+/-- A loaded static value cannot be a span home. -/
 theorem staticLoad_not_spanHome {body : CIL.Method} {pc : Nat} {memory : Memory}
     {result : Memory × Value} (loaded : staticLoad body pc memory = .ok result) :
     result.2.isHome = false := by
@@ -376,6 +377,7 @@ theorem staticLoad_not_spanHome {body : CIL.Method} {pc : Nat} {memory : Memory}
   repeat' first
     | (cases loaded <;> rfl)
     | (cases loaded; exact loadArraySlot_not_spanHome (by assumption))
+    | (cases loaded; exact loadSlot_not_spanHome (by assumption))
     | split at loaded
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
   all_goals

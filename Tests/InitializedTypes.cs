@@ -134,6 +134,85 @@ Console.WriteLine("PASS unobservable static constructors need no initialization 
 CheckGenericInitializer(nested: false);
 CheckGenericInitializer(nested: true);
 CheckUnpinnedInitializer();
+CheckSingletonGetter("Direct");
+CheckSingletonGetter("OtherClass", "fresh instance of the exact fieldless class");
+CheckSingletonGetter("Null", "fresh instance of the exact fieldless class");
+CheckSingletonGetter("Address", "slot address is taken");
+CheckSingletonGetter("ExtraWork", "fresh instance of the exact fieldless class");
+CheckSingletonGetter("Mutable", "Unsupported static field load");
+CheckSingletonGetter("NonGetter", "Unsupported type: Examples.SingletonTag");
+CheckSingletonGetter("OtherConsumer", "Unsupported singleton use");
+
+string SingletonAssembly(string scenario, string directory)
+{
+    Directory.CreateDirectory(directory);
+    var dll = Path.Combine(directory, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var owner = module.GetType("Examples.FreshSingletons");
+        var tag = owner.Properties.Single(property => property.Name == "Tag");
+        var field = owner.Fields.Single(candidate => candidate.Name == "<Tag>k__BackingField");
+        var closed = new GenericInstanceType(module.GetType("Examples.SingletonTag`1"));
+        closed.GenericArguments.Add(module.GetType("Examples.InitializedValue"));
+        tag.PropertyType = tag.GetMethod.ReturnType = field.FieldType = closed;
+        var initializer = owner.Methods.Single(method => method.IsConstructor && method.IsStatic).Body;
+        var store = initializer.Instructions.Single(instruction => instruction.Operand == field);
+        var create = store.Previous;
+        if (scenario != "OtherClass")
+        {
+            create.Operand = new MethodReference(".ctor", module.TypeSystem.Void, closed) { HasThis = true };
+        }
+        switch (scenario)
+        {
+            case "Null":
+                initializer.GetILProcessor().Replace(create, Instruction.Create(OpCodes.Ldnull));
+                break;
+            case "Address":
+            case "OtherConsumer":
+                var body = owner.Methods.Single(method => method.Name == "Twice").Body;
+                var load = scenario == "Address" ? OpCodes.Ldsflda : OpCodes.Ldsfld;
+                body.Instructions.Insert(0, Instruction.Create(load, field));
+                body.Instructions.Insert(1, Instruction.Create(OpCodes.Pop));
+                break;
+            case "ExtraWork":
+                initializer.Instructions.Insert(0, Instruction.Create(OpCodes.Nop));
+                break;
+            case "Mutable":
+                field.IsInitOnly = false;
+                break;
+            case "NonGetter":
+                tag.GetMethod.Body.Instructions.Insert(0, Instruction.Create(OpCodes.Nop));
+                break;
+        }
+        module.Write(dll);
+    }
+    return dll;
+}
+
+void CheckSingletonGetter(string scenario, string? rejection = null)
+{
+    var directory = Path.Combine(output, "Getter-" + scenario);
+    var dll = SingletonAssembly(scenario, directory);
+    var method = scenario == "OtherConsumer" ? singletons : "FreshSingletons::get_Tag()";
+    string[] command = [.. cli, "extract", dll, method, directory];
+    string[] initialized = [.. command, "--assume-initialized", "Examples.FreshSingletons"];
+    if (rejection is not null)
+    {
+        Reject(initialized, rejection);
+        return;
+    }
+    Run(command);
+    Run([.. cli, "check", directory]);
+    var identity = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(directory, "identity.json")));
+    var slots = identity.GetProperty("opaqueStaticValues");
+    if (identity.GetProperty("initializedTypes").GetArrayLength() != 0 || slots.GetArrayLength() != 1 ||
+        !slots[0].GetString()!.Contains("SingletonTag`1<Examples.InitializedValue>"))
+    {
+        throw new InvalidOperationException("The direct getter must retain its closed caller-bound field.");
+    }
+    Run(initialized);
+    Run([.. cli, "check", directory]);
+}
 
 void CheckGenericInitializer(bool nested)
 {

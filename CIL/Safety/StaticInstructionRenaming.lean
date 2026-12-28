@@ -106,6 +106,66 @@ theorem Memory.Renamed.staticArrayLoadResult {mapping : AllocationRenaming}
 
 #print axioms Memory.Renamed.staticArrayLoadResult
 
+/-- A renamed live object retains its runtime class and its aliases among static slots. -/
+private theorem Memory.Renamed.singletonMatches {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit)
+    (descriptor : CIL.StaticDescriptor) (slot : Reference)
+    (bound : slot.allocation < mapping.sourceLimit) :
+    CIL.Safety.singletonMatches descriptor source slot =
+      CIL.Safety.singletonMatches descriptor target (mapping.reference slot) := by
+  simp only [CIL.Safety.singletonMatches, AllocationRenaming.reference,
+    related.slots slot.allocation bound]
+  cases held : source.slots slot.allocation slot.offset with
+  | null => rfl
+  | address object =>
+    have issued : object.allocation < mapping.sourceLimit := by
+      rw [related.sourceLimit]
+      exact formed.slots _ _ _ held
+    simp only [AllocationRenaming.managedReference, AllocationRenaming.reference]
+    congr 1
+    · have allocations := related.allocations object.allocation issued
+      generalize source.allocations object.allocation = left at allocations ⊢
+      generalize target.allocations (mapping.image object.allocation) = right at allocations ⊢
+      cases allocations with
+      | none => rfl
+      | @some original mapped pair =>
+        obtain ⟨kinds, layout, -, -⟩ := pair
+        simp only [Option.any, layout]
+        revert kinds
+        generalize original.kind = originalKind
+        generalize mapped.kind = mappedKind
+        intro kinds
+        cases kinds <;> rfl
+    · rw [related.staticBindings, List.all_map]
+      apply Bool.eq_iff_iff.mpr
+      simp only [List.all_eq_true, Function.comp_apply]
+      apply forall_congr'
+      intro binding
+      apply forall_congr'
+      intro member
+      dsimp only [AllocationRenaming.reference]
+      rw [related.slots _ (staticBounds binding member)]
+      cases other : source.slots binding.2.allocation binding.2.offset with
+      | null => rfl
+      | address reference =>
+        have below : reference.allocation < mapping.sourceLimit := by
+          rw [related.sourceLimit]
+          exact formed.slots _ _ _ other
+        have same :
+            (ManagedReference.address reference == .address object) =
+            (ManagedReference.address (mapping.reference reference) ==
+              .address (mapping.reference object)) := by
+          rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq,
+            ManagedReference.address.injEq, ManagedReference.address.injEq]
+          exact ⟨congrArg mapping.reference, mapping.reference_injective _ _ below issued⟩
+        rw [same]
+        rfl
+
+#print axioms Memory.Renamed.singletonMatches
+
 /-- `ldsfld` extends the allocation map only when an array field's storage is allocated, and
     renames the value it pushes with the extended map. -/
 theorem Memory.Renamed.staticLoadResult {mapping : AllocationRenaming}
@@ -177,6 +237,17 @@ theorem Memory.Renamed.staticLoadResult {mapping : AllocationRenaming}
       exact .ok ⟨memories, rfl⟩
     | none =>
       simp only
+      cases singleton : descriptor.field.type.objectApplication
+      case true =>
+        rw [← memories.singletonMatches sourceFormed staticBounds descriptor sourceReference bound]
+        simp only [ite_true]
+        split
+        · apply (memories.loadSlot sourceFormed sourceReference bound).bind
+          intro loaded other same
+          subst same
+          exact .ok ⟨memories, rfl⟩
+        · exact .error _
+      simp only [Bool.false_eq_true, ite_false]
       rw [memories.read sourceReference bound]
       apply ((ResultEquivalent.eq_refl _).checkedAt (.address sourceReference) _).bind
       intro loaded other same

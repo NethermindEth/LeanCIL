@@ -190,14 +190,15 @@ theorem RuntimeModelsAgree.foldOwnedSite {closed : RawMethod} {reachable : List 
 
 #print axioms RuntimeModelsAgree.foldOwnedSite
 
-/-- A readonly value can have a non-framework owner in another assembly. `StaticIdentitiesValid`
-    binds its token to a carried field row. Array owners stay local. -/
+/-- A readonly value can have a non-framework owner in another assembly.
+    `StaticIdentitiesValid` binds its token to a carried field row.
+    Arrays and singleton getters require local owners. -/
 private def pinnedStaticOwner (methodOwner : String) (descriptor : StaticDescriptor) : Bool :=
   let scope := String.ofList ((metadataChars methodOwner).takeWhile (· != ':'))
   if scope.isEmpty || !ownedBy scope methodOwner then false else
   let admits := fun (assembly : String) =>
-    scope == assembly || descriptor.array.isNone && !assembly.isEmpty &&
-      assembly != runtimeScope && assembly != coreLibraryScope
+    scope == assembly || descriptor.array.isNone && !descriptor.field.type.objectApplication &&
+      !assembly.isEmpty && assembly != runtimeScope && assembly != coreLibraryScope
   match descriptor.field.owner with
   | .object assembly _ | .atom assembly _ _ => admits assembly
   | .primitive _ => scope == runtimeScope
@@ -211,7 +212,7 @@ private def ordinaryStaticInstruction (environment : CallLayouts) (methodOwner :
   let field := descriptor.field
   guard (pinnedStaticOwner methodOwner descriptor && descriptor.alignment == 1)
   guard (staticStorageMatches field.type descriptor)
-  if descriptor.array.isSome then
+  if descriptor.array.isSome || field.type.objectApplication then
     guard (opcode == 126 && initializerYields [] descriptor)
   else
     if descriptor.scalar.isNone then

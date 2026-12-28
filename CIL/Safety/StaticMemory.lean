@@ -72,6 +72,30 @@ def staticArrayLoad (descriptor : CIL.StaticDescriptor) (element : CIL.ArrayElem
   let _ ← checkedAt view.reference 0 (view.validate memory)
   return (memory, .array view)
 
+/-- A private slot for a local generic class closed over one local value type.
+    The extractor checks the owner's field flags and the exact constructor store. -/
+def singletonSlot (descriptor : CIL.StaticDescriptor) : Bool :=
+  match descriptor.field.owner, descriptor.field.type with
+  | .object owner _, .apply (.objectConstructor scope _) (.atom argument _ .valueType) =>
+    owner == scope && argument == scope && descriptor.opaqueValue &&
+      descriptor.scalar.isNone && descriptor.array.isNone && descriptor.alignment == 1 &&
+      descriptor.bytes.length == objectFieldSlot && descriptor.bytes.all (· == 0) &&
+      descriptor.initializer.isNone && descriptor.arrayInitializer.isNone
+  | _, _ => false
+
+/-- A singleton has its exact runtime class and shares its object with no other static field.
+    All bindings of the same identity must agree. `loadSlot` checks liveness and position. -/
+def singletonMatches (descriptor : CIL.StaticDescriptor) (memory : Memory)
+    (slot : Reference) : Bool :=
+  match memory.slots slot.allocation slot.offset with
+  | .null => false
+  | .address object =>
+    (memory.allocations object.allocation).any (fun allocation =>
+      allocation.kind == .object ⟨descriptor.field.type, []⟩ && allocation.layout.size == 0) &&
+    memory.staticBindings.all fun (identity, other) =>
+      (identity == descriptor.identity) ==
+        (memory.slots other.allocation other.offset == .address object)
+
 /-- `ldsfld` at `pc`: an opaque value read from the caller's binding, the value an initializer
     was checked to produce, or a view of an array field. RVA data has no extracted value to load. -/
 def staticLoad (body : CIL.Method) (pc : Nat) (memory : Memory) :
@@ -82,10 +106,16 @@ def staticLoad (body : CIL.Method) (pc : Nat) (memory : Memory) :
     let (memory, reference) ← staticReference descriptor memory
     if let some element := descriptor.array then
       return (memory, ← loadArraySlot memory reference element)
-    let loaded ← checkedAt (.address reference) descriptor.bytes.length
-      (read memory reference descriptor.bytes.length 1)
-    let some value := staticLoadedValue { descriptor with bytes := loaded } | .error .invalidState
-    return (memory, .scalar value)
+    if descriptor.field.type.objectApplication then
+      if singletonSlot descriptor && singletonMatches descriptor memory reference then
+        return (memory, ← loadSlot memory reference)
+      else .error .invalidState
+    else
+      let loaded ← checkedAt (.address reference) descriptor.bytes.length
+        (read memory reference descriptor.bytes.length 1)
+      let some value := staticLoadedValue { descriptor with bytes := loaded }
+        | .error .invalidState
+      return (memory, .scalar value)
   -- The translation certificate checks each initializer's result against these bytes.
   else if descriptor.initializer.isSome then
     let some value := staticLoadedValue descriptor | .error .invalidState

@@ -821,7 +821,10 @@ internal static class MetadataValidation
                     { ContainsGenericParameter: true })
                     throw new InvalidDataException("Unsupported generic `ref readonly` return: " + method.FullName);
                 var returnType = MethodReturns.Runtime(method.ReturnType);
-                Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
+                if (!StaticValues.SingletonGetter(method))
+                {
+                    Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
+                }
                 Movable(returnType, module, profile.Architecture);
             }, named: true);
             foreach (ParameterDefinition parameter in method.Parameters)
@@ -998,15 +1001,26 @@ internal static class MetadataValidation
                 try
                 {
                     FieldDefinition field = StaticValues.Field(loaded, module, profile.Architecture);
-                    // Array escape and write checks cover only the selected module.
-                    bool local = field.Module == selected && module == selected;
+                    // The array escape and singleton alias checks cover only the selected module.
+                    var local = field.Module == selected && module == selected;
                     if (!local && StaticValues.ArrayElementOf(field) is not null)
+                    {
                         throw new InvalidDataException("Unsupported referenced static array: " + loaded.FullName);
-                    string initialization = InitializationNames.Qualified(
-                        field.DeclaringType.FullName, field.Module, selected);
-                    if (!initialized.Contains(field.DeclaringType))
+                    }
+                    if (ObjectTypes.GenericCandidate(field.FieldType))
+                    {
+                        if (!local || !StaticValues.SingletonGetter(method))
+                        {
+                            throw new InvalidDataException($"Unsupported singleton use: {loaded.FullName}");
+                        }
+                    }
+                    else if (!initialized.Contains(field.DeclaringType))
+                    {
+                        var initialization = InitializationNames.Qualified(
+                            field.DeclaringType.FullName, field.Module, selected);
                         throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  " +
                             $"Loading it requires --assume-initialized {InitializationArgument(initialization)}.");
+                    }
                     value = staticValues.Resolve(loaded, profile.Architecture);
                     if (value.Opaque && instruction.OpCode.Code == Code.Ldsflda)
                         throw new InvalidDataException($"Unsupported static field address: {loaded.FullName}\n  " +

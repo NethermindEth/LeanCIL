@@ -27,9 +27,10 @@ internal static partial class StaticValues
         instruction.OpCode.Code == Code.Ldsflda && instruction.Operand is FieldReference reference &&
         reference.Resolve() is { } field && (field.Attributes & FieldAttributes.HasFieldRVA) == 0;
 
-    /// <summary>Whether a scalar field's loads sign-extend, or null for an aggregate or array field.</summary>
+    /// <summary>Whether a scalar field's loads sign-extend, or null for an aggregate or reference field.</summary>
     internal static bool? ScalarSign(FieldDefinition field) =>
-        ArrayElementOf(field) is not null || MetadataValidation.IsAggregate(field.FieldType, field.Module) ? null :
+        ArrayElementOf(field) is not null || ObjectTypes.GenericCandidate(field.FieldType) ||
+            MetadataValidation.IsAggregate(field.FieldType, field.Module) ? null :
             EnumTypes.Storage(field.FieldType).FullName is "System.SByte" or "System.Int16";
 
     static int Width(FieldDefinition field, string architecture) =>
@@ -92,10 +93,20 @@ internal static partial class StaticValues
             field.Module != home || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||
             field.DeclaringType.HasGenericParameters)
+        {
             throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only static " +
                 "readonly integer, enum or reference-free struct fields of pinned assemblies and primitive " +
-                "array fields of the selected assembly are loaded.");
-        if (ArrayElementOf(field) is null) RuntimeModels.ValidateTypeIdentity(field.FieldType, home, architecture);
+                "array or singleton fields of the selected assembly are loaded.");
+        }
+        if (ObjectTypes.GenericCandidate(field.FieldType))
+        {
+            ValidateSingleton(field, reference, architecture);
+            return field;
+        }
+        if (ArrayElementOf(field) is null)
+        {
+            RuntimeModels.ValidateTypeIdentity(field.FieldType, home, architecture);
+        }
         _ = Width(field, architecture);
         return field;
     }
@@ -129,6 +140,10 @@ internal static partial class StaticValues
             throw Unsupported(field, $"Its address is taken during initialization, in {addressMethod.FullName}.");
         if (ArrayElementOf(field) is { } element)
             return ComputedArray(field, element, context, constructor, code, store);
+        if (ObjectTypes.GenericCandidate(field.FieldType))
+        {
+            return Singleton(field, context, code, store);
+        }
         try
         {
             return Computed(field, module, architecture, context, constructorIndex, code, store);
