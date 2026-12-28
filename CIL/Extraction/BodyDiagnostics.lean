@@ -12,13 +12,27 @@ The check itself stays the kernel's decision; the evaluation here only words the
 
 namespace CIL.Extraction
 
+/-- The first differing instruction field and its zero-based instruction index. -/
+private def instructionDifference : List RawInstruction → List RawInstruction → Nat → Option String
+  | [], [], _ => none
+  | decoded :: rest, expected :: others, pc =>
+    if decoded.offset != expected.offset then some s!"the byte offsets at pc {pc}"
+    else if decoded.opcode != expected.opcode then some s!"the opcodes at pc {pc}"
+    else if decoded.operand != expected.operand then
+      match decoded.operand with
+      | .target _ | .targets _ => some s!"the branch target indices at pc {pc}"
+      | _ => some s!"the operands at pc {pc}"
+    else instructionDifference rest others (pc + 1)
+  | _, _, pc => some s!"the instruction counts (first missing pc {pc})"
+
 /-- The first field where the decoded body differs from the supplied evidence or method. -/
 def bodyDifference (decoded : DecodedBody) (body : BodyEvidence) (method : RawMethod) :
     Option String :=
   if decoded.statics != body.statics then some "the recorded static field tokens"
   else if decoded.maxStack != method.maxStack then some "the maximum stack depth"
   else if decoded.initLocals != method.initLocals then some "the init-locals flag"
-  else if decoded.code != method.code then some "the instructions"
+  else if let some field := instructionDifference decoded.code method.code 0 then some field
+  else if decoded.handlers != method.handlers then some "the exception handlers"
   else none
 
 /-- The decoding error, mismatching field or kernel reduction failure for the named method. -/

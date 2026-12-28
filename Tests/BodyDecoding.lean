@@ -1,3 +1,4 @@
+import CIL.Extraction.BodyDiagnostics
 import Tests.BodyEncoding
 import Tests.MetadataWorld
 
@@ -215,36 +216,53 @@ private def failsWith (body : BodyEvidence) (error : BodyError) (method : RawMet
   | .error found => found == error
   | .ok _ => false
 
-/-- Whether the body decodes but to something other than the method: the failure is the
-    mismatch, not a decoding error. -/
-private def mismatches (body : BodyEvidence) (method : RawMethod) : Bool :=
+/-- A decoded mismatch, optionally with the precise field named by the extraction tactic. -/
+private def mismatches (body : BodyEvidence) (method : RawMethod)
+    (part : Option String := none) : Bool :=
   match checkBody body method [] with
-  | .ok _ => !bodyMatches body method []
+  | .ok decoded => !bodyMatches body method [] &&
+      part.all (fun field => bodyDifference decoded body method == some field)
   | .error _ => false
 
 /-- One opcode byte changed: `sub` where the decoded method says `add`. -/
 theorem rejects_changed_opcode_byte :
-    mismatches (evidence [0x12, 0x02, 0x03, 0x59, 0x2A]) tinyMethod = true := by decide +kernel
+    mismatches (evidence [0x12, 0x02, 0x03, 0x59, 0x2A]) tinyMethod
+      (some "the opcodes at pc 2") = true := by decide +kernel
 #print axioms rejects_changed_opcode_byte
 
 /-- One operand byte changed: the signed byte is -4 where the decoded method says -3. -/
 theorem rejects_changed_operand_byte :
-    mismatches (evidence (fatBytes.set 13 0xFC)) fatMethod = true := by decide +kernel
+    mismatches (evidence (fatBytes.set 13 0xFC)) fatMethod
+      (some "the operands at pc 0") = true := by decide +kernel
 #print axioms rejects_changed_operand_byte
+
+/-- The same instruction with a different opcode keeps its signed operand. -/
+theorem distinguishes_opcode_from_operand :
+    mismatches fatEvidence
+      { fatMethod with code := fatMethod.code.set 0 (instr 0 0x20 (.integer (-3))) }
+      (some "the opcodes at pc 0") = true := by decide +kernel
+#print axioms distinguishes_opcode_from_operand
 
 /-- A decoded instruction with a wrong byte offset. -/
 theorem rejects_wrong_instruction_offset :
     mismatches (evidence tinyBytes)
-      (method 8 false [] [instr 0 0x02, instr 1 0x03, instr 3 0x58, instr 3 0x2A]) = true := by
+      (method 8 false [] [instr 0 0x02, instr 1 0x03, instr 3 0x58, instr 3 0x2A])
+      (some "the byte offsets at pc 2") = true := by
   decide +kernel
 #print axioms rejects_wrong_instruction_offset
+
+/-- A missing return is reported at the first position only one method contains. -/
+theorem rejects_truncated_code :
+    mismatches (evidence tinyBytes) { tinyMethod with code := tinyMethod.code.take 3 }
+      (some "the instruction counts (first missing pc 3)") = true := by decide +kernel
+#print axioms rejects_truncated_code
 
 /-- A decoded branch naming another instruction index than its bytes reach. -/
 theorem rejects_wrong_branch_index :
     mismatches (evidence branchBytes)
       (method 8 false [] [instr 0 0x02, instr 1 0x2C (.target 6), instr 3 0x17, instr 4 0x2A,
-        instr 5 0x2B (.target 3), instr 7 0x16, instr 8 0x38 (.target 0), instr 13 0x2A]) =
-      true := by
+        instr 5 0x2B (.target 3), instr 7 0x16, instr 8 0x38 (.target 0), instr 13 0x2A])
+      (some "the branch target indices at pc 1") = true := by
   decide +kernel
 #print axioms rejects_wrong_branch_index
 
@@ -458,7 +476,8 @@ private def catchMethod : RawMethod :=
 /-- The body matches only the method that carries its clause, with the class its token names. -/
 theorem single_catch_decodes :
     bodyMatches (catchEvidence catchBytes) catchMethod [] = true ∧
-    mismatches (catchEvidence catchBytes) { catchMethod with handlers := [] } = true ∧
+    mismatches (catchEvidence catchBytes) { catchMethod with handlers := [] }
+      (some "the exception handlers") = true ∧
     mismatches (catchEvidence catchBytes)
       { catchMethod with handlers := [⟨0, 2, 2, 4, .finally⟩] } = true ∧
     mismatches (catchEvidence catchBytes)
