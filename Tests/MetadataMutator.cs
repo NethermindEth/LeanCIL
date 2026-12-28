@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 #:package Mono.Cecil
 
 using Mono.Cecil;

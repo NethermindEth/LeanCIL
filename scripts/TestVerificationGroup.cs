@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include Verification/FixtureFailures.cs
 #:include CI/VerificationGroupRunner.cs
 
 using System.Reflection;
@@ -12,6 +13,12 @@ if (args is ["--suite", var suite])
     if (File.Exists(Path.Combine(cache, "visited"))) return 4;
     File.WriteAllText(Path.Combine(cache, "visited"), suite);
     Console.Error.WriteLine("stderr " + suite);
+    if (suite == "throws")
+    {
+        Console.SetError(TextWriter.Null);
+        await Task.Yield();
+        throw new InvalidOperationException("deliberate fixture failure");
+    }
     return suite == "fails" ? 3 : 0;
 }
 var directory = Path.GetFullPath(Path.Combine("artifacts", "group-test-" + Guid.NewGuid().ToString("N")));
@@ -56,6 +63,14 @@ if (!runs.Select(run => (run.Suite, run.ExitCode)).SequenceEqual(
     throw new InvalidOperationException("Each member's start must bracket what it wrote");
 if (await VerificationGroupRunner.Run(command, ["other"], directory) != 0)
     throw new InvalidOperationException("A passing group must pass");
+Console.SetOut(printed);
+var throwing = await VerificationGroupRunner.Run(command, ["throws"], directory);
+Console.SetOut(console);
+var failure = File.ReadAllText(Path.Combine(directory, "verification-throws.log")).ReplaceLineEndings("\n");
+if (throwing != 1 || !failure.Contains("Suite exit code: 1\n", StringComparison.Ordinal) ||
+    !failure.Contains("System.InvalidOperationException: deliberate fixture failure", StringComparison.Ordinal) ||
+    failure.Contains("Unhandled exception", StringComparison.Ordinal))
+    throw new InvalidOperationException("A throwing fixture must print the error and exit with code 1.\n" + failure);
 foreach (string[] invalid in new[] { Array.Empty<string>(), new[] { "passes", "passes" }, new[] { "../escape" },
     new[] { "-control" }, new[] { "control-" }, new[] { "control--objects" }, new[] { "control\n" } })
 {

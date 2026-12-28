@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 #:include ConsumerTraceDirectory.cs
 #:include ../scripts/CI/VerificationTimings.cs
 

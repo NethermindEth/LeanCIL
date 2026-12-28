@@ -39,6 +39,11 @@ dotnet run --file scripts/Test.cs -- --suite outlines
 - A C# change requires analyzer validation, including changed file-based tests.
 - Any `sorryAx`, unexpected diagnostic or failed proof is a failure.
 
+When a fixture or the test runner terminates with an uncaught managed exception, the harness
+writes the exception and stack to standard error and exits with code 1. This keeps failed
+checks out of Windows crash reporting. The handler runs at process termination, so cleanup
+that must happen on failure belongs in a local handler. Explicit exit codes are preserved.
+
 The blockers suite checks dead instructions in methods admitted from the extractor assembly under
 the scalar profile. Its hole corpus baseline pins argument indices requiring homes only at dead
 instructions, dead prefix positions and opcodes other than `unaligned.`, and the count of refused

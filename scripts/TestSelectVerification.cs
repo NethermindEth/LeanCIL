@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include Verification/FixtureFailures.cs
 #:include CI/VerificationSelection.cs
 #:include CI/Documentation.cs
 #:include CI/ExportVerificationSuites.cs
