@@ -949,9 +949,10 @@ sizes it as `n` times that field. The extraction states `n` as the row's `inline
 extracted size that disagrees with either. Its elements are
 reached through the compiler's `InlineArrayElementRef` and `InlineArrayAsSpan` helpers, which are
 ordinary extracted methods over `Unsafe.As`, `Unsafe.Add` and `MemoryMarshal.CreateSpan`. The
-layout audit does not read the attribute, so like any struct with a custom attribute an inline
-array leaves the layout coverage bit false. A second instance field, an explicit layout, a declared
-size, or an attribute without one positive `int` length is rejected.
+layout audit reads the count for a supported scalar inline array from its defining image.
+It requires the runtime constructor with one `int` parameter, a prolog of 1, a positive
+little-endian signed length and zero named arguments. A second instance field, an explicit
+layout, a declared size or a duplicate inline attribute is rejected.
 
 Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate

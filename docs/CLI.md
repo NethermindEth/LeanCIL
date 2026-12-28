@@ -421,15 +421,17 @@ definition with the wrong storage code fails verification.
 For `layout-content`, Lean locates each supported top-level struct by its namespace and simple name
 columns in the pinned image. It checks
 sequential or explicit layout, packing, declared size, instance field order and integer field
-signatures, and explicit field offsets. The certified extraction uses those same raw layouts
-to compute sizes, alignments and offsets for its architecture. An empty selection, imports,
-missing images, or structs with unhandled fields, generics, custom attributes or interfaces
-leave the fact `not covered`. A conflicting supported layout fails the audit.
+signatures, and explicit field offsets. For a scalar inline array it checks the runtime
+attribute constructor and reads the repeat count from its argument blob. The certified
+extraction uses those same raw layouts to compute sizes, alignments and offsets for its
+architecture. An empty selection, imports, missing images, or structs with unhandled fields,
+generics, other custom attributes or interfaces leave the fact `not covered`. A conflicting
+supported layout, a duplicate inline attribute or a malformed repeat count fails the audit.
 
 For `imported-layouts`, supply the implementation image of each typed import, the file whose
 digest the extraction records for the import. Lean reconstructs each layout an import slot
 selected from its TypeDef in that image, as for `layout-content`, and compares the layout kind,
-packing, declared size, field order, field signatures and explicit offsets. The extraction
+packing, declared size, field order, field signatures, inline counts and explicit offsets. The extraction
 certificate makes the published layouts of a slot equal its selected layouts, so the check covers
 both. An extraction without selected layouts, a layout whose assembly is not pinned under the
 recorded implementation digest, or a nested struct field leaves the fact `not covered`. A

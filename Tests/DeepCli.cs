@@ -767,6 +767,12 @@ void CheckLayoutContent()
             }
             [StructLayout(LayoutKind.Sequential, Pack = {{(changed ? 8 : 1)}})]
             public struct Packed { public short Flag; public uint Count; }
+            [System.Runtime.CompilerServices.InlineArray(513)]
+            public struct Buffer { private int first; }
+            [System.Runtime.CompilerServices.InlineArray(2)]
+            public struct Pair { private int first; }
+            [System.Obsolete]
+            public struct Other { public int Value; }
             public static class Reader {
                 public static int Read(ref Overlay row) => row.Value;
                 public static uint ReadPacked(ref Packed row) => row.Count;

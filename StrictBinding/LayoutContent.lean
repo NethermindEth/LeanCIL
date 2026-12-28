@@ -10,17 +10,48 @@ open CIL.Extraction
 /-- ECMA-335 FieldLayout stores the offset and the owning Field. -/
 private def fieldLayoutTable := 0x10
 
-/-- Several attributes or interface implementations may legitimately name the same owner. -/
-private def hasLayoutOwner (image : PreparedImage) (table owner : Nat) :
-    Except AuditError Bool := do
-  for index in [:image.layout.rowCount table] do
-    if (← image.layout.cellOfRow image.view table (index + 1) 0) == owner then return true
+/-- CustomAttribute rows name the parent, constructor and serialized argument blob. -/
+private def customAttributeTable := 0x0c
+
+/-- A struct with interfaces still needs a separate audit of those interface identities. -/
+private def hasInterfaces (image : PreparedImage) (owner : Nat) : Except AuditError Bool := do
+  let interfaceTable := 0x09
+  for index in [:image.layout.rowCount interfaceTable] do
+    if (← image.layout.cellOfRow image.view interfaceTable (index + 1) 0) == owner then return true
   return false
 
-/-- Locate a top-level scalar value layout by its physical namespace and simple name.
-    Custom attributes, interfaces, generics, automatic layouts and nonscalar fields are partial. -/
-def physicalLayout (images : List PreparedImage) (identity : String) (levels : List CIL.TypeLevel) :
-    Except AuditError (Option RawLayout) := do
+/-- The attribute must call the instance constructor taking one Int32 on the exact runtime type. -/
+private def inlineConstructor (images : List PreparedImage) (image : PreparedImage) (coded : Nat) :
+    Except AuditError Bool := do
+  -- CustomAttributeType tag 3 is MemberRef. MemberRefParent tag 1 is TypeRef.
+  unless coded % 8 == 3 do return false
+  let member := image.layout.cellOfRow image.view Table.memberRef (coded / 8)
+  let parent ← member 0
+  unless parent % 8 == 1 do return false
+  let owner := image.layout.cellOfRow image.view Table.typeRef (parent / 8)
+  let stringAt := image.layout.stringAt image.view
+  unless (← stringAt (← owner typeNameColumn)) == bytesOf "InlineArrayAttribute" do return false
+  unless (← stringAt (← owner typeNamespaceColumn)) ==
+      bytesOf "System.Runtime.CompilerServices" do return false
+  let scope ← owner 0
+  unless scope % 4 == 2 do return false
+  let reference ← checkedTokenOf Table.assemblyRef (scope / 4) .rowOverflow
+  unless (← checkedReferenceScope images image reference) == runtimeAssembly do return false
+  unless (← stringAt (← member 1)) == bytesOf ".ctor" do return false
+  -- HASTHIS, one parameter, VOID, I4.
+  return (← image.layout.blobAt image.view (← member 2)) == [0x20, 1, 1, 8]
+
+/-- The entire blob is the prolog, one positive signed Int32 and a zero named-argument count. -/
+def decodeInlineLength (blob : List Nat) : Option Nat := do
+  let 1 :: 0 :: payload := blob | none
+  let (length, [0, 0]) ← readLittle 4 payload | none
+  guard (0 < length && length < 2^31)
+  return length
+
+/-- A top-level scalar value layout and its sole optional InlineArray attribute blob.
+    Unmodeled attributes, interfaces, generics and nonscalar fields leave coverage partial. -/
+def layoutSource (images : List PreparedImage) (identity : String) (levels : List CIL.TypeLevel) :
+    Except AuditError (Option (RawLayout × Option (List Nat))) := do
   let some (scope, name) := namedType (.aggregate identity 0) | return none
   let some image := images.find? (·.identity == String.ofList scope) | return none
   let [level] := levels | return none
@@ -35,9 +66,15 @@ def physicalLayout (images : List PreparedImage) (identity : String) (levels : L
   let layoutKind := flags &&& 0x18
   let explicit := layoutKind == 0x10
   unless explicit || layoutKind == 0x08 do return none
-  -- HasCustomAttribute uses tag 3 for TypeDef. InterfaceImpl uses the TypeDef row directly.
-  if ← hasLayoutOwner image 0x0c (owner * 32 + 3) then return none
-  if ← hasLayoutOwner image 0x09 owner then return none
+  if ← hasInterfaces image owner then return none
+  let parent := owner * 32 + 3  -- HasCustomAttribute tag 3 is TypeDef.
+  let mut inlineBlob : Option (List Nat) := none
+  for index in [:image.layout.rowCount customAttributeTable] do
+    let cell := image.layout.cellOfRow image.view customAttributeTable (index + 1)
+    if (← cell 0) != parent then continue
+    unless ← inlineConstructor images image (← cell 1) do return none
+    if inlineBlob.isSome then throw (.layoutMismatch identity)
+    inlineBlob := some (← image.layout.blobAt image.view (← cell 2))
   let classes ← dataTableIndex image classLayoutTable 2 Table.typeDef
   let (packing, declaredSize) ← match classes[StrictBinding.tokenOf Table.typeDef owner]? with
     | none => pure ((-1 : Int), (-1 : Int))
@@ -59,8 +96,18 @@ def physicalLayout (images : List PreparedImage) (identity : String) (levels : L
     let offset ← row.mapM fun index => image.layout.cellOfRow image.view fieldLayoutTable index 0
     unless offset.isSome == explicit do throw (.layoutMismatch identity)
     fields := fields.push { type := storage, offset }
-  return some { identity, declaration := [level], explicit, packing, declaredSize,
-                fields := fields.toList }
+  if inlineBlob.isSome && (explicit || declaredSize > 0 || fields.size != 1) then
+    throw (.layoutMismatch identity)
+  return some ({ identity, declaration := [level], explicit, packing, declaredSize,
+                 fields := fields.toList }, inlineBlob)
+
+/-- The physical layout includes the repeat count read from its defining TypeDef's attribute. -/
+def physicalLayout (images : List PreparedImage) (identity : String) (levels : List CIL.TypeLevel) :
+    Except AuditError (Option RawLayout) := do
+  let some (raw, blob) ← layoutSource images identity levels | return none
+  let some bytes := blob | return some { raw with inlineLength := none }
+  let some length := decodeInlineLength bytes | throw (.layoutMismatch identity)
+  return some { raw with inlineLength := some length }
 
 /-- A supported physical layout must agree in every field, including its flags and interfaces. -/
 private def checkOneLayout (images : List PreparedImage) (layout : RawLayout) :
@@ -116,5 +163,32 @@ theorem LayoutContentChecked.physical {images : List PinnedImage} {layouts : Lis
       · exact same ▸ physical
       · simp [same, throw] at compared
 #print axioms LayoutContentChecked.physical
+
+/-- Each covered inline count is the positive Int32 decoded from that struct's physical blob. -/
+theorem LayoutContentChecked.inlineLength {images : List PinnedImage} {layouts : List RawLayout}
+    {imports : List CIL.ImportSlot} (checked : LayoutContentChecked images layouts imports true)
+    {layout : RawLayout} (member : layout ∈ layouts) {length : Nat}
+    (count : layout.inlineLength = some length) :
+    ∃ prepared raw bytes, prepare images = .ok prepared ∧
+      layoutSource prepared layout.identity layout.declaration = .ok (some (raw, some bytes)) ∧
+      decodeInlineLength bytes = some length := by
+  obtain ⟨prepared, built, read⟩ := checked.physical
+  have result := read layout member
+  unfold physicalLayout at result
+  obtain ⟨source, found, result⟩ := CIL.Safety.except_bind_ok result
+  rcases source with _ | ⟨⟨raw, _ | bytes⟩⟩
+  · cases result
+  · have empty : none = layout.inlineLength :=
+      congrArg RawLayout.inlineLength (Option.some.inj (Except.ok.inj result))
+    cases empty.trans count
+  · refine ⟨prepared, raw, bytes, built, found, ?_⟩
+    cases decoded : decodeInlineLength bytes with
+    | none => simp [decoded, throw] at result
+    | some value =>
+      simp only [decoded] at result
+      have equal : some value = layout.inlineLength :=
+        congrArg RawLayout.inlineLength (Option.some.inj (Except.ok.inj result))
+      exact equal.trans count
+#print axioms LayoutContentChecked.inlineLength
 
 end StrictBinding

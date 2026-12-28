@@ -484,9 +484,13 @@ static. For each selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2
 audit follows its own scoped TypeRef and forwarding chain. It checks the defining TypeDef's
 generic parameters and the names and signatures of its instance fields in physical declaration
 order.
-For explicit and sequential scalar structs without custom attributes or interfaces, the audit
+For explicit and sequential scalar structs without interfaces, the audit
 compares the entire raw layout with the defining TypeDef, ClassLayout, Field and FieldLayout
 rows. It checks instance field signatures and order, packing, declared size and explicit offsets.
+The only supported type attribute is a single `InlineArrayAttribute`. Lean follows its
+CustomAttribute row through MemberRef and TypeRef to the exact System.Runtime AssemblyRef,
+checks the instance constructor signature and compares the positive Int32 in the attribute
+blob with the emitted repeat count. Other type attributes leave the layout uncovered.
 The audit compares each layout an import slot selected with the same rows of the image pinned
 under the recorded implementation digest; a nested struct field leaves those layouts uncovered.
 For a supported generic selection, Lean reads the GenericParam and GenericParamConstraint
