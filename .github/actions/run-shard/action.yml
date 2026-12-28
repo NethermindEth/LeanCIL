@@ -23,7 +23,7 @@ inputs:
     description: Directory for this job's results.json.
     required: true
   build:
-    description: Trusted Bash commands to build assemblies and resolve the proof package.
+    description: Consumer-relative path to a trusted C# file that builds the worker inputs.
     default: ''
   audit-project:
     description: Relative path of a supporting Lake project.
@@ -42,16 +42,13 @@ runs:
   steps:
     - name: Build the consumer
       shell: bash
-      working-directory: ${{ inputs.consumer }}
+      working-directory: ${{ env.LEANCIL_ROOT }}
       env:
+        CONSUMER_ROOT: ${{ inputs.consumer }}
         LIBRARY: ${{ inputs.library }}
         MANIFEST: ${{ inputs.manifest-sha256 }}
-        BUILD: ${{ inputs.build }}
-      run: |
-        [[ -d "$LIBRARY" && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
-        actual="$(sha256sum < "$LIBRARY/cache-manifest.json")"
-        test "${actual%% *}" = "$MANIFEST"
-        bash -eo pipefail -c "$BUILD"
+        HOOK: ${{ inputs.build }}
+      run: dotnet run --file scripts/ConsumerWorkflow.cs -- build
     - name: Verify the assigned group
       shell: bash
       working-directory: ${{ env.LEANCIL_ROOT }}

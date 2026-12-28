@@ -57,7 +57,10 @@ Lean build or fixture SDK project.
 
 The required `Build and verify` check always runs. Selection must succeed, every selected job
 must pass and every unselected job must be skipped. Keep this aggregate check required, since
-individual matrix jobs may be absent on a PR.
+individual matrix jobs may be absent on a PR. The last step runs
+`dotnet run --file scripts/SelectVerification.cs -- --require-success` against the results
+of the upstream jobs. The selection tests exercise all 9,216 combinations of those statuses
+and the two selection flags.
 
 The consumer fixture runs on main, manual runs and PRs that change its workflows, actions,
 example, planning, library preparation or toolchain inputs. It runs after the suites with one

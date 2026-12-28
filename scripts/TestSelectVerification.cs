@@ -5,8 +5,6 @@
 #:include CI/ExportVerificationSuites.cs
 #:include CI/VerificationSuites.cs
 
-using System.Diagnostics;
-using System.Text;
 using System.Text.RegularExpressions;
 
 var checks = 0;
@@ -571,7 +569,8 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
 {
     foreach (var path in new[] { ".github/workflows/consumer.yml", ".github/workflows/verification.yml",
         ".github/actions/setup/action.yml", "Examples/Gates/Proofs/Add.lean", "scripts/ConsumerWorkflow.cs",
-        "scripts/CI/ConsumerJobs.cs", "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
+        "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
+        "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
             "Consumer fixture would skip " + path);
     Require(!VerificationSelection.ConsumerFixture("pull_request", ["docs/CLI.md", "Tests/Loops.cs"]),
@@ -579,21 +578,18 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
     foreach (var trigger in new[] { "push", "workflow_dispatch" })
         Require(VerificationSelection.ConsumerFixture(trigger, []), "Missing fixture for " + trigger);
 });
-Test("required check, all 9216 actual Bash status combinations", () =>
+Test("required check, all 9216 job status combinations", () =>
 {
-    var bash = OperatingSystem.IsWindows() ? "C:/Program Files/Git/bin/bash.exe" :
-        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-            .Select(directory => Path.Combine(directory, "bash")).FirstOrDefault(File.Exists);
-    if (bash is null || !File.Exists(bash))
-        throw new InvalidOperationException("Bash is required to test the actual workflow gate");
     var workflow = File.ReadAllText(Path.Combine(root, ".github/workflows/verification.yml")).ReplaceLineEndings("\n");
-    const string marker = "        run: |\n";
-    var start = workflow.LastIndexOf(marker, StringComparison.Ordinal);
-    Require(start >= 0, "Missing workflow gate");
-    var gate = WorkflowPatterns.StepIndent.Replace(workflow[(start + marker.Length)..], "");
-    // The case statement returns the required result, so every combination can share a Bash process.
-    var script = new StringBuilder("check_gate() {\n").Append(gate).Append("\n}\n");
-    var cases = new List<(string Name, bool Expected)>();
+    Require(workflow.TrimEnd().EndsWith("run: dotnet run --file scripts/SelectVerification.cs -- --require-success",
+        StringComparison.Ordinal), "Missing required verification check.");
+    foreach (var (key, source) in new[] {
+        ("SELECT_RESULT", "select.result"), ("HAS_SUITES", "select.outputs.has-suites"),
+        ("HAS_CONSUMER", "select.outputs.has-consumer"), ("PREPARE_RESULT", "prepare.result"),
+        ("TOOLS_RESULT", "tools.result"), ("SUITES_RESULT", "suites.result"), ("CONSUMER_RESULT", "consumer.result")
+    })
+        Require(workflow.Contains(key + ": ${{ needs." + source + " }}"), "Missing status for " + key);
+    int count = 0;
     string[] statuses = ["success", "failure", "cancelled", "skipped"];
     foreach (var planned in statuses)
     foreach (var selected in new[] { "true", "false", "" })
@@ -607,29 +603,17 @@ Test("required check, all 9216 actual Bash status combinations", () =>
             ("true", "true", "success", "success", "success", "success") or
             ("true", "false", "success", "success", "success", "skipped") or
             ("false", "false", "skipped", "skipped", "skipped", "skipped");
-        cases.Add(($"{planned}/{selected}/{fixture}/{prepared}/{tools}/{result}/{consumer}", expected));
-        script.Append($"SELECT_RESULT={planned} HAS_SUITES={selected} HAS_CONSUMER={fixture} ")
-            .Append($"PREPARE_RESULT={prepared} ")
-            .Append($"TOOLS_RESULT={tools} SUITES_RESULT={result} CONSUMER_RESULT={consumer} ")
-            .Append("check_gate >&2\nprintf '%d\\n' \"$?\"\n");
+        bool passed = VerificationSelection.Passed(key => key switch
+        {
+            "SELECT_RESULT" => planned, "HAS_SUITES" => selected, "HAS_CONSUMER" => fixture,
+            "PREPARE_RESULT" => prepared, "TOOLS_RESULT" => tools, "SUITES_RESULT" => result,
+            "CONSUMER_RESULT" => consumer, _ => throw new InvalidDataException("Unexpected input " + key)
+        });
+        Require(passed == expected,
+            $"Unexpected verdict for {planned}/{selected}/{fixture}/{prepared}/{tools}/{result}/{consumer}");
+        count++;
     }
-    var command = new ProcessStartInfo(bash, "-s")
-    {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-        RedirectStandardOutput = true, RedirectStandardError = true
-    };
-    using var process = Process.Start(command) ?? throw new InvalidOperationException("Could not start Bash");
-    var stdout = process.StandardOutput.ReadToEndAsync();
-    var stderr = process.StandardError.ReadToEndAsync();
-    process.StandardInput.Write(script.ToString());
-    process.StandardInput.Close();
-    process.WaitForExit();
-    var results = stdout.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-    var diagnostics = stderr.GetAwaiter().GetResult();
-    Require(process.ExitCode == 0 && results.Length == cases.Count, $"Incomplete Bash gate results\n{diagnostics}");
-    for (var i = 0; i < cases.Count; i++)
-        Require(int.TryParse(results[i], out int status) && (status == 0) == cases[i].Expected,
-            $"Unexpected gate result for {cases[i].Name}: {results[i]}\n{diagnostics}");
+    Require(count == 9216, "Incomplete verification result matrix.");
 });
 Test("certified library binding, main republication and observability", () =>
 {
@@ -640,9 +624,9 @@ Test("certified library binding, main republication and observability", () =>
         "uses: ./.github/workflows/consumer.yml", "manifest: Examples/Gates/leancil.gates.json",
         "if: needs.select.outputs.has-consumer == 'true'",
         "artifact-ids: " + dollar + "{{ needs.consumer.outputs.results-id }}",
-        ".id == \"add/scalar/production\" and .status == \"verified\"",
-        ".id == \"add/scalar/subtract\" and .status == \"rejected\"",
-        ".refutation.status == \"verified\" and .statement.status == \"same\"",
+        "build: scripts/ConsumerFixture.cs", "after-group: scripts/ConsumerFixture.cs",
+        "run: dotnet run --file scripts/ConsumerFixture.cs -- report-id",
+        "run: dotnet run --file scripts/ConsumerFixture.cs -- report",
         "artifact-ids: " + dollar + "{{ needs.tools.outputs.artifact-id }}", "LEANCIL_PREBUILT_TOOLS: true",
         "LEANCIL_CERTIFIED_LIBRARY_SHA256: " + dollar + "{{ needs.prepare.outputs.manifest-sha256 }}",
         "artifact-ids: " + dollar + "{{ needs.prepare.outputs.artifact-id }}",
@@ -911,8 +895,4 @@ static partial class WorkflowPatterns
     /// <summary>A job name: its first suite, then the count of the suites packed with it.</summary>
     [GeneratedRegex(@"\A[a-z+-]+(\+\d+more)?\z")]
     internal static partial Regex JobName { get; }
-
-    /// <summary>The indentation of a line of a step's script.</summary>
-    [GeneratedRegex(@"(?m)^ {10}")]
-    internal static partial Regex StepIndent { get; }
 }
