@@ -239,15 +239,18 @@ def MetadataLayout.rowCount (layout : MetadataLayout) (table : Nat) : Nat :=
 /-- The metadata token of a table and a row already known to fit below its table byte. -/
 def tokenOf (table row : Nat) : Nat := table * 2 ^ 24 + row
 
-/-- The file offset of the row a token names, and its size; row zero and rows past the count are
-    out of scope. -/
-def MetadataLayout.rowAt (layout : MetadataLayout) (token : Nat) : Except AuditError (Nat × Nat) :=
-  match layout.rows? (token / 2 ^ 24) with
+/-- The start and size of an in-range row. The original token identifies an invalid index. -/
+private def MetadataLayout.rowIn (layout : MetadataLayout) (table row token : Nat) :
+    Except AuditError (Nat × Nat) :=
+  match layout.rows? table with
   | some rows =>
-    let row := token % 2 ^ 24
     if row == 0 || row > rows.count then throw (.tokenOutOfScope token)
     else pure (rows.start + (row - 1) * rows.size, rows.size)
   | none => throw (.tokenOutOfScope token)
+
+/-- The file offset and size of the row a token names. -/
+def MetadataLayout.rowAt (layout : MetadataLayout) (token : Nat) : Except AuditError (Nat × Nat) :=
+  layout.rowIn (token / 2 ^ 24) (token % 2 ^ 24) token
 
 /-- A column of a table as the rows of one image lay it out. -/
 structure ColumnPlace where
@@ -314,12 +317,17 @@ def MetadataLayout.columnIn (layout : MetadataLayout) (table column : Nat) :
     | throw (.tables (.noSuchColumn table column))
   pure (place.offset, place.width)
 
+/-- Keeping the table and column independent of the row lets scans share the layout lookup. -/
+private def MetadataLayout.cellIn (layout : MetadataLayout) (table row token column : Nat) :
+    Except AuditError (Nat × Nat) := do
+  let (start, _) ← layout.rowIn table row token
+  let (offset, width) ← layout.columnIn table column
+  pure (start + offset, width)
+
 /-- The file offset and width of column `column` of the row a token names. -/
 def MetadataLayout.cellAt (layout : MetadataLayout) (token column : Nat) :
-    Except AuditError (Nat × Nat) := do
-  let (row, _) ← layout.rowAt token
-  let (offset, width) ← layout.columnIn (token / 2 ^ 24) column
-  pure (row + offset, width)
+    Except AuditError (Nat × Nat) :=
+  layout.cellIn (token / 2 ^ 24) (token % 2 ^ 24) token column
 
 /-- The unsigned integer in column `column` of the row a token names. -/
 def MetadataLayout.cell (layout : MetadataLayout) (view : ImageView) (token column : Nat) :
@@ -331,6 +339,77 @@ def MetadataLayout.cell (layout : MetadataLayout) (view : ImageView) (token colu
 def MetadataLayout.cellOfRow (layout : MetadataLayout) (view : ImageView)
     (table row column : Nat) : Except AuditError Nat := do
   let token ← CIL.Extraction.checkedTokenOf table row .rowOverflow
-  layout.cell view token column
+  let (offset, width) ← layout.cellIn table row token column
+  view.u offset width
+
+/-- A scan of a table column reads exactly the cell the metadata token names. -/
+theorem MetadataLayout.cellOfRow_eq (layout : MetadataLayout) (view : ImageView)
+    (table row column : Nat) (fits : row < 2 ^ 24) :
+    layout.cellOfRow view table row column = layout.cell view (tokenOf table row) column := by
+  have high : tokenOf table row / 2 ^ 24 = table := by
+    rw [tokenOf, Nat.mul_comm table, Nat.mul_add_div (by decide), Nat.div_eq_of_lt fits,
+      Nat.add_zero]
+  have low : tokenOf table row % 2 ^ 24 = row := by
+    rw [tokenOf, Nat.mul_comm table, Nat.mul_add_mod, Nat.mod_eq_of_lt fits]
+  unfold cellOfRow cell cellAt
+  rw [high, low, CIL.Extraction.checkedTokenOf, ite_eq_left fits]
+  rfl
+
+#print axioms MetadataLayout.cellOfRow_eq
+
+/-- Keep a column read bounded even when the table contains thousands of physical rows. -/
+private def rowsPerRead : Nat := 64
+
+/-- In a big-endian window ending at the last cell, the low bytes hold that cell. -/
+def unpackColumn (stride width : Nat) : Nat → Nat → List Nat → List Nat
+  | 0, _, rest => rest
+  | count + 1, bytes, rest =>
+    let value := CIL.Crypto.littleEndian width (Nat.mod bytes (2 ^ (8 * width)))
+    unpackColumn stride width count (Nat.shiftRight bytes (8 * stride)) (value :: rest)
+
+/-- Every unpacked cell is the little-endian value at its physical distance from the end. -/
+theorem unpackColumn_eq (stride width count bytes : Nat) (rest : List Nat) :
+    unpackColumn stride width count bytes rest =
+      ((List.range count).map fun index => CIL.Crypto.littleEndian width
+        (Nat.mod (Nat.shiftRight bytes (8 * stride * index)) (2 ^ (8 * width)))).reverse ++
+        rest := by
+  induction count generalizing bytes rest with
+  | zero => rfl
+  | succ count ih =>
+    have shift (index : Nat) : Nat.shiftRight (Nat.shiftRight bytes (8 * stride))
+        (8 * stride * index) = Nat.shiftRight bytes (8 * stride * index.succ) := by
+      change (bytes >>> (8 * stride)) >>> (8 * stride * index) =
+        bytes >>> (8 * stride * index.succ)
+      rw [← Nat.shiftRight_add, Nat.mul_succ, Nat.add_comm]
+    rw [unpackColumn, ih, List.range_succ_eq_map]
+    simp only [List.map_cons, List.map_map, Function.comp_def, List.reverse_cons,
+      List.append_assoc, List.cons_append, List.nil_append, shift, Nat.mul_zero]
+    rfl
+
+#print axioms unpackColumn_eq
+
+/-- Consecutive groups cover every row exactly once, including a partial final group. -/
+def MetadataLayout.columnValues (layout : MetadataLayout) (view : ImageView)
+    (table column : Nat) : Except AuditError (List Nat) := do
+  let some rows := layout.rows? table | return []
+  if rows.count == 0 then return []
+  let _ ← CIL.Extraction.checkedTokenOf table rows.count .rowOverflow
+  let (offset, width) ← layout.columnIn table column
+  let rec collect : Nat → List Nat → Except AuditError (List Nat)
+    | 0, values => .ok values
+    | group + 1, values => do
+      let first := group * rowsPerRead
+      let count := min rowsPerRead (rows.count - first)
+      let start := rows.start + first * rows.size + offset
+      let bytes ← view.slice start ((count - 1) * rows.size + width)
+      collect group (unpackColumn rows.size width count bytes values)
+  collect ((rows.count + rowsPerRead - 1) / rowsPerRead) []
+
+/-- The one-based physical rows matching a key, in table order. -/
+def matchingRows (key : Nat) : List Nat → Nat → List Nat
+  | [], _ => []
+  | value :: rest, row =>
+    let tail := matchingRows key rest (row + 1)
+    if Nat.beq value key then row :: tail else tail
 
 end StrictBinding

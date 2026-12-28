@@ -31,10 +31,10 @@ jobs:
     uses: NethermindEth/LeanCIL/.github/workflows/consumer.yml@LEANCIL_COMMIT
     with:
       manifest: leancil.gates.json
-      max-parallel: 2
-      build: |
-        cd Proofs
-        lake env lean --version
+      groups: 8
+      max-parallel: 4
+      group-timeout: 90
+      build: verification/Build.cs
 ```
 
 Require **Require verified contracts** in branch protection. The workflow cancels superseded
@@ -42,10 +42,35 @@ runs of this workflow and manifest on the same ref. Rerun **all jobs** to start 
 The final check accepts results only from the current attempt. Use one invocation per caller
 workflow run, listing additional catalogs in `regressions`.
 
-Each worker starts in a clean checkout. The `build` script runs in Bash from the consumer root,
-after library authentication. Resolve each Lake package's pinned dependencies here. For a gate
-using `assembly` instead of `build`, add `dotnet build MyLibrary.csproj -c Release` before
-changing directory. Build and proof code runs with the same privileges as any other PR build.
+Each worker starts in a clean checkout. It runs `build` after authenticating the library.
+To migrate an inline command, put its work in a trusted C# file in the consumer repository
+and supply the file's relative path. The workflow uses `dotnet run --file` with the verifier's
+SDK. It sets the program's working directory to the consumer root. The only argument is
+`before-plan`, `build` or `after-group`. Paths may contain spaces. Absolute paths, parent
+traversal and links are rejected. A hook that starts a second `dotnet` command there should
+ensure the consumer's SDK is installed.
+
+Keep hook files outside project directories. If a project at the repository root includes
+all C# files by default, add `<Compile Remove="verification/**/*.cs" />` to an `ItemGroup`
+in that project so its library build excludes the hook programs.
+
+For example, `verification/Build.cs` can resolve the proof package's pinned dependencies.
+
+```csharp
+using System.Diagnostics;
+
+using var lake = Process.Start(new ProcessStartInfo("lake")
+{
+    WorkingDirectory = "Proofs",
+    ArgumentList = { "env", "lean", "--version" },
+    UseShellExecute = false
+}) ?? throw new InvalidOperationException("Could not start Lake.");
+lake.WaitForExit();
+return lake.ExitCode;
+```
+
+For prebuilt DLLs, also build the project with `dotnet build MyLibrary.csproj -c Release`
+and propagate a nonzero exit code. Hooks run with the same privileges as any other PR build.
 Use isolated runners and keep secrets out of the build. Never run this workflow on
 [pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target).
 The workflow uses read permissions compatible with fork pull requests. Both checkouts disable
@@ -58,18 +83,76 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `manifest` | Path relative to the caller checkout. Defaults to `leancil.gates.json`. |
 | `regressions` | Additional manifest paths, one per line. Each has its own plan. |
 | `only` | Optional `--only` prefixes, one per line, for the primary manifest. Empty selects all rows. |
+| `changed` | Set to `true` to apply each catalog's [changed-file selection](CONSUMERS.md#run-a-proof-catalog) on pull requests. Default `false`. |
+| `before-plan` | C# file to run before planning a pull request with `changed: true`. Defaults to empty. |
 | `revision` | Optional extra assertion that the called workflow commit equals this full SHA. |
-| `max-parallel` | Integer from 1 to 256. Default 2. The limit applies across all catalogs and the optional audit. The combined matrix must fit 256 jobs. |
+| `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
+| `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
+| `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
 | `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
-| `build` | Trusted Bash commands, run once per worker. Defaults to empty. |
+| `build` | C# file to run once per worker. Defaults to empty. |
+| `after-group` | C# file to run after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
-| `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). The module name is also the theorem namespace prefix. |
+| `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
+| `audit-prefixes` | Theorem namespace prefixes, one per line. Defaults to the module name. Each prefix must match at least one theorem. |
 | `fresh` | Set to `true` to force [fresh consumer replay](CLI.md#verify) without proof or support cache hits. |
+| `reuse` | Set to `true` on both producers and receivers to reuse certified inputs from earlier successful pushes to `main`. Default `false`. |
+
+The example plans up to eight groups per catalog and runs at most four workers at once.
+Each worker has 90 minutes. A catalog with fewer gate and profile pairs produces fewer groups.
+
+When the module and theorem namespaces differ, set the prefixes explicitly in the workflow
+or `run-shard` inputs. For example, a package under `Proofs` can expose two theorem namespaces
+through one module.
+
+```yaml
+      audit-project: Proofs
+      audit-module: UInt256
+      audit-prefixes: |
+        UInt256Model
+        UInt256Proof
+```
+
+Use `after-group` to check the built assemblies and extracted outputs on the same worker.
+It runs with the same privileges as `build`. The supporting audit skips this step. For example,
+a project can run a native witness script on the rejected variants in this group's results.
+
+```yaml
+      after-group: verification/NativeWitness.cs
+```
+
+Read `Environment.GetEnvironmentVariable("LEANCIL_RESULTS")` for the absolute path to
+this group's `results.json`. Each row's `output`
+points to the extraction directory. Resolve `assemblyPath` in its `identity.json` relative
+to that directory. The worker uploads the results before running the check. A nonzero exit
+or a change to the results file fails the worker and the required check. The final report
+uses the uploaded copy. The [workflow fixture](../scripts/ConsumerFixture.cs) checks the
+rejected assembly against its recorded digest using only .NET.
 
 The job summary gives each selected row's verdict and elapsed seconds. A deliberately incorrect
 variant must meet the catalog's [refutation requirements](CONSUMERS.md#run-a-proof-catalog) to
 earn `rejected`. A missing row, failed verification, skipped or cancelled worker, or failed
-support audit fails the check. An empty catalog selection fails planning.
+support audit fails the check. An unknown `only` prefix always fails planning.
+
+With `changed: true`, the planner passes each changed path from the pull request's merge base
+to the head as a separate `--changed` argument. Unrecognized inputs can select no rows.
+Include the caller workflow that pins LeanCIL, `lean-toolchain`, `lake-manifest.json`,
+`lakefile.toml` or `lakefile.lean`, `global.json` and other shared build or audit inputs
+in each manifest's `selection.all`. Use `selection.ignore` for unrelated paths.
+Pushes, manual runs and missing, empty or oversized diffs use the full catalog. An explicit
+`only` filter still applies to the first manifest.
+
+Selecting by C# source needs the compiled assemblies and symbols. The planner can build
+projects named in the manifest. For a manifest with prebuilt `assembly` paths, set
+`before-plan` to a C# file such as `verification/BuildAssemblies.cs`.
+It runs with the same privileges as `build`, even if the diff ends up selecting no rows.
+Workers still need their own `build` step. Missing assemblies can select every row.
+List files containing only type or field declarations in `selection.all` for prebuilt
+assemblies. Their changes can alter compiled methods without producing a sequence point.
+
+If all catalogs select zero rows from changed files, the workflow skips library preparation,
+the workers and the audit. The required check still validates the plans, publishes the results
+and reports that no rows were selected. If any catalog selects work, the requested audit runs.
 
 The `results-id` output identifies the merged artifact. Its `results.json` records the caller
 revision, matrix outcome, overall verdict and each catalog's selected rows, missing rows, full
@@ -90,23 +173,46 @@ This needs GitHub.com. GitHub Enterprise Server lacks these job fields. A local
 the public LeanCIL repository so the caller's token needs no access to another private repository.
 It prepares and kernel-replays a certified library once. Each worker verifies the archive
 SHA-256 before unpacking and the manifest SHA-256 before running the consumer build.
-The verifier checks the certified files and their source binding. GitHub artifact downloads
-fail on digest mismatch. Consumer support exports appear as separate artifacts when available.
-Only reuse them with [independently trusted digests](CONSUMERS.md#portable-support-across-machines).
+The verifier checks the certified files and their source binding. A bad library in the
+current run fails the worker before the consumer build.
+
+With `reuse: true`, the planner looks at the five latest successful pushes to `main` of the
+same caller workflow in this repository. It takes the latest matching library and the latest
+matching set of support files independently. Each comes from a successful attempt. Pull
+request runs cannot supply later runs. The artifact names bind the LeanCIL commit,
+toolchain and expected SHA-256 digests. The planner reads those names through GitHub's
+[workflow run artifacts API](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts).
+The planner uses .NET for lookup. Planning and worker jobs use `actions: read`.
+Only the lookup and cross-run download steps receive the token for reading prior artifacts.
+
+- The planner authenticates the archive and manifest, checks the files and source identity,
+  and kernel-replays the restored library. If lookup, download, authentication or replay fails,
+  the planner builds a fresh library in a separate directory. Either path publishes a library
+  for the current run.
+- Each group can restore [portable consumer support](CONSUMERS.md#portable-support-across-machines)
+  from one run. Unavailable or expired inputs fall back to normal verification. The CLI checks
+  each supplied manifest against its trusted digest and checks the compiled files it restores.
+  A digest mismatch during verification fails the group. `fresh: true` disables support reuse
+  while still allowing library replay.
 
 To use an existing trusted producer in the same repository, supply all four of `library-id`
 (artifact ID), `library-run` (run ID), `manifest-sha256` and `archive-sha256` as strings from
 that job's outputs. The artifact must contain `certified-library.tar.zst`. Never derive the
-expected digests from the download. Only the worker requests `actions: read`. It supplies the
-token to the download action only for a different run in the caller repository.
+expected digests from the download. A producer in the current run supplies the library
+directly. A producer in another run must be a successful push to this repository's
+`main` branch. Its library goes through the same checks and replay as an automatic match.
 
 For a custom pipeline, check out the pinned LeanCIL commit in `leancil/` and invoke its
 [setup](../.github/actions/setup/action.yml),
 [restore-library](../.github/actions/restore-library/action.yml),
 [run-shard](../.github/actions/run-shard/action.yml) and
 [require-results](../.github/actions/require-results/action.yml) actions by their local paths.
-Setup sets `LEANCIL_ROOT` and `LEANCIL_TOOL` for later steps. Pass the restore destination as
-`library` and the producer's `manifest-sha256` to `run-shard` for the worker's own check.
+Setup sets `LEANCIL_ROOT`, `LEANCIL_REVISION` and `LEANCIL_TOOL` for later steps. Pass the
+restore destination as `library` and the producer's `manifest-sha256` to `run-shard` for the
+worker's own check.
+To restore support, pass `support` as the download directory and `support-sha256` as the
+comma-separated digests from trusted producer metadata. The action exposes the verifier's
+`consumer-support-sha256` output when it exports support.
 The worker and final actions use
 the same `schedule.json` produced by the workflow's planning step. The workflow shows the
 artifact names, paths and inputs expected by each action.

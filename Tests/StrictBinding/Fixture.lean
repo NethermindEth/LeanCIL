@@ -17,7 +17,7 @@ namespace StrictFixture
 /-- A 64-byte chunk written as its high and low 32 bytes, so that no row is longer than a line. -/
 def joinHalves (high low : Nat) : Nat := high * 2 ^ 256 + low
 
-def page0 : List Nat := [
+def page0 : StrictBinding.ImagePage := StrictBinding.ImagePage.ofChunks [
   joinHalves 0x4d5a90000300000004000000ffff0000b8000000000000004000000000000000
     0x0000000000000000000000000000000000000000000000000000000080000000,
   joinHalves 0x0e1fba0e00b409cd21b8014ccd21546869732070726f6772616d2063616e6e6f
@@ -148,7 +148,9 @@ def page0 : List Nat := [
     0x0000000000000000000000000000000000000000000000000000000000000000
 ]
 
-def image : StrictBinding.ImageBytes := { length := 4096, pages := [page0] }
+def pages1 : List StrictBinding.ImagePage := []
+def pages0 : List StrictBinding.ImagePage := page0 :: pages1
+def image : StrictBinding.ImageBytes := ⟨4096, pages0⟩
 
 theorem digest : StrictBinding.DigestIs image
     0xa93352ab04c4fb579444797e55f510c70828783c422c46d390b694d0b124bd3d := by decide +kernel

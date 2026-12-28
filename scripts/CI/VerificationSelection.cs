@@ -419,6 +419,19 @@ internal static class VerificationSelection
         return false;
     }
 
+    /// <summary>Only selected jobs may run and each of them must have succeeded.</summary>
+    internal static bool Passed(Func<string, string?> result)
+    {
+        var suites = result("HAS_SUITES");
+        var consumer = result("HAS_CONSUMER");
+        if (result("SELECT_RESULT") != "success" || suites is not ("true" or "false") ||
+            consumer is not ("true" or "false") || consumer == "true" && suites != "true") return false;
+        var expected = suites == "true" ? "success" : "skipped";
+        return result("PREPARE_RESULT") == expected && result("TOOLS_RESULT") == expected &&
+            result("SUITES_RESULT") == expected &&
+            result("CONSUMER_RESULT") == (consumer == "true" ? "success" : "skipped");
+    }
+
     /// <summary>Exercise the reusable workflow on main, manual runs and changes to its inputs.</summary>
     internal static bool ConsumerFixture(string eventName, IEnumerable<string> paths) =>
         eventName != "pull_request" || paths.Any(path =>
@@ -426,6 +439,10 @@ internal static class VerificationSelection
             path.StartsWith("Examples/Gates/", StringComparison.Ordinal) ||
             path is ".github/workflows/consumer.yml" or ".github/workflows/verification.yml" or
                 "scripts/ConsumerWorkflow.cs" or "scripts/CI/ConsumerJobs.cs" or "scripts/TestConsumerWorkflow.cs" or
+                "scripts/CI/ConsumerHooks.cs" or "scripts/ConsumerFixture.cs" or
+                "scripts/FindConsumerArtifacts.cs" or "scripts/CI/ConsumerArtifacts.cs" or
+                "scripts/CI/ActionsApi.cs" or "scripts/CI/CertifiedLibraryDonor.cs" or
+                "scripts/CI/ConsumerReuse.cs" or
                 "scripts/CI/VerificationSelection.cs" or "scripts/SelectVerification.cs" or
                 "scripts/PrepareLibrary.cs" or "scripts/LibraryArchive.cs" or "Extractor/ProofGates.cs" or
                 "Extractor/ProofBindingCatalog.cs" or "Tests/GatePlans.cs" or "global.json" or "lean-toolchain");

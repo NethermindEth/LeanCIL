@@ -297,7 +297,8 @@ partial class Program
         if (unpinnedLayouts is { Length: > 0 })
             uncovered.Add(BindingFact.ImportedLayouts, "no supplied image is pinned under the implementation digest " +
                 "the import records for the assemblies of its selected layouts: " + string.Join("; ", unpinnedLayouts));
-        BindingPlan plan = new(session, pins, survey.Methods, matchedPins.Any(pin => pin.ObjectScope),
+        var claims = checked(survey.Methods + survey.Declarations);
+        BindingPlan plan = new(session, pins, claims, matchedPins.Any(pin => pin.ObjectScope),
             matchedPins.Any(pin => pin.TupleScope), matchedPins.Any(pin => pin.KeyCheck),
             ReadPublishedImports(identity, pinsByIdentity, checkedClosures), unpinnedLayouts is { Length: 0 },
             uncovered);
@@ -618,12 +619,9 @@ partial class Program
     /// <summary>The facts proved page by page over the method evidence, in the order their modules build.</summary>
     static readonly BindingFact[] PagedFacts = [BindingFact.BodyBytes, BindingFact.MetadataRows];
 
-    /// <summary>
-    /// A paged fact's generated module and the namespace of its pages; the theorem that states it, the proposition
-    /// it states about `BindingAudit.images` and `Extracted.methodEvidence`, and the check and claims its pages
-    /// read; the lemma its proposition conjoins before the pages, proved once over the whole evidence, if any; and
-    /// the module title, summary and theorem docstring.
-    /// </summary>
+    const string CompleteEvidence = "(List.append Extracted.methodEvidence Extracted.managedDeclarations)";
+
+    /// <summary>Each paged fact covers both certified lists, including any shared Assembly blocks.</summary>
     static (string Module, string Pages, string Theorem, string Proposition, string Check, string Claims,
         (string Theorem, string Proposition, string Docstring)? Once, string Title, string Summary, string Statement)
         PagedFact(BindingFact fact) => fact switch
@@ -632,17 +630,17 @@ partial class Program
             "StrictBinding.bodyClaimBound", "StrictBinding.bodyClaims", null, "Method bodies in the pinned images",
             "Every method body of the extraction's evidence is the bytes at the place the MethodDef row of its\n" +
             "token gives in the pinned image of its assembly",
-            "The method bodies of `Extracted.methodEvidence` are in the pinned images."),
+            "The method bodies of extracted methods and managed declarations are in the pinned images."),
         BindingFact.MetadataRows => (MetadataRowsModule, "MetadataRows", "metadataRows",
             "StrictBinding.MetadataRowsBound", "StrictBinding.methodMetadataBound", "StrictBinding.metadataClaims",
             ("blocks", "StrictBinding.ClaimsHold StrictBinding.assemblyBlockBound images\n" +
-                "    (StrictBinding.assemblyBlocks (StrictBinding.metadataClaims Extracted.methodEvidence))",
+                $"    (StrictBinding.assemblyBlocks (StrictBinding.metadataClaims {CompleteEvidence}))",
                 "Each distinct Assembly block of the evidence is the pinned image's."),
             "Method metadata in the pinned images",
             "Every metadata block of the extraction's evidence holds the table header, Assembly row, table rows\n" +
             "and heap entries of the pinned image its identity names, under one numbering of the #Strings and\n" +
             "#Blob offsets per heap and with MethodDef RVAs zeroed, each distinct Assembly block checked once",
-            "The metadata blocks of `Extracted.methodEvidence` belong to the pinned images."),
+            "The metadata of extracted methods and managed declarations belongs to the pinned images."),
         _ => throw new ArgumentOutOfRangeException(nameof(fact), fact, "Not a paged binding fact")
     };
 
@@ -907,32 +905,23 @@ partial class Program
         finally { Directory.Delete(directory, true); }
     }
 
-    /// <summary>
-    /// Why a whole-evidence fact is not checked: the evidence names an unpinned assembly or has managed declarations.
-    /// No claim reads the bodies and rows of a managed declaration. No entry means every such fact is checked.
-    /// An unpinned assembly also leaves incomplete the checks that read every method's assembly or carried slice.
-    /// Their entries only explain a result that is not reconfirmed.
-    /// </summary>
+    /// <summary>Missing pins prevent a whole-evidence check even when only a declaration names the image.</summary>
     static Dictionary<BindingFact, string> UncoveredEvidence(EvidenceSurvey survey,
         ILookup<string, BindingImagePin> pinsByIdentity)
     {
         var missing = survey.Identities.Where(identity => !pinsByIdentity.Contains(identity)).ToArray();
-        var unpinned = missing.Length == 0 ? null
-            : "the method evidence names assemblies no supplied image is pinned under: " + string.Join("; ", missing);
-        var declared = survey.Declarations == 0 ? null
-            : $"no deep check reads the bodies and rows of the {survey.Declarations} managed declarations";
         Dictionary<BindingFact, string> uncovered = [];
-        foreach (var fact in PagedFacts.Append(BindingFact.StaticData))
+        if (missing.Length != 0)
         {
-            string?[] reasons = [unpinned, fact == BindingFact.StaticData ? null : declared];
-            if (reasons.Any(reason => reason is not null))
-                uncovered.Add(fact, string.Join(", and ", reasons.OfType<string>()));
-        }
-        if (unpinned is not null)
-        {
+            var reason = "the method evidence names assemblies no supplied image is pinned under: " +
+                string.Join("; ", missing);
+            foreach (var fact in PagedFacts.Append(BindingFact.StaticData))
+            {
+                uncovered.Add(fact, reason);
+            }
             foreach (var fact in EveryAssemblyFacts)
             {
-                uncovered.Add(fact, NotCoveredReason(fact) + "; " + unpinned);
+                uncovered.Add(fact, NotCoveredReason(fact) + "; " + reason);
             }
         }
         return uncovered;
@@ -1031,7 +1020,6 @@ partial class Program
 
     static string ImageModuleSource(BindingData image) => $$"""
         import StrictBinding.Sha256
-        import CIL.Extraction.FixedDigits
 
         /-!
         # Image of an assembly file
@@ -1128,7 +1116,7 @@ partial class Program
             set_option debug.skipKernelTC true in
             /-- The claims of page {{page}} hold in the pinned images. -/
             theorem page{{page}} : StrictBinding.ClaimsHold {{paged.Check}} images
-                (StrictBinding.claimPage ({{paged.Claims}} Extracted.methodEvidence) {{size}} {{page}}) := by
+                (StrictBinding.claimPage ({{paged.Claims}} {{CompleteEvidence}}) {{size}} {{page}}) := by
               unfold StrictBinding.ClaimsHold StrictBinding.checkAll
               rw [prepare_eq] <;> decide +kernel
 
@@ -1174,7 +1162,7 @@ partial class Program
             {{once}}{{lemmas}}end {{paged.Pages}}
 
             /-- {{paged.Statement}} -/
-            theorem {{paged.Theorem}} : {{paged.Proposition}} images Extracted.methodEvidence :=
+            theorem {{paged.Theorem}} : {{paged.Proposition}} images {{CompleteEvidence}} :=
               {{proof}}
 
             end BindingAudit
@@ -1281,7 +1269,9 @@ partial class Program
                         Const("Extracted.methodEvidence")), ApprovedAxioms), new BindingSubject.Fact(fact))
                 : new BindingRequest(PagedFact(fact).Module, new("BindingAudit." + PagedFact(fact).Theorem,
                     App(Const(PagedFact(fact).Proposition), Const("BindingAudit.images"),
-                        Const("Extracted.methodEvidence")), ApprovedAxioms), new BindingSubject.Fact(fact))),
+                        App(Const("List.append", 0), Const("CIL.Extraction.MethodEvidence"),
+                            Const("Extracted.methodEvidence"), Const("Extracted.managedDeclarations"))),
+                    ApprovedAxioms), new BindingSubject.Fact(fact))),
             .. platform,
             .. plan.Files.Select(image => new BindingRequest(image.Module,
                 new(image.Theorem,

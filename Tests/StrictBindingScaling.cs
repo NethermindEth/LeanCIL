@@ -334,8 +334,9 @@ partial class Program
     {
         const string report = "#eval show IO Nat from IO.getNumHeartbeats";
         const string imports = "import BindingAudit.Images\nimport Extracted\nimport StrictBinding.Evidence\n";
-        const string claimsOfEvidence = "(StrictBinding.metadataClaims Extracted.methodEvidence)";
-        const string boundEvidence = "StrictBinding.MetadataRowsBound images Extracted.methodEvidence";
+        const string allEvidence = "(List.append Extracted.methodEvidence Extracted.managedDeclarations)";
+        const string claimsOfEvidence = $"(StrictBinding.metadataClaims {allEvidence})";
+        const string boundEvidence = $"StrictBinding.MetadataRowsBound images {allEvidence}";
         const string bound = "And (StrictBinding.ClaimsHold StrictBinding.assemblyBlockBound images " +
             "(StrictBinding.assemblyBlocks claims))\n" +
             "    (StrictBinding.ClaimsHold StrictBinding.methodMetadataBound images claims)";
@@ -894,6 +895,7 @@ partial class Program
             import StrictBinding.PreparedImages
             namespace Extracted
             def methodEvidence : List CIL.Extraction.MethodEvidence := []
+            def managedDeclarations : List CIL.Extraction.MethodEvidence := []
             end Extracted
             namespace BindingAudit
             def images : List StrictBinding.PinnedImage := []

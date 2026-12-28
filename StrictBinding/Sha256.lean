@@ -90,14 +90,14 @@ def hashPages : List Nat → List (List Nat) → List Nat
   | state, [] => state
   | state, page :: pages => hashPages (hashBlocks state page) pages
 
-/-- The pages to hash for a message of `length` bytes: every page but the last as it is, and the
-    last page with the padding blocks. -/
-def hashPlan (pages : List (List Nat)) (length : Nat) : List (List Nat) :=
-  pages.dropLast ++ [padded (pages.getLastD []) length]
+/-- Only the last page carries padding, so each non-final page needs one page of lookahead. -/
+def hashPlan : List ImagePage → Nat → List (List Nat)
+  | [], length => [padded [] length]
+  | page :: rest, length =>
+    if rest.isEmpty then [padded page.chunks length] else page.chunks :: hashPlan rest length
 
-/-- The SHA-256 digest, as a number, of a message given as pages of zero-padded chunks and its
-    length. -/
-def ofPages (pages : List (List Nat)) (length : Nat) : Nat :=
+/-- The SHA-256 digest of a message given as packed pages and its byte length. -/
+def ofPages (pages : List ImagePage) (length : Nat) : Nat :=
   wordsValue (hashPages initialState (hashPlan pages length))
 
 /-- Hashing `pages` from `state` gives `final`, with each page's result stated separately. One

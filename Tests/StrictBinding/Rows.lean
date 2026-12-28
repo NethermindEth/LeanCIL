@@ -53,6 +53,23 @@ private def preparedFixture :=
 /-- The fixture, prepared as the audit prepares a pinned image. -/
 private abbrev fixture := preparedFixture.val
 
+/-- Place the first name index across a chunk boundary and span three groups of physical rows. -/
+private def columnAgrees (heapSizes count : Nat) : Except AuditError Bool := do
+  let image ← fixture
+  let table := CIL.Extraction.Table.typeDef
+  let (tables, _) := tablePositions heapSizes [(table, count)] 59
+  let layout := { image.layout with heapSizes, tables }
+  let cells ← (List.range count).mapM fun index =>
+    layout.cell image.view (tokenOf table (index + 1)) typeNameColumn
+  return (← layout.columnValues image.view table typeNameColumn) == cells
+
+/-- Two- and four-byte string offsets both agree with token reads at full and partial groups. -/
+theorem grouped_columns_match_tokens :
+    (columnAgrees 0 0).toOption = some true ∧
+    (columnAgrees 0 128).toOption = some true ∧
+    (columnAgrees 1 131).toOption = some true := by decide +kernel
+#print axioms grouped_columns_match_tokens
+
 /-- The assembly check of a carried block against a prepared image. -/
 private def checked (prepared : Except AuditError PreparedImage) (assembly : AssemblyMetadata) :
     Except AuditError Unit :=

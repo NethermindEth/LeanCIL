@@ -13,7 +13,6 @@ using System.Text;
 static class BindingImage
 {
     const int ChunkBytes = 64;
-    const int ChunkBits = 8 * ChunkBytes;
     const int PageChunks = 64;
     const int PageBytes = ChunkBytes * PageChunks;
 
@@ -35,11 +34,7 @@ static class BindingImage
     /// <summary>The lowercase hexadecimal SHA-256 digest of a file.</summary>
     internal static string Digest(byte[] file) => Convert.ToHexStringLower(SHA256.HashData(file));
 
-    /// <summary>
-    /// The page and image definitions of a file, in the namespace the caller has opened; the module must import
-    /// `CIL.Extraction.FixedDigits`. Each page splits one code of its zero-padded bytes into its chunks, so chunks
-    /// that end in the same bytes are not separate numerals that collide in the kernel's caches.
-    /// </summary>
+    /// <summary>A page stays packed until a read or a digest proof needs one of its chunks.</summary>
     internal static string Definitions(byte[] file)
     {
         var text = new StringBuilder();
@@ -50,19 +45,23 @@ static class BindingImage
             var chunks = (present + ChunkBytes - 1) / ChunkBytes;
             var bytes = new byte[chunks * ChunkBytes];
             file.AsSpan(first, present).CopyTo(bytes);
-            text.Append(CultureInfo.InvariantCulture,
-                $"def page{page} : List Nat := CIL.Extraction.fixedDigitsWithin {ChunkBits} {chunks} {chunks} ");
+            text.Append(CultureInfo.InvariantCulture, $"def page{page} : StrictBinding.ImagePage := ⟨{chunks}, ");
             NumeralCode.Append(text, bytes);
-            text.Append(" []\n\n");
+            text.Append("⟩\n\n");
         }
         return text.Append(ImageDefinition(file.Length)).ToString();
     }
 
-    /// <summary>The image definition of a file of <paramref name="length"/> bytes over its page definitions.</summary>
+    /// <summary>The page suffixes let the kernel check each hash step with one page of lookahead.</summary>
     internal static string ImageDefinition(int length)
     {
-        var names = string.Join(", ", Enumerable.Range(0, PageCount(length)).Select(page => "page" + page));
-        return $"def image : StrictBinding.ImageBytes := {{ length := {length}, pages := [{names}] }}\n";
+        var pages = PageCount(length);
+        var text = new StringBuilder($"def pages{pages} : List StrictBinding.ImagePage := []\n");
+        for (var page = pages - 1; page >= 0; page--)
+        {
+            text.Append($"def pages{page} : List StrictBinding.ImagePage := page{page} :: pages{page + 1}\n");
+        }
+        return text.Append($"def image : StrictBinding.ImageBytes := ⟨{length}, pages0⟩\n").ToString();
     }
 
     /// <summary>
@@ -75,49 +74,45 @@ static class BindingImage
         : $"theorem digest : StrictBinding.DigestIs image\n    0x{Digest(file)} := by decide +kernel\n";
 
     /// <summary>
-    /// The digest theorem proved page by page: one lemma per page states the hash state it leaves,
-    /// each checked by its own kernel evaluation, and `digest` assembles them. With
-    /// <paramref name="skipCompileCheck"/> the lemmas are not checked when the module compiles, so a
-    /// caller must kernel-replay the module.
+    /// Each page lemma checks the hash state it leaves and each suffix composes one lemma with the next suffix.
+    /// Callers that skip compile-time kernel checking must replay the module.
     /// </summary>
     internal static string PagedDigestTheorem(byte[] file, bool skipCompileCheck)
     {
         var pages = PageCount(file.Length);
+        if (pages == 0)
+        {
+            return SingleDigestTheorem(file);
+        }
         var states = PageStates(file, pages);
+        string State(int page) => page == 0 ? "StrictBinding.Sha256.initialState" : Words(states[page]);
+        string Plan(int page) => $"(StrictBinding.Sha256.hashPlan pages{page} {file.Length})";
+
         var text = new StringBuilder();
         var skip = skipCompileCheck ? "set_option debug.skipKernelTC true in\n" : "";
         for (var page = 0; page < pages; page++)
         {
-            var from = page == 0 ? "StrictBinding.Sha256.initialState" : Words(states[page]);
-            text.Append($"{skip}theorem hash{page} : StrictBinding.Sha256.hashBlocks {from} " +
-                $"{PageTerm(page, pages, file.Length)} = {Words(states[page + 1])} := by decide +kernel\n");
+            text.Append($"{skip}theorem hash{page} : StrictBinding.Sha256.hashBlocks {State(page)} " +
+                $"{PageTerm(page, pages, file.Length)} = {State(page + 1)} := by decide +kernel\n");
         }
-        // Each suffix of the page list and each proof of its hash is its own declaration, so no term nests
-        // deeper than one level however many pages there are.
-        text.Append($"def blocks{pages - 1} : List (List Nat) := [{PageTerm(pages - 1, pages, file.Length)}]\n");
-        for (var page = pages - 2; page >= 0; page--)
-            text.Append($"def blocks{page} : List (List Nat) := " +
-                $"{PageTerm(page, pages, file.Length)} :: blocks{page + 1}\n");
-        var final = Words(states[pages]);
-        text.Append($"theorem tail{pages - 1} : StrictBinding.Sha256.PagesHash {Words(states[pages - 1])} " +
-            $"blocks{pages - 1} {final} := .cons hash{pages - 1} (.nil _)\n");
-        for (var page = pages - 2; page >= 0; page--)
+        var final = State(pages);
+        for (var page = pages - 1; page >= 0; page--)
         {
-            var from = page == 0 ? "StrictBinding.Sha256.initialState" : Words(states[page]);
-            text.Append($"theorem tail{page} : StrictBinding.Sha256.PagesHash {from} blocks{page} {final} := " +
-                $".cons hash{page} tail{page + 1}\n");
+            var tail = page + 1 == pages ? "(.nil _)" : $"tail{page + 1}";
+            text.Append($"theorem tail{page} : StrictBinding.Sha256.PagesHash {State(page)} {Plan(page)} " +
+                $"{final} := .cons hash{page} {tail}\n");
         }
         text.Append($"theorem digest : StrictBinding.DigestIs image 0x{Digest(file)} :=\n");
-        text.Append($"  StrictBinding.digestIs_of_hashes (final := {final}) (blocks := blocks0)\n");
-        text.Append("    (by decide +kernel) tail0 (by decide +kernel) (by decide +kernel)\n");
+        text.Append($"  StrictBinding.digestIs_of_hashes (final := {final}) (blocks := {Plan(0)})\n");
+        text.Append("    rfl tail0 (by decide +kernel) (by decide +kernel)\n");
         return text.ToString();
     }
 
     static int PageCount(int length) => (length + PageBytes - 1) / PageBytes;
 
-    /// <summary>The page as hashed: every page but the last as it is, and the last with its padding.</summary>
+    /// <summary>Only the last page includes the final padding blocks.</summary>
     static string PageTerm(int page, int pages, int length) =>
-        page + 1 < pages ? "page" + page : $"(CIL.Crypto.padded page{page} {length})";
+        page + 1 < pages ? $"page{page}.chunks" : $"(CIL.Crypto.padded page{page}.chunks {length})";
 
     static string Words(uint[] state) => "[" + string.Join(", ", state.Select(word => $"0x{word:x8}")) + "]";
 

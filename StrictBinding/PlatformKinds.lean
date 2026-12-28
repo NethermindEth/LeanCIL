@@ -9,12 +9,12 @@ open CIL.Extraction
 
 /-- The ordinal of a GenericParam owned by a TypeDef is its position among that owner's rows. -/
 def physicalTypeArity (image : PreparedImage) (row : Nat) : Except AuditError Nat := do
-  let cell := image.layout.cellOfRow image.view Table.genericParam
+  let owners ← image.layout.columnValues image.view Table.genericParam 2
   let mut count := 0
-  for i in [:image.layout.rowCount Table.genericParam] do
-    if (← cell (i + 1) 2) == 2 * row then
-      unless (← cell (i + 1) 0) == count do throw (.typeDefMismatch row .kind)
-      count := count + 1
+  for index in matchingRows (2 * row) owners 1 do
+    unless (← image.layout.cellOfRow image.view Table.genericParam index 0) == count do
+      throw (.typeDefMismatch row .kind)
+    count := count + 1
   return count
 
 /-- Decode the physical Extends column, including the tag when the base is a generic instance. -/

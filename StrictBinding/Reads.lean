@@ -100,6 +100,20 @@ def ImageView.Bounded (view : ImageView) : Prop :=
   | some tree => ∀ index, tree.at index < 2 ^ chunkBits
   | none => True
 
+/-- Reading a single chunk agrees with the general concatenation of all chunks in a window. -/
+theorem ChunkTree.window_eq (tree : ChunkTree) (first last : Nat) :
+    tree.window first last =
+      (joinValues (last - first + 1) ((List.range (last - first + 1)).map
+        fun index => (tree.at (first + index), chunkBits))).1 := by
+  unfold ChunkTree.window
+  split
+  · rename_i same
+    rw [beq_iff_eq.mp same, Nat.sub_self]
+    rfl
+  · simp
+
+#print axioms ChunkTree.window_eq
+
 /-- The bits of a read: bit `bit` of the value of `count` bytes at `offset` is a bit of the byte
     at `offset + count - 1 - bit / 8`, in the chunk that holds it. -/
 theorem testBit_slice {view : ImageView} (bounded : view.Bounded) {offset count value : Nat}
@@ -129,6 +143,7 @@ theorem testBit_slice {view : ImageView} (bounded : view.Bounded) {offset count 
       rw [show ∀ value modulus : Nat, Nat.mod value modulus = value % modulus from fun _ _ => rfl,
         show ∀ value shift : Nat, Nat.shiftRight value shift = value >>> shift from fun _ _ => rfl,
         Nat.testBit_mod_two_pow, Nat.shiftRight_eq_div_pow, Nat.testBit_div_two_pow,
+        ChunkTree.window_eq,
         joinValues_fst _ _ (by simp),
         testBit_foldl_joinStep (fun index => tree.at (offset / 64 + index)) (by decide)
           (fun index => fits _)]
@@ -288,81 +303,26 @@ theorem bytes_of_hasBytesAt {view : ImageView} (bounded : view.Bounded) {offset 
 
 /-! ## Views of well-formed images -/
 
-/-- Every leaf of a tree is below `2 ^ chunkBits`. -/
-def ChunkTree.Bounded : ChunkTree → Prop
-  | .leaf chunk => chunk < 2 ^ chunkBits
-  | .node _ left right => left.Bounded ∧ right.Bounded
-
-/-- Every chunk a bounded tree holds is below `2 ^ chunkBits`. -/
-theorem ChunkTree.at_lt {tree : ChunkTree} (bounded : tree.Bounded) (index : Nat) :
+/-- Every chunk read from a packed page fits in `chunkBits` bits. -/
+theorem ChunkTree.at_lt (tree : ChunkTree) (index : Nat) :
     tree.at index < 2 ^ chunkBits := by
   induction tree generalizing index with
-  | leaf chunk => exact bounded
+  | leaf page => exact Nat.mod_lt _ (Nat.pow_pos (by decide : 0 < 2))
   | node count left right inLeft inRight =>
     simp only [ChunkTree.at]
     split
-    · exact inLeft bounded.1 _
-    · exact inRight bounded.2 _
+    · exact inLeft _
+    · exact inRight _
 
 #print axioms ChunkTree.at_lt
 
-/-- Pairing bounded trees gives bounded trees. -/
-theorem pairTrees_bounded {trees : List ChunkTree} (bounded : ∀ tree ∈ trees, tree.Bounded) :
-    ∀ tree ∈ pairTrees trees, tree.Bounded := by
-  induction trees using pairTrees.induct with
-  | case1 left right rest inRest =>
-    simp only [pairTrees, List.mem_cons, forall_eq_or_imp] at bounded ⊢
-    exact ⟨⟨bounded.1, bounded.2.1⟩, inRest bounded.2.2⟩
-  | case2 trees notPair =>
-    match trees, notPair with
-    | [], _ => simp [pairTrees]
-    | [_], _ => simpa [pairTrees] using bounded
-    | _ :: _ :: _, notPair => exact absurd rfl (notPair _ _ _)
-
-#print axioms pairTrees_bounded
-
-/-- The tree built from bounded trees is bounded. -/
-theorem buildTree_bounded :
-    ∀ (fuel : Nat) {trees : List ChunkTree}, (∀ tree ∈ trees, tree.Bounded) →
-      ∀ {tree : ChunkTree}, buildTree fuel trees = some tree → tree.Bounded
-  | 0, trees, bounded, tree, built => by
-    cases trees with
-    | nil => cases built
-    | cons first _ =>
-      simp only [buildTree, List.head?_cons, Option.some.injEq] at built
-      exact built ▸ bounded first (List.mem_cons_self ..)
-  | fuel + 1, trees, bounded, tree, built => by
-    match trees with
-    | [] => cases built
-    | [single] =>
-      simp only [buildTree, Option.some.injEq] at built
-      exact built ▸ bounded single (List.mem_cons_self ..)
-    | first :: second :: rest =>
-      exact buildTree_bounded fuel (pairTrees_bounded bounded) built
-
-#print axioms buildTree_bounded
-
 /-- A view `ImageView.ofImage` builds holds only chunks below `2 ^ chunkBits`. -/
 theorem ofImage_bounded {image : ImageBytes} {view : ImageView}
-    (built : ImageView.ofImage image = .ok view) : view.Bounded := by
-  unfold ImageView.ofImage at built
-  split at built
-  · rename_i wellFormed
-    cases built
-    simp only [ImageView.Bounded]
-    split
-    · rename_i tree treeEq
-      have small : ∀ chunk ∈ image.chunks, chunk < 2 ^ chunkBits := by
-        simp only [ImageBytes.wellFormed, Bool.and_eq_true, List.all_eq_true,
-          decide_eq_true_eq] at wellFormed
-        exact wellFormed.1.2
-      have leaves : ∀ leaf ∈ image.chunks.map ChunkTree.leaf, leaf.Bounded := by
-        simp only [List.mem_map]
-        rintro _ ⟨chunk, member, rfl⟩
-        exact small chunk member
-      exact ChunkTree.at_lt (buildTree_bounded _ leaves treeEq)
-    · trivial
-  · cases built
+    (_built : ImageView.ofImage image = .ok view) : view.Bounded := by
+  unfold ImageView.Bounded
+  split
+  · exact ChunkTree.at_lt _
+  · trivial
 
 #print axioms ofImage_bounded
 

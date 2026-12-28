@@ -71,6 +71,25 @@ on manual dispatch in `.github/workflows/self-admission.yml` across six parallel
 | Exported interfaces and implementation checks | The affected `exports` partition in the [suite table](#suites) |
 | Documentation, its Lean snippets, cited names and documented command output | `docs`, plus `scripts/CheckDocReferences.cs`; see [documentation checks](CI.md#documentation-checks) |
 
+## Full Windows CoreLib binding
+
+Build the extractor and the example assembly, then point the test at the Windows x64 .NET 11.0.0 runtime pack.
+The test accepts a local copy of `runtimes/win-x64/lib/net11.0` on any host.
+It checks the two [published image digests](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) before reading the images.
+
+```sh
+dotnet build Extractor -c Release
+dotnet build Examples/Assembly -c Release
+dotnet run --file Tests/DeepCli.cs -- --corelib-claims /path/to/runtimes/win-x64/lib/net11.0
+dotnet run --file Tests/DeepCli.cs -- --corelib /path/to/runtimes/win-x64/lib/net11.0
+```
+
+`--corelib-claims` checks the body and metadata claims for `Throws.Percent(uint)` in Lean.
+It changes a declaration body byte and a MethodDef byte separately and requires both checks to reject the changes.
+`--corelib` additionally runs the full joint CLI verification and requires both facts and all image digests to be reconfirmed.
+The latter is an opt-in resource-intensive test because it replays every SHA-256 page and full-table check.
+The full run may exhaust memory on a machine that can run the declaration checks alone.
+
 ## Suites
 
 This table lists every name `--suite` accepts, in the order a full run executes them. The names

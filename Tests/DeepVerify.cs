@@ -672,9 +672,10 @@ void CheckFailureDiagnostics()
                     var start = source.IndexOf("theorem " + theorem + " :", StringComparison.Ordinal);
                     if (start < 0) throw new InvalidOperationException("Missing generated theorem");
                     var ns = target is "digest-type" or "digest-kernel" ? "BindingAudit." + module : "BindingAudit";
+                    const string bodies = "StrictBinding.BodiesBound images " +
+                        "(List.append Extracted.methodEvidence Extracted.managedDeclarations)";
                     string replacement = target == "body-axiom"
-                        ? "axiom cheat : StrictBinding.BodiesBound images Extracted.methodEvidence\n" +
-                            "theorem bodies : StrictBinding.BodiesBound images Extracted.methodEvidence := cheat\n"
+                        ? $"axiom cheat : {bodies}\ntheorem bodies : {bodies} := cheat\n"
                         : "theorem " + theorem + " : True := True.intro\n";
                     if (kernelForgery)
                     {
