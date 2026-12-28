@@ -422,24 +422,24 @@ nested enum, and reads the integer signature of the defining row's instance fiel
 An extraction with no enum or a missing destination reports `not covered`. A supplied
 definition with the wrong storage code fails verification.
 
-For `layout-content`, Lean locates each supported top-level struct by its namespace and simple name
-columns in the pinned image. It checks
-sequential or explicit layout, packing, declared size, instance field order and integer field
-signatures, and explicit field offsets. For a scalar inline array it checks the runtime
-attribute constructor and reads the repeat count from its argument blob. The certified
+For `layout-content`, Lean locates each supported struct by the namespace and simple name at
+each level of its declaration in the pinned image. It checks sequential or explicit layout,
+packing, declared size, instance field order, field signatures and explicit offsets. It reads
+integer fields and enum storage, and resolves a struct field to its unique layout index by
+assembly and declaration, even when another struct has the same size. For an inline array it
+checks the runtime attribute constructor and reads the repeat count from its argument blob. The certified
 extraction uses those same raw layouts to compute sizes, alignments and offsets for its
 architecture. An empty selection, imports, missing images, or structs with unhandled fields,
 generics, other custom attributes or interfaces leave the fact `not covered`. A conflicting
 supported layout, a duplicate inline attribute or a malformed repeat count fails the audit.
 
-For `imported-layouts`, supply the implementation image of each typed import, the file whose
-digest the extraction records for the import. Lean reconstructs each layout an import slot
-selected from its TypeDef in that image, as for `layout-content`, and compares the layout kind,
-packing, declared size, field order, field signatures, inline counts and explicit offsets. The extraction
-certificate makes the published layouts of a slot equal its selected layouts, so the check covers
-both. An extraction without selected layouts, a layout whose assembly is not pinned under the
-recorded implementation digest, or a nested struct field leaves the fact `not covered`. A
-selected layout that differs from the image fails the audit.
+For `imported-layouts`, pin the implementation image for every selected layout under the digest
+the import records. With no selected layouts or any missing pin, the verifier skips this check
+and reports `not covered`. With all the pins, Lean reconstructs each supported layout from its
+TypeDef as for `layout-content`. A struct field index refers to the layout list for its slot.
+The extraction certificate equates a slot's published layouts with its selected layouts, so
+the check covers both. An unsupported declaration leaves the fact `not covered`. A conflicting
+supported row fails the audit even if another declaration is unsupported.
 
 For `dispatch-catalogs`, supply the method images and the images defining the classes they
 test. For `isinst` and `castclass`, Lean reads the token at the original instruction offset.
