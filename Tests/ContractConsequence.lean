@@ -168,7 +168,7 @@ def percentExact : OutcomeContract CIL.W64 CIL.W64 where
   pre _ _ := True
   footprint _ := []
   post v _ _ out := out = v
-  raises v _ := if v ≤ 100 then none else some .argumentOutOfRange
+  raises v _ := if v ≤ 100 then none else some (.runtime .argumentOutOfRange)
 
 def percentBounded : OutcomeContract CIL.W64 CIL.W64 :=
   { percentExact with post := fun _ _ _ out => out ≤ 100 }
@@ -760,7 +760,7 @@ theorem weaker_pre_not_refines : ¬ percentInRange.Refines percentUnguarded := f
 
 theorem weaker_pre_rejected : percentUnguarded.Refuted Extracted.program percent := by
   obtain ⟨_, _, failed, thrown⟩ := percent_exact.raising (input := 101) (initial := sample)
-    (exception := .argumentOutOfRange) trivial (by decide)
+    (exception := .runtime .argumentOutOfRange) trivial (by decide)
   exact .of_fault (input := 101) (initial := sample) trivial
     (by simp [thrown, ExecutionFault.definite]) failed
 
@@ -783,14 +783,14 @@ theorem smaller_footprint_rejected : addUnframed.Refuted Extracted.program addTo
 
 /-- A changed exception type: `Percent(101)` throws `ArgumentOutOfRangeException`. -/
 def percentRenamed : OutcomeContract CIL.W64 CIL.W64 :=
-  { percentBounded with raises := fun v _ => if v ≤ 100 then none else some .argument }
+  { percentBounded with raises := fun v _ => if v ≤ 100 then none else some (.runtime .argument) }
 
 theorem changed_exception_not_refines : ¬ percentExact.Refines percentRenamed := fun refines =>
   absurd (refines.raises 101 sample trivial) (by decide)
 
 theorem changed_exception_rejected : percentRenamed.Refuted Extracted.program percent := by
   obtain ⟨_, _, failed, thrown⟩ := percent_exact.raising (input := 101) (initial := sample)
-    (exception := .argumentOutOfRange) trivial (by decide)
+    (exception := .runtime .argumentOutOfRange) trivial (by decide)
   refine .of_fault (input := 101) (initial := sample) trivial
     (by simp [thrown, ExecutionFault.definite]) failed ?_
   simp [OutcomeContract.Violates, percentRenamed, thrown]

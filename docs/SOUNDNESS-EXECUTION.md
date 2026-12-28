@@ -20,7 +20,7 @@ properties with execution. Valid initial storage, references and authority are c
 | Total correctness | `Ensures`: precondition, terminating checked invocation, postcondition | A concrete-input theorem is not universal correctness. |
 | Loop termination | Invariant preservation, decreasing natural measure, checked iteration segments | Control-flow validation and fuel exhaustion do not prove termination. |
 | Helper composition | Proved `MethodContract` or `OutcomeContract`, with its premises satisfied | Existential helper fuel does not eliminate contract obligations. |
-| Named exception | Actual `.thrown E` execution, or the explicit `RaisesCLR` mapping | Unsupported instructions, invalid state, fuel exhaustion and general memory faults are not witnesses. |
+| Named exception | Actual `.thrown E` or `.thrownClass identity` execution, or the explicit `RaisesCLR` mapping | Unsupported instructions, invalid state, fuel exhaustion and general memory faults are not witnesses. |
 | Buffer contents | Checked write/readback, sequence predicates and confinement | Readability and write authority are separate. |
 
 `RaisesCLR` and `OutcomeContract.HoldsCLR` also name arithmetic overflow and divide-by-zero.

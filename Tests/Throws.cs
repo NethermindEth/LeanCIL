@@ -739,7 +739,7 @@ void CheckPercentVariants(ModuleDefinition image, MethodDefinition method, strin
           pre _ _ := True
           footprint _ := []
           post value _ _ result := result = value
-          raises value _ := if value ≤ 100 then none else some .argumentOutOfRange
+          raises value _ := if value ≤ 100 then none else some (.runtime .argumentOutOfRange)
         """;
     // Preserve both translated ldstr operands and the constructor signature. Change only the exception class.
     var site = method.Body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Newobj);

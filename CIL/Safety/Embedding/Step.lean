@@ -197,13 +197,13 @@ private theorem observer_ok {observed : Bool} {result : ExecutionResult FrameAct
 
 /-- A step that throws passed the unspecified-bits guard. -/
 private theorem observer_thrown {observed : Bool} {result : ExecutionResult FrameAction}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     (h : (if observed then .error (.unsupported "Instruction observes unspecified vector bits")
-      else result) = .error (.thrown exception)) :
-    observed = false ∧ result = .error (.thrown exception) := by
+      else result) = .error exception.fault) :
+    observed = false ∧ result = .error exception.fault := by
   cases observed with
   | false => exact ⟨rfl, h⟩
-  | true => cases h
+  | true => cases exception <;> cases h
 
 /-- A goal guarded by an observer check that passed reduces directly to its else branch. -/
 private theorem observer_if_false {observed : Bool} {result expected : ExecutionResult FrameAction}
@@ -866,19 +866,19 @@ theorem step_relabel (op : CIL.Instruction) : StepRelabel op := by
     renamed pc. -/
 def StepRaise (op : CIL.Instruction) : Prop :=
   ∀ (expected actual : CIL.Method) (r : Nat → Nat) (pc q : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) (m : Memory) (exception : ExceptionType),
+    (frame : Frame) (stack : List Value) (m : Memory) (exception : ExceptionIdentity),
     StepContext expected actual r op pc q →
-    step expected op pc args frame stack m = .error (.thrown exception) →
-    step actual (op.relabel r) q args frame stack m = .error (.thrown exception)
+    step expected op pc args frame stack m = .error exception.fault →
+    step actual (op.relabel r) q args frame stack m = .error exception.fault
 
 /-- The shared tail of `step` throws only from `instruction`, which both steps share. -/
 theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
-    {stack : List Value} {frame : Frame} {m : Memory} {exception : ExceptionType}
+    {stack : List Value} {frame : Frame} {m : Memory} {exception : ExceptionIdentity}
     (op : CIL.Instruction)
     (arity : pureArity (op.relabel r) = pureArity op)
     (base : pureArity op ≠ none → BaseRelabel op)
-    (plain : pureArity op = none → instruction op stack m = .error (.thrown exception) →
-      instruction (op.relabel r) stack m = .error (.thrown exception))
+    (plain : pureArity op = none → instruction op stack m = .error exception.fault →
+      instruction (op.relabel r) stack m = .error exception.fault)
     (next : op.continues = true → r (pc + 1) = q + 1)
     (h : (match pureArity op with
     | some argc =>
@@ -893,7 +893,7 @@ theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
     | none => do
       let __x ← instruction op stack m
       Pure.pure (FrameAction.next (pc + 1) __x.snd frame __x.fst)) =
-        Except.error (.thrown exception)) :
+        Except.error exception.fault) :
     (match pureArity (op.relabel r) with
     | some argc =>
       if stack.length < argc then Except.error ExecutionFault.invalidState
@@ -907,7 +907,7 @@ theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
     | none => do
       let __x ← instruction (op.relabel r) stack m
       Pure.pure (FrameAction.next (q + 1) __x.snd frame __x.fst)) =
-        Except.error (.thrown exception) := by
+        Except.error exception.fault := by
   rw [arity]
   cases hp : pureArity op with
   | none =>
@@ -923,7 +923,7 @@ theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
     rw [hp] at h
     simp only at h ⊢
     split at h
-    · cases h
+    · cases exception <;> cases h
     · rename_i short
       simp only [short, ↓reduceIte]
       simp only [bind, Except.bind] at h ⊢
@@ -939,7 +939,7 @@ theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
           cases hc : List.mapM (checkedValue m) (List.map Value.scalar result) with
           | error _ => rw [hc] at h; cases h; rfl
           | ok _ => rw [hc] at h; cases h
-        · cases h
+        · cases exception <;> cases h
 
 set_option hygiene false in
 /-- Throws from an instruction that `step` handles only in its shared tail. -/
@@ -958,15 +958,23 @@ set_option hygiene false in
     cannot throw. -/
 macro "fallback_raise_vacuous" : tactic => `(tactic|
   exact fallback_raise (profile := expected.profile) _ rfl (fun absent => absurd rfl absent)
-    (fun _ ran => by unfold instruction at ran; dsimp only at ran; split at ran <;> cases ran)
+    (fun _ ran => by
+      unfold instruction at ran
+      dsimp only at ran
+      split at ran <;> cases action <;> cases ran)
     context.next h)
+
+set_option hygiene false in
+/-- Success and faults outside both exception families cannot witness the requested throw. -/
+macro "exclude_raise" : tactic => `(tactic| (
+  first | (cases h; done) | (cases action <;> cases h; done)))
 
 set_option hygiene false in
 /-- Replays the shared monadic prefix of both steps up to the bind that throws. -/
 macro "raise_lockstep" : tactic => `(tactic| (
   repeat (rcases except_bind_error h with found | ⟨_, found, h⟩ <;> simp only [found,
     error_bind_eq, ok_bind_eq])
-  first | exact h | cases h))
+  first | exact h | exclude_raise))
 
 set_option hygiene false in
 /-- Splits an optional lookup shared by both steps before a throw. -/
@@ -975,7 +983,7 @@ macro "lookup_raise" : tactic => `(tactic| (
   · rename_i found
     (try simp only [found])
     raise_lockstep
-  · cases h))
+  · exclude_raise))
 
 -- Instructions with a dedicated case in `step`.
 
@@ -1045,7 +1053,7 @@ theorem step_raise_callvirt (method : CIL.Extraction.MethodRef) :
     rw [context.environment]
     exact modelStep_move_error context.profile h
   simp only [linked] at h ⊢
-  cases link <;> try cases h
+  cases link <;> try exclude_raise
   all_goals
     by_cases short : stack.length < method.argumentCount
     · simp [short] at h
@@ -1069,14 +1077,14 @@ theorem step_raise_newobj (constructor : Extraction.MethodRef) :
   cases link
   case aggregate callee size =>
     by_cases short : (size = 0 || stack.length < constructor.parameters.length) = true
-    · simp only [short, ↓reduceIte] at h; cases h
+    · simp only [short, ↓reduceIte] at h; exclude_raise
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       raise_lockstep
   case holder callee size field =>
     by_cases short :
         (size.val < field.offset + spanFieldSize || stack.length < constructor.parameters.length) =
           true
-    · simp only [short, ↓reduceIte] at h; cases h
+    · simp only [short, ↓reduceIte] at h; exclude_raise
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       raise_lockstep
   case object callee bases size =>
@@ -1084,7 +1092,7 @@ theorem step_raise_newobj (constructor : Extraction.MethodRef) :
     · simp [short] at h
     · simp only [short, ↓reduceIte] at h ⊢
       raise_lockstep
-  all_goals first | cases h | (simp [unlinkedCall] at h)
+  all_goals first | exclude_raise | (simp [unlinkedCall] at h)
 
 #print axioms step_raise_newobj
 
@@ -1100,7 +1108,7 @@ theorem step_raise_ret : StepRaise .ret := by
   repeat' first
     | (split at h <;> simp_all only)
     | raise_lockstep
-    | cases h
+    | exclude_raise
 
 #print axioms step_raise_ret
 
@@ -1242,7 +1250,7 @@ theorem step_raise_instruction (op : CIL.Instruction)
   rw [dispatch] at raised
   rw [relabels, dispatch]
   split at raised
-  · cases raised
+  · cases exception <;> cases raised
   · rename_i observed
     simp only [observed, Bool.false_eq_true, ↓reduceIte] at raised ⊢
     cases found : instruction op stack memory with
@@ -1264,22 +1272,22 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
     repeat' first
       | solve | raise_lockstep
       | solve | simp [unlinkedCall] at h
-      | cases h
+      | exclude_raise
       | (split at h <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢)
   case localloc =>
     plain_cases
     rw [context.declared]
     unfold localAllocation at h ⊢
     split at h
-    · split at h <;> first | raise_lockstep | cases h
-    · cases h
+    · split at h <;> first | raise_lockstep | exclude_raise
+    · exclude_raise
   case newarr =>
     stack_cases =>
       first
         | fallback_raise_vacuous
         | (simp only [CIL.Method.elementShape, context.environment] at h ⊢
            dsimp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢
-           first | cases h | raise_lockstep)
+           first | exclude_raise | raise_lockstep)
   case div | div_un | rem | rem_un | add_ovf | add_ovf_un | sub_ovf | sub_ovf_un | mul_ovf
     | mul_ovf_un => exact step_raise_faulting _ rfl
   case conv_ovf target => exact step_raise_conv_ovf target
@@ -1335,20 +1343,20 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
       unfold initializeSpanHome at h ⊢
       split at h
       · lookup_raise
-      · cases h
-    all_goals first | solve | raise_lockstep | cases h
+      · exclude_raise
+    all_goals first | solve | raise_lockstep | exclude_raise
   case ldelem_any | stelem_any | ldelema =>
     plain_cases
     simp only [CIL.Method.elementShape, context.environment] at h ⊢
     dsimp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢
-    first | cases h | raise_lockstep
+    first | exclude_raise | raise_lockstep
   case ldtoken operand =>
     cases operand <;> plain_cases
     case type => raise_lockstep
     case field => rw [staticAddress_congr context.statics]; raise_lockstep
   case stsfld =>
     plain_cases
-    cases h
+    exclude_raise
   case ret => exact step_raise_ret
   case throw =>
     explicit_intro
@@ -1356,11 +1364,11 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
   case leave =>
     explicit_intro
     unfold leaveStep at h
-    split at h <;> cases h
+    split at h <;> exclude_raise
   case endfinally =>
     explicit_intro
     unfold endFinallyStep at h
-    repeat' first | (cases h; done) | split at h
+    repeat' first | (exclude_raise; done) | split at h
   case unadmitted =>
     explicit_intro
     exact h

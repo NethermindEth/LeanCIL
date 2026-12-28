@@ -61,7 +61,7 @@ const string countContract = """
         formObject memory (.address literal) = .ok (.object (.address literal))
       footprint _ := []
       post count before after values := after = before.enterActivation ∧ values = [.scalar (.i32 count)]
-      raises count _ := if count.toInt < 0 then some .argumentOutOfRange else none
+      raises count _ := if count.toInt < 0 then some (.runtime .argumentOutOfRange) else none
     """;
 const string positive = """
     /-- The compiled guard satisfies both branches for every count and bound parameter name. -/
@@ -71,7 +71,7 @@ const string positive = """
       by_cases negative : count.toInt < 0
       · simp only [negative, ite_true] at ran
         simpa only [contract, negative, ite_true] using
-          (RaisesCLR.of_invoke ran (exception := .argumentOutOfRange) rfl)
+          (RaisesCLR.of_invoke ran (exception := .runtime .argumentOutOfRange) rfl)
       · simp only [negative, ite_false] at ran
         simp only [contract, negative, ite_false]
         exact ⟨fuel, _, _, ran, Confined.enterActivation _ _, _, rfl, rfl, rfl⟩

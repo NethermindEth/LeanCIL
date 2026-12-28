@@ -692,7 +692,7 @@ const string NullPoolContract = """
       pre _ memory := memory.WellFormed
       footprint _ := []
       post _ _ _ _ := True
-      raises _ _ := some .nullReference
+      raises _ _ := some (.runtime .nullReference)
     """;
 File.WriteAllText(Path.Combine(package, "Rent.lean"), $$"""
     import Extracted
@@ -716,7 +716,7 @@ File.WriteAllText(Path.Combine(package, "Rent.lean"), $$"""
     theorem RentGate.correctness : RentGate.contract.Holds Extracted.program 0 := by
       intro _ memory wellFormed
       obtain ⟨home, entered, enter⟩ := RentGate.entry.checked memory .null wellFormed
-      show Raises Extracted.program RentGate.rent [.object .null] memory .nullReference
+      show Raises Extracted.program RentGate.rent [.object .null] memory (.runtime .nullReference)
       have ran : ∃ fuel, invoke Extracted.program fuel RentGate.rent [.object .null] memory =
           .error ⟨RentGate.rent, 1, .thrown .nullReference⟩ := by
         cil_checked_steps [enter.setup]

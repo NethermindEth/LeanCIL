@@ -217,7 +217,7 @@ theorem invoke_extend {base linked : CIL.Program} (links : Links base linked) (f
 
 /-- A raised exception is not `invalidState`, so it is raised in every linked program. -/
 theorem Raises.extend {base linked : CIL.Program} {method : Nat} {args : List Value}
-    {memory : Memory} {exception : ExceptionType}
+    {memory : Memory} {exception : ExceptionIdentity}
     (raised : Raises base method args memory exception)
     (links : Links base linked) :
     Raises linked method args memory exception := by
@@ -226,7 +226,7 @@ theorem Raises.extend {base linked : CIL.Program} {method : Nat} {args : List Va
   intro located same
   cases same
   rw [thrown]
-  exact nofun
+  exact (ExecutionFault.invalidState_ne_raise exception).symm
 
 /-- A contract proved on `base` holds at the same index in every program that links it. -/
 theorem MethodContract.Holds.extend {Input Output : Type} {c : MethodContract Input Output}

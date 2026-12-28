@@ -7,7 +7,7 @@ import CIL.Safety.LoopOutcome
 import CIL.Safety.LoopScaffold
 
 open CIL.Safety
-open CIL (W32 ExceptionType)
+open CIL (W32)
 namespace ExampleProof
 
 bind_method countUntil untilBody :=
@@ -22,7 +22,7 @@ def bumpContract : OutcomeContract (W32 × W32) W32 where
   pre _ _ := True
   footprint _ := []
   post input _ _ v := v = input.1 + 1
-  raises input _ := if input.1 = input.2 then some .invalidOperation else none
+  raises input _ := if input.1 = input.2 then some (.runtime .invalidOperation) else none
 
 theorem bump_holds : bumpContract.Holds Extracted.program bump := by
   rintro ⟨count, limit⟩ m -
@@ -35,8 +35,8 @@ theorem bump_holds : bumpContract.Holds Extracted.program bump := by
     exact ⟨Confined.enterActivation _ m, _, rfl, rfl⟩
 
 /-- `CountUntil` raises exactly when the input exceeds the limit, after `limit` successful calls. -/
-def untilRaises (value limit : W32) : Option ExceptionType :=
-  if limit.toNat < value.toNat then some .invalidOperation else none
+def untilRaises (value limit : W32) : Option ExceptionIdentity :=
+  if limit.toNat < value.toNat then some (.runtime .invalidOperation) else none
 
 bind_entry entry (value limit : W32) := untilBody
   with [.scalar (.i32 value), .scalar (.i32 limit)] from Memory.empty
@@ -125,7 +125,7 @@ theorem outcome (holds : bumpContract.Holds Extracted.program bump) (value limit
 
 /-- The outcome `CountUntil` reaches from its arguments: `untilRaises` of them, or a normal
 return. -/
-def untilOutcome : List Value → Memory → Option ExceptionType
+def untilOutcome : List Value → Memory → Option ExceptionIdentity
   | [.scalar (.i32 value), .scalar (.i32 limit)], _ => untilRaises value limit
   | _, _ => none
 

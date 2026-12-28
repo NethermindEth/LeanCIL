@@ -104,13 +104,13 @@ theorem throwing_embeds : MethodEmbeds [actual, thrower] 0 expected := by cil_em
 
 /-- The expected invocation raises from the allocated child frame. -/
 theorem expected_raises :
-    Safety.Raises [expected, thrower] 0 [] empty .invalidOperation :=
+    Safety.Raises [expected, thrower] 0 [] empty (.runtime .invalidOperation) :=
   ⟨10, ⟨1, 0, .thrown .invalidOperation⟩, rfl, rfl⟩
 #print axioms expected_raises
 
 /-- Named exceptions transfer with the retained numeric allocation layout. -/
 theorem actual_raises :
-    Safety.Raises [actual, thrower] 0 [] empty .invalidOperation :=
+    Safety.Raises [actual, thrower] 0 [] empty (.runtime .invalidOperation) :=
   throwing_embeds.raises expected_raises
 #print axioms actual_raises
 
