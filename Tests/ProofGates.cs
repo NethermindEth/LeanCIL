@@ -100,13 +100,7 @@ const string PastEnd = """
       let entries : Array Nat := #[]
       if entries[1]! == 7 then logInfo "seven"
     """;
-string Correctness(string name, string support, string operation, string prefix = "", string tactic = "") => $$"""
-    import Extracted
-    import CIL.Safety.SymbolicExecution
-    import CIL.Safety.MethodContract
-    import {{support}}Support
-    open CIL.Safety
-    {{prefix}}
+string ArithmeticContract(string name, string operation) => $$"""
     /-- The extracted method returns wrapping arithmetic of its arguments and keeps caller memory. -/
     def {{name}}.contract : MethodContract (CIL.W64 × CIL.W64) where
       args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
@@ -114,6 +108,16 @@ string Correctness(string name, string support, string operation, string prefix 
       footprint _ := []
       post input initial final values :=
         final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
+    """;
+string Correctness(string name, string support, string operation, string prefix = "", string tactic = "",
+    bool sharedContract = false) => $$"""
+    import Extracted
+    import CIL.Safety.SymbolicExecution
+    import CIL.Safety.MethodContract
+    import {{support}}Support
+    open CIL.Safety
+    {{prefix}}
+    {{(sharedContract ? "" : ArithmeticContract(name, operation))}}
     /-- The extracted method meets its contract in arbitrary caller memory. -/
     theorem {{name}}.correctness : {{name}}.contract.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
@@ -462,6 +466,7 @@ NoRejectedCertificates(all);
 Expect(Directory.GetDirectories(Path.Combine(outputs, "builds")).Length == 4 &&
     Assembly(Row(all, "production")) == Assembly(Row(all, "baseline", "x64-v3")),
     "Production and baseline, with the same project and properties, did not share one build");
+CheckExpectedContract(Assembly(Row(all, "production")), Assembly(Row(all, "reordered")));
 foreach (var (variant, profile, witness) in
     new[] { ("wrong-xor", "x64-v3", "WrongXor"), ("wrong-sub", "scalar", "WrongSub") })
 {
@@ -1182,6 +1187,87 @@ foreach (var (theorem, refusal) in claims)
 }
 Expect(claimRun.Code == 1, "Refused gate theorems did not fail the run:\n" + claimRun.Output);
 Console.WriteLine("PASS gate theorems name their entry method through bind_method and HoldsGiven");
+
+void CheckExpectedContract(string baseline, string reordered)
+{
+    const string constant = "Reviewed.contract";
+    var reviewed = "import CIL.Safety.MethodContract\nopen CIL.Safety\n" +
+        ArithmeticContract("Reviewed", "+") + "\n" + ArithmeticContract("Other", "+") + "\n";
+    using var verifier = new Program();
+    var digest = verifier.ContractClosureDigest(Path.Combine(directory, "review-probe"), "FirstSupport",
+        reviewed, constant);
+    var support = Path.Combine(package, "FirstSupport.lean");
+    var original = File.ReadAllText(support);
+    var catalog = Path.Combine(package, "Reviewed.json");
+    var pinnedManifest = Path.Combine(directory, "pinned.json");
+    var pinnedResults = Path.Combine(directory, "pinned-results.json");
+    File.WriteAllText(Path.Combine(package, "Reviewed.lean.in"),
+        Correctness("@name@", "First", "+", sharedContract: true));
+    File.WriteAllText(pinnedManifest, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = "Package", outputRoot = "PinnedOutputs", defaults = new { assembly = baseline },
+        catalogs = new[] { "Package/Reviewed.json" }, gates = Array.Empty<object>()
+    }));
+    void Catalog(string name, string sha256) => File.WriteAllText(catalog, JsonSerializer.Serialize(new
+    {
+        schema = 1, generatedRoot = "ReviewedBindings", families = new[] { new
+        {
+            template = "Reviewed.lean.in", rows = new[] { new { name, sha256 } },
+            gate = new
+            {
+                name = "pin", method = "Methods::First(ulong,ulong)", profiles = scalar,
+                proof = "Sum.lean", theorem = "@name@.correctness",
+                expectedContract = new { constant, sha256 = "@sha256@" },
+                variants = new[] { new { name = "swap", assembly = reordered,
+                    expect = "certifies", program = "different" } }
+            }
+        } }
+    }));
+    JsonElement[] RunPinned(string? failure = null)
+    {
+        string[] only = failure is null ? [] : ["--only", "pin/scalar/production"];
+        var run = Execute([.. cli, "gates", pinnedManifest, "--results", pinnedResults, .. only]);
+        Expect(run.Code == (failure is null ? 0 : 1), "Unexpected contract check result:\n" + run.Output);
+        var rows = JsonDocument.Parse(File.ReadAllText(pinnedResults)).RootElement.GetProperty("rows")
+            .EnumerateArray().ToArray();
+        if (failure is null) return rows;
+        var row = rows.Single();
+        Expect(Text(row, "id") == "pin/scalar/production" && Text(row, "status") == "failed" &&
+            Text(row, "error")!.Contains(failure, StringComparison.Ordinal) &&
+            !File.Exists(Path.Combine(Text(row, "output")!, "verified.json")),
+            "An unexpected contract was certified or the failure did not name its gate:\n" + run.Output, row);
+        return rows;
+    }
+    try
+    {
+        File.WriteAllText(support, reviewed);
+        Catalog("Reviewed", digest);
+        var rows = RunPinned();
+        Expect(rows.Length == 2 && StatementStatus(Row(rows, "swap", gate: "pin")) == "same",
+            "The variant did not prove production's reviewed statement");
+        foreach (var row in rows)
+        {
+            var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(row, "output")!, "verified.json")));
+            var pin = report.RootElement.GetProperty("statementIdentity").GetProperty("expectedContract");
+            Expect(Text(pin, "constant") == constant && Text(pin, "sha256") == digest &&
+                Text(row.GetProperty("expectedContract"), "sha256") == digest,
+                "A gate or certificate omitted the reviewed contract", row);
+        }
+        // Only the expected digest changes. A cached proof of the old request cannot satisfy this one.
+        Catalog("Reviewed", new string('0', 64));
+        RunPinned("closure SHA-256");
+        Catalog("Other", digest);
+        RunPinned("Expected contract " + constant);
+        Catalog("Reviewed", digest);
+        File.WriteAllText(support, reviewed.Replace("pre _ _ := True", "pre input _ := input.1 = 0"));
+        RunPinned("closure SHA-256");
+    }
+    finally
+    {
+        File.WriteAllText(support, original);
+    }
+    Console.WriteLine("PASS reviewed catalog contract, generated proof, variant, stale digest and changed premise");
+}
 
 static void CheckContractSpineScaling()
 {
