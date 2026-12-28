@@ -76,6 +76,7 @@ theorem ObjectAllocationEffect.literals {memory result : Memory} {type : Runtime
   | field _ _ allocation ih =>
     have literals := allocate_literals allocation
     exact literals.trans ih
+  | limited _ _ ih => exact ih
 #print axioms ObjectAllocationEffect.literals
 
 /-- Every checked dispatcher effect leaves the literal bindings as they were. -/

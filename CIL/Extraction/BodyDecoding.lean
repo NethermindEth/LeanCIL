@@ -2,6 +2,7 @@ import CIL.Extraction.MetadataBinding
 import CIL.Extraction.PinnedIndex
 import CIL.Extraction.Prefixes
 import CIL.Extraction.ExceptionRegions
+import CIL.Extraction.Folds
 import Std.Data.TreeMap
 import Std.Data.TreeMap.Lemmas
 
@@ -583,6 +584,8 @@ private def checkTable (env : MetadataEnv) (frame : Frame)
     if table.contains token then throw (.duplicateToken token)
     let checked := match operand with
       | .call site => checkCallOperand env frame token site (callImportSlot imports site)
+      | .field owner index held name true =>
+        checkFieldOperand env frame token owner index held name true (deferCache := true)
       | _ => checkEntryIn env frame token operand
     let facts <- checked.mapError BodyError.metadata
     checkTable env frame imports rest (table.insert token (operand, facts))
@@ -720,6 +723,32 @@ private def decodeSection (tokens : Std.TreeMap Nat (RawOperand × TokenFacts))
       fields.length % width == 0 do throw .invalidSection
   decodeClauses tokens starts.get codeLength count fat (fields.length / width) 0 fields
 
+/-- Only a complete fold can erase a generic cache access without identifying its storage.
+    The two loads and the store must use the same instantiated owner as the callback. -/
+private def cacheFieldAt (code : List RawInstruction) (roles : Array (Option FoldRole))
+    (handlers : List ExceptionClause) (pc : Nat) : Bool :=
+  let atHead := fun start =>
+    roles[start]? == some (some .head) && delegateCacheFold start (code.drop start) &&
+      handlers.all fun handler =>
+        handler.handlerStart ≤ start || start + delegateCacheRoles.length ≤ handler.handlerStart
+  let receiverOffset := 4
+  let storeOffset := delegateCacheRoles.length - 1
+  atHead pc || (receiverOffset ≤ pc && atHead (pc - receiverOffset)) ||
+    (storeOffset ≤ pc && atHead (pc - storeOffset))
+
+/-- Every use of a deferred token must be inside a recognized delegate cache.
+    An unused token supplies no evidence for the exception to the static storage rule. -/
+def checkCacheFields (entries : List (Nat × RawOperand)) (statics : List (Nat × Nat))
+    (code : List RawInstruction) (handlers : List ExceptionClause) : Except BodyError Unit := do
+  let deferred := entries.filterMap fun (token, operand) =>
+    if cacheFieldCandidate operand then some token else none
+  if deferred.isEmpty then return ()
+  let roles := (foldRoles code).toArray
+  for token in deferred do
+    let sites := statics.filterMap fun (pc, used) => if used == token then some pc else none
+    if sites.isEmpty || !sites.all (cacheFieldAt code roles handlers) then
+      throw (.metadata (.instantiatedStaticField token))
+
 /-- Decode the complete instruction stream under the checked header and operand table, then the
     exception section after it, whose clauses must pass `checkRegions`. -/
 private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : BodyEvidence)
@@ -736,6 +765,7 @@ private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : Body
   let instructions ← resolveCodeBranches starts code.length raw
   let handlers ← decodeSection tokens starts code.length raw.length header sectionBytes
   (checkRegions instructions handlers).mapError BodyError.regions
+  checkCacheFields body.tokens.operands statics instructions handlers
   .ok { maxStack := header.maxStack, initLocals := header.initLocals,
         localSignature := header.localSignature, code := instructions, statics := statics,
         handlers := handlers }

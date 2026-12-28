@@ -1,7 +1,7 @@
-import StrictBinding.GenericConstraints
+import StrictBinding.DispatchCatalogs
 import StrictBinding.StaticData
 
-/-! Reconstruct explicit and sequential scalar value layouts from the pinned PE metadata. -/
+/-! Reconstruct explicit and sequential value layouts from the pinned PE metadata. -/
 
 namespace StrictBinding
 
@@ -48,20 +48,47 @@ def decodeInlineLength (blob : List Nat) : Option Nat := do
   guard (0 < length && length < 2^31)
   return length
 
-/-- A top-level scalar value layout and its sole optional InlineArray attribute blob.
-    Unmodeled attributes, interfaces, generics and nonscalar fields leave coverage partial. -/
-def layoutSource (images : List PreparedImage) (identity : String) (levels : List CIL.TypeLevel) :
+/-- The integer storage of a primitive or an enum's physical value__ field. -/
+private def integerStorage (code : Nat) : Option FieldType :=
+  ((primitiveName code).bind spelled?).bind primitiveField
+
+/-- A value field's physical definition selects one row by scope and enclosing declarations.
+    Its index is local to this extraction or import slot. -/
+private def fieldStorage (images : List PreparedImage) (image : PreparedImage)
+    (layouts : List RawLayout) (owner : String) (signature : SigType) :
+    Except AuditError (Option FieldType) := do
+  if let .primitive code := signature then return integerStorage code
+  let .named true token := signature | return none
+  let some (target, row) ← (ClassDispatch.testDefinition images image token).run | return none
+  let (kind, arity) ← physicalTypeShape target row
+  unless arity == 0 do return none
+  if kind == .enum then return integerStorage (← physicalEnumCode target row)
+  unless kind == .valueType do throw (.layoutMismatch owner)
+  let some levels ← (ClassDispatch.declarationLevels target false row row).run | return none
+  let some name := ClassName.signatureName? ⟨levels⟩ | return none
+  let identity := target.identity ++ "::" ++ name
+  let candidates := layouts.zipIdx.filter fun (layout, _) =>
+    layout.declaration == levels && layout.identity == identity &&
+      layout.generic.isNone && layout.genericArguments.isNone
+  let [(_, index)] := candidates | throw (.layoutMismatch owner)
+  return some (.aggregate index)
+
+/-- A nongeneric value layout and its sole optional InlineArray attribute blob.
+    Unmodeled attributes, interfaces, generics and unsupported fields leave coverage partial. -/
+def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
+    (identity : String) (levels : List CIL.TypeLevel) :
     Except AuditError (Option (RawLayout × Option (List Nat))) := do
   let some (scope, name) := namedType (.aggregate identity 0) | return none
   let some image := images.find? (·.identity == String.ofList scope) | return none
-  let [level] := levels | return none
-  let some space := level.typeNamespace.bytes? | throw (.layoutMismatch identity)
-  let some simple := level.name.bytes? | throw (.layoutMismatch identity)
-  let some owner ← enumDefinition? image 0 [space, simple] | throw (.layoutMismatch identity)
+  if levels.isEmpty then return none
+  let some columns := levels.mapM fun level => do
+    pure [← level.typeNamespace.bytes?, ← level.name.bytes?]
+    | throw (.layoutMismatch identity)
+  let some owner ← enumDefinition? image 0 columns.flatten | throw (.layoutMismatch identity)
   let (kind, arity) ← physicalTypeShape image owner
   unless kind == .valueType && arity == 0 do return none
-  unless (if space.isEmpty then simple else space ++ [46] ++ simple) == bytesOf (String.ofList name)
-    do throw (.layoutMismatch identity)
+  unless ClassName.signatureName? ⟨levels⟩ == some (String.ofList name) do
+    throw (.layoutMismatch identity)
   let flags ← image.layout.cellOfRow image.view Table.typeDef owner typeDefFlagsColumn
   let layoutKind := flags &&& 0x18
   let explicit := layoutKind == 0x10
@@ -90,29 +117,31 @@ def layoutSource (images : List PreparedImage) (identity : String) (levels : Lis
     if fieldFlags &&& 0x10 != 0 then continue
     if fieldFlags &&& 0x1000 != 0 then return none
     let signature ← image.layout.blobAt image.view (← cell 2)
-    let .ok (.primitive code) := decodeFieldSig signature | return none
-    let some storage := ((primitiveName code).bind spelled?).bind primitiveField | return none
+    let .ok decoded := decodeFieldSig signature | return none
+    let some storage ← fieldStorage images image layouts identity decoded | return none
     let row := offsets[StrictBinding.tokenOf Table.field field]?
     let offset ← row.mapM fun index => image.layout.cellOfRow image.view fieldLayoutTable index 0
     unless offset.isSome == explicit do throw (.layoutMismatch identity)
     fields := fields.push { type := storage, offset }
   if inlineBlob.isSome && (explicit || declaredSize > 0 || fields.size != 1) then
     throw (.layoutMismatch identity)
-  return some ({ identity, declaration := [level], explicit, packing, declaredSize,
+  return some ({ identity, declaration := levels, explicit, packing, declaredSize,
                  fields := fields.toList }, inlineBlob)
 
 /-- The physical layout includes the repeat count read from its defining TypeDef's attribute. -/
-def physicalLayout (images : List PreparedImage) (identity : String) (levels : List CIL.TypeLevel) :
+def physicalLayout (images : List PreparedImage) (layouts : List RawLayout)
+    (identity : String) (levels : List CIL.TypeLevel) :
     Except AuditError (Option RawLayout) := do
-  let some (raw, blob) ← layoutSource images identity levels | return none
+  let some (raw, blob) ← layoutSource images layouts identity levels | return none
   let some bytes := blob | return some { raw with inlineLength := none }
   let some length := decodeInlineLength bytes | throw (.layoutMismatch identity)
   return some { raw with inlineLength := some length }
 
 /-- A supported physical layout must agree in every field, including its flags and interfaces. -/
-private def checkOneLayout (images : List PreparedImage) (layout : RawLayout) :
+private def checkOneLayout (images : List PreparedImage) (layouts : List RawLayout)
+    (layout : RawLayout) :
     Except AuditError Bool := do
-  let some actual ← physicalLayout images layout.identity layout.declaration | return false
+  let some actual ← physicalLayout images layouts layout.identity layout.declaration | return false
   if actual = layout then return true
   throw (.layoutMismatch layout.identity)
 
@@ -121,7 +150,7 @@ def checkLayoutContent (images : List PinnedImage) (layouts : List RawLayout)
     (imports : List CIL.ImportSlot) : Except AuditError Bool := do
   if layouts.isEmpty then return false
   let prepared ← prepare images
-  let coverage ← layouts.mapM (checkOneLayout prepared)
+  let coverage ← layouts.mapM (checkOneLayout prepared layouts)
   return imports.isEmpty && coverage.all id
 
 /-- The consumer's coverage bit is the result of checking the entire extraction's layout list. -/
@@ -138,7 +167,7 @@ theorem LayoutContentChecked.physical {images : List PinnedImage} {layouts : Lis
     {imports : List CIL.ImportSlot} (checked : LayoutContentChecked images layouts imports true) :
     ∃ prepared, prepare images = .ok prepared ∧
       ∀ layout ∈ layouts,
-        physicalLayout prepared layout.identity layout.declaration = .ok (some layout) := by
+        physicalLayout prepared layouts layout.identity layout.declaration = .ok (some layout) := by
   have done : checkLayoutContent images layouts imports = .ok true := by
     cases result : checkLayoutContent images layouts imports with
     | error err => simp [LayoutContentChecked, result, Except.toOption] at checked
@@ -170,7 +199,8 @@ theorem LayoutContentChecked.inlineLength {images : List PinnedImage} {layouts :
     {layout : RawLayout} (member : layout ∈ layouts) {length : Nat}
     (count : layout.inlineLength = some length) :
     ∃ prepared raw bytes, prepare images = .ok prepared ∧
-      layoutSource prepared layout.identity layout.declaration = .ok (some (raw, some bytes)) ∧
+      layoutSource prepared layouts layout.identity layout.declaration =
+        .ok (some (raw, some bytes)) ∧
       decodeInlineLength bytes = some length := by
   obtain ⟨prepared, built, read⟩ := checked.physical
   have result := read layout member

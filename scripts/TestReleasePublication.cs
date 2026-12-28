@@ -43,13 +43,19 @@ Reject(() => ReleasePlan.For("bad", "refs/heads/main", "push", null));
 
 static HttpResponseMessage Data(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
-var workflow = File.ReadAllText(".github/workflows/release-library.yml");
+var workflow = File.ReadAllText(".github/workflows/release-library.yml").ReplaceLineEndings("\n");
 Check(workflow.Contains("pattern: certified-library-release-*-*") &&
     workflow.Contains("name: certified-library-release-bundle") &&
     workflow.Contains("name: certified-library-release-${{ matrix.rid }}"), "Bundle matches runtime download");
+const string mainPush = "github.ref == 'refs/heads/main' && github.event_name == 'push'";
 Check(workflow.Contains("startsWith(github.ref, 'refs/tags/v') ||") &&
-    workflow.Contains("(github.ref == 'refs/heads/main' && github.event_name == 'push')") &&
+    workflow.Contains($"({mainPush})") &&
     !workflow.Contains("pull_request"), "Unexpected release trigger");
+Check(workflow.Contains("\n  group: release-library-${{ github.ref }}" +
+    "${{ github.ref_type == 'branch' && github.event_name == 'workflow_dispatch' && '-manual' || '' }}\n"),
+    "Manual branch validation must run separately from publication on the same ref");
+Check(workflow.Contains("\n  cancel-in-progress: ${{ " + mainPush + " && github.run_attempt == '1' }}\n"),
+    "Only a new push to main may cancel a running release");
 
 async Task CheckPlanning(bool complete)
 {

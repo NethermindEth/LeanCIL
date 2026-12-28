@@ -97,9 +97,13 @@ internal static class ManagedPointers
         return GenericEvidence.RuntimePrimitive(type) ?? GenericEvidence.Atom(type);
     }
 
-    internal static string SignatureEvidence(IMethodSignature signature) =>
-        $"{{ result := {TypeEvidence(signature.ReturnType)}, parameters := " +
-        $"[{string.Join(", ", signature.Parameters.Select(parameter => TypeEvidence(parameter.ParameterType)))}] }}";
+    // An instance target's address reaches only a delegate, so its signature omits the receiver and keeps any type.
+    internal static string SignatureEvidence(IMethodSignature signature)
+    {
+        Func<TypeReference, string> render = signature.HasThis ? GenericEvidence.CallableArgument : TypeEvidence;
+        return $"{{ result := {render(signature.ReturnType)}, parameters := " +
+            $"[{string.Join(", ", signature.Parameters.Select(parameter => render(parameter.ParameterType)))}] }}";
+    }
 
     internal static string IdentityEvidence(MethodDefinition method)
     {

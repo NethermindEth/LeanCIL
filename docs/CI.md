@@ -558,7 +558,11 @@ Microsoft's .NET download hosts.
   verification run and attempt to post the [neutral check](#proof-cost) on the PR head.
 
 The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushes to
-`main`, `v*` tags and manual dispatch. A main push skips the build if all three platform descriptors
+`main`, `v*` tags and manual dispatch. Each new push to `main` cancels an older release run on
+that branch. Reruns cannot cancel an active build. Manual branch checks run separately, and
+pushes and manual runs on the same version tag share a queue.
+
+A main push skips the build if all three platform descriptors
 are already uploaded for its [source key](performance/LibraryDistribution.md). Otherwise each
 platform installs the pinned Lean toolchain, certifies `CIL` and `StrictBinding`, packages the library
 and verifies the roundtrip with `Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each

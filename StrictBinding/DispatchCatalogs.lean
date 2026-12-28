@@ -20,7 +20,7 @@ private def signatureValue (read : Except AuditError α) : Reading α :=
 
 /-- The physical namespace and simple name of each enclosing declaration. Interfaces still
     require unambiguous spelling in the catalog's atom representation. -/
-private def declarationLevels (image : PreparedImage) (isInterface : Bool) :
+def declarationLevels (image : PreparedImage) (isInterface : Bool) :
     Nat → Nat → Reading (List TypeLevel)
   | 0, row => throwThe AuditError (.typeDefMismatch row .nesting)
   | fuel + 1, row => do

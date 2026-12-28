@@ -29,6 +29,7 @@ const string DispatchOverrideCases = "Tests/StrictBinding/DispatchOverrideCases.
 const string TwoCatalogCases = "Tests/StrictBinding/TwoCatalogCases.lean";
 const string ClassTestCases = "Tests/StrictBinding/ClassTestCases.lean";
 const string ImportedLayoutCases = "Tests/StrictBinding/ImportedLayoutCases.lean";
+const string AggregateLayoutCases = "Tests/StrictBinding/AggregateLayoutCases.lean";
 const string StaticSiteCases = "Tests/StrictBinding/StaticSiteCases.lean";
 var cli = args is [var executable] && !executable.StartsWith("--", StringComparison.Ordinal)
     ? new[] { Path.GetFullPath(executable) } : fixture.Cli;
@@ -779,8 +780,19 @@ void CheckLayoutContent()
                 [FieldOffset(16)] public long Stamp;
                 public static int Outside;
             }
+            public static class Cells {
+                public struct Left { public int Code; }
+                public struct Right { public int Code; }
+            }
+            public enum Tone : ushort { Low, High }
             [StructLayout(LayoutKind.Sequential, Pack = {{(changed ? 8 : 1)}})]
-            public struct Packed { public short Flag; public uint Count; }
+            public struct Packed {
+                public short Flag;
+                public uint Count;
+                public Cells.Left First;
+                public Cells.Right Second;
+                public Tone Mode;
+            }
             [System.Runtime.CompilerServices.InlineArray(513)]
             public struct Buffer { private int first; }
             [System.Runtime.CompilerServices.InlineArray(2)]
@@ -809,8 +821,15 @@ void CheckLayoutContent()
                 $"\ntheorem correctness : contract.{claim} Extracted.program 0 := {lemma} ({evidence})\n" +
                 "#print axioms correctness\nend LayoutGate\n");
             string[] binding = changed ? [] : ["--deep-checks", pins];
-            if (!changed && method == "Read")
-                IncludeImageCases(proof, ImportedLayoutCases, ("LayoutImage", assembly));
+            var cases = method == "Read" ? ImportedLayoutCases : AggregateLayoutCases;
+            if (!changed)
+            {
+                // The consumer comparison below needs only the method contract, without image-specific checks.
+                var controls = Path.Combine(output, "LayoutChecks.lean");
+                File.Copy(proof, controls);
+                IncludeImageCases(controls, cases, ("LayoutImage", assembly));
+                proof = controls;
+            }
             Run([.. cli, "verify", output, "--proof", proof, "--theorem", "LayoutGate.correctness", .. binding]);
             using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json")));
             if (changed)
@@ -827,9 +846,8 @@ void CheckLayoutContent()
             if (fact.GetProperty("status").GetString() != "reconfirmed" ||
                 fact.GetProperty("theorem").GetString() != "BindingAudit.layoutContent")
                 throw new InvalidOperationException("Incorrect layout binding report: " + fact);
-            if (method != "Read") continue;
-            RequireImageCaseAxioms(output, ImportedLayoutCases);
-            Console.WriteLine("PASS an import slot's extracted Overlay rows bind and forged rows are refused");
+            RequireImageCaseAxioms(output, cases);
+            Console.WriteLine($"PASS {type} and its selected layout rows bind and forged rows are refused");
         }
     }
     // Both assemblies contain the same ReadPacked instructions. The changed packing moves Count.

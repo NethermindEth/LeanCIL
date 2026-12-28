@@ -16,7 +16,7 @@ def bytesOfString (text : String) : List (BitVec 8) :=
 def storage (bytes : List (BitVec 8)) : Allocation :=
   ⟨.object stringType, ⟨bytes.length, objectAlignment, []⟩, true, []⟩
 
-/-- The modeled length field, padding and null terminator take ten bytes in addition to
+/-- The modeled length field, null terminator and padding take ten bytes in addition to
     the two bytes for each UTF-16 code unit. -/
 theorem storageSize (text : String) :
     (bytesOfString text).length = 10 + 2 * (CIL.utf16Units text).length :=

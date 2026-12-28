@@ -299,6 +299,148 @@ def calliStep (signature : CIL.ManagedSignature) (tail : Bool) (link : Option CI
     else return .call method arguments (values.drop count) memory
   | _ => .error .invalidState
 
+/-- `String.Create(length, state, action)` as .NET 11 runs it, with the action's pointer on top.
+    The catalog body the pointer names is the callback.
+    It takes `callback` after a receiver that it never reads.
+    A negative length throws `ArgumentOutOfRangeException`.
+    Zero gives the interned empty literal without running the callback.
+    A length above `maxStringLength` throws `OutOfMemoryException`.
+    Any other length allocates a string of that many zero code units.
+    The callback is then entered with a null receiver, a writable span of the string and the state.
+    The string replaces the operands, and the caller resumes after the call with it on top. -/
+def stringCreateStep (callback : CIL.ManagedSignature) (catalog : List CIL.ManagedTarget)
+    (pc : Nat) (frame : Frame) (stack : List Value) (memory : Memory) :
+    ExecutionResult FrameAction :=
+  match stack with
+  | .methodPointer pointer :: state :: .scalar (.i32 length) :: rest => do
+    let some callee := indirectTarget callback catalog pointer | .error .invalidState
+    if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+    else if length = 0 then
+      let (memory, values) ← stringLiteralInstruction "" rest memory
+      return .next (pc + 1) values frame memory
+    else if length.toNat > maxStringLength then .error (.thrown .outOfMemory)
+    else
+      let (string, memory) ← allocateString memory (List.replicate length.toNat 0)
+      let argument ← callArgument frame memory state
+      let characters : SpanView :=
+        ⟨.address ⟨string.allocation, stringCharacterOffset⟩, length.toNat, 2, true⟩
+      return .call callee [.object .null, .bufferSpan characters, argument]
+        (.object (.address string) :: rest) memory
+  | _ => .error .invalidState
+
+/-- A `call` whose pc links a catalog.
+    `String.Create` outside `tail.` enters its callback as `stringCreateStep` says.
+    Any other method faults. -/
+def callbackCall (method : CIL.Extraction.MethodRef) (catalog : List CIL.ManagedTarget)
+    (tail : Bool) (pc : Nat) (frame : Frame) (stack : List Value) (memory : Memory) :
+    ExecutionResult FrameAction :=
+  match CIL.Extraction.stringCreateCallback? method with
+  | some callback =>
+    if tail then .error unlinkedCall else stringCreateStep callback catalog pc frame stack memory
+  | none => .error unlinkedCall
+
+/-- `String.Create` continues at the next pc in the same frame for a zero length.
+    Otherwise it enters a body that its catalog lists and continues after that body returns. -/
+theorem stringCreateStep_action {callback : CIL.ManagedSignature}
+    {catalog : List CIL.ManagedTarget} {pc : Nat} {frame : Frame} {stack : List Value}
+    {memory : Memory} {action : FrameAction}
+    (executed : stringCreateStep callback catalog pc frame stack memory = .ok action) :
+    (∃ values final, action = .next (pc + 1) values frame final) ∨
+      ∃ callee arguments rest final, action = .call callee arguments rest final ∧
+        callee ∈ catalog.map CIL.ManagedTarget.method := by
+  unfold stringCreateStep at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | (cases executed; done)
+    | (cases executed; exact .inl ⟨_, _, rfl⟩)
+    | (cases executed; exact .inr ⟨_, _, _, _, rfl, indirectTarget_mem ‹_›⟩)
+    | split at executed
+
+#print axioms stringCreateStep_action
+
+/-- A catalog call outside `tail.` continues at the next instruction or enters its callback. -/
+theorem callbackCall_action {method : CIL.Extraction.MethodRef}
+    {catalog : List CIL.ManagedTarget} {tail : Bool} {pc : Nat} {frame : Frame}
+    {stack : List Value} {memory : Memory} {action : FrameAction}
+    (executed : callbackCall method catalog tail pc frame stack memory = .ok action) :
+    tail = false ∧ ((∃ values final, action = .next (pc + 1) values frame final) ∨
+      ∃ callee arguments rest final, action = .call callee arguments rest final ∧
+        callee ∈ catalog.map CIL.ManagedTarget.method) := by
+  unfold callbackCall at executed
+  split at executed
+  · by_cases tailed : tail = true
+    · simp only [tailed, ↓reduceIte] at executed
+      cases executed
+    · simp only [tailed, Bool.false_eq_true, ↓reduceIte] at executed
+      exact ⟨by simpa using tailed, stringCreateStep_action executed⟩
+  · cases executed
+
+#print axioms callbackCall_action
+
+/-- A call under a catalog link never returns from the caller's frame. -/
+theorem callbackCall_not_returned {method : CIL.Extraction.MethodRef}
+    {catalog : List CIL.ManagedTarget} {tail : Bool} {pc : Nat} {frame : Frame}
+    {stack values : List Value} {memory final : Memory}
+    (executed : callbackCall method catalog tail pc frame stack memory =
+      .ok (.returned values final)) : False := by
+  obtain ⟨-, ⟨_, _, same⟩ | ⟨_, _, _, _, same, _⟩⟩ := callbackCall_action executed <;> cases same
+
+#print axioms callbackCall_not_returned
+
+/-- A call under a catalog link enters a callback only as `String.Create`.
+    The callback gets a null receiver, a span and an argument read from the state operand. -/
+theorem callbackCall_arguments {method : CIL.Extraction.MethodRef}
+    {catalog : List CIL.ManagedTarget} {tail : Bool} {pc callee : Nat} {frame : Frame}
+    {stack arguments rest : List Value} {memory final : Memory}
+    (executed : callbackCall method catalog tail pc frame stack memory =
+      .ok (.call callee arguments rest final)) :
+    ∃ callback, CIL.Extraction.stringCreateCallback? method = some callback ∧
+    ∃ action state remaining view written argument, stack = action :: state :: remaining ∧
+      callArgument frame written state = .ok argument ∧
+      arguments = [.object .null, .bufferSpan view, argument] := by
+  unfold callbackCall at executed
+  split at executed
+  · rename_i callback found
+    refine ⟨callback, found, ?_⟩
+    split at executed
+    · cases executed
+    unfold stringCreateStep at executed
+    split at executed
+    · rename_i pointer state length remaining
+      refine ⟨.methodPointer pointer, state, .scalar (.i32 length) :: remaining, ?_⟩
+      cases selected : indirectTarget callback catalog pointer with
+      | none => simp [selected] at executed
+      | some target =>
+        simp only [selected] at executed
+        by_cases negative : length.toInt < 0
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true negative)] at executed
+          cases executed
+        rw [ite_eq_right_of_eq_false _ _ (eq_false negative)] at executed
+        by_cases empty : length = 0
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true empty)] at executed
+          cases literal : stringLiteralInstruction "" remaining memory with
+          | error => simp [literal, Bind.bind, Except.bind] at executed
+          | ok loaded => simp [literal, Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+        rw [ite_eq_right_of_eq_false _ _ (eq_false empty)] at executed
+        by_cases large : length.toNat > maxStringLength
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true large)] at executed
+          cases executed
+        rw [ite_eq_right_of_eq_false _ _ (eq_false large)] at executed
+        cases allocated : allocateString memory (List.replicate length.toNat 0) with
+        | error => simp [allocated, Bind.bind, Except.bind] at executed
+        | ok created =>
+          obtain ⟨string, written⟩ := created
+          cases read : callArgument frame written state with
+          | error => simp [allocated, read, Bind.bind, Except.bind] at executed
+          | ok argument =>
+            simp only [allocated, read, Bind.bind, Except.bind, Pure.pure, Except.pure,
+              Except.ok.injEq, FrameAction.call.injEq] at executed
+            exact ⟨_, written, argument, rfl, read, executed.2.1.symm⟩
+    · cases executed
+  · cases executed
+
+#print axioms callbackCall_arguments
+
 /-- Evaluates an intrinsic. Operands with unspecified bits are allowed only where the
     result does not observe them; arithmetic faults are reported, not swallowed. -/
 def checkedIntrinsic (operation : CIL.Intrinsic) (operands : List CIL.Value) : ExecutionResult CIL.Value :=
@@ -935,9 +1077,10 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
   | .ldelema element readOnly, _ =>
     let (memory, values) ← elementAddressInstruction (body.elementShape element) readOnly stack m
     return .next (pc + 1) values frame memory
-  -- A call enters the body its pc links to once its method's arguments are specified; a pc with
-  -- no link runs the runtime model its operand names, which checks the operands it observes and
-  -- leaves no frame for a `tail.` call to retire.
+  -- A call enters the body its pc links to once its method's arguments are specified.
+  -- A pc with no link runs the runtime model its operand names, which checks what it observes.
+  -- That model leaves no frame for a `tail.` call to retire.
+  -- A pc that links a catalog runs `String.Create`, which enters its callback.
   | .call method prefixes, _ =>
     match body.linkAt pc with
     | none =>
@@ -952,6 +1095,7 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
         else if stack.length < method.argumentCount then .error .invalidState else
           let arguments ← (stack.take method.argumentCount).reverse.mapM (callArgument frame m)
           return .call callee arguments (stack.drop method.argumentCount) m
+      | .indirect catalog => callbackCall method catalog prefixes.tail pc frame stack m
       | _ => .error unlinkedCall
   -- A construction allocates what the link at its pc states and enters the constructor it names.
   | .newobj constructor, _ =>
