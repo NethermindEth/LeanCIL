@@ -7198,8 +7198,11 @@ open Lean Elab Tactic Meta in
     composition lemma for the fetched opcode. A call proves its callee and leaves the caller's
     continuation as the goal. Toward a stated fault, a step that raises it ends the run. -/
 def cilRunStepNodes (facts : Array Term) : TacticM Unit := withMainContext do
-  -- `run_fault` can close only at the pc the stated fault names; elsewhere it only costs.
   let target := (← instantiateMVars (← getMainTarget)).consumeMData
+  if target.eq?.any (fun (_, current, _) =>
+      current.consumeMData.isAppOf ``CIL.Safety.invoke) then
+    throwError "Invocation entry must succeed before fetching an instruction"
+  -- `run_fault` can close only at the pc the stated fault names; elsewhere it only costs.
   let faulting ← match target.eq? with
     | some (_, current, result) =>
       if !result.isAppOf ``Except.error then pure false
