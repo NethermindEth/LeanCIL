@@ -570,6 +570,8 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
     foreach (var path in new[] { ".github/workflows/consumer.yml", ".github/workflows/verification.yml",
         ".github/actions/setup/action.yml", "Examples/Gates/Proofs/Add.lean", "scripts/ConsumerWorkflow.cs",
         "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
+        "scripts/CI/ActionsApi.cs", "scripts/CI/ConsumerArtifacts.cs", "scripts/FindConsumerArtifacts.cs",
+        "scripts/CI/ConsumerReuse.cs",
         "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
             "Consumer fixture would skip " + path);
@@ -618,6 +620,11 @@ Test("required check, all 9216 job status combinations", () =>
 Test("certified library binding, main republication and observability", () =>
 {
     string workflow = File.ReadAllText(Path.Combine(root, ".github/workflows/verification.yml"));
+    const string publish = "if: steps.certify.outputs.reused != 'true' || " +
+        "(github.event_name == 'push' && github.ref == 'refs/heads/main') || " +
+        "needs.select.outputs.has-consumer == 'true'";
+    Require(workflow.AsSpan().Count(publish.AsSpan()) == 2,
+        "Both packaging and upload must run for main and the consumer fixture after library reuse.");
     const string dollar = "$";
     foreach (string text in new[] {
         "needs: [select, prepare, tools]", "needs: [select, prepare, tools, suites, consumer]",
@@ -641,8 +648,6 @@ Test("certified library binding, main republication and observability", () =>
             "steps.donor.outputs.artifact-id }}",
         "artifact-run-id: " + dollar + "{{ steps.library-artifact.outputs.artifact-id && github.run_id || " +
             "steps.donor.outputs.run-id }}",
-        "if: steps.certify.outputs.reused != 'true' || " +
-            "(github.event_name == 'push' && github.ref == 'refs/heads/main')",
         "--reuse \"" + dollar + "DONATED_SHA256\" \"" + dollar + "{producer[@]}\"",
         "REVIEWED_PRODUCER: " + dollar + "{{ steps.donor.outputs.reviewed-producer }}",
         "if [ \"" + dollar + "REVIEWED_PRODUCER\" = true ]; then producer=(--producer-replayed); fi",
@@ -802,6 +807,8 @@ static partial class ExternalSources
             "clones the dependency directories of the repository under verification into a scratch workspace",
         [("scripts/CI/CertifiedLibraryDonor.cs", "other-url")] =
             "compares a pull request side with this repository by the API URL that run metadata gives",
+        [("scripts/CI/ActionsApi.cs", "other-url")] =
+            "reads Actions metadata under the caller repository only, with redirects disabled",
         [("scripts/TestFindCertifiedLibrary.cs", "other-url")] =
             "uses other and forked repositories as fixtures that donor selection must reject",
         [("Tests/CompilerCoverage.cs", "nuget-host")] =

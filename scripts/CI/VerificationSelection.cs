@@ -440,6 +440,9 @@ internal static class VerificationSelection
             path is ".github/workflows/consumer.yml" or ".github/workflows/verification.yml" or
                 "scripts/ConsumerWorkflow.cs" or "scripts/CI/ConsumerJobs.cs" or "scripts/TestConsumerWorkflow.cs" or
                 "scripts/CI/ConsumerHooks.cs" or "scripts/ConsumerFixture.cs" or
+                "scripts/FindConsumerArtifacts.cs" or "scripts/CI/ConsumerArtifacts.cs" or
+                "scripts/CI/ActionsApi.cs" or "scripts/CI/CertifiedLibraryDonor.cs" or
+                "scripts/CI/ConsumerReuse.cs" or
                 "scripts/CI/VerificationSelection.cs" or "scripts/SelectVerification.cs" or
                 "scripts/PrepareLibrary.cs" or "scripts/LibraryArchive.cs" or "Extractor/ProofGates.cs" or
                 "Extractor/ProofBindingCatalog.cs" or "Tests/GatePlans.cs" or "global.json" or "lean-toolchain");

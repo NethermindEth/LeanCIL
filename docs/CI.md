@@ -191,10 +191,10 @@ lakefile. `Tests/LibraryConfiguration.cs` checks both directions.
 
 ### Publication and transfer
 
-A run uploads the library it built. A `main` push also uploads after exact reuse, so that the
-push stays a donor for later PRs without a chain of earlier runs. Suite jobs take the current
-run's artifact when it uploaded one; a PR run that reused a donor takes that donor's artifact
-directly.
+A run uploads the library it built. After exact reuse, a `main` push uploads the library so it
+can supply later PRs directly. Runs with the consumer fixture also upload after reuse so the
+fixture can authenticate a library from the current run. Suite jobs take this run's artifact
+when available. Other PRs that reuse a library download the donor's artifact directly.
 
 A library is transferred between jobs as one authenticated tar/zstd archive;
 [library distribution](performance/LibraryDistribution.md) defines the format, the restore checks,
