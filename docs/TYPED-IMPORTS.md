@@ -72,9 +72,17 @@ computed layout with its selected implementation layout. The caller's required
 `TranslationValid` evidence includes `ImportedLayoutsValid`: exact published and
 selected metadata values, `LayoutsValid`, unique identities and complete typed
 signature coverage. The raw layout algorithm and architecture rules
-apply unchanged. With the implementation pinned under the digest the import records,
-[deep verification](CLI.md#deep-verification) compares each selected layout with its TypeDef in
-that image and reports the result as the `imported-layouts` binding fact.
+apply unchanged.
+
+Default verification reports `imported-layouts` and `public-key-tokens` as `trusted`.
+[Deep verification](CLI.md#deep-verification) checks each supported layout against its
+TypeDef when every selected implementation is pinned under the digest its import records.
+A conflicting row fails verification even if another layout has unsupported fields or
+interfaces. A missing implementation leaves the entire layout check `not covered`.
+For `public-key-tokens`, supply the target of each direct assembly reference of the selected
+assembly and its pinned references. Lean compares carried AssemblyRef tokens with the
+corresponding rows and derives the publisher token of each signed target from its key.
+A missing target leaves this fact `not covered`.
 
 The typed signature boundary rejects open types, generic declaring types, unsupported constraints, reference type arguments and recursively nested `modreq`/`modopt` nodes.
 An extraction entry may be a member of a generic type, but such a member cannot be exported or imported.
