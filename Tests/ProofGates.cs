@@ -15,6 +15,7 @@ extern alias IdentityExtractor;
 
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -230,6 +231,7 @@ var template = Path.Combine(package, "Refutation.lean.in");
 string Witness(string name, string statement, string proof, string operation = "+") => $$"""
     import Extracted
     import CIL.Safety.MethodContract
+    /-! A witness to the result of an arithmetic variant. -/
     open CIL.Safety
     /-- Production's contract, declared again. -/
     def {{name}}.contract : MethodContract (CIL.W64 × CIL.W64) where
@@ -241,7 +243,8 @@ string Witness(string name, string statement, string proof, string operation = "
     /-- The witness inputs make the extracted method return other than the contract's result. -/
     theorem {{name}}.refuted : {{statement}} :=
       {{proof}}.of_return (input := (@LEFT@, @RIGHT@)) (initial := Memory.empty) trivial
-        (rfl : invoke Extracted.program 16 0 [.scalar (.i64 @LEFT@), .scalar (.i64 @RIGHT@)] Memory.empty = .ok _)
+        (rfl : invoke Extracted.program 16 0 [.scalar (.i64 @LEFT@), .scalar (.i64 @RIGHT@)]
+          Memory.empty = .ok _)
         (by rintro ⟨-, out, rfl, -, wrong⟩; revert wrong; decide)
     #print axioms {{name}}.refuted
 
@@ -401,7 +404,7 @@ JsonElement[] Gates(int expectedCode, params string[] options)
 }
 string? Text(JsonElement row, string name) =>
     row.GetProperty(name).ValueKind == JsonValueKind.Null ? null : row.GetProperty(name).GetString();
-JsonElement Row(JsonElement[] rows, string variant, string profile = "scalar", string gate = "first") =>
+JsonElement Row(IEnumerable<JsonElement> rows, string variant, string profile = "scalar", string gate = "first") =>
     rows.Single(row => Text(row, "gate") == gate && Text(row, "variant") == variant &&
         Text(row, "profile") == profile);
 void Expect(bool holds, string message, JsonElement? row = null)
@@ -541,20 +544,41 @@ Expect(json.Code == 0 && document.GetProperty("failed").GetInt32() == 0 &&
 var checkRejected = Execute([.. cli, "gates", manifest, "--method", "First", "--profile", "scalar", "--check"]);
 Expect(checkRejected.Code != 0 && checkRejected.Output.Contains("--check cannot evaluate", StringComparison.Ordinal),
     "--check accepted a rejection expectation");
-// A plan of the catalog's gates runs one group per job, and the required results then pass.
+// Plan both profiles with an addition in place of the product after testing source selection.
+var secondAssembly = Path.Combine(second, "output", "Second.dll");
+Mutate(secondAssembly, "Thirds", "Third", "wrong-product", product => product.Body.Instructions
+    .Single(instruction => instruction.OpCode == OpCodes.Mul).OpCode = OpCodes.Add);
+File.WriteAllText(Path.Combine(package, "ThirdRefutation.lean.in"),
+    Witness("ThirdWitness", "ThirdWitness.contract.Refuted Extracted.program 0", "", "*"));
+var thirdPath = Path.Combine(package, "Third.json");
+var third = JsonNode.Parse(File.ReadAllText(thirdPath))!;
+third["families"]![0]!["gate"]!["variants"] = JsonSerializer.SerializeToNode(new[]
+{
+    new { name = "wrong-product", assembly = "Variants/wrong-product/Second.dll", expect = "rejected",
+        program = "different", refutation = new { template = "ThirdRefutation.lean.in",
+            theorem = "ThirdWitness.refuted",
+            values = new Dictionary<string, string> { ["LEFT"] = "1", ["RIGHT"] = "1" } } }
+});
+File.WriteAllText(thirdPath, third.ToJsonString());
 var plan = Execute([.. cli, "gates", manifest, "--plan", "2", "--method", "Third", "--format", "json"]);
 Expect(plan.Code == 0, "Planning the catalog's gates failed:\n" + plan.Output);
 var planPath = Path.Combine(directory, "plan.json");
 File.WriteAllText(planPath, plan.Stdout);
 var jobs = Path.Combine(directory, "Jobs");
+var thirdRows = new List<JsonElement>();
 foreach (var job in new[] { "job-1", "job-2" })
 {
-    var run = Execute([.. cli, "gates", manifest, "--plan-group", planPath, job, "--results",
-        Path.Combine(jobs, job, "results.json")]);
+    var jobResults = Path.Combine(jobs, job, "results.json");
+    var run = Execute([.. cli, "gates", manifest, "--plan-group", planPath, job, "--results", jobResults]);
     Expect(run.Code == 0, "A planned group failed:\n" + run.Output);
+    thirdRows.AddRange(JsonDocument.Parse(File.ReadAllText(jobResults)).RootElement.GetProperty("rows")
+        .EnumerateArray());
 }
+foreach (var profile in new[] { "scalar", "x64-v3" })
+    ExpectRefuted(thirdRows, "third-" + profile, profile, "wrong-product");
+NoRejectedCertificates(thirdRows);
 var required = Execute([.. cli, "gates", manifest, "--require-results", jobs, "--plan", planPath]);
-Expect(required.Code == 0 && required.Output.Contains("all 2 planned rows passed"),
+Expect(required.Code == 0 && required.Output.Contains("all 4 planned rows passed"),
     "The results of every planned group did not satisfy the plan:\n" + required.Output);
 Console.WriteLine("PASS project builds, per-variant proofs and profiles, witness refutations, catalogs and selection");
 
@@ -661,7 +685,6 @@ Invalid("A named profile shadowed a built-in profile", "Profile scalar has the n
 Console.WriteLine("PASS build, extraction, program, template, proof and internal failures never count as rejections");
 
 var examples = At("Examples/Assembly/bin/Examples.dll");
-var secondAssembly = Path.Combine(second, "output", "Second.dll");
 void Mutate(string source, string type, string method, string name, Action<MethodDefinition> mutate)
 {
     var variant = Path.Combine(directory, "Variants", name);
@@ -790,9 +813,11 @@ File.WriteAllText(Path.Combine(package, "RentWitness.lean"), $$"""
     """);
 var variantManifest = Path.Combine(directory, "variants.json");
 var variantResults = Path.Combine(directory, "variants-results.json");
+string[] secondProfiles = ["scalar", "x64-v3", "plain"];
 File.WriteAllText(variantManifest, JsonSerializer.Serialize(new
 {
     schema = 1, proofRoot = "Package", outputRoot = "VariantOutputs", generatedRoot = "VariantGenerated",
+    profiles = new Dictionary<string, string> { ["plain"] = "@plain.json" },
     gates = new object[] { new
     {
         name = "percent", assembly = examples, method = "Throws::Percent(uint)", profiles = scalar,
@@ -818,11 +843,12 @@ File.WriteAllText(variantManifest, JsonSerializer.Serialize(new
         }
     }, new
     {
-        name = "second", assembly = secondAssembly, method = "Methods::Second(ulong,ulong)", profiles = scalar,
+        name = "second", assembly = secondAssembly, method = "Methods::Second(ulong,ulong)", profiles = secondProfiles,
         proof = "Second.lean", theorem = "Second.correctness",
         variants = new object[]
         {
-            new { name = "identical", assembly = secondAssembly, expect = "certifies", program = "same" },
+            new { name = "identical", assembly = secondAssembly, profiles = scalar, expect = "certifies",
+                program = "same" },
             new { name = "wrong-add", assembly = "Variants/wrong-add/Second.dll", expect = "rejected",
                 program = "different", refutation = new { template = "SecondRefutation.lean.in",
                     theorem = "SecondWitness.refuted",
@@ -836,9 +862,8 @@ var variantRows = JsonDocument.Parse(File.ReadAllText(variantResults)).RootEleme
     .ToArray();
 var (rentMessage, rentReturn) =
     (Row(variantRows, "message", gate: "rent"), Row(variantRows, "null-returns", gate: "rent"));
-Expect(variantRows.Length == 9 && Text(Row(variantRows, "production", gate: "percent"), "status") == "verified" &&
-    Text(Row(variantRows, "production", gate: "rent"), "status") == "verified" &&
-    Text(Row(variantRows, "production", gate: "second"), "status") == "verified",
+Expect(variantRows.Length == 13 && Text(Row(variantRows, "production", gate: "percent"), "status") == "verified" &&
+    Text(Row(variantRows, "production", gate: "rent"), "status") == "verified",
     "The Percent, Rent or Second production proof did not verify:\n" + variantRun.Output);
 var percentSame = Row(variantRows, "no-inline", gate: "percent");
 var percentZero = Row(variantRows, "zero", gate: "percent");
@@ -847,13 +872,10 @@ Expect(Text(percentSame, "status") == "verified" && Text(percentSame, "program")
 Expect(Text(percentZero, "status") == "rejected" && Text(percentZero, "program") == "passed" &&
     percentZero.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
     StatementStatus(percentZero) == "same", "A changed Percent return was not refuted", percentZero);
-var (secondSame, secondAdd) =
-    (Row(variantRows, "identical", gate: "second"), Row(variantRows, "wrong-add", gate: "second"));
+var secondSame = Row(variantRows, "identical", gate: "second");
 Expect(Text(secondSame, "status") == "verified" && Text(secondSame, "program") == "passed" &&
     StatementStatus(secondSame) == "same", "An unchanged Second did not certify", secondSame);
-Expect(Text(secondAdd, "status") == "rejected" && Text(secondAdd, "program") == "passed" &&
-    secondAdd.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
-    StatementStatus(secondAdd) == "same", "An addition in place of Second's subtraction was not refuted", secondAdd);
+foreach (var profile in secondProfiles) ExpectRefuted(variantRows, "second", profile, "wrong-add");
 Expect(Text(rentMessage, "status") == "verified" && Text(rentMessage, "program") == "passed" &&
     StatementStatus(rentMessage) == "same", "A changed message did not certify bound Rent", rentMessage);
 Expect(Text(rentReturn, "status") == "rejected" && Text(rentReturn, "program") == "passed" &&
@@ -863,6 +885,16 @@ NoRejectedCertificates(variantRows);
 Console.WriteLine("PASS a single bound Percent certifies with unchanged CIL and refutes a changed return");
 Console.WriteLine("PASS a bound Rent compares its CoreLib rows, certifies a new message and refutes a null return");
 Console.WriteLine("PASS an unchanged Second certifies and an addition in place of its subtraction is refuted");
+
+void ExpectRefuted(IEnumerable<JsonElement> rows, string gate, string profile, string variant)
+{
+    var production = Row(rows, "production", profile, gate);
+    var mutant = Row(rows, variant, profile, gate);
+    Expect(Text(production, "status") == "verified", "The production statement did not verify", production);
+    Expect(Text(mutant, "status") == "rejected" && Text(mutant, "program") == "passed" &&
+        mutant.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
+        StatementStatus(mutant) == "same", "The mutant did not refute the production statement", mutant);
+}
 
 // A gate names contract imports as `extract` does, relative to the manifest; its caller verifies conditionally.
 var importRoot = Path.Combine(directory, "Imports");
