@@ -4,17 +4,12 @@ import CIL.Crypto.Words
 /-!
 # Image bytes and reads
 
-An assembly file reaches the audit as an `ImageBytes` constant: the file zero-padded to a
-multiple of 64 bytes, as big-endian 64-byte chunks in pages of at most 64 chunks. The chunks are
-what SHA-256 hashes (`StrictBinding.Sha256`), and the same chunks, arranged once into a balanced
-tree, are what every container and table read decodes. Both uses read one constant, so a digest
-of the constant is a digest of the bytes that are decoded.
+An `ImageBytes` constant packs up to 64 big-endian 64-byte chunks into each page.
+SHA-256 and container reads use the same chunk accessor on the same pages.
 
-`ImageBytes.wellFormed` is required by every check: a chunk at or above `2 ^ 512` would hash one
-way and read another. A read touches only the chunks that hold its bytes, found in time
-logarithmic in the image size, so the cost of a check grows with the number of reads and the
-bytes they cover, not with the image size per read. Values are joined pairwise, so joining `n`
-bytes costs `n log n` rather than `n ^ 2`.
+`ImageBytes.wellFormed` checks the page widths and the padding after the last file byte.
+The balanced tree indexes whole pages so preparing an image never expands all its chunks.
+Reads unpack just the chunks they touch and join their values pairwise.
 -/
 
 namespace StrictBinding
@@ -27,38 +22,58 @@ def chunkBits : Nat := 512
 /-- The most chunks a page holds, so literals and nesting stay small. -/
 def pageChunks : Nat := 64
 
+/-- A page of `count` chunks packed in big-endian order, including leading zero chunks. -/
+structure ImagePage where
+  count : Nat
+  code : Nat
+
+/-- The chunk at a zero-based index in the page. -/
+def ImagePage.at (page : ImagePage) (index : Nat) : Nat :=
+  let shift := chunkBits * (page.count - 1 - index)
+  Nat.mod (Nat.shiftRight page.code shift) (2 ^ chunkBits)
+
+/-- The page's chunks in file order. -/
+def ImagePage.chunks (page : ImagePage) : List Nat :=
+  (List.range page.count).map page.at
+
+/-- A page packed from chunks. An oversized input chunk invalidates the page. -/
+def ImagePage.ofChunks (chunks : List Nat) : ImagePage :=
+  if chunks.all (· < 2 ^ chunkBits) then
+    let code := chunks.foldl (fun code chunk => Nat.lor (Nat.shiftLeft code chunkBits) chunk) 0
+    ⟨chunks.length, code⟩
+  else ⟨0, 0⟩
+
 /-- A file zero-padded to a multiple of 64 bytes, as big-endian chunks in pages. -/
 structure ImageBytes where
   /-- The length of the file in bytes, before padding. -/
   length : Nat
-  pages : List (List Nat)
+  pages : List ImagePage
 
 /-- The chunks of all pages, in file order. -/
 def ImageBytes.chunks (image : ImageBytes) : List Nat :=
-  image.pages.foldr (fun page rest => page ++ rest) []
+  image.pages.flatMap ImagePage.chunks
 
-/-- The chunk count matches the length, every page is nonempty and at most `pageChunks` long,
-    every chunk is below `2 ^ 512` and the padding after the last byte is zero. -/
+/-- Each page fits its declared width and all pages cover the file with zero padding. -/
 def ImageBytes.wellFormed (image : ImageBytes) : Bool :=
-  let chunks := image.chunks
-  chunks.length == (image.length + 63) / 64 &&
-    image.pages.all (fun page => !page.isEmpty && page.length <= pageChunks) &&
-    chunks.all (· < 2 ^ chunkBits) &&
-    chunks.getLastD 0 % 2 ^ (8 * (64 * chunks.length - image.length)) == 0
+  let count := image.pages.foldl (fun total page => total + page.count) 0
+  count == (image.length + 63) / 64 &&
+    image.pages.all (fun page => 0 < page.count && page.count <= pageChunks &&
+      Nat.shiftRight page.code (chunkBits * page.count) == 0) &&
+    (image.pages.getLastD ⟨0, 0⟩).code % 2 ^ (8 * (64 * count - image.length)) == 0
 
 /-- The chunks of an image in a balanced tree, each node knowing how many chunks it holds. -/
 inductive ChunkTree where
-  | leaf (chunk : Nat)
+  | leaf (page : ImagePage)
   | node (count : Nat) (left right : ChunkTree)
 
 /-- The number of chunks in a tree. -/
 def ChunkTree.count : ChunkTree → Nat
-  | .leaf _ => 1
+  | .leaf page => page.count
   | .node count _ _ => count
 
 /-- The chunk at an index, found by descending one subtree per level. -/
 def ChunkTree.at : ChunkTree → Nat → Nat
-  | .leaf chunk, _ => chunk
+  | .leaf page, index => page.at index
   | .node _ left right, index =>
     if index < left.count then left.at index else right.at (index - left.count)
 
@@ -84,12 +99,18 @@ structure ImageView where
 /-- The view of a well-formed image. -/
 def ImageView.ofImage (image : ImageBytes) : Except AuditError ImageView :=
   if image.wellFormed then
-    let chunks := image.chunks
-    .ok { length := image.length, chunks := buildTree chunks.length (chunks.map .leaf) }
+    .ok { length := image.length, chunks := buildTree image.pages.length (image.pages.map .leaf) }
   else .error .malformedImage
 
-/-- The big-endian value of `count` bytes at `offset`: the chunks that hold them, joined, with
-    the bytes after them shifted out. -/
+/-- Most metadata fields occupy one chunk. Wider ranges concatenate all chunks in order. -/
+def ChunkTree.window (tree : ChunkTree) (first last : Nat) : Nat :=
+  if first == last then tree.at first
+  else
+    let held := (List.range (last - first + 1)).map fun index =>
+      (tree.at (first + index), chunkBits)
+    (joinValues held.length held).1
+
+/-- The big-endian value of the `count` bytes at `offset`. -/
 def ImageView.slice (view : ImageView) (offset count : Nat) : Except AuditError Nat :=
   match view.chunks with
   | some tree =>
@@ -98,10 +119,8 @@ def ImageView.slice (view : ImageView) (offset count : Nat) : Except AuditError 
       else
         let first := offset / 64
         let last := (offset + count - 1) / 64
-        let held := (List.range (last - first + 1)).map fun index =>
-          (tree.at (first + index), chunkBits)
         let trailing := 8 * (64 * (last + 1) - (offset + count))
-        .ok (Nat.mod (Nat.shiftRight (joinValues held.length held).1 trailing) (2 ^ (8 * count)))
+        .ok (Nat.mod (Nat.shiftRight (tree.window first last) trailing) (2 ^ (8 * count)))
     else .error (.outsideImage offset count)
   | none =>
     if count == 0 && offset <= view.length then .ok 0 else .error (.outsideImage offset count)
@@ -128,7 +147,8 @@ def paginate : Nat → List Nat → List (List Nat)
 
 /-- The image of a file given as bytes, for tests and small inputs. -/
 def ImageBytes.ofBytes (bytes : List Nat) : ImageBytes :=
-  { length := bytes.length, pages := paginate bytes.length (chunkValues bytes.length bytes) }
+  let pages := paginate bytes.length (chunkValues bytes.length bytes)
+  { length := bytes.length, pages := pages.map ImagePage.ofChunks }
 
 /-- An image together with the assembly identity it must spell. -/
 structure PinnedImage where

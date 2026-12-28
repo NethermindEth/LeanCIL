@@ -106,7 +106,7 @@ private def firstChunk : Nat := CIL.Crypto.bytesValue (List.range 64)
 private def secondChunk : Nat := 0x40 * 2 ^ 504
 
 /-- Two pages of one chunk each, holding `pattern 65`. -/
-private def twoPages : ImageBytes := { length := 65, pages := [[firstChunk], [secondChunk]] }
+private def twoPages : ImageBytes := ⟨65, [⟨1, firstChunk⟩, ⟨1, secondChunk⟩]⟩
 
 /-- The state after the first page, as a generated module states it. -/
 private def afterFirstPage : List Nat := Sha256.hashBlocks Sha256.initialState [firstChunk]
@@ -137,9 +137,9 @@ theorem flipped_byte_is_rejected : ¬ DigestIs (ImageBytes.ofBytes (0x62 :: asci
     0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad := by decide +kernel
 #print axioms flipped_byte_is_rejected
 
-/-- A chunk at or above `2 ^ 512` would hash as one value and read as another. -/
+/-- A page whose code has a bit above its declared width. -/
 private def oversizedChunk : ImageBytes :=
-  { length := 3, pages := [[0x616263 * 2 ^ 488 + 2 ^ 512]] }
+  ⟨3, [⟨1, 0x616263 * 2 ^ 488 + 2 ^ 512⟩]⟩
 
 theorem oversized_chunk_is_malformed : oversizedChunk.wellFormed = false := by decide +kernel
 #print axioms oversized_chunk_is_malformed
@@ -150,15 +150,32 @@ theorem oversized_chunk_has_no_digest : ¬ DigestIs oversizedChunk
 
 /-- Nonzero padding after the last byte would be read as file content. -/
 theorem nonzero_padding_is_malformed :
-    ({ length := 3, pages := [[0x616263 * 2 ^ 488 + 1]] } : ImageBytes).wellFormed = false := by
+    (⟨3, [⟨1, 0x616263 * 2 ^ 488 + 1⟩]⟩ : ImageBytes).wellFormed = false := by
   decide +kernel
 #print axioms nonzero_padding_is_malformed
 
 /-- A chunk count that does not match the length is malformed. -/
 theorem short_chunk_list_is_malformed :
-    ({ length := 65, pages := [[0x616263 * 2 ^ 488]] } : ImageBytes).wellFormed = false := by
+    (⟨65, [⟨1, 0x616263 * 2 ^ 488⟩]⟩ : ImageBytes).wellFormed = false := by
   decide +kernel
 #print axioms short_chunk_list_is_malformed
+
+/-- A zero-length page cannot hide a nonzero final byte from the padding check. -/
+theorem empty_last_page_is_malformed :
+    (⟨1, [⟨1, 1⟩, ⟨0, 0⟩]⟩ : ImageBytes).wellFormed = false := by decide +kernel
+#print axioms empty_last_page_is_malformed
+
+/-- The page width limit applies even to a file of zeros with the right length. -/
+theorem overlong_page_is_malformed :
+    (⟨4160, [⟨65, 0⟩]⟩ : ImageBytes).wellFormed = false := by decide +kernel
+#print axioms overlong_page_is_malformed
+
+/-- A read across unequal pages preserves leading zero chunks and stops at the last byte. -/
+theorem packed_page_boundary :
+    (do
+      let view ← ImageView.ofImage ⟨129, [⟨2, 0xaabb⟩, ⟨1, 0xcc <<< 504⟩]⟩
+      view.slice 125 4).toOption = some 0xaabbcc := by decide +kernel
+#print axioms packed_page_boundary
 
 /-! ## SHA-1 and key tokens -/
 

@@ -14,8 +14,7 @@ private def forwardedScope? (images : List PreparedImage) (image : PreparedImage
   let exportedType := 0x27
   let cell := image.layout.cellOfRow image.view exportedType
   let mut target := none
-  for i in [:image.layout.rowCount exportedType] do
-    let row := i + 1
+  for row in ← nameCandidates image exportedType 2 name do
     unless ← stringFound image (← cell row 2) (name ++ [0]) do continue
     unless ← stringFound image (← cell row 3) (space ++ [0]) do continue
     let implementation ← cell row 4

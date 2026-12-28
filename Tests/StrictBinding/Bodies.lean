@@ -227,8 +227,8 @@ theorem finds_the_image_a_claim_names : ∀ otherFirst : Bool,
 /-- A chunk at or above `2 ^ 512` is rejected before anything is decoded. -/
 theorem rejects_a_chunk_out_of_bounds :
     failsWith (checkAll bodyClaimBound (pinnedWith { StrictFixture.image with
-        pages := [(StrictFixture.image.pages.headD []).set 0
-          ((StrictFixture.image.pages.headD []).headD 0 + 2 ^ 512)] }) claims)
+        pages := StrictFixture.image.pages.modify 0 fun page =>
+          { page with code := page.code + 2 ^ (page.count * chunkBits) } }) claims)
       .malformedImage = true := by
   decide +kernel
 #print axioms rejects_a_chunk_out_of_bounds

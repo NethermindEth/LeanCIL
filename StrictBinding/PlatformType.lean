@@ -6,13 +6,28 @@ namespace StrictBinding
 
 open CIL.Extraction
 
+/-- Every nonempty terminated name begins with two bytes, including zero for a one-byte name. -/
+private def namePrefixes (image : PreparedImage) (table column : Nat) :
+    Except AuditError (List Nat) := do
+  let heap := image.layout.pe.strings
+  let offsets ← image.layout.columnValues image.view table column
+  offsets.mapM fun offset =>
+    if offset + 2 ≤ heap.size then image.view.slice (heap.start + offset) 2
+    else pure 0
+
+/-- A prefix can exclude rows but cannot identify a type. Each candidate needs a full check. -/
+def nameCandidates (image : PreparedImage) (table column : Nat) (name : List Nat) :
+    Except AuditError (List Nat) := do
+  let first :: rest := name | throw (.typeDefMismatch 0 .typeName)
+  let key := first * 256 + rest.headD 0
+  return matchingRows key (← namePrefixes image table column) 1
+
 /-- The unique public, top-level, non-interface definition with the given System name. -/
 private def definitionRow (image : PreparedImage) (name : String) (invalid : AuditError) :
     Except AuditError (Option Nat) := do
   let cell := image.layout.cellOfRow image.view Table.typeDef
   let mut found := none
-  for i in [:image.layout.rowCount Table.typeDef] do
-    let row := i + 1
+  for row in ← nameCandidates image Table.typeDef typeNameColumn (asciiOf name) do
     unless ← stringFound image (← cell row typeNameColumn) (asciiOf name ++ [0]) do continue
     unless ← stringFound image (← cell row typeNamespaceColumn) (systemNamespace ++ [0]) do continue
     let flags ← cell row typeDefFlagsColumn
@@ -39,8 +54,7 @@ private def forwarder (image : PreparedImage) (name : String) (invalid : AuditEr
   let exportedType := 0x27
   let cell := image.layout.cellOfRow image.view exportedType
   let mut target := none
-  for i in [:image.layout.rowCount exportedType] do
-    let row := i + 1
+  for row in ← nameCandidates image exportedType 2 (asciiOf name) do
     unless ← stringFound image (← cell row 2) (asciiOf name ++ [0]) do continue
     unless ← stringFound image (← cell row 3) (systemNamespace ++ [0]) do continue
     let implementation ← cell row 4

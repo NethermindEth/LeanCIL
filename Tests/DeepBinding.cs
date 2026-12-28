@@ -103,7 +103,7 @@ partial class Program
 
         Mutation("valid method pages", BodiesModule, source => source, "", succeeds: true);
         Mutation("changed second page", BodiesModule, source => source.Replace(
-            "Extracted.methodEvidence) 1 1)", "Extracted.methodEvidence) 1 0)", StringComparison.Ordinal),
+            "Extracted.managedDeclarations)) 1 1)", "Extracted.managedDeclarations)) 1 0)", StringComparison.Ordinal),
             "Deep-check module build failed");
         Mutation("changed image digit", reference.Module, source => FirstChunkDigit.Replace(source,
             match => match.Groups[1].Value + (match.Groups[2].Value == "0" ? "1" : "0"), 1),
@@ -111,6 +111,13 @@ partial class Program
         Mutation("body theorem about other evidence", BodiesModule, source => ReplaceBodies(source,
             "theorem bodies : StrictBinding.BodiesBound images [] := by decide +kernel"),
             "Theorem statement mismatch", BindingFact.BodyBytes);
+        const string evidence = "(List.append Extracted.methodEvidence Extracted.managedDeclarations)";
+        foreach (var fact in new[] { BindingFact.BodyBytes, BindingFact.MetadataRows })
+        {
+            Mutation($"{fact} omits managed declarations", PagedFact(fact).Module,
+                source => source.Replace(evidence, "Extracted.methodEvidence", StringComparison.Ordinal),
+                "Theorem statement mismatch", fact);
+        }
         Mutation("platform kind theorem about other evidence", PlatformKindsModule, source => source.Replace(
             "Extracted.methodEvidence kindCoverage% :=", "[] false :=", StringComparison.Ordinal),
             "Theorem statement mismatch", BindingFact.PlatformTypeKinds);
@@ -141,7 +148,7 @@ partial class Program
         Mutation("enum coverage claimed for an empty selection", EnumStorageModule, source => source.Replace(
             "Extracted.methodEvidence enumCoverage% :=", "Extracted.methodEvidence true :=", StringComparison.Ordinal),
             "replay", BindingFact.EnumUnderlyingTypes);
-        const string statement = "StrictBinding.BodiesBound images Extracted.methodEvidence";
+        const string statement = "StrictBinding.BodiesBound images " + evidence;
         Mutation("body theorem with extra axiom", BodiesModule, source => ReplaceBodies(source,
             $"axiom cheat : {statement}\ntheorem bodies : {statement} := cheat"),
             "axiom", BindingFact.BodyBytes);
@@ -174,13 +181,13 @@ partial class Program
             "Theorem statement mismatch");
     }
     /// <summary>The docstring that opens the `bodies` theorem, the last declaration of the bodies module.</summary>
-    const string BodiesDocstring = "/-- The method bodies of `Extracted.methodEvidence`";
+    const string BodiesDocstring = "/-- The method bodies of extracted methods and managed declarations";
 
     /// <summary>The module with its `bodies` theorem, which closes the module, replaced by other text.</summary>
     static string ReplaceBodies(string source, string replacement) =>
         source[..source.IndexOf(BodiesDocstring, StringComparison.Ordinal)] + replacement + "\n\nend BindingAudit\n";
 
-    [GeneratedRegex(@"(?m)^(def page0 : List Nat := [^\n]*?0x[0-9A-F]{40})([0-9A-F])")]
+    [GeneratedRegex(@"(?m)^(def page0 : StrictBinding\.ImagePage := [^\n]*?0x[0-9A-F]{40})([0-9A-F])")]
     private static partial Regex FirstChunkDigit { get; }
 
 }

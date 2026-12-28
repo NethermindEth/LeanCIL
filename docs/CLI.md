@@ -373,18 +373,19 @@ images. For RVA fields the audit reads the field signature, packing, class
 size and relative virtual address, then compares the entire byte range in the mapped section.
 Constructor-initialized fields must have no RVA.
 
-These three facts cover the whole method evidence, including the System.Private.CoreLib rows
-that a packaged managed constructor, such as the one of `Throws.Percent(uint)`, carries behind
-System.Runtime forwarders. When the evidence names an assembly that no supplied image is pinned
-under, the three facts are `not covered` and the reason names each missing identity. No claim
-reads the bodies and rows of managed declarations, so an extraction that has declarations reports
-`body-bytes` and `metadata-rows` as `not covered`.
+`body-bytes` and `metadata-rows` cover the extracted methods followed by all managed declarations.
+The theorem audit requires both lists in this order, including the getter declaration carried by `Throws.Percent(uint)`.
+`static-data` checks the executable methods' static sites.
+If any method or declaration names an assembly without a pin, these three facts are `not covered` and the report names each missing identity.
 
 A bound exception constructor carries rows of the runtime's System.Runtime facade and of System.Private.CoreLib, and `identity.json` pins neither.
 The facade is the runtime pack's `System.Runtime.dll`, whose .NET 11.0.0 Windows x64 SHA-256 [the managed constructor evidence](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) gives with CoreLib's.
 Listed in the digest file, the facade is read as a platform image, and its forwarding of System.Object makes CoreLib an image the audits need.
 Without a CoreLib image, `body-bytes`, `metadata-rows`, `static-data`, `object-fields`, `generic-constraints` and `public-key-tokens` are `not covered`, and each reason names CoreLib's identity.
-CoreLib's 18 MB image is beyond the size an image module can elaborate, so a request that lists it fails with a `resource-limit` failure, and these facts stay `not covered` in practice.
+The Windows x64 CoreLib image alone requires 4,452 page proofs.
+Budget for kernel replay and whole-table checks even after the image module compiles.
+Whole-table resolution of generic constraints and type names can exceed the available memory on large images.
+No binding fact is reconfirmed if the joint audit runs out of resources.
 The reference assembly `ref/net11.0/System.Runtime.dll` has the facade's identity but not its rows.
 Supplied in the facade's place, it fails `public-key-tokens` while that module builds, because it lacks the AssemblyRef row the carried facade slice holds.
 
@@ -494,16 +495,27 @@ their scoped name when no supplied image defines them. A conflicting link fails 
 extraction without MemberRef links, a link into an assembly without a supplied image, or a
 signature the audit does not read, such as a function pointer, leaves the fact `not covered`.
 
+The following links remain trusted as general claims about the physical images.
+The extraction checker validates uses against the carried metadata, and individual deep checks can establish particular cases.
+
+- A TypeRef resolves to the stated TypeDef in the named slice, including any ExportedType forwarder through the stated facade.
+- A Field or MethodDef belongs to the stated declaring TypeDef.
+- A nested TypeDef points to the correct NestedClass row, identifying its enclosing type.
+- A TypeDef or MethodDef points to its first GenericParam row.
+- A MemberRef in a managed declaration resolves to the stated definition. The separate `member-links` check covers executable method evidence.
+
 A fact is reconfirmed exactly when a theorem stating it passed the joint audit. Supplied images that no
 pin or checked claim uses are listed as unused and not covered. Successful reports include the
 digest file hash, StrictBinding source key and Lean toolchain. Unchecked facts remain assumptions.
 
-Generated image modules hold checked SHA-256 theorems. Each page of an image is one
-`CIL.Extraction.fixedDigitsWithin` term that splits a code joined from numerals of at most 256
-bytes into the page's 64-byte chunks, so chunks that end in the same bytes cost the kernel no more
-than others. The image association theorem ties each
-pinned identity to its image. `StrictBinding.BodiesBound` relates the method evidence to the
-bytes at the offsets decoded from the PE container and MethodDef rows.
+Generated image modules hold checked SHA-256 theorems.
+Each page packs at most 4 KiB into a number assembled from literals of at most 256 bytes.
+Both hashing and image reads select the same 64-byte chunks from those pages.
+The kernel checks each page's hash state against the next page's input.
+An image association theorem ties each pinned identity to its image.
+For whole-column scans, Lean reads groups of at most 64 consecutive metadata rows from the pinned bytes and decodes each cell in row order.
+Type and forwarder lookups can exclude rows by a two-byte name prefix. Each candidate still requires a full name and namespace match.
+`StrictBinding.BodiesBound` relates the method evidence to the bytes at the offsets decoded from the PE container and MethodDef rows.
 `StrictBinding.MetadataRowsBound` checks each metadata block the evidence carries against the
 pinned image its identity names: its table header, Assembly row, table rows and `#Strings`,
 `#Blob` and `#US` entries are the image's, with MethodDef RVAs zeroed, under one numbering of the

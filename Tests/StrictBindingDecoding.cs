@@ -305,13 +305,16 @@ partial class Program
         var packs = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? runtime, "packs",
             "Microsoft.NETCore.App.Ref");
         return Directory.EnumerateDirectories(packs, "11.*")
-            .Select(directory => Path.Combine(directory, "ref", "net11.0", "System.Runtime.dll")).Where(File.Exists)
-            .OrderByDescending(path => Version.Parse(Path.GetFileName(
-                Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(path)))!)))
-            .FirstOrDefault() ?? throw new FileNotFoundException("No .NET 11 reference pack under " + packs);
+            .Select(directory => (Directory: directory,
+                Version: Version.TryParse(Path.GetFileName(directory), out var version) ? version : null))
+            .Where(pack => pack.Version is not null)
+            .OrderByDescending(pack => pack.Version)
+            .Select(pack => Path.Combine(pack.Directory, "ref", "net11.0", "System.Runtime.dll"))
+            .FirstOrDefault(File.Exists)
+            ?? throw new FileNotFoundException("No stable .NET 11 reference pack under " + packs);
     }
 
-    [GeneratedRegex(@"(?m)^def page\d+ : List Nat := CIL\.Extraction\.fixedDigitsWithin 512 (\d+) ")]
+    [GeneratedRegex(@"(?m)^def page\d+ : StrictBinding\.ImagePage := ⟨(\d+), ")]
     private static partial Regex PageChunkCount { get; }
 
     [GeneratedRegex(@"(?m)^set_option debug\.skipKernelTC true in\ntheorem hash\d+ ")]

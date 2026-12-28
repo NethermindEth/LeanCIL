@@ -48,6 +48,11 @@ if (args is ["--enums"])
     CheckEnumStorage();
     return;
 }
+if (args is ["--corelib" or "--corelib-claims", var runtimeDirectory])
+{
+    CheckPinnedCoreLib(Path.GetFullPath(runtimeDirectory), args[0] == "--corelib");
+    return;
+}
 if (args is ["--package"])
 {
     CheckPackageEvidence();
@@ -851,6 +856,110 @@ void CheckLayoutContent()
     Console.WriteLine("PASS unchanged ReadPacked IL with a relocated field compares as a different program");
 }
 
+// The published Windows runtime pack is independent of the runtime executing the tests.
+void CheckPinnedCoreLib(string runtime, bool verify)
+{
+    var examples = At("Examples/Assembly/bin/Examples.dll");
+    var facade = Path.Combine(runtime, "System.Runtime.dll");
+    var core = Path.Combine(runtime, "System.Private.CoreLib.dll");
+    const string facadeDigest = "fa44e6e28f385224ff981086d9ca7aad2c9f49ee4de0152913eff60cb4e25416";
+    const string coreDigest = "7b82f62a60e1673863813dd78af931a775be0630570a377cffa9e8cb9cb7abab";
+    if (Sha(facade) != facadeDigest || Sha(core) != coreDigest)
+    {
+        throw new InvalidOperationException("Expected Microsoft.NETCore.App.Runtime.win-x64 11.0.0.");
+    }
+
+    var output = fixture.Artifact("PercentCoreLib");
+    Run([.. cli, "extract", examples, "Examples.Throws::Percent(System.UInt32)", output]);
+    var files = new[] { examples, facade, core };
+    CheckDeclarationChanges(output, files);
+    if (!verify)
+    {
+        return;
+    }
+
+    var pins = Path.Combine(fixture.Root, "percent-corelib.sha256");
+    File.WriteAllLines(pins, files.Select(path => Sha(path) + "  " + path));
+    Run([.. cli, "verify", output, "--proof", At("Examples/Proofs/Percent.lean"), "--theorem",
+        "ExampleProof.correctness", "--deep-checks", pins]);
+    using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json")));
+    var binding = report.RootElement.GetProperty("binding");
+    var facts = binding.GetProperty("facts").EnumerateArray().ToArray();
+    foreach (var id in new[] { "body-bytes", "metadata-rows" })
+    {
+        var fact = facts.Single(item => item.GetProperty("id").GetString() == id);
+        if (fact.GetProperty("status").GetString() != "reconfirmed")
+        {
+            throw new InvalidOperationException($"The audit did not bind the managed declaration in {fact}.");
+        }
+    }
+    var images = binding.GetProperty("images").EnumerateArray().ToArray();
+    if (images.Length != files.Length || images.Any(image => image.GetProperty("status").GetString() != "reconfirmed"))
+    {
+        throw new InvalidOperationException("The joint audit did not reconfirm all three image digests.");
+    }
+    Console.WriteLine("PASS the full Windows CoreLib, facade and managed declarations pass joint verification");
+}
+
+// Changing only declaration evidence isolates the two checks from the file's digest and the extraction integrity check.
+void CheckDeclarationChanges(string output, string[] paths)
+{
+    var path = Path.Combine(output, "DeclarationClaims.lean");
+    using (var file = File.CreateText(path))
+    {
+        file.WriteLine("import StrictBinding.Evidence");
+        file.WriteLine(File.ReadAllText(Path.Combine(output, "Extracted.lean")));
+        List<string> pins = [];
+        for (var index = 0; index < paths.Length; index++)
+        {
+            var identity = System.Reflection.AssemblyName.GetAssemblyName(paths[index]).FullName;
+            file.WriteLine($"namespace Pin{index}");
+            file.WriteLine(BindingImage.Definitions(File.ReadAllBytes(paths[index])));
+            file.WriteLine($"end Pin{index}");
+            pins.Add($"⟨{LeanString(identity)}, Pin{index}.image⟩");
+        }
+        file.WriteLine($$"""
+            namespace DeclarationClaims
+            open StrictBinding CIL.Extraction
+
+            /-- The selected assembly, facade and defining CoreLib. -/
+            def images : List PinnedImage := [{{string.Join(",\n  ", pins)}}]
+
+            /-- The extracted methods followed by the getter declaration. -/
+            def evidence (change : MethodEvidence → MethodEvidence) :=
+              Extracted.methodEvidence ++ Extracted.managedDeclarations.map change
+
+            /-- Only the first byte of the declaration body changes. -/
+            def changedBody (item : MethodEvidence) : MethodEvidence :=
+              { item with body.bytes := item.body.bytes.modify 0 (· ^^^ 1) }
+
+            /-- Byte four of MethodDef follows the four zeroed RVA bytes. -/
+            def changedRow (item : MethodEvidence) : MethodEvidence :=
+              let rows := item.body.metadata.own.rows.map fun (token, bytes) =>
+                (token, if token == item.original.token then bytes.modify 4 (· ^^^ 1) else bytes)
+              { item with body.metadata.own.rows := rows }
+
+            /-- Both claims hold for the real extraction, including the declaration. -/
+            theorem accepted : Extracted.managedDeclarations.length = 1 ∧
+                BodiesBound images (evidence id) ∧ MetadataRowsBound images (evidence id) := by
+              exact ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
+            #print axioms accepted
+
+            /-- A changed declaration body is rejected despite unchanged executable methods. -/
+            theorem body_rejected : ¬ BodiesBound images (evidence changedBody) := by decide +kernel
+            #print axioms body_rejected
+
+            /-- The declaration's own MethodDef row must agree independently of its body. -/
+            theorem row_rejected : ¬ MetadataRowsBound images (evidence changedRow) := by decide +kernel
+            #print axioms row_rejected
+            end DeclarationClaims
+            """);
+    }
+    Run(["lake", "build", "CIL", "StrictBinding.Evidence"]);
+    Run(["lake", "env", "lean", path]);
+    Console.WriteLine("PASS real managed declaration body and MethodDef mutations are rejected by the kernel");
+}
+
 // The packaged constructor rows of Throws.Percent are System.Private.CoreLib rows behind System.Runtime forwarders.
 // A digest file that pins only Examples.dll leaves every whole-evidence fact not covered, with the names it lacks.
 void CheckPackageEvidence()
@@ -865,7 +974,7 @@ void CheckPackageEvidence()
     using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json")));
     var facts = report.RootElement.GetProperty("binding").GetProperty("facts").EnumerateArray()
         .ToDictionary(fact => fact.GetProperty("id").GetString()!);
-    foreach (var (id, declarations) in new[] { ("body-bytes", true), ("metadata-rows", true), ("static-data", false) })
+    foreach (var id in new[] { "body-bytes", "metadata-rows", "static-data" })
     {
         var fact = facts[id];
         var reason = fact.GetProperty("reason").GetString() ?? "";
@@ -873,7 +982,7 @@ void CheckPackageEvidence()
             !reason.Contains("System.Private.CoreLib, Version=11.0.0.0", StringComparison.Ordinal) ||
             !reason.Contains("System.Runtime, Version=11.0.0.0", StringComparison.Ordinal) ||
             reason.Contains("Examples, Version", StringComparison.Ordinal) ||
-            reason.Contains("1 managed declarations", StringComparison.Ordinal) != declarations)
+            reason.Contains("managed declarations", StringComparison.Ordinal))
             throw new InvalidOperationException("Packaged evidence coverage is misreported: " + fact);
     }
     Console.WriteLine("PASS packaged CoreLib rows are not covered when the CoreLib and facade images are missing");

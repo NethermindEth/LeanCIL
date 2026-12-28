@@ -217,15 +217,13 @@ private def parameterRows (image : PreparedImage) (owner arity : Nat) :
     Except AuditError (List Nat) := do
   let tag := if tableOf owner == Table.methodDef then 1 else 0
   let ownerKey := 2 * (owner % 2^24) + tag
-  let cell := image.layout.cellOfRow image.view Table.genericParam
-  let mut rows := #[]
-  for index in [:image.layout.rowCount Table.genericParam] do
-    let row := index + 1
-    if (← cell row 2) != ownerKey then continue
-    unless (← cell row 0) == rows.size do throw (.constraintMismatch owner)
-    rows := rows.push row
-  unless rows.size == arity do throw (.constraintMismatch owner)
-  return rows.toList
+  let owners ← image.layout.columnValues image.view Table.genericParam 2
+  let rows := matchingRows ownerKey owners 1
+  for row in rows, ordinal in [:rows.length] do
+    unless (← image.layout.cellOfRow image.view Table.genericParam row 0) == ordinal do
+      throw (.constraintMismatch owner)
+  unless rows.length == arity do throw (.constraintMismatch owner)
+  return rows
 
 /-- All flags and constraints declared on the type or method, in parameter order. -/
 def readParameterDeclarations (image : PreparedImage) (owner arity : Nat)
@@ -241,6 +239,18 @@ def parameterDeclarations (image : PreparedImage) (owner : Nat)
     let actual ← parameterConstraint image owner expected.length row (some claim.flags) images
     unless actual == claim do throw (.constraintMismatch owner)
 
+/-- All MethodList starts are sorted and cover the MethodDef table beginning at row one. -/
+private def checkedStarts (limit : Nat) : List Nat → Nat → Bool
+  | [], _ => true
+  | first :: rest, previous =>
+    Nat.ble previous first && Nat.ble first limit && checkedStarts limit rest first
+
+/-- The number of TypeDef ranges beginning at or before the target MethodDef. -/
+private def methodOwner (target : Nat) : List Nat → Nat → Nat
+  | [], row => row
+  | first :: rest, row =>
+    if Nat.ble first target then methodOwner target rest (row + 1) else row
+
 /-- Locate the physical TypeDef whose MethodList range contains this MethodDef. -/
 def methodDeclaringType (image : PreparedImage) (method : Nat) : Except AuditError Nat := do
   unless tableOf method == Table.methodDef do throw (.notMethodDef method)
@@ -248,18 +258,10 @@ def methodDeclaringType (image : PreparedImage) (method : Nat) : Except AuditErr
   if image.layout.rowCount 0x05 != 0 then throw .uncoveredConstraint
   let target := method % 2^24
   let limit := image.layout.rowCount Table.methodDef + 1
-  let cell := image.layout.cellOfRow image.view Table.typeDef
-  let mut owner := none
-  let mut previous := 1
-  for index in [:image.layout.rowCount Table.typeDef] do
-    let row := index + 1
-    let first ← cell row 5
-    unless previous ≤ first && first ≤ limit && (row != 1 || first == 1) do
-      throw (.constraintMismatch method)
-    if first ≤ target then owner := some row
-    previous := first
-  let some row := owner | throw (.constraintMismatch method)
-  return StrictBinding.tokenOf Table.typeDef row
+  let starts ← image.layout.columnValues image.view Table.typeDef 5
+  unless starts.head? == some 1 && checkedStarts limit starts 1 do
+    throw (.constraintMismatch method)
+  return StrictBinding.tokenOf Table.typeDef (methodOwner target starts 0)
 
 /-- The value type selected by the physical declaration columns, with its generic arity. -/
 def valueLayoutOwner (image : PreparedImage) (name : ClassName) :

@@ -29,12 +29,12 @@ def physicalEnumStorage (image : PreparedImage) (row : Nat) : Except AuditError 
 /-- The enclosing TypeDef row, or zero for a top-level declaration. -/
 def enclosingTypeRow (image : PreparedImage) (row flags : Nat) : Except AuditError Nat := do
   let mut parent := 0
-  for i in [:nestedCount image] do
-    if (← nestedTypeOf image (i + 1)) == row then
-      let enclosing ← enclosingOf image (i + 1)
-      unless parent == 0 && 0 < enclosing && enclosing < row do
-        throw (.typeDefMismatch row .nesting)
-      parent := enclosing
+  let children ← image.layout.columnValues image.view Table.nestedClass nestedTypeColumn
+  for index in matchingRows row children 1 do
+    let enclosing ← enclosingOf image index
+    unless parent == 0 && 0 < enclosing && enclosing < row do
+      throw (.typeDefMismatch row .nesting)
+    parent := enclosing
   unless (visibilityOf flags < nestedVisibility) == (parent == 0) do
     throw (.typeDefMismatch row .nesting)
   return parent
@@ -45,8 +45,7 @@ private def enumChild? (image : PreparedImage) (parent : Nat) (space name : List
   if name.isEmpty || name.contains 0 || space.contains 0 then throw (.typeDefMismatch parent .typeName)
   let cell := image.layout.cellOfRow image.view Table.typeDef
   let mut found := none
-  for i in [:image.layout.rowCount Table.typeDef] do
-    let row := i + 1
+  for row in ← nameCandidates image Table.typeDef typeNameColumn name do
     unless ← stringFound image (← cell row typeNameColumn) (name ++ [0]) do continue
     unless ← stringFound image (← cell row typeNamespaceColumn) (space ++ [0]) do continue
     unless (← enclosingTypeRow image row (← cell row typeDefFlagsColumn)) == parent do continue
