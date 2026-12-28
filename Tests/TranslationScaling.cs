@@ -14,8 +14,8 @@ const double AllowedKernelGrowth = 1.2;
 CheckDeclaredSignatureScaling();
 if (args.Contains("--declared-only", StringComparer.Ordinal)) return;
 
-BuildLeanTestLibraries("Generic owner and dispatch catalog scaling libraries",
-    "Tests.GenericOwnerScaling", "Tests.DispatchCatalogScaling");
+BuildLeanTestLibraries("Generic owner, class layout and dispatch catalog scaling libraries",
+    "Tests.GenericOwnerScaling", "Tests.ClassLayoutScaling", "Tests.DispatchCatalogScaling");
 
 // Each method fits the default budget. Elaborator reduction of the entire six-method certificate fails.
 var directory = At("artifacts/TranslationScaling");

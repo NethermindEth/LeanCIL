@@ -37,6 +37,16 @@ These suites check how verification cost grows with the size of the input. Run o
 | `scaling` | The certificate of a six-method call graph exceeds the default heartbeat limit, kernel heartbeats per layout of the header struct layout check over nested or over generic structs, or of a method's layout check over nested structs, grow more than 1.5 times from 64 to 512 structs, 512 structs of either kind do not check within 8 GiB, or a fourfold increase in virtual or indirect target entries (8, 32, 128) costs more than six times the kernel heartbeats |
 | `excluded` | Certificates with hundreds of excluded and live sites exceed the default heartbeat limit |
 
+### Struct fields in classes
+
+The `scaling` suite checks a constructor with 16, 64 and 256 distinct struct fields and as many
+layout declarations. The kernel checks the scoped index, field selection and all supplied layout
+indices. A fourfold increase in both counts may cost at most eight times the heartbeats.
+
+```sh
+lake build Tests.ClassLayoutScaling
+```
+
 ### Package pin indexes
 
 The `core` suite measures the kernel cost of constructing both indexes for an ordered package.

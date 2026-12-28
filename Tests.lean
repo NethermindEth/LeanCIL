@@ -17,6 +17,7 @@ import Tests.BufferContents
 import Tests.CallDecoding
 import Tests.CallingFields
 import Tests.CertificateFlow
+import Tests.ClassLayoutScaling
 import Tests.CodeAt
 import Tests.ConfinedFootprints
 import Tests.ConstantCalls
