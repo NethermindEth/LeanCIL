@@ -79,6 +79,7 @@ generic methods, loops, memory access and compiled F#.
 | `leancil check` | Check extraction artifacts against their assembly and settings |
 | `leancil new-proof` | Write a starting proof, with its holes marked, for an extraction |
 | `leancil verify` | Check, kernel-replay and audit a named theorem |
+| [`leancil obligations`](docs/CLI.md#inspect-saved-goals) | Inspect or compare saved proof goals from the CLI or a local MCP client |
 | `leancil workspace` | Generate a method's extraction into the proof's package for live editor goals |
 | `leancil watch` | Rebuild C# on change, refresh the changed extractions and verify the affected proofs |
 | `leancil verify-batch` | Verify multiple requests against one consumer snapshot |

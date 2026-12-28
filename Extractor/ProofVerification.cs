@@ -519,6 +519,7 @@ partial class Program
         var settingsPath = Path.Combine(output, "verification.json");
         var stage = "proof selection";
         Program? verification = null;
+        JsonObject? revision = null;
         // Set once the verified result is printed, after every check that can still withdraw it.
         var reported = false;
         int OpenGoalCount() => goals ? Observed(verification?.ProofMessages, trace, goals).Goals.Length : 0;
@@ -587,6 +588,9 @@ partial class Program
                 importClosureFirst = proofRoot is null,
                 viewsStatement = true,
                 structuredFailures = json,
+                observeInputs = goals && json
+                    ? (inputs, path) => revision = InspectionRevision(manifest, inputs, path, proofRoot)
+                    : null,
                 tracesSteps = trace,
                 showsGoals = goals
             };
@@ -624,6 +628,8 @@ partial class Program
                     goals, Specification(view), report.binding);
                 if (report.assumedContracts is not null)
                     result["assumedContracts"] = JsonSerializer.SerializeToNode(report.assumedContracts);
+                if (revision is not null)
+                    result["revision"] = revision;
                 Console.Write(VerifyReports.Serialize(result));
                 reported = true;
                 return;
@@ -707,9 +713,12 @@ partial class Program
                     ProofMessagesReport(proofMessages, proof, output, listed: !goals) + TraceReport(steps, proof);
             if (json)
             {
-                Console.Write(VerifyReports.Serialize(VerifyReports.Result("failed", failed, failed.theorem,
+                var result = VerifyReports.Result("failed", failed, failed.theorem,
                     failed.proof, output, proofRoot, stage, null, null, JsonMessages(verification?.ProofMessages),
-                    trace, verification?.ProofMessages is not null, goals)));
+                    trace, verification?.ProofMessages is not null, goals);
+                if (revision is not null)
+                    result["revision"] = revision;
+                Console.Write(VerifyReports.Serialize(result));
                 throw new CliFailure(stage, error, reported: true);
             }
             var failure = new CliFailure(stage, error);
@@ -755,6 +764,41 @@ partial class Program
 
     /// <summary>The verified statement as the theorem audit printed it.</summary>
     static string StatementOf(Report report) => report.theoremAudit.Split("'" + report.theorem + "'", 2)[0].Trim();
+
+    /// <summary>Record diagnostic inputs before elaboration, independently of any certificate.</summary>
+    static JsonObject InspectionRevision(JsonElement manifest, SortedDictionary<string, string> inputs,
+        string proof, string? root)
+    {
+        var dependencies = new JsonObject
+        {
+            ["librarySourcesSha256"] = ContentKey(JsonSerializer.Serialize(LibrarySources(inputs)))
+        };
+        foreach (var field in new[] { "references", "imports", "importGraph", "interfaceContracts", "importModules",
+            "interfaceAssumptions", "initializationAssumptions", "staticValues", "opaqueStaticValues",
+            "initializedTypes", "staticIdentities", "assumedContractsFile" })
+            if (manifest.TryGetProperty(field, out var value))
+                dependencies[field] = JsonSerializer.SerializeToNode(value);
+        var sources = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (root is not null)
+        {
+            foreach (var (name, hash) in inputs)
+            {
+                if (name.StartsWith("consumer:", StringComparison.Ordinal) && name != "consumer:" + proof)
+                    sources[Path.GetRelativePath(root, name[9..]).Replace('\\', '/')] = hash;
+                else if (name.StartsWith("revision:", StringComparison.Ordinal))
+                    sources[name] = hash;
+            }
+        }
+        dependencies["packageSources"] = JsonSerializer.SerializeToNode(sources);
+        return new JsonObject
+        {
+            ["proofSha256"] = inputs["proof:" + proof],
+            ["extractionSha256"] = manifest.GetProperty("generatedSha256").GetString(),
+            ["extractorSha256"] = manifest.GetProperty("extractorSha256").GetString(),
+            ["profile"] = JsonSerializer.SerializeToNode(manifest.GetProperty("profile")),
+            ["dependencies"] = dependencies
+        };
+    }
 
     /// <summary>
     /// The proof's messages without the step trace, and the trace when the run asked for it; a trace message

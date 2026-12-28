@@ -195,31 +195,15 @@ def objectArguments (args : Expr) : MetaM (Array Expr) := do
         some reference else none
     | _ => none
 
-/-- The record of a failure or stop of `tactic` on `goal`, handed `handed`: the reached state,
-    the instruction there and what its step lacks. -/
-def analyze (tactic : String) (goal : MVarId) (handed : Option MVarId) (error : Option Position)
-    (stopped : Bool) : MetaM FailureRecord := goal.withContext do
-  let obligation ← match handed with
-    | some handed => do
-      let tag := (← handed.getTag).eraseMacroScopes
-      pure ((obligationOf? tag).map fun _ => tag)
-    | none => pure none
-  let base : FailureRecord := { tactic, error, stopped, obligation }
-  let type ← instantiateMVars (← goal.getType)
-  let sideCondition := "the goal is a side condition, not a step of a method"
-  let some stepping ← steppingGoal? type
-    | -- A side condition that names a checked operation, as an unfolded step does, lacks its fact.
-      let record := { base with
-        residual := #[type]
-        unknown := #[("method", sideCondition), ("pc", sideCondition),
-          ("instruction", sideCondition)] }
-      match missingFactOf #[type] with
-      | .frameOrStore =>
-        let unknown := record.unknown.push
-          ("missing", "the goal is a side condition: the residual is the goal itself")
-        return { record with unknown }
-      | fact => return { record with
-          missing := fact.name, suggestions := #[m!"supply {missingFactHint #[type]}"] }
+/-- Only the extracted program and aliases that reduce to it use the manifest's indices. -/
+private def namesExtractedProgram (program : Expr) : MetaM Bool := do
+  try
+    return (← whnfUntil program.consumeMData `Extracted.program).isSome
+  catch _ => return false
+
+/-- The state, instruction and missing evidence of a stepping goal in its own program. -/
+private def analyzeStep (base : FailureRecord) (stepping : SteppingGoal) :
+    MetaM FailureRecord := do
   let method ← natLiteral? stepping.method
   let record := { base with method, reached := stepping.parts }
   let entered := "the goal invokes the method; no instruction of it has run"
@@ -263,7 +247,7 @@ def analyze (tactic : String) (goal : MVarId) (handed : Option MVarId) (error : 
         missing := some "instructionLookup",
         unknown := #[("instruction", "the instruction lookup does not reduce")] }
   let record := { record with instruction := op }
-  let calling := tactic.endsWith "_call"
+  let calling := base.tactic.endsWith "_call"
   -- A receiver-checked call crosses into its callee as a direct call does.
   let isCall := (← whnfR op).isAppOf ``CIL.Instruction.call ||
     (← whnfR op).isAppOf ``CIL.Instruction.callvirt
@@ -308,6 +292,37 @@ def analyze (tactic : String) (goal : MVarId) (handed : Option MVarId) (error : 
   return { record with
     missing := missing.name, residual,
     suggestions := #[m!"supply {missingFactHint residual}"] }
+
+/-- The record of a failure or stop of `tactic` on `goal`, handed `handed`: the reached state,
+    the instruction there and what its step lacks. -/
+def analyze (tactic : String) (goal : MVarId) (handed : Option MVarId) (error : Option Position)
+    (stopped : Bool) : MetaM FailureRecord := goal.withContext do
+  let obligation ← match handed with
+    | some handed => do
+      let tag := (← handed.getTag).eraseMacroScopes
+      pure ((obligationOf? tag).map fun _ => tag)
+    | none => pure none
+  let base : FailureRecord := { tactic, error, stopped, obligation }
+  let type ← instantiateMVars (← goal.getType)
+  let sideCondition := "the goal is a side condition, not a step of a method"
+  let some stepping ← steppingGoal? type
+    | -- A side condition that names a checked operation, as an unfolded step does, lacks its fact.
+      let record := { base with
+        residual := #[type]
+        unknown := #[("method", sideCondition), ("pc", sideCondition),
+          ("instruction", sideCondition)] }
+      match missingFactOf #[type] with
+      | .frameOrStore =>
+        let unknown := record.unknown.push
+          ("missing", "the goal is a side condition: the residual is the goal itself")
+        return { record with unknown }
+      | fact => return { record with
+          missing := fact.name, suggestions := #[m!"supply {missingFactHint #[type]}"] }
+  let record ← analyzeStep base stepping
+  if record.method.isNone || (← namesExtractedProgram stepping.program) then return record
+  let unknown := record.unknown.push
+    ("method.signature", "the goal's program could not be identified as Extracted.program")
+  return { record with unknown }
 
 /-! ## The step trace -/
 
@@ -712,6 +727,36 @@ structure OpenGoal where
   kind : OpenGoalKind
   /-- The goal: its case tag, hypotheses and target, as Lean prints a goal. -/
   text : Format
+  /-- The location in the extraction, when requested and available from the goal itself. -/
+  location : Option Json := none
+
+/-- The Lean instruction a literal stepping goal reaches, when both lookups reduce. -/
+private def goalInstruction (step : SteppingGoal) : MetaM (Option String) := do
+  let some pc := step.pc | return none
+  let some body ← bodyOf? step.program step.method | return none
+  let some op ← instructionOf? body pc | return none
+  return some (← (← addMessageContext m!"{op}").toString)
+
+/-- The position of a goal on the extracted program. Only the structured report requests it.
+    A goal about another program cannot borrow the extraction's instruction or source line. -/
+private def goalLocation (goal : MVarId) : MetaM (Option Json) := do
+  unless cil.diagnostics.get (← getOptions) do return none
+  try
+    goal.withContext do
+      let some step ← steppingGoal? (← goal.getType) | return none
+      unless ← namesExtractedProgram step.program do return none
+      let method ← natLiteral? step.method
+      let pc ← match step.pc with
+        | some term => natLiteral? term
+        | none => pure none
+      let instruction ← if method.isSome && pc.isSome then goalInstruction step else pure none
+      return some <| Json.mkObj [("method", toJson method), ("pc", toJson pc),
+        ("instruction", toJson instruction), ("invocation", toJson step.pc.isNone)]
+  catch _ => return none
+
+/-- Lean's text and the optional position of the same goal in the same elaboration context. -/
+private def readOpenGoal (goal : MVarId) : MetaM (Format × Option Json) := do
+  return (← Meta.ppGoal goal, ← goalLocation goal)
 
 /-- The syntax kinds of the tactics that close a goal with `sorry`. -/
 def sorryTacticKinds : List SyntaxNodeKind :=
@@ -730,17 +775,18 @@ def sorryGoals (tree : InfoTree) : IO (Array OpenGoal) := do
     | .ofTacticInfo tactic =>
       unless sorryTacticKinds.contains tactic.stx.getKind do continue
       let some goal := tactic.goalsBefore.head? | continue
-      let text ← { context with mctx := tactic.mctxBefore }.runMetaM {} (Meta.ppGoal goal)
-      goals := goals.push { start, stop, kind := .hole, text }
+      let (text, location) ← { context with mctx := tactic.mctxBefore }.runMetaM {}
+        (readOpenGoal goal)
+      goals := goals.push { start, stop, kind := .hole, text, location }
     | .ofTermInfo term =>
       unless term.stx.getKind == ``Lean.Parser.Term.sorry do continue
       let some type := term.expectedType? | continue
-      let text ← context.runMetaM term.lctx do
+      let (text, location) ← context.runMetaM term.lctx do
         let hole ← mkFreshExprMVar (← instantiateMVars type)
         let .mvar holeGoal := hole
           | throwError "sorryGoals: expected a fresh metavariable, but found{indentExpr hole}"
-        Meta.ppGoal holeGoal
-      goals := goals.push { start, stop, kind := .hole, text }
+        readOpenGoal holeGoal
+      goals := goals.push { start, stop, kind := .hole, text, location }
     | _ => pure ()
   return goals
 
@@ -749,6 +795,16 @@ def sorryGoals (tree : InfoTree) : IO (Array OpenGoal) := do
 def unsolvedGoalTexts (text : String) : List String :=
   ((text.splitOn "\n").drop 1 |> "\n".intercalate).splitOn "\n\n"
     |>.map (·.trimAscii.toString) |>.filter (· != "")
+
+/-- The metavariables Lean included in its unsolved-goals diagnostic, in display order. -/
+private partial def messageGoals (data : MessageData) (found : Array MVarId := #[]) :
+    Array MVarId :=
+  match data with
+  | .ofGoal goal => found.push goal
+  | .compose left right => messageGoals right (messageGoals left found)
+  | .group inner | .nest _ inner | .withContext _ inner | .withNamingContext _ inner
+  | .tagged _ inner | .ofOriginatingSyntax _ inner | .ofWidget _ inner => messageGoals inner found
+  | _ => found
 
 /-- Log, under `goalMarker`, the goal at each `sorry` of `command`, the goal before each of its
     `tactics`, written in the source, that raised one of `errors`, and each goal a tactic block
@@ -768,9 +824,18 @@ def logGoals (command : Syntax) (tactics : Array TacticNode) (errors : Array Mes
     let text ← messageText error
     if reportsUnsolvedGoals text then
       let stop := (error.endPos.map fileMap.ofPosition).getD start
-      for goal in unsolvedGoalTexts text, index in List.range (unsolvedGoalTexts text).length do
+      let displayed := unsolvedGoalTexts text
+      let count := displayed.length
+      let ids := if cil.diagnostics.get (← getOptions) then messageGoals error.data else #[]
+      for goal in displayed, index in List.range count do
+        -- A diagnostic with a different layout cannot reliably pair text with metavariables.
+        let mut location : Option Json := none
+        if ids.size == count then
+          if let some id := ids[index]? then
+            if let some node := tactics.find? (·.info.goalsAfter.contains id) then
+              location ← node.run (goalLocation id)
         found := found.insert (start.byteIdx, index + 1)
-          { start, stop, kind := .unsolved, text := Format.text goal }
+          { start, stop, kind := .unsolved, text := Format.text goal, location }
       continue
     -- Attribute an error to the innermost tactic that raised it.
     let mut raiser : Option (TacticNode × String.Pos.Raw × String.Pos.Raw) := none
@@ -785,14 +850,16 @@ def logGoals (command : Syntax) (tactics : Array TacticNode) (errors : Array Mes
     let some (node, nodeStart, nodeStop) := raiser | continue
     if found.contains (nodeStart.byteIdx, 0) then continue
     let some goal := node.info.goalsBefore.head? | continue
-    let text ← { node.context with mctx := node.info.mctxBefore }.runMetaM {} (Meta.ppGoal goal)
+    let (text, location) ← { node.context with mctx := node.info.mctxBefore }.runMetaM {}
+      (readOpenGoal goal)
     found := found.insert (nodeStart.byteIdx, 0)
-      { start := nodeStart, stop := nodeStop, kind := .failed, text }
+      { start := nodeStart, stop := nodeStop, kind := .failed, text, location }
   let ordered := found.toArray.qsort fun first second =>
     first.1.1 < second.1.1 || (first.1.1 == second.1.1 && first.1.2 < second.1.2)
   for (_, goal) in ordered do
     let range := Syntax.atom (.synthetic goal.start goal.stop) ""
-    logInfoAt range m!"{goalMarker}{goal.kind.word}\n{goal.text}"
+    let location := (goal.location.map fun fields => " " ++ fields.compress).getD ""
+    logInfoAt range m!"{goalMarker}{goal.kind.word}{location}\n{goal.text}"
 
 /-- After each command, the step trace under `trace.CIL.step`, the failure records under
     `cil.diagnostics` and the open goals under `cil.goals`; nothing when none is set. -/
