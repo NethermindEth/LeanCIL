@@ -1256,38 +1256,60 @@ Console.WriteLine("PASS gate theorems name their entry method through bind_metho
 void CheckExpectedContract(string baseline, string reordered)
 {
     const string constant = "Reviewed.contract";
+    const string vacuous = "Vacuous.contract";
     var reviewed = "import CIL.Safety.MethodContract\nopen CIL.Safety\n" +
-        ArithmeticContract("Reviewed", "+") + "\n" + ArithmeticContract("Other", "+") + "\n";
+        ArithmeticContract("Reviewed", "+") + "\n" + ArithmeticContract("Other", "+") + "\n" +
+        ArithmeticContract("Vacuous", "+").Replace("pre _ _ := True", "pre _ _ := False") + "\n";
     using var verifier = new Program();
     var digest = verifier.ContractClosureDigest(Path.Combine(directory, "review-probe"), "FirstSupport",
         reviewed, constant);
+    var impossible = verifier.ContractClosureDigest(Path.Combine(directory, "vacuous-probe"), "FirstSupport",
+        reviewed, vacuous);
     var support = Path.Combine(package, "FirstSupport.lean");
     var original = File.ReadAllText(support);
     var catalog = Path.Combine(package, "Reviewed.json");
     var pinnedManifest = Path.Combine(directory, "pinned.json");
     var pinnedResults = Path.Combine(directory, "pinned-results.json");
     File.WriteAllText(Path.Combine(package, "Reviewed.lean.in"),
-        Correctness("@name@", "First", "+", sharedContract: true));
+        Correctness("@name@", "First", "+", sharedContract: true) + """
+        /-- The reviewed operation returns on an admitted pair of words. -/
+        theorem @name@.exampleCall : @name@.contract.HasReturn Extracted.program 0 :=
+          @name@.correctness.hasReturn (0, 1) Memory.empty_wellFormed rfl (by simp [@name@.contract])
+        #print axioms @name@.exampleCall
+
+        /-- A correctness theorem alone can admit no inputs at all. -/
+        theorem Vacuous.correctness : Vacuous.contract.Holds Extracted.program 0 :=
+          fun _ _ impossible => False.elim impossible
+        #print axioms Vacuous.correctness
+        """ + "\n");
     File.WriteAllText(pinnedManifest, JsonSerializer.Serialize(new
     {
         schema = 1, proofRoot = "Package", outputRoot = "PinnedOutputs", defaults = new { assembly = baseline },
         catalogs = new[] { "Package/Reviewed.json" }, gates = Array.Empty<object>()
     }));
-    void Catalog(string name, string sha256) => File.WriteAllText(catalog, JsonSerializer.Serialize(new
+    void Catalog(string name, string sha256, bool empty = false)
     {
-        schema = 1, generatedRoot = "ReviewedBindings", families = new[] { new
+        var family = new
         {
             template = "Reviewed.lean.in", rows = new[] { new { name, sha256 } },
             gate = new
             {
                 name = "pin", method = "Methods::First(ulong,ulong)", profiles = scalar,
-                proof = "Sum.lean", theorem = "@name@.correctness",
-                expectedContract = new { constant, sha256 = "@sha256@" },
+                proof = "Sum.lean", theorem = empty ? "Vacuous.correctness" : "@name@.correctness",
+                expectedContract = new
+                {
+                    constant = empty ? vacuous : constant, sha256 = "@sha256@",
+                    witness = new { theorem = "@name@.exampleCall", kind = "method-return" }
+                },
                 variants = new[] { new { name = "swap", assembly = reordered,
                     expect = "certifies", program = "different" } }
             }
-        } }
-    }));
+        };
+        File.WriteAllText(catalog, JsonSerializer.Serialize(new
+        {
+            schema = 1, generatedRoot = "ReviewedBindings", families = new[] { family }
+        }));
+    }
     JsonElement[] RunPinned(string? failure = null)
     {
         string[] only = failure is null ? [] : ["--only", "pin/scalar/production"];
@@ -1313,12 +1335,20 @@ void CheckExpectedContract(string baseline, string reordered)
         foreach (var row in rows)
         {
             var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(row, "output")!, "verified.json")));
-            var pin = report.RootElement.GetProperty("statementIdentity").GetProperty("expectedContract");
+            var identity = report.RootElement.GetProperty("statementIdentity");
+            var pin = identity.GetProperty("expectedContract");
+            var witness = identity.GetProperty("nonVacuity");
+            Expect(Text(witness, "theorem") == "Reviewed.exampleCall" &&
+                Text(witness, "scope") == "oneModelExecution" && Text(witness, "domainCoverage") == "notChecked" &&
+                Text(row.GetProperty("nonVacuity"), "kind") == "method-return", "Missing execution evidence", row);
             Expect(Text(pin, "constant") == constant && Text(pin, "sha256") == digest &&
                 Text(row.GetProperty("expectedContract"), "sha256") == digest,
                 "A gate or certificate omitted the reviewed contract", row);
         }
-        // Only the expected digest changes. A cached proof of the old request cannot satisfy this one.
+        // Both theorems replay, but the permitted call witnesses the other contract.
+        Catalog("Reviewed", impossible, empty: true);
+        RunPinned("execution witness Reviewed.exampleCall");
+        // A cached proof of the old request cannot satisfy a different digest.
         Catalog("Reviewed", new string('0', 64));
         RunPinned("closure SHA-256");
         Catalog("Other", digest);

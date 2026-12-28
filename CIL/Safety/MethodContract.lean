@@ -670,6 +670,38 @@ def MethodContract.Holds {Input Output : Type} (c : MethodContract Input Output)
       (fun (final, values) =>
         Confined (c.footprint input) initial final ∧ c.Returns input initial final values)
 
+/-- Every argument of a witnessed integer call has the declared width, including unused ones. -/
+private def integerArguments : List CIL.Extraction.TypeExpr → List Value → Bool
+  | [], [] => true
+  | .primitive .int32 :: types, .scalar (.i32 _) :: args
+  | .primitive .uint32 :: types, .scalar (.i32 _) :: args
+  | .primitive .int64 :: types, .scalar (.i64 _) :: args
+  | .primitive .uint64 :: types, .scalar (.i64 _) :: args => integerArguments types args
+  | _, _ => false
+
+/-- The witness names a static entry and supplies its full list of 32- or 64-bit integers. -/
+def witnessArguments (program : CIL.Program) (method : Nat) (args : List Value) : Bool :=
+  match program[method]? with
+  | some body => body.declared.receiver.isNone && integerArguments body.declared.parameters args
+  | none => false
+
+/-- A permitted input in well-formed memory reaches a normal return satisfying this contract. -/
+def MethodContract.HasReturn {Input Output : Type} (c : MethodContract Input Output)
+    (program : CIL.Program) (method : Nat) : Prop :=
+  ∃ input initial, Memory.WellFormed initial ∧ witnessArguments program method (c.args input) ∧
+    c.pre input initial ∧ ∃ fuel final values,
+      invoke program fuel method (c.args input) initial = .ok (final, values) ∧
+      Confined (c.footprint input) initial final ∧ c.Returns input initial final values
+
+/-- A correctness proof gives an execution once the user supplies an admissible call. -/
+theorem MethodContract.Holds.hasReturn {Input Output : Type} {c : MethodContract Input Output}
+    {program : CIL.Program} {method : Nat} (holds : c.Holds program method)
+    (input : Input) {initial : Memory} (formed : initial.WellFormed)
+    (args : witnessArguments program method (c.args input) = true) (pre : c.pre input initial) :
+    c.HasReturn program method :=
+  ⟨input, initial, formed, args, pre, WP.adequate.mp (holds input initial pre)⟩
+#print axioms MethodContract.Holds.hasReturn
+
 /-- How a settled outcome of an invocation at `input` from `initial` fails `c`: any fault, or a
     return outside the footprint or `post`. -/
 def MethodContract.Violates {Input Output : Type} (c : MethodContract Input Output)

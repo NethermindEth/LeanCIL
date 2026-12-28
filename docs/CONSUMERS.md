@@ -538,6 +538,51 @@ A mismatch fails the affected row and identifies its gate, profile and variant. 
 row records `expectedContract` in the results and in the certificate's `statementIdentity` when
 it has a certificate. When collecting jobs, `--require-results` checks the recorded pin too.
 
+### Require a reachable outcome
+
+A proof of `Holds` can succeed if no input satisfies the precondition. To require an
+admissible execution as well, include a second theorem in the proof and name it in the pin.
+For example, a catalog can request a return from its reviewed method.
+
+```json
+{
+  "expectedContract": {
+    "constant": "@spec@",
+    "sha256": "@digest@",
+    "witness": { "kind": "method-return", "theorem": "@name@.exampleCall" }
+  }
+}
+```
+
+The witness theorem must state the indicated predicate directly on the named contract,
+`Extracted.program` and method zero. Use the same proof package as the correctness theorem.
+
+| Kind | Predicate | Evidence to supply alongside the correctness theorem |
+| --- | --- | --- |
+| `method-return` | `MethodContract.HasReturn` | A permitted call |
+| `outcome-return` | `OutcomeContract.HasReturn` | A permitted call whose `raises` is `none` |
+| `outcome-exception` | `OutcomeContract.HasException` | A permitted call selecting a particular exception |
+
+For a two-word addition with an unrestricted precondition, a proof of
+`Arithmetic.add.HasReturn Extracted.program 0` can use
+`Arithmetic.correctness.hasReturn (0, 1) Memory.empty_wellFormed rfl trivial`.
+Supply the input, well-formedness of the initial memory, agreement of the arguments with the
+entry signature and the precondition proof. The outcome helpers `hasReturn` and `hasException`
+also take the equation selecting that outcome. The proof establishes the actual checked return
+within the footprint and postcondition, or the declared exception.
+
+Witnesses cover static methods with zero or more signed or unsigned 32-bit or 64-bit integer
+arguments. They concern the selected profile in the checked model. The certificate's runtime
+and initialization assumptions still apply. Calls under imported or assumed contracts are
+unsupported. A missing, mismatched or unproved witness fails verification when requested.
+Each certifying variant needs its own evidence. Refutations and program comparisons make
+no claim about reaching the specified outcome.
+
+The certificate's `statementIdentity.nonVacuity` and the result row's `nonVacuity` record
+the witness theorem, kind and audited axioms. Their absence gives no evidence of a feasible
+call. The scope is `oneModelExecution` and `domainCoverage` stays `notChecked`. Review which
+inputs the precondition excludes and whether all intended outcomes are covered separately.
+
 ## Proof-authoring workspace
 
 `leancil workspace` generates one method's extraction into the proof's Lake package so the proof

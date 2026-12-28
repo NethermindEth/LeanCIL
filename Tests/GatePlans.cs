@@ -30,7 +30,11 @@ File.WriteAllText(Path.Combine(proofs, "Catalog.json"), """
                 "proof": "@op@@file@.lean", "theorem": "Binding.@op@@file@" } } ] }
     """);
 var manifest = Path.Combine(root, "gates.json");
-var reviewed = new { constant = "Second.contract", sha256 = new string('a', 64) };
+var reviewed = new
+{
+    constant = "Second.contract", sha256 = new string('a', 64),
+    witness = new { theorem = "Second.exampleCall", kind = "method-return" }
+};
 var assembly = Path.GetRelativePath(root, At("Examples/Assembly/bin/Examples.dll")).Replace('\\', '/');
 JsonObject Manifest() => JsonNode.Parse($$"""
     { "schema": 1, "proofRoot": "Proofs", "outputRoot": "Outputs",
@@ -153,6 +157,8 @@ JsonObject Gate(string name, string method) => JsonNode.Parse($$"""
     """)!.AsObject();
 Invalid("overlaps between all and ignore", "Overlapping selection prefixes were accepted", document =>
     document["selection"]!["ignore"]!.AsArray().Add("Shared/Generated"));
+Invalid("under imported or assumed contracts", "A conditional execution witness was accepted", document =>
+    document["gates"]![1]!["assumptions"] = "assumptions.json");
 Invalid("also generates", "A listed gate for a generated method was accepted", document =>
     document["gates"]!.AsArray().Add(Gate("extra", "Missing::Add(ulong,ulong)")));
 Invalid("Invalid or duplicate gate entry Add-scalar", "A listed gate with a generated gate's name was accepted",
@@ -225,6 +231,15 @@ pinned["expectedContract"] = JsonSerializer.SerializeToNode(reviewed with { sha2
 File.WriteAllText(secondResult!, group.ToJsonString());
 CheckReport("FAILED second/scalar/production (missing or different expected contract");
 pinned["expectedContract"] = JsonSerializer.SerializeToNode(reviewed);
+File.WriteAllText(secondResult!, group.ToJsonString());
+CheckReport("FAILED second/scalar/production (missing or different execution witness");
+pinned["nonVacuity"] = JsonSerializer.SerializeToNode(new
+{
+    theorem = reviewed.witness.theorem, kind = reviewed.witness.kind, axioms = new[] { "sorryAx" }
+});
+File.WriteAllText(secondResult!, group.ToJsonString());
+CheckReport("FAILED second/scalar/production (missing or different execution witness");
+pinned["nonVacuity"]!["axioms"] = new JsonArray();
 File.WriteAllText(secondResult!, group.ToJsonString());
 Expect(Require().Code == 0, "Every planned row passing did not satisfy the plan:\n" + Require().Output);
 CheckReport();
