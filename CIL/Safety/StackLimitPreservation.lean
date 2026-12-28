@@ -113,6 +113,7 @@ theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : Runti
   | field _ _ allocation ih =>
     have kept := allocate_stackLimit allocation
     exact kept.trans ih
+  | limited _ _ ih => exact ih
 
 /-- Array pool operations and stack probes leave the stack limit unchanged. -/
 theorem PoolEffect.stackLimit {before after : Memory} (effect : PoolEffect before after) :

@@ -702,6 +702,18 @@ theorem Memory.Equivalent.spanToArrayInstruction {m n : Memory} (same : m.Equiva
 
 #print axioms Memory.Equivalent.spanToArrayInstruction
 
+/-- Limiting authority over one allocation keeps equivalent memories equivalent. -/
+theorem Memory.Equivalent.limitAuthority {m n : Memory} (same : m.Equivalent n)
+    (identity start length : Nat) :
+    (limitAuthority m identity start length).Equivalent
+      (limitAuthority n identity start length) :=
+  ⟨same.allocations, same.cells, fun writing reference => by
+      rw [limitAuthority_permitted, limitAuthority_permitted, same.permissions],
+    same.nextIdentity, same.staticBindings, same.stackLimit, same.heapBudget, same.slots,
+    same.literals, same.pools, same.collections⟩
+
+#print axioms Memory.Equivalent.limitAuthority
+
 /-- Equivalent memories create equivalent strings at the same identity. -/
 theorem Memory.Equivalent.allocateString {m n : Memory} (same : m.Equivalent n)
     (units : List Nat) :
@@ -711,7 +723,7 @@ theorem Memory.Equivalent.allocateString {m n : Memory} (same : m.Equivalent n)
   rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
   apply ResultEquivalent.bind ((memories.write _ _ _).mapError _)
   intro written otherWritten equivalent
-  exact .ok ⟨rfl, equivalent⟩
+  exact .ok ⟨rfl, equivalent.limitAuthority _ _ _⟩
 
 #print axioms Memory.Equivalent.allocateString
 
@@ -730,6 +742,29 @@ theorem Memory.Equivalent.stringFillInstruction {m n : Memory} (same : m.Equival
     | split
 
 #print axioms Memory.Equivalent.stringFillInstruction
+
+/-- Equivalent memories give `String.Create` the same outcome.
+    Both load the same literal or enter the same callback with the same arguments. -/
+theorem Memory.Equivalent.callbackCall {m n : Memory} (same : m.Equivalent n)
+    (method : CIL.Extraction.MethodRef) (catalog : List CIL.ManagedTarget) (tail : Bool)
+    (pc : Nat) (frame : Frame) (stack : List Value) :
+    ResultEquivalent FrameActionEquivalent (callbackCall method catalog tail pc frame stack m)
+      (callbackCall method catalog tail pc frame stack n) := by
+  unfold CIL.Safety.callbackCall CIL.Safety.stringCreateStep
+  repeat' first
+    | exact .error _
+    | (apply ResultEquivalent.bind (same.stringLiteralInstruction _ _)
+       rintro ⟨memory, values⟩ ⟨otherMemory, otherValues⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.allocateString _)
+       rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
+       simp only [memories.callArgument]
+       apply ResultEquivalent.bind_same
+       intro argument
+       exact .ok (.call memories _ _ _))
+    | split
+
+#print axioms Memory.Equivalent.callbackCall
 
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
@@ -865,6 +900,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
   all_goals repeat' first
     | exact same.calliStep _ _ _ _ _
     | with_reducible exact same.newobjStep _ _ _ _ _ _
+    | with_reducible exact same.callbackCall _ _ _ _ _ _
     | with_reducible exact same.leaveStep _ _ _ _
     | with_reducible exact same.endFinallyStep _ _ _
     | unfold returnFrom

@@ -169,6 +169,34 @@ private theorem calliStep_relocate (f : Nat → Nat) (signature : CIL.ManagedSig
 
 #print axioms calliStep_relocate
 
+/-- Relocating the catalog that `String.Create` reads from its link renames its callback.
+    Nothing else that the call does changes. -/
+private theorem callbackCall_relocate (f : Nat → Nat) (method : CIL.Extraction.MethodRef)
+    (catalog : List CIL.ManagedTarget) (tail : Bool) (pc : Nat) (frame : Frame)
+    (stack : List Value) (memory : Memory) :
+    callbackCall method (catalog.map (CIL.ManagedTarget.relocate f)) tail pc frame stack memory =
+      (callbackCall method catalog tail pc frame stack memory).map (FrameAction.relocate f) := by
+  unfold callbackCall
+  split
+  · split
+    · rfl
+    · unfold stringCreateStep
+      split
+      · rename_i pointer state length rest
+        rw [indirectTarget_relocate]
+        cases indirectTarget _ catalog pointer with
+        | none => rfl
+        | some callee =>
+          simp only [Option.map_some]
+          repeat' first
+            | rfl
+            | (split <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure,
+                Except.map, FrameAction.relocate])
+      · rfl
+  · rfl
+
+#print axioms callbackCall_relocate
+
 /-- Relocating a dispatch table renames the selected body and keeps every fault. -/
 private theorem virtualTarget_relocate (f : Nat → Nat) (memory : Memory)
     (targets : List (CIL.Extraction.TypeExpr × Nat)) (receiver : Reference) :
@@ -277,6 +305,7 @@ theorem step_relocate (f : Nat → Nat) (body : CIL.Method) (op : CIL.Instructio
         constructHolder, constructObject]
       all_goals repeat' first
         | rfl
+        | exact callbackCall_relocate f _ _ _ _ _ _ _
         | (split <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure, Except.map,
             FrameAction.relocate])
 

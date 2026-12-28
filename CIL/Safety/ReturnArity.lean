@@ -43,6 +43,7 @@ theorem step_return_properties (body : CIL.Method) (operation : CIL.Instruction)
     | unfold returnFrom at executed
     | unfold localAllocation at executed
     | solve | exact False.elim (calliStep_not_returned _ _ _ _ _ _ _ _ executed)
+    | solve | exact False.elim (callbackCall_not_returned executed)
     | solve | (obtain ⟨_, ⟨_, same⟩ | ⟨_, _, same⟩⟩ := leaveStep_resumes executed <;> cases same)
     | solve |
         (obtain ⟨_, ⟨_, same⟩ | ⟨_, _, same⟩⟩ := endFinallyStep_resumes executed <;> cases same)
@@ -155,6 +156,15 @@ theorem step_call_known {body : CIL.Method} {method : Extraction.MethodRef}
   · cases executed
   rename_i known
   cases link <;> try (first | (cases executed; done) | (simp at executed; done))
+  case indirect catalog =>
+    dsimp only at executed
+    obtain ⟨_, found, _, state, remaining, _, _, argument, rfl, read, rfl⟩ :=
+      callbackCall_arguments executed
+    rw [CIL.Extraction.stringCreateCallback_argumentCount found] at known
+    simp only [unspecifiedOperands, List.take, List.any_cons, Bool.or_eq_true, not_or,
+      Bool.not_eq_true] at known
+    simp only [List.any_cons, List.any_nil, callArgument_hasUnspecified read, known.2.1]
+    rfl
   dsimp only at executed
   split at executed
   · split at executed

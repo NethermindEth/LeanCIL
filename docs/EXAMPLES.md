@@ -151,6 +151,7 @@ suite checks this by narrowing `chooseContract` to empty memory.
   `StringDefault.lean` proves `label ?? "none"` returns the label or the bound `"none"` object;
   both show an unbound literal stops as unsupported rather than loading null.
   `StringEmpty.lean` proves `string.Empty` is the bound `""` object, and `StringFill.lean` proves `new string('*', 0)` returns that object and a negative count throws `ArgumentOutOfRangeException`.
+  `StringCreate.lean` proves the same of `string.Create(count, fill, static (characters, value) => characters.Fill(value))`, and that two copies of `A` fill a fresh string through the lambda.
 - `Guards` calls the framework argument guards. `GuardCount.lean` proves `ThrowIfNegative` raises
   `ArgumentOutOfRangeException` exactly for a negative count, `GuardIndex.lean` proves the unsigned
   `ThrowIfGreaterThanOrEqual` compares as unsigned, and `GuardRequired.lean` proves `ThrowIfNull`

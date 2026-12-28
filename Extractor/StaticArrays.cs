@@ -57,7 +57,7 @@ internal static partial class StaticValues
             attribute.AttributeType.FullName == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
 
     // Over-rejects: the accessor's target is not resolved.
-    static MethodDefinition? UnsafeAccessor(ModuleDefinition module) =>
+    internal static MethodDefinition? UnsafeAccessor(ModuleDefinition module) =>
         module.GetTypes().SelectMany(type => type.Methods).FirstOrDefault(method => method.CustomAttributes.Any(
             attribute => attribute.AttributeType.FullName ==
                 "System.Runtime.CompilerServices.UnsafeAccessorAttribute"));
