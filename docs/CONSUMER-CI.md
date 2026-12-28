@@ -89,7 +89,7 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
 | `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
-| `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. Setup needs Git on PATH. Composite steps use sh to launch dotnet. Toolchain installation also uses Bash, curl, tar, sha256sum and timeout. |
+| `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. Setup needs Git on PATH. Composite steps use sh to launch dotnet. The pinned SDK downloads and checks elan, which installs the Lean release named in `lean-toolchain`. |
 | `build` | C# file to run once per worker. Defaults to empty. |
 | `after-group` | C# file to run after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |

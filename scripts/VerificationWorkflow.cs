@@ -27,9 +27,12 @@ switch (args)
         VerificationSteps.Authenticate(Path.Combine(Input("RUNNER_TEMP"), "verification-tools"),
             Directory.GetCurrentDirectory(), Input("FIXTURE_CHECKSUMS_SHA256"), Input("PRECOMPILED") == "true");
         return 0;
+    case ["regression-summary"]:
+        VerificationSteps.Coverage("artifacts/CompilerCoverage", Input("GITHUB_STEP_SUMMARY"), includeChanges: false);
+        return 0;
     case ["coverage"]:
         VerificationSteps.Coverage("artifacts/CompilerCoverageLatest", Input("GITHUB_STEP_SUMMARY"));
         return 0;
     default:
-        throw new ArgumentException("Expected prepare, run, compare, authenticate or coverage.");
+        throw new ArgumentException("Expected prepare, run, compare, authenticate, regression-summary or coverage.");
 }

@@ -135,11 +135,12 @@ internal static class VerificationSteps
         }
     }
 
-    internal static void Coverage(string directory, string output)
+    internal static void Coverage(string directory, string output, bool includeChanges = true)
     {
         var summary = Path.Combine(directory, "summary.md");
         var changes = Path.Combine(directory, "changes.txt");
         if (File.Exists(summary)) File.AppendAllText(output, File.ReadAllText(summary));
-        if (File.Exists(changes)) File.AppendAllText(output, "\n```text\n" + File.ReadAllText(changes) + "\n```\n");
+        if (includeChanges && File.Exists(changes))
+            File.AppendAllText(output, "\n```text\n" + File.ReadAllText(changes) + "\n```\n");
     }
 }
