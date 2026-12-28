@@ -369,6 +369,7 @@ partial class Program
                     before[i] = BoundRequestInputs(i, common);
                     if (!before[i].ContainsKey("consumer:" + proofs[i]))
                         throw new InvalidDataException("Proof must be a Lean source under the consumer root, outside excluded build/artifact directories.");
+                    if (!batch) observeInputs?.Invoke(before[i], proofs[i]);
                     List<(string Module, string Source)> keyed = [];
                     foreach (var import in imports.Generated(proofs[i]))
                     {
