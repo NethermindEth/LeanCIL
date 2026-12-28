@@ -215,6 +215,19 @@ refutation result. A failed proof on its own cannot satisfy a rejection.
 The separate plan fixtures exercise scheduling, filtering and result collection. Their synthetic
 rows do not assert contracts.
 
+### Standalone scaling workloads
+
+The `core` suite builds the `Tests` library. This includes argument slot and home lookup,
+instruction, call and flow indexes, dispatch, certificate flow and branches, feature locals,
+generic extraction, layout accumulation and projection, region closure, snapshot writes and
+streaming validation. The [coverage guide](VALIDATION-COVERAGE.md#standalone-scaling-workloads)
+maps these checks to individual modules and gives the replay commands.
+
+`dotnet run --file scripts/TestSelectVerification.cs` checks that every Lean source under
+`Tests/` belongs to the library import graph or a suite's inputs. Add standalone modules to
+`Tests.lean`. For a proof that needs an extracted assembly, name the source in the fixture that
+uses it so a change selects that suite.
+
 ## Proof cost
 
 The `lookups` closed-argument row checks primitive storage at 1, 4 and 16 parameters with

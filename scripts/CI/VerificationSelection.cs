@@ -153,52 +153,28 @@ internal static class VerificationSelection
             "Tests/LibraryCache.cs", "Tests/InitializedTypes.cs", "Tests/ConsumerVerification.cs",
             "Tests/ProofBindingCatalog.cs", "Tests/ProofBindingFamilies.cs", "Tests/BindingFamilies/Support.lean",
             "Tests/BindingFamilies/Binding.lean.in", "Tests/BindingFamilies/Bindings.json",
-            "Tests/BindingFamilies/Negative.json", "Tests/GatePlans.cs", "Tests/PublicProofSurface.lean",
+            "Tests/BindingFamilies/Negative.json", "Tests/GatePlans.cs",
             "Tests/ProofCostFrontend.cs", "Tests/ConsumerSupportCandidates.cs",
-            "Tests/MethodSelectors.cs", "Tests/MetadataMutator.cs", "Tests/Semantics.lean",
-            "Tests/Automation.lean", "Tests/MethodBinding.lean", "Tests/MethodIdentity.lean",
-            "Tests/StructuralLabels.lean", "Tests/DebugNames.lean", "Tests/MethodContract.lean",
-            "Tests/ConstructContract.lean", "Tests/OutcomeContract.lean", "Tests/Imports.lean",
-            "Tests/LoopOutcome.lean", "Tests/OutcomeEmbedding.lean", "Tests/MethodEmbedding.lean",
-            "Tests/ConfinedFootprints.lean", "Tests/LocalSnapshots.lean", "Tests/ContractConsequence.lean",
-            "Tests/InvocationCertificates.lean", "Tests/ValidCallTransport.lean",
-            "Tests/BufferContents.lean", "Tests/Linking.lean", "Tests/StepFlow.lean", "Tests/RegionRun.lean",
-            "Tests/StoreFacts.lean", "Tests/BatchVerification.cs", "Tests/VerificationCache.cs",
+            "Tests/MethodSelectors.cs", "Tests/MetadataMutator.cs",
+            "Tests/BatchVerification.cs", "Tests/VerificationCache.cs",
             "Tests/VerificationReuse.cs", "Tests/SupportExtractionCache.cs", "Tests/SummaryCalls.cs",
             "Tests/AllocationImports.cs", "Tests/JointReplay.cs", "Tests/BuildReuse.cs",
             "Tests/EnvironmentLimit.cs", "Tests/ExtractionBatch.cs", "Tests/InstructionIndexes.cs",
             "Tests/TemplateIndexes.cs", "Tests/OutlineStops.cs", "Tests/ImportIndexes.cs",
-            "Tests/StaticValueIndexes.cs", "Tests/AddressOnlyLocalScaling.cs", "Tests/DecodedOpcodes.cs",
-            "Tests/RuntimeExceptions.lean", "Tests/ProfileContract.lean",
-            "Tests/InstructionEquations.lean", "Tests/CodeAt.lean", "Tests/SimdLanes.lean",
-            "Tests/SegmentContract.lean",
-            "Tests/OperationFacts.lean", "Tests/VectorLocalCalls.lean", "Tests/SimdCarryCalls.lean",
-            "Tests/OperationFactAdapters.lean", "Tests/AggregateMemorySteps.lean", "Tests/BodyDecoding.lean",
-            "Tests/Identity.lean", "Tests/MetadataDecoding.lean",
-            "Tests/MetadataBinding.lean", "Tests/MetadataBuilder.lean", "Tests/ResolutionFacts.lean",
-            "Tests/ValueDecoding.lean", "Tests/DecodedMethod.lean", "Tests/DecodedSummary.lean",
-            "Tests/DecodedSegment.lean", "Tests/LoopSummary.lean",
-            "Tests/ReplayDiagnostics.lean", "Tests/BodyLiteral.lean", "Tests/ReturnOpcode.lean",
-            "Tests/ReturnMetadataBinding.lean", "Tests/ReferenceArrays.lean", "Tests/ArrayFields.lean",
-            "Tests/RetainedNumericLocals.lean", "Tests/ProfileEmbedding.lean", "Tests/FullTransfer.lean",
-            "Tests/Crypto.lean", "Tests/MetadataAssemblies.lean", "Tests/PinnedIndexScaling.lean",
-            "Tests/PinnedIndexScaling/Construction.lean",
-            "Tests/FieldRef.lean", "Tests/FieldShape.lean", "Tests/RuntimeModels.lean",
-            "Tests/PlatformDefinitions.lean", "Tests/BitModels.lean", "Tests/SpanHomes.lean",
-            "Tests/TruncatingConversions.lean"
+            "Tests/StaticValueIndexes.cs", "Tests/AddressOnlyLocalScaling.cs", "Tests/DecodedOpcodes.cs"
         };
         inputs["core"].UnionWith(new[] { "Add", "AddModel", "DecodedAdd", "Choose", "Calls", "CallsSummary",
             "CountCallsSummary", "IdentitySummary", "RepeatedSummary", "VectorSummary", "Alias", "Struct",
             "StructCopy", "LargeStruct", "PastEnd", "WrongAdd", "Escape", "Hardware", "StaticData" }
             .Select(name => $"Examples/Proofs/{name}.lean"));
-        inputs["core"].Add("Tests/ModularStatics.lean");
         // Core builds the Tests library, so every module Tests.lean imports is one of its inputs.
         inputs["core"].Add("Tests.lean");
         inputs["docs"].UnionWith(WalkthroughInputs(root));
         inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
             "Throws", "SpanTables", "StaticValues", "StaticArrays", "StaticScalarValues", "TranslationAudit",
             "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement",
-            "Lists", "ClassStructFields", "ReadOnlyMemories", "ExceptionClasses" }
+            "Lists", "ClassStructFields", "ReadOnlyMemories", "ExceptionClasses", "MemorySpans", "Objects",
+            "PointerOperations", "ReferenceInstructions" }
             .Select(name => $"Tests/{name}.cs"));
         inputs["evidence"].Add("Examples/Proofs/Percent.lean");
         inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",

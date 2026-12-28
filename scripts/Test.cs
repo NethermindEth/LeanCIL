@@ -214,8 +214,10 @@ Passed("certified equality and bitwise binding families with rejected binding an
 RunFixture("Tests/MethodSelectors.cs", [], streamOutput: true, progress: "Method selector checks");
 Passed("method selector aliases, overloads and actionable diagnostics");
 
-Run(["lake", "build", "Tests"], verification.CheckoutPackage(), streamOutput: true,
+var libraryOutput = Run(["lake", "build", "Tests"], verification.CheckoutPackage(), streamOutput: true,
     progress: "Building the standalone Lean test library");
+if (libraryOutput.Contains("sorryAx", StringComparison.Ordinal))
+    throw new InvalidOperationException("The standalone Lean test library reported a dependency on sorryAx.");
 Passed("every standalone Lean test module imported by Tests.lean");
 
 verification.VerifyCoreExamples(At("artifacts"), Passed);

@@ -562,18 +562,36 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   bounds or of the wrong width. Independent Lean checks reject a forged element type, byte count
   and element byte. It runs in the `evidence` suite.
 
-`Tests/CertificateFlowScaling.lean` and `Tests/CertificateBranchScaling.lean` provide fixed
-512-nop and 512-branch workloads, each followed by a return, for kernel checking and independent
-replay. Their profiler reports tactic execution and kernel type-checking separately. They are
-separate from ordinary library builds. Compile and replay each workload, for example:
+## Standalone scaling workloads
+
+The `core` suite builds these modules through `lake build Tests`. Each name below is relative
+to the `Tests` namespace.
+
+| Modules | Checks |
+| --- | --- |
+| `ArgumentSlotScaling`, `HomeEnumerationScaling` | Argument type and home lookups, and dense and sparse home discovery |
+| `CallIndexScaling`, `DispatchScaling` | Constrained and managed call links, interface resolution and index collisions |
+| `CertificateFlowScaling`, `CertificateBranchScaling` | Feature and scalar validation for 512 nops or 512 branches followed by a return |
+| `ExtractionGenerics` | Specialization, constraints and metadata binding, also exercised by the `evidence` suite |
+| `FeatureLocalScaling`, `FlowIndexScaling` | Known facts at every local, index construction and reverse lookup |
+| `LayoutAccumulationScaling`, `LayoutProjectionScaling` | Ordered field offsets and projection of published layouts |
+| `RegionScaling`, `StreamingValidationScaling` | Sequential region closure, constrained sites and opaque locals |
+| `SnapshotWriteScaling` | Kernel and stepped readback with mixed initialization flags, and compiled cell reads |
+
+The snapshot test compares 16-byte and 1,024-byte stores over equal numbers of cell reads.
+At least two of three pairs must keep the larger store within twice the time per byte.
+The copy timings are informational. The 256-byte kernel readback has a separate limit of
+six million raw heartbeats.
+
+The two certificate workloads report tactic execution and kernel type-checking separately.
+To build and independently replay one workload, run
 
 ```sh
-lake env lean -o .lake/build/lib/lean/Tests/CertificateFlowScaling.olean Tests/CertificateFlowScaling.lean
+lake build Tests.CertificateFlowScaling
 lake env leanchecker Tests.CertificateFlowScaling
 ```
 
-Compare identical source with two libraries; native evaluation alone does not measure this
-workload.
+For a comparison across libraries, keep the workload source identical and measure kernel replay.
 
 ## Running the suites
 

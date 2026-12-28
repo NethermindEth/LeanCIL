@@ -5,6 +5,7 @@ import Tests.AggregateMemorySteps
 import Tests.AggregateSetup
 import Tests.AllocationExecutionRenaming
 import Tests.AllocationRenaming
+import Tests.ArgumentSlotScaling
 import Tests.ArrayElementReferences
 import Tests.ArrayFields
 import Tests.AssemblyPins
@@ -15,8 +16,11 @@ import Tests.BodyEncoding
 import Tests.BodyLiteral
 import Tests.BufferContents
 import Tests.CallDecoding
+import Tests.CallIndexScaling
 import Tests.CallingFields
+import Tests.CertificateBranchScaling
 import Tests.CertificateFlow
+import Tests.CertificateFlowScaling
 import Tests.ClassLayoutScaling
 import Tests.CodeAt
 import Tests.ConfinedFootprints
@@ -37,6 +41,7 @@ import Tests.DecodedMethod
 import Tests.DecodedSegment
 import Tests.DecodedSummary
 import Tests.DispatchCatalogScaling
+import Tests.DispatchScaling
 import Tests.EnumBufferEvidence
 import Tests.ExactIntrinsics
 import Tests.ExtractionGenerics
@@ -46,14 +51,17 @@ import Tests.ExtractionParameters
 import Tests.FeatureEvidence
 import Tests.FeatureExecution
 import Tests.FeatureGetter
+import Tests.FeatureLocalScaling
 import Tests.FieldRef
 import Tests.FieldShape
 import Tests.FinallySteps
 import Tests.FixtureMemory
 import Tests.FlowIndex
+import Tests.FlowIndexScaling
 import Tests.FullTransfer
 import Tests.GenericOwnerScaling
 import Tests.HalfSwapContract
+import Tests.HomeEnumerationScaling
 import Tests.Identity
 import Tests.ImportedFieldIndex
 import Tests.ImportedLayouts
@@ -64,8 +72,10 @@ import Tests.InterpreterEquations
 import Tests.InvocationCertificates
 import Tests.KernelEquation
 import Tests.LayoutAccumulation
+import Tests.LayoutAccumulationScaling
 import Tests.LayoutCoverage
 import Tests.LayoutProjectionIndexes
+import Tests.LayoutProjectionScaling
 import Tests.Linking
 import Tests.LiteralDisplay
 import Tests.LocalCalls
@@ -112,6 +122,7 @@ import Tests.ReadOnlyArrayReferences
 import Tests.ReferenceArrays
 import Tests.ReferenceTests
 import Tests.RegionRun
+import Tests.RegionScaling
 import Tests.ReplayDiagnostics
 import Tests.ResolutionFacts
 import Tests.RetainedNumericLocals
@@ -128,6 +139,7 @@ import Tests.ShuffleContract
 import Tests.SignWindowContract
 import Tests.SimdCarryCalls
 import Tests.SimdLanes
+import Tests.SnapshotWriteScaling
 import Tests.SpanEvidence
 import Tests.SpanFieldSteps
 import Tests.StructHomes
@@ -144,6 +156,7 @@ import Tests.StaticSingletons
 import Tests.StaticValueEvidence
 import Tests.StepFlow
 import Tests.StoreFacts
+import Tests.StreamingValidationScaling
 import Tests.StrictBinding
 import Tests.StructuralLabels
 import Tests.Support
@@ -174,8 +187,6 @@ import Tests.WrapperProofs
 /-!
 # Standalone Lean test library
 
-Imports the standalone Lean test modules under Tests/ that build directly against CIL and
-StrictBinding via lake build Tests. Scaling benchmarks (such as Tests.*Scaling) and
-suite-generated fixtures importing Extracted, Templates, or scripts.ProofCost are built
-through scripts/Test.cs.
+The core suite builds these tests and scaling workloads directly against CIL and StrictBinding.
+Fixtures that import generated modules such as Extracted build in their owning test runners.
 -/
