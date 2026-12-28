@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ../scripts/Checking/BindingImage.cs
 

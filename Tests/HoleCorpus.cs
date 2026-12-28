@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 #:property AssemblyName=LeanCIL.IdentityTests
 #:project ../Extractor/Extractor.csproj
 #:package Mono.Cecil
