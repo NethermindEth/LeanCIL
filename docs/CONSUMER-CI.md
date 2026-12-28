@@ -60,6 +60,8 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `manifest` | Path relative to the caller checkout. Defaults to `leancil.gates.json`. |
 | `regressions` | Additional manifest paths, one per line. Each has its own plan. |
 | `only` | Optional `--only` prefixes, one per line, for the primary manifest. Empty selects all rows. |
+| `changed` | Set to `true` to apply each catalog's [changed-file selection](CONSUMERS.md#run-a-proof-catalog) on pull requests. Default `false`. |
+| `before-plan` | Trusted Bash commands to run at the consumer root before planning a pull request with `changed: true`. Defaults to empty. |
 | `revision` | Optional extra assertion that the called workflow commit equals this full SHA. |
 | `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
@@ -89,7 +91,27 @@ through one module.
 The job summary gives each selected row's verdict and elapsed seconds. A deliberately incorrect
 variant must meet the catalog's [refutation requirements](CONSUMERS.md#run-a-proof-catalog) to
 earn `rejected`. A missing row, failed verification, skipped or cancelled worker, or failed
-support audit fails the check. An empty catalog selection fails planning.
+support audit fails the check. An unknown `only` prefix always fails planning.
+
+With `changed: true`, the planner passes each changed path from the pull request's merge base
+to the head as a separate `--changed` argument. Unrecognized inputs can select no rows.
+Include the caller workflow that pins LeanCIL, `lean-toolchain`, `lake-manifest.json`,
+`lakefile.toml` or `lakefile.lean`, `global.json` and other shared build or audit inputs
+in each manifest's `selection.all`. Use `selection.ignore` for unrelated paths.
+Pushes, manual runs and missing, empty or oversized diffs use the full catalog. An explicit
+`only` filter still applies to the first manifest.
+
+Selecting by C# source needs the compiled assemblies and symbols. The planner can build
+projects named in the manifest. For a manifest with prebuilt `assembly` paths, set
+`before-plan` to the build command, for example `dotnet build MyLibrary.csproj -c Release`.
+It runs with the same privileges as `build`, even if the diff ends up selecting no rows.
+Workers still need their own `build` command. Missing assemblies can select every row.
+List files containing only type or field declarations in `selection.all` for prebuilt
+assemblies. Their changes can alter compiled methods without producing a sequence point.
+
+If all catalogs select zero rows from changed files, the workflow skips library preparation,
+the workers and the audit. The required check still validates the plans, publishes the results
+and reports that no rows were selected. If any catalog selects work, the requested audit runs.
 
 The `results-id` output identifies the merged artifact. Its `results.json` records the caller
 revision, matrix outcome, overall verdict and each catalog's selected rows, missing rows, full

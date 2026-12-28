@@ -71,6 +71,20 @@ Expect(workflow.Contains("max-parallel: ${{ inputs.max-parallel }}") &&
     workflow.Contains("GROUP_TIMEOUT: ${{ inputs.group-timeout }}") &&
     workflow.Contains("matrix-result: ${{ needs.shard.result }}") &&
     workflow.Contains("needs: [plan, shard]"), "bounded matrix and mandatory result");
+Expect(workflow.Contains("BASE_SHA: ${{ github.event.pull_request.base.sha }}") &&
+    workflow.Contains("HEAD_SHA: ${{ github.event.pull_request.head.sha }}") &&
+    workflow.Contains("inputs.changed && github.event_name == 'pull_request' && '0' || '1'") &&
+    workflow.ReplaceLineEndings("\n").Contains("needs: plan\n    if: needs.plan.outputs.has-work == 'true'") &&
+    workflow.Contains("if: always()") && workflow.Contains("RESULT: ${{ needs.plan.result }}"),
+    "pull request history is available and the final check runs on an empty matrix");
+int prepare = workflow.IndexOf("if: inputs.changed && github.event_name == 'pull_request' && " +
+    "inputs.before-plan != ''", StringComparison.Ordinal);
+int planStep = workflow.IndexOf("id: plan", StringComparison.Ordinal);
+Expect(prepare >= 0 && prepare < planStep &&
+    workflow[prepare..planStep].Contains("working-directory: consumer") &&
+    workflow[prepare..planStep].Contains("BEFORE_PLAN: ${{ inputs.before-plan }}") &&
+    workflow[prepare..planStep].Contains("bash -eo pipefail -c \"$BEFORE_PLAN\""),
+    "prebuilt assemblies can be prepared before changed-file selection");
 
 string Check(string name, bool expected, string matrix = "success", bool multiple = false,
     string? fault = null, bool audit = false, string costs = "")
@@ -79,16 +93,15 @@ string Check(string name, bool expected, string matrix = "success", bool multipl
     string plans = Path.Combine(work, "plans");
     var jobs = new ConsumerJobs(tool, root, plans, revision);
     string extra = multiple ? Path.GetRelativePath(root, second) : "";
-    string schedule = jobs.Plan(fixture, extra, 1, costs, "add", audit);
-    var matrixJobs = JsonNode.Parse(schedule)!["include"]!.AsArray();
-    if (matrixJobs.Count != 1 + (multiple ? 1 : 0) + (audit ? 1 : 0))
-        throw new InvalidOperationException("Wrong matrix size: " + schedule);
+    var matrixJobs = jobs.Plan(fixture, extra, 1, costs, "add", audit);
+    if (matrixJobs.Length != 1 + (multiple ? 1 : 0) + (audit ? 1 : 0))
+        throw new InvalidOperationException("Wrong matrix size: " + matrixJobs.Length);
     var catalogs = JsonNode.Parse(File.ReadAllText(Path.Combine(plans, "schedule.json")))!["catalogs"]!.AsArray();
     for (int index = 0; index < catalogs.Count; index++)
     {
         if (fault == "missing" && index == 0) continue;
         int number = fault == "swapped" ? 2 - index : index + 1;
-        var directory = Path.Combine(downloads, name, matrixJobs.Count == 1 ? "" : $"row-{number}-job-1");
+        var directory = Path.Combine(downloads, name, matrixJobs.Length == 1 ? "" : $"row-{number}-job-1");
         Directory.CreateDirectory(directory);
         var plan = catalogs[index]!["plan"]!;
         var rows = plan["selected"]!.AsArray().Select(id => new
@@ -135,6 +148,7 @@ var calls = Path.Combine(scratch, "calls.json");
 File.WriteAllText(calls, JsonSerializer.Serialize(new
 {
     schema = 1, proofRoot = ".", outputRoot = "calls",
+    selection = new { all = new[] { "Shared" }, ignore = new[] { "Benchmarks" } },
     gates = new[] { "caller", "callee" }.Select(name => new
     {
         name, assembly = "unused.dll", method = $"Fixture.Arithmetic::{name}(ulong,ulong)",
@@ -215,7 +229,7 @@ var planner = new ConsumerJobs(tool, root, scratch, revision);
 int Workers(int groups, bool audit = false, int parallel = 4, string extra = "")
 {
     var plan = planner.Plan(Path.GetRelativePath(root, many), extra, parallel, "", "", audit, groups);
-    return JsonNode.Parse(plan)!["include"]!.AsArray().Count;
+    return plan.Length;
 }
 Expect(Workers(0) == 4 && Workers(8) == 8 && Workers(2) == 2, "group count independent of parallelism");
 Expect(Workers(8, true, extra: fixture) == 10 && Workers(255, true) == 256, "catalog and audit matrix sizes");
@@ -226,3 +240,90 @@ foreach (var (groups, audit, parallel) in new[] { (-1, false, 4), (257, false, 4
     throw new InvalidOperationException($"Accepted {groups} groups, audit={audit} and max-parallel={parallel}.");
 }
 Console.WriteLine("PASS invalid group count, parallelism and combined matrix rejected");
+
+var manifest = Path.GetRelativePath(root, calls);
+string Changed(string path) => Path.GetRelativePath(root, Path.Combine(scratch, path));
+File.WriteAllText(Path.Combine(scratch, "Source.cs"), "class Source {}");
+Expect(planner.Plan(manifest, "", 2, "", "", false, changed: [Changed("Source.cs")]).Length == 2 &&
+    !Directory.Exists(Path.Combine(scratch, "calls")),
+    "missing prebuilt assemblies select all candidates without starting extraction");
+var ignored = Changed("Benchmarks/Time Add.cs");
+var shared = Changed("Shared/build.props");
+File.WriteAllText(Path.Combine(scratch, "caller.lean"), "/-! Source for changed-file selection. -/\n");
+Expect(planner.Plan(manifest, "", 2, "", "", false, changed: [Changed("caller.lean")]) is [{ catalog: 1 }] &&
+    planner.Plan(manifest, "", 2, "", "", false, changed: [shared, ignored]).Length == 2,
+    "a changed proof selects one row and a shared input selects both");
+Expect(planner.Plan(manifest, fixture, 2, "", "", true, changed: ["Examples/Gates/Proofs/Add.lean"])
+    is [{ catalog: 2 }, { group: "audit" }], "a regression catalog still selects work and the audit");
+
+// The base branch advances independently. The PR only renames a file.
+var checkout = Directory.CreateDirectory(Path.Combine(scratch, "checkout")).FullName;
+string Git(params string[] arguments)
+{
+    var start = new ProcessStartInfo("git")
+    {
+        WorkingDirectory = checkout, RedirectStandardOutput = true,
+        ArgumentList = { "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false" }
+    };
+    foreach (var argument in arguments) start.ArgumentList.Add(argument);
+    using var process = Process.Start(start)!;
+    var output = process.StandardOutput.ReadToEnd();
+    process.WaitForExit();
+    if (process.ExitCode != 0) throw new InvalidOperationException("git " + string.Join(' ', arguments));
+    return output.Trim();
+}
+string Commit(string message)
+{
+    Git("add", "--all");
+    Git("commit", "-q", "-m", message);
+    return Git("rev-parse", "HEAD");
+}
+Git("init", "-q");
+const string before = "First proof.lean", after = "-New proof.lean";
+File.WriteAllText(Path.Combine(checkout, before), "original");
+var fork = Commit("common");
+File.WriteAllText(Path.Combine(checkout, "base.txt"), "base");
+var target = Commit("base only");
+Git("checkout", "-q", "--detach", fork);
+File.Move(Path.Combine(checkout, before), Path.Combine(checkout, after));
+var head = Commit("rename");
+var changes = new ConsumerJobs(tool, checkout, scratch, head);
+string[] Diff(string from, string to) => changes.ChangedPaths(true, "pull_request", from, to);
+Expect(Diff(target, head).Order(StringComparer.Ordinal).SequenceEqual([after, before]),
+    "the PR diff includes both sides of the rename and omits changes exclusive to the base");
+Expect(Diff(head, head).Length == 0 && Diff(new string('f', 40), head).Length == 0 &&
+    changes.ChangedPaths(false, "pull_request", target, head).Length == 0,
+    "an empty, unavailable or disabled diff leaves all rows eligible");
+for (int index = 0; index < 200; index++)
+    File.WriteAllText(Path.Combine(checkout, new string('a', 90) + index), "large");
+Expect(Diff(target, Commit("large")).Length == 0, "an oversized diff is discarded in full");
+
+foreach (var source in new[] { "push", "workflow_dispatch", "pull_request" })
+{
+    var paths = planner.ChangedPaths(true, source, "", revision);
+    Expect(paths.Length == 0 && planner.Plan(manifest, "", 2, "", "", false, changed: paths).Length == 2,
+        source + " without a usable diff selects every row");
+}
+try
+{
+    planner.Plan(manifest, "", 2, "", "absent", false, changed: [ignored]);
+    throw new InvalidDataException("Unknown prefix passed changed-file selection.");
+}
+catch (InvalidOperationException error) when (error.Message.StartsWith("Planning failed", StringComparison.Ordinal)) { }
+
+void EmptySelection(string matrix, bool success)
+{
+    var work = Path.Combine(scratch, "empty-" + matrix);
+    var jobs = new ConsumerJobs(tool, root, work, revision);
+    var include = jobs.Plan(manifest, "", 2, "", "caller", true, changed: [ignored]);
+    var output = Path.Combine(work, "merged");
+    var summary = Path.Combine(work, "summary.md");
+    int exit = jobs.Require(Path.Combine(work, "missing"), "row-", output, summary, matrix);
+    var report = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "results.json")))!;
+    Expect(include.Length == 0 && (exit == 0) == success && report["passed"]!.GetValue<bool>() == success &&
+        report["catalogs"]![0]!["selected"]!.AsArray().Count == 0 &&
+        File.ReadAllText(summary).Contains("No rows were selected"), "no selected rows with matrix " + matrix);
+}
+EmptySelection("skipped", true);
+EmptySelection("cancelled", false);
+EmptySelection("failure", false);
