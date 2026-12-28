@@ -368,6 +368,47 @@ var internalSummary = LeanDiagnostics.Summarize(rejected.Message, null,
 Require(internalSummary == $"Internal errors (1):\n  {proof}:55:0 (building LeanCILProof0)\n" +
         "    Error: index out of bounds (2 times)\n",
     "the summary shows each internal error once, at the user's file", internalSummary);
+// Goal displays can mention unrelated indices. Position data comes only from the observer's header.
+Directory.CreateDirectory(output);
+File.WriteAllText(Path.Combine(output, "identity.json"), """
+    {"methods":[{"signature":"Entry","instructions":["IL_0000: ret"]},
+      {"signature":"Helper","instructions":["IL_0000: ldarg.0","IL_000a: ret"]}]}
+    """);
+File.WriteAllText(Path.Combine(output, "Symbols.lean"), """
+    def points := [
+      [],
+      [(0, "Helper.cs", 42, 5)]
+    ]
+    """);
+const string display = "x : Nat\n⊢ run Extracted.program fuel 0 31337";
+var observedGoal = Program.GoalMarker + """sorry {"method":1,"pc":1,"instruction":"CIL.Instruction.ret"}""" +
+    "\n" + display;
+var invoked = Program.GoalMarker + """error {"method":1,"pc":null,"invocation":true}""" + "\n" + display;
+var unlocated = Program.GoalMarker + "unsolved\n" + display;
+var pastEnd = Program.GoalMarker + """sorry {"method":1,"pc":2}""" + "\n" + display;
+var oversized = Program.GoalMarker + """sorry {"method":1,"pc":99999999999999}""" + "\n" + display;
+var goalReport = VerifyReports.Result("failed", unsolved, unsolved.theorem, proof, output, package,
+    "proof checking", null, null, [("info", 7, 1, observedGoal), ("info", 8, 2, invoked),
+        ("info", 9, 3, unlocated), ("info", 10, 4, pastEnd), ("info", 11, 5, oversized)], goalsRequested: true);
+var locatedGoals = goalReport["goals"]!.AsArray();
+var firstGoal = locatedGoals[0]!;
+Require(locatedGoals.Count == 5 && goalReport["messages"]!.AsArray().Count == 0 &&
+    VerifyReports.Goal(observedGoal) == ("sorry", display) && firstGoal["goal"]!.GetValue<string>() == display &&
+    firstGoal["method"]!.ToJsonString() == """{"index":1,"signature":"Helper"}""" &&
+    firstGoal["cil"]!["pc"]!.GetValue<int>() == 1 && firstGoal["cil"]!["ilOffset"]!.GetValue<int>() == 10 &&
+    firstGoal["cil"]!["instruction"]!.GetValue<string>() == "ret" &&
+    firstGoal["cil"]!["leanInstruction"]!.GetValue<string>() == "CIL.Instruction.ret" &&
+    firstGoal["cil"]!["source"]!.ToJsonString() == """{"file":"Helper.cs","line":42,"column":5}""" &&
+    firstGoal["unknown"]!.AsObject().Count == 0,
+    "the observer's goal position locates the helper's instruction and source", goalReport.ToJsonString());
+Require(locatedGoals[1]!["method"]!["index"]!.GetValue<int>() == 1 && locatedGoals[1]!["cil"] is null &&
+    locatedGoals[1]!["unknown"]!["cil"] is not null &&
+    locatedGoals[2]!["method"] is null && locatedGoals[2]!["unknown"]!["method"] is not null &&
+    locatedGoals[2]!["cil"] is null && locatedGoals[2]!["unknown"]!["cil"] is not null &&
+    locatedGoals[3]!["cil"]!["source"] is null && locatedGoals[3]!["unknown"]!["cil.ilOffset"] is not null &&
+    locatedGoals[4]!["goal"]!.GetValue<string>() == display && locatedGoals[4]!["cil"] is null,
+    "missing, out-of-range and unrepresentable positions cannot borrow an instruction", goalReport.ToJsonString());
+Console.WriteLine("PASS goal locations use structured observations and explain unknown positions");
 Directory.Delete(work, true);
 Console.WriteLine("PASS failure reports classify stages and Lean diagnostics and map locations to the user's files");
 Console.WriteLine("PASS internal errors of Lean fail a successful run with their own kind, and ordinary output passes");
@@ -405,6 +446,19 @@ Require(stopped["message"]!.GetValue<string>() == "cil_loop_steps: stuck" &&
     stopped["missing"]!["shape"]!.GetValue<string>() == "load" &&
     stopped["suggestions"]![0]!.GetValue<string>() == "s" &&
     stopped["unknown"]!.AsObject().Count == 0, "a failure record fills the report's fields", stopped.ToJsonString());
+// A different Lean program can have a different instruction at the very same method index and pc.
+var foreign = VerifyReports.Record(Program.FailureMarker + recordLine)!;
+const string unidentified = "the goal's program could not be identified as Extracted.program";
+foreign["unknown"]!["method.signature"] = unidentified;
+foreign["instruction"] = "CIL.Instruction.ret";
+var unrelated = VerifyReports.Failure(diagnostic, manifest, foreign);
+Require(unrelated["method"]!["index"]!.GetValue<int>() == 0 && unrelated["method"]!["signature"] is null &&
+    unrelated["cil"]!["pc"]!.GetValue<int>() == 1 && unrelated["cil"]!["ilOffset"] is null &&
+    unrelated["cil"]!["leanInstruction"]!.GetValue<string>() == "CIL.Instruction.ret" &&
+    unrelated["cil"]!["instruction"] is null && unrelated["cil"]!["source"] is null &&
+    new[] { "method.signature", "cil.instruction", "cil.ilOffset", "cil.source" }.All(field =>
+        unrelated["unknown"]![field]!.GetValue<string>() == unidentified),
+    "a failure in another program keeps its Lean step without borrowing the manifest or PDB", unrelated.ToJsonString());
 // A record explains only the error at the position it cites; another error of the proof stays Lean's own.
 var other = VerifyReports.Failures(diagnostic with { line = 4 }, proof, manifest, records).Single();
 Require(other["tactic"] is null && other["unknown"]!["tactic"] is not null,
