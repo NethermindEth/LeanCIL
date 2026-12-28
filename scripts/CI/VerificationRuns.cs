@@ -1,4 +1,5 @@
-using System.Diagnostics;
+#:include ActionsApi.cs
+
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,7 +9,10 @@ internal sealed class VerificationRuns(string repository, string workflow, Actio
 {
     internal const int RunsPerCommit = 10;
 
-    internal JsonElement Api(string path) => JsonSerializer.Deserialize<JsonElement>(Gh(path));
+    static readonly HttpClient Client = ActionsApi.CreateClient();
+    readonly ActionsApi api = new(repository, Environment.GetEnvironmentVariable("GH_TOKEN") ?? "", Client);
+
+    internal JsonElement Api(string path) => api.ReadRepository(path);
 
     string RunPath(long run) => $"repos/{repository}/actions/runs/{run}";
 
@@ -27,8 +31,7 @@ internal sealed class VerificationRuns(string repository, string workflow, Actio
     internal CertifiedLibraryDonor.Selection? Find(IEnumerable<long> runs,
         CertifiedLibraryDonor.Producer? producer = null) =>
         CertifiedLibraryDonor.Find(runs, (run, suffix) => Api(RunPath(run) + suffix),
-            job => Gh($"repos/{repository}/actions/jobs/{job}/logs", null, "--allow-escape-sequences"),
-            DateTimeOffset.UtcNow, warning, producer);
+            api.JobLog, DateTimeOffset.UtcNow, warning, producer);
 
     // Only the main push of this commit can supply rows. The consumer checks the logged
     // digest, commit and measurer before using any source in the file.
@@ -44,7 +47,7 @@ internal sealed class VerificationRuns(string repository, string workflow, Actio
         var archive = path + ".zip";
         try
         {
-            Gh($"repos/{repository}/actions/artifacts/{selected.Artifact}/zip", archive, "--allow-escape-sequences");
+            if (!api.TryDownload(selected.Artifact, archive, warning)) return null;
             using var zip = ZipFile.OpenRead(archive);
             var rows = zip.GetEntry("proof-cost-rows.json")
                 ?? throw new InvalidDataException($"No rows file in artifact {selected.Artifact}");
@@ -52,32 +55,5 @@ internal sealed class VerificationRuns(string repository, string workflow, Actio
             return (path, selected.Digest);
         }
         finally { File.Delete(archive); }
-    }
-
-    static string Gh(string path, string? destination = null, params string[] flags) =>
-        CertifiedLibraryDonor.Request(() => Send(path, destination, flags), Thread.Sleep);
-
-    static (int ExitCode, string Output, string Error) Send(string path, string? destination, string[] flags)
-    {
-        var start = new ProcessStartInfo("gh")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        string[] arguments = ["api", "-H", "X-GitHub-Api-Version: 2022-11-28", .. flags, path];
-        foreach (string arg in arguments) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start gh");
-        var stderr = process.StandardError.ReadToEndAsync();
-        var stdout = "";
-        if (destination is null) stdout = process.StandardOutput.ReadToEnd();
-        else
-        {
-            using var output = File.Create(destination);
-            process.StandardOutput.BaseStream.CopyTo(output);
-        }
-        process.WaitForExit();
-        return (process.ExitCode, stdout, $"gh api {path} failed: {stderr.Result.Trim()}");
     }
 }

@@ -141,6 +141,12 @@ with at least a day of retention left. A PR or merged-tree run donates even if i
 are still running, since only the `prepare` job produces the library. The digest is read from the
 donor job's log, never from the artifact.
 
+The lookup and proof cost scripts use .NET with the step's `GH_TOKEN` for read access to this
+repository. They do not require the GitHub CLI or use a local login. Only log and artifact
+downloads follow a redirect, once and over HTTPS, without forwarding the token.
+If a proof cost ZIP cannot be downloaded, lookup continues with the next candidate commit.
+A downloaded file with an invalid digest still fails the comparison.
+
 Transient HTTP failures (408, 429, 500, 502, 503 and 504) get at most two retries, after one and
 two seconds. An unavailable listing, job, artifact or log skips that candidate instead of aborting
 the search, and a failed response never supplies evidence. If no candidate qualifies, CI builds
