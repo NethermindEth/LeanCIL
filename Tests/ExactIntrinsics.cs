@@ -53,17 +53,26 @@ if (args is ["--vector-counts"])
     CheckVectorCounts(verification);
     return;
 }
-CheckVectorCounts(verification);
-CheckVectorUnsafe(verification);
-CheckByteMasks(verification);
-CheckVectorProducts(verification);
-Run(["lake", "build", "Tests.ExactIntrinsics", "Tests.HalfSwapContract"], verification.CheckoutPackage());
+if (args is [] or ["--transfers"])
+{
+    CheckVectorCounts(verification);
+    CheckVectorUnsafe(verification);
+    if (args.Length != 0) return;
+}
+if (args is [] or ["--operands"])
+{
+    CheckByteMasks(verification);
+    CheckVectorProducts(verification);
+}
+if (args is not ([] or ["--operands"] or ["--execution"]))
+    throw new ArgumentException("Unknown intrinsic fixture: " + string.Join(' ', args));
 string assembly = At("Examples/Assembly/bin/Examples.dll");
 using ModuleDefinition metadata = ModuleDefinition.ReadModule(assembly);
 var divisionMethods = metadata.GetType("Examples.DivisionIntrinsics").Methods.ToDictionary(method => method.Name);
 var selectors = divisionMethods.ToDictionary(pair => pair.Key, pair => pair.Value.FullName);
 Type runtime = Assembly.LoadFile(assembly).GetType("Examples.DivisionIntrinsics")!;
 string root = At("artifacts/DivisionIntrinsics");
+Directory.CreateDirectory(root);
 verification.EnsureExtractorBuilt();
 var profileType = Assembly.Load(File.ReadAllBytes(ExtractorPath))
     .GetType("Nethermind.LeanCIL.FeatureProfile", throwOnError: true)!;
@@ -78,34 +87,75 @@ string Declare(string name, params string[] flags)
     File.WriteAllText(path, profile.ToJsonString());
     return $"@{path}";
 }
-var hardwareRoot = Path.Combine(root, "HardwareMembers");
-Directory.CreateDirectory(hardwareRoot);
-var hardwareImage = Path.Combine(hardwareRoot, "HardwareMembers.dll");
-var hardwareExamples = HardwareExamples.Write(assembly, hardwareImage,
-    Declare("x64-v4", "aes"), Declare("arm64-advsimd", "armAes", "armSha3"));
-ExtractBatch("extract", "Examples", hardwareExamples.Select(example =>
-    new GeneratedExtraction(hardwareImage, example.Selector,
-        Path.Combine(hardwareRoot, example.Name), example.Profile)));
-using (var hardware = ModuleDefinition.ReadModule(hardwareImage))
+var sha3Profile = Declare("arm64-advsimd", "armSha3");
+if (args is not ["--execution"])
 {
-    var members = hardware.GetType("Examples.HardwareMembers").Methods.ToDictionary(method => method.Name);
-    // Each evidence batch keeps the kernel's memory bounded across the independent wrappers.
-    foreach (var group in hardwareExamples.Chunk(8))
+    var hardwareRoot = Path.Combine(root, "HardwareMembers");
+    Directory.CreateDirectory(hardwareRoot);
+    var hardwareImage = Path.Combine(hardwareRoot, "HardwareMembers.dll");
+    var hardwareExamples = HardwareExamples.Write(assembly, hardwareImage,
+        Declare("x64-v4", "aes"), Declare("arm64-advsimd", "armAes", "armSha3"));
+    ExtractBatch("extract", "Examples", hardwareExamples.Select(example =>
+        new GeneratedExtraction(hardwareImage, example.Selector,
+            Path.Combine(hardwareRoot, example.Name), example.Profile)));
+    using (var hardware = ModuleDefinition.ReadModule(hardwareImage))
     {
-        var evidence = new GeneratedEvidence(Path.Combine(hardwareRoot, $"Batch-{group[0].Name}"));
-        foreach (var example in group)
+        var members = hardware.GetType("Examples.HardwareMembers").Methods.ToDictionary(method => method.Name);
+        // Each evidence batch keeps the kernel's memory bounded across the independent wrappers.
+        foreach (var group in hardwareExamples.Chunk(8))
         {
-            var folder = Path.Combine(hardwareRoot, example.Name);
-            var proof = Path.Combine(folder, "Operand.lean");
-            File.Copy(Path.Combine(folder, "Extracted.lean"), proof, true);
-            ModelOperandChecks.Append(proof, members[example.Name], _ => example.Model, example.NeedsFeature);
-            evidence.Add(proof, $"PASS checked hardware MemberRef in {example.Selector}");
+            var evidence = new GeneratedEvidence(Path.Combine(hardwareRoot, $"Batch-{group[0].Name}"));
+            foreach (var example in group)
+            {
+                var folder = Path.Combine(hardwareRoot, example.Name);
+                var proof = Path.Combine(folder, "Operand.lean");
+                File.Copy(Path.Combine(folder, "Extracted.lean"), proof, true);
+                ModelOperandChecks.Append(proof, members[example.Name], _ => example.Model, example.NeedsFeature);
+                evidence.Add(proof, $"PASS checked hardware MemberRef in {example.Selector}");
+            }
+            evidence.Check(replay: false);
         }
-        evidence.Check(replay: false);
     }
+    CheckKeccakTranslation();
+    if (args.Length != 0) return;
 }
 
+void CheckKeccakTranslation()
+{
+    // The ARM64 SHA3 Keccak-f[1600] kernel widens scalar lanes with ToVector128Unsafe, so its single-state
+    // path relies on ^ and the SHA3 instructions carrying the unspecified upper lane through.
+    var keccakSelector = metadata.GetType("Examples.KeccakArmSha3").Methods
+        .Single(method => method.Name == "KeccakF1600").FullName;
+    var keccakOutput = Path.Combine(root, "KeccakArmSha3-arm64");
+    Directory.CreateDirectory(keccakOutput);
+    var keccakProof = Path.Combine(keccakOutput, "Proof.lean");
+    File.WriteAllText(keccakProof, """
+    import Extracted
+    namespace ExampleProof
+    open Extracted in
+    theorem kernel_translation_valid : CIL.Extraction.TranslationValid rawLayouts computedLayouts
+        assemblies platformDefinitions methodEvidence imports program managedDeclarations :=
+      translation_valid
+    #print axioms kernel_translation_valid
+    end ExampleProof
+    """);
+    var translation = new GeneratedQueue(verification, assembly);
+    translation.Add(new(keccakSelector, keccakProof, keccakOutput, "ExampleProof.kernel_translation_valid",
+        Profile: sha3Profile),
+        () => Console.WriteLine("PASS ARM64 SHA3 Keccak-f[1600] kernel extracts and validates"));
+    translation.Flush();
+    var keccakRejectedOutput = Path.Combine(root, "KeccakArmSha3-arm64-advsimd");
+    Directory.CreateDirectory(keccakRejectedOutput);
+    File.Delete(Path.Combine(keccakRejectedOutput, "Extracted.lean"));
+    var keccakRejected = Execute(
+        Extract("extract", assembly, "Examples", keccakSelector, keccakRejectedOutput, "arm64-advsimd"));
+    if (keccakRejected.Code == 0 || File.Exists(Path.Combine(keccakRejectedOutput, "Extracted.lean")) ||
+        !keccakRejected.Output.Contains("Reachable intrinsic lacks ArmSha3", StringComparison.Ordinal))
+        throw new InvalidOperationException($"Keccak kernel admitted without SHA3: {keccakRejected.Output}");
+    Console.WriteLine("PASS Keccak kernel rejected under arm64-advsimd");
+}
 
+Run(["lake", "build", "Tests.ExactIntrinsics", "Tests.HalfSwapContract"], verification.CheckoutPackage());
 var pending = new GeneratedQueue(verification, assembly);
 
 foreach (var name in new[] { "DefinedLocal", "PrunedUnsafeLocal" })
@@ -946,7 +996,6 @@ var sha3Expected = sha3Inputs.Select(input =>
         throw new InvalidOperationException("The host SHA3 slice disagrees with the portable Keccak steps.");
     return $"0x{expected.GetElement(1):X16}{expected.GetElement(0):X16}";
 }).ToArray();
-var sha3Profile = Declare("arm64-advsimd", "armSha3");
 var sha3Output = Path.Combine(root, "Sha3Round-arm64");
 var sha3Proof = WriteVectorResults(sha3Output, "The portable Keccak theta, rho and chi steps of seeded random lanes.",
     sha3Inputs, sha3Expected);
@@ -973,37 +1022,6 @@ foreach (var (label, profile) in new[]
 RejectHardware("Sha3Round-arm64", "Sha3Round", "Arm.Sha3::BitwiseClearXor(", "sha3Xor", "eor3");
 Run(["dotnet", "run", "--file", At("Tests/Sha3Hardware.cs")], cwd: Root);
 Console.WriteLine("PASS host SHA3 instructions checked against the Lean SHA3 model");
-
-// The ARM64 SHA3 Keccak-f[1600] kernel widens scalar lanes with ToVector128Unsafe, so its single-state
-// path relies on ^ and the SHA3 instructions carrying the unspecified upper lane through.
-var keccakSelector = metadata.GetType("Examples.KeccakArmSha3").Methods
-    .Single(method => method.Name == "KeccakF1600").FullName;
-var keccakOutput = Path.Combine(root, "KeccakArmSha3-arm64");
-Directory.CreateDirectory(keccakOutput);
-var keccakProof = Path.Combine(keccakOutput, "Proof.lean");
-File.WriteAllText(keccakProof, """
-import Extracted
-namespace ExampleProof
-open Extracted in
-theorem kernel_translation_valid : CIL.Extraction.TranslationValid rawLayouts computedLayouts
-    assemblies platformDefinitions methodEvidence imports program managedDeclarations :=
-  translation_valid
-#print axioms kernel_translation_valid
-end ExampleProof
-""");
-pending.Add(new(keccakSelector, keccakProof, keccakOutput, "ExampleProof.kernel_translation_valid",
-    Profile: sha3Profile),
-    () => Console.WriteLine("PASS ARM64 SHA3 Keccak-f[1600] kernel extracts and validates"));
-pending.Flush();
-var keccakRejectedOutput = Path.Combine(root, "KeccakArmSha3-arm64-advsimd");
-Directory.CreateDirectory(keccakRejectedOutput);
-File.Delete(Path.Combine(keccakRejectedOutput, "Extracted.lean"));
-var keccakRejected = Execute(
-    Extract("extract", assembly, "Examples", keccakSelector, keccakRejectedOutput, "arm64-advsimd"));
-if (keccakRejected.Code == 0 || File.Exists(Path.Combine(keccakRejectedOutput, "Extracted.lean")) ||
-    !keccakRejected.Output.Contains("Reachable intrinsic lacks ArmSha3", StringComparison.Ordinal))
-    throw new InvalidOperationException($"Keccak kernel admitted without SHA3: {keccakRejected.Output}");
-Console.WriteLine("PASS Keccak kernel rejected under arm64-advsimd");
 
 // The x64-v4 sign window extraction must return VPERMT2Q's documented result, which an AVX-512 host must
 // also produce. The windows a 256-bit arithmetic shift loads come first, then indices with random high bits.

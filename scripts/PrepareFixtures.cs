@@ -17,6 +17,7 @@ Directory.CreateDirectory(output);
 var fixtures = new Dictionary<string, PreparedFixture>(StringComparer.Ordinal);
 var scripts = new[] { "scripts/Test.cs", "Tests/ContractExport.cs", "Tests/FullImportVerification.cs",
     "Tests/ModularStaticExports.cs", "Tests/ProofOutlines.cs", "scripts/LibraryArchive.cs",
+    "Tests/ExactIntrinsics.cs", "Tests/MultiAssembly.cs", "Tests/CliVerification.cs",
     "scripts/RunVerificationGroup.cs", "scripts/ProofCost.cs" };
 var built = ReservingMemory(1L << 30, () => Concurrently(scripts, script =>
 {

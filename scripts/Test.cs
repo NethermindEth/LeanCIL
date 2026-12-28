@@ -100,14 +100,14 @@ if (suite != "tools" && Environment.GetEnvironmentVariable(PrebuiltToolsEnvironm
             PrebuiltToolsEnvironment + " is set, but the extractor or example assembly is missing.");
     projects.RemoveAll(project => tools.Contains(project));
 }
-if (suite is "all" or "core")
+if (suite is "all" or VerificationSuites.Core)
     projects.AddRange(["Examples/Hardware/Hardware.cs", "Examples/Verify.cs", "Tests/MetadataMutator.cs",
-        "Tests/MethodSelectors.cs", "Tests/LibraryCache.cs", "Tests/BuildReuse.cs", "Tests/VerificationCache.cs",
-        "Tests/VerificationReuse.cs", "Tests/ExtractionBatch.cs", "Tests/InstructionIndexes.cs", "Tests/TemplateIndexes.cs", "Tests/OutlineStops.cs", "Tests/ImportIndexes.cs", "Tests/StaticValueIndexes.cs",
-        "Tests/AddressOnlyLocalScaling.cs", "Tests/BatchVerification.cs", "Tests/JointReplay.cs",
-        "Tests/AllocationImports.cs", "scripts/Verify.cs",
-        "Tests/EnvironmentLimit.cs", "Tests/ConsumerSupportCandidates.cs", "Tests/DecodedOpcodes.cs",
-        "Tests/SupportExtractionCache.cs", "Tests/SummaryCalls.cs"]);
+        "Tests/MethodSelectors.cs", "scripts/Verify.cs"]);
+
+var checks = new List<VerificationSuites.Check>();
+if (suite is "all" or VerificationSuites.Replay) checks.AddRange(VerificationSuites.ReplayChecks);
+if (suite is "all" or VerificationSuites.Packages) checks.AddRange(VerificationSuites.PackageChecks);
+projects.AddRange(checks.Select(check => check.Script));
 if (suite is "all" or "dispatch")
     projects.Add("Tests/NativeProbe");
 if (suite is "all" or "fsharp" or "generics") projects.Add("Examples/FSharp");
@@ -148,69 +148,18 @@ foreach (string project in fileProjects)
 if (suite == "tools") return;
 Environment.SetEnvironmentVariable(ExtractorBuildEnvironment, ExtractorBuildIdentity());
 
-if (suite is not ("all" or "core"))
+foreach (var check in checks)
 {
-    RunSuite(suite);
+    RunFixture(check.Script, check.Arguments ?? [], streamOutput: true, progress: check.Progress);
+    if (check.Result is { } result) Passed(result);
+}
+if (suite is not ("all" or VerificationSuites.Core))
+{
+    if (checks.Count == 0) RunSuite(suite);
     SaveResults();
     return;
 }
 
-// Check method selection before starting the longer Lean verification run.
-RunFixture("Tests/LibraryCache.cs", [], streamOutput: true, progress: "Library cache checks");
-Passed("library cache integrity and source keys");
-
-RunFixture("Tests/EnvironmentLimit.cs", [], streamOutput: true, progress: "Lean environment limit checks");
-Passed("Lean environment blocks counted as Lean builds them and rejected before Lake drops LEAN_PATH");
-
-RunFixture("Tests/BuildReuse.cs", [], streamOutput: true, progress: "Prepared build reuse checks");
-Passed("prepared extractor source and output identity");
-
-RunFixture("Tests/VerificationCache.cs", [], streamOutput: true, progress: "Certified verification cache checks");
-Passed("certified artifact receipts and cache tampering rejection");
-
-RunFixture("Tests/SupportExtractionCache.cs", [], streamOutput: true, progress: "Support extraction cache checks");
-Passed("support audit reuse bound to extraction identity");
-
-RunFixture("Tests/VerificationReuse.cs", [], streamOutput: true, progress: "Certified verification reuse checks");
-Passed("cold and warm verification, proof-edit invalidation and unchecked helper rejection");
-
-RunFixture("Tests/InstructionIndexes.cs", [], streamOutput: true, progress: "Instruction index checks");
-RunFixture("Tests/TemplateIndexes.cs", [], streamOutput: true, progress: "Template index checks");
-RunFixture("Tests/OutlineStops.cs", [], streamOutput: true, progress: "Outline stop checks");
-RunFixture("Tests/ImportIndexes.cs", [], streamOutput: true, progress: "Import index checks");
-RunFixture("Tests/StaticValueIndexes.cs", [], streamOutput: true, progress: "Static value index checks");
-Passed("instruction indexes and prefix target rejection");
-
-RunFixture("Tests/AddressOnlyLocalScaling.cs", [], streamOutput: true, progress: "Address-only local admission");
-Passed("address-only locals admitted in time linear in the method");
-
-RunFixture("Tests/ExtractionBatch.cs", [], streamOutput: true, progress: "Extraction batch checks");
-Passed("batched extraction identities, input freshness and failure isolation");
-
-RunFixture("Tests/BatchVerification.cs", [], streamOutput: true, progress: "Generated verification batch checks");
-Passed("batched extraction and proof checking, independent identities and negative regressions");
-
-RunFixture("Tests/JointReplay.cs", [], streamOutput: true, progress: "Joint kernel replay checks");
-Passed("joint kernel replay, untargeted-import fallback and forged declaration attribution");
-
-RunFixture("Tests/AllocationImports.cs", [], streamOutput: true, progress: "Selective allocation imports");
-Passed("explicit allocation refinement imports, retained local initializers and complete kernel replay");
-
-RunFixture("Tests/InitializedTypes.cs", [], streamOutput: true, progress: "Initialization assumptions");
-Passed("explicit type initialization assumptions and identity");
-RunFixture("Tests/ConsumerVerification.cs", [], streamOutput: true, progress: "Consumer proof packages");
-Passed("external consumer proof package and transitive source identity");
-RunFixture("Tests/ProofBindingCatalog.cs", [], streamOutput: true, progress: "Consumer binding catalogs");
-Passed("binding catalogs as data, exact LF sources and check mode without writes");
-RunFixture("Tests/GatePlans.cs", [], streamOutput: true, progress: "Gate plans and required results");
-Passed("deterministic gate plans, plan groups and required results");
-RunFixture("Tests/ProofCostFrontend.cs", [], streamOutput: true, progress: "Proof measurement imports");
-Passed("proof measurements reject missing imports before diagnostic assertions");
-RunFixture("Tests/ConsumerSupportCandidates.cs", ["--lake"], streamOutput: true,
-    progress: "Coherent extraction restoration");
-Passed("complete authenticated extraction generations remain stable during proof builds");
-RunFixture("Tests/ProofBindingFamilies.cs", [], streamOutput: true, progress: "Generated integer binding families");
-Passed("certified equality and bitwise binding families with rejected binding and body mutations");
 RunFixture("Tests/MethodSelectors.cs", [], streamOutput: true, progress: "Method selector checks");
 Passed("method selector aliases, overloads and actionable diagnostics");
 
@@ -221,10 +170,6 @@ if (libraryOutput.Contains("sorryAx", StringComparison.Ordinal))
 Passed("every standalone Lean test module imported by Tests.lean");
 
 verification.VerifyCoreExamples(At("artifacts"), Passed);
-RunFixture("Tests/SummaryCalls.cs", [], streamOutput: true, progress: "Byref calls through a decoded summary");
-Passed("1, 4 and 16 byref calls by stepping and through a decoded summary");
-RunFixture("Tests/DecodedOpcodes.cs", [], streamOutput: true, progress: "Decoded opcode table");
-Passed("the extractor's decoded opcode table against Instruction.valueOpcode");
 
 // Both selectors bind the same full identity; explicit mismatches must still fail.
 const string fullIdentity = "Examples, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";

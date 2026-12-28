@@ -65,7 +65,8 @@ jobs:
               {
                   if (run <= 0 || attempt <= 0 || !Regex.IsMatch(head, @"\A[0-9a-f]{40}\z"))
                       throw new InvalidDataException("Invalid verification run identity.");
-                  string[] allowed = ["libraries", "core", "loops", "outlines", "outlines-components"];
+                  string[] allowed =
+                      ["libraries", "core", "core-replay", "core-packages", "loops", "outlines", "outlines-components"];
                   var prefix = $"proof-cost-{attempt}-uncompared-";
                   const int pageSize = 100;
                   for (int page = 1; ; page++)
@@ -78,7 +79,8 @@ jobs:
                           var name = artifact.GetProperty("name").GetString() ?? "";
                           if (!name.StartsWith(prefix, StringComparison.Ordinal)) continue;
                           var sources = name[prefix.Length..].Split(',');
-                          if (sources.Length > allowed.Length || !sources.All(allowed.Contains)) continue;
+                          if (sources.Length > allowed.Length || !sources.All(allowed.Contains) ||
+                              sources.Distinct(StringComparer.Ordinal).Count() != sources.Length) continue;
                           using var check = await client.PostAsJsonAsync("check-runs", new
                           {
                               name = "Proof cost", head_sha = head, status = "completed", conclusion = "neutral",

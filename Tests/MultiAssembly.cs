@@ -22,17 +22,10 @@ using System.Text.Json.Nodes;
 
 // Two SDK-built assemblies: App calls into Lib, and Lib is passed as a pinned `--reference`.
 MultiAssemblyFixture fixture = new("MultiAssembly");
-Run(["dotnet", "run", "--file", "Tests/MetadataAssemblyIndexes.cs"]);
-Run(["dotnet", "run", "--file", "Tests/ExactMetadataBytes.cs"]);
-Run(["dotnet", "run", "--file", "Tests/StrictBindingFixture.cs"]);
 string root = fixture.Root;
 string[] cli = fixture.Cli;
 const string libName = "MultiFixture.Lib";
 const string unsigned = ", Culture=neutral, PublicKeyToken=null";
-Run(["dotnet", "run", "--file", At("Tests/DeepCheckInputs.cs")]);
-Run(["dotnet", "run", "--file", At("Tests/DeepSession.cs")]);
-Run(["dotnet", "run", "--file", At("Tests/DeepDiagnostics.cs")]);
-Run(["dotnet", "run", "--file", At("Tests/ConsumerDeepChecks.cs")]);
 const string libraryText = """
 namespace MultiFixture;
 public struct Cell { public ulong Value; }
@@ -75,9 +68,6 @@ string Library(string name, string step, string properties = "") =>
     fixture.Build(name, libName, libraryText.Replace("STEP", step), properties);
 
 string lib = Library("Lib", "3 + 1");
-// Same identity with a different body, and the same body under a different version.
-string substitute = Library("Substitute", "3 + 2");
-string versioned = Library("Versioned", "3 + 1", "<AssemblyVersion>2.0.0.0</AssemblyVersion>");
 // An assembly App references but extraction never pins.
 string other = fixture.Build("Other", "MultiFixture.Other",
     "namespace MultiFixture.Other;\npublic interface IMarker { }\n");
@@ -147,9 +137,6 @@ public sealed class ReaderException : System.Exception
 Run(["dotnet", "build", Path.Combine(appDirectory, "App.csproj"), "-c", "Release"]);
 string app = Path.Combine(appDirectory, "bin", "MultiFixture.App.dll");
 string libSha = Sha(lib);
-if (Sha(substitute) == libSha)
-    throw new InvalidOperationException("Precondition: the substitute must differ from the pinned reference.");
-
 string Artifact(string name) => fixture.Artifact(name);
 string[] Reference(string path) => MultiAssemblyFixture.Reference(path);
 // Batch the ordinary proofs. Verify the bound CoreLib constructor in its own module.
@@ -203,6 +190,19 @@ void Decided(params (string Name, bool Stepped)[] runs)
                 .Contains("::MultiFixture.Mix\"", StringComparison.Ordinal) != stepped)
             throw new InvalidOperationException("Constant flag did not decide which branch is extracted: " + name);
 }
+
+if (args is ["--binding"])
+{
+    Extract("Direct", "MultiFixture.Application::Direct(ulong)", true, []);
+    CheckDeepBinding(root, cli, Artifact("Direct"), app, lib, libName, Verify(Artifact("Direct")));
+    return;
+}
+
+// Same identity with a different body, and the same body under a different version.
+string substitute = Library("Substitute", "3 + 2");
+string versioned = Library("Versioned", "3 + 1", "<AssemblyVersion>2.0.0.0</AssemblyVersion>");
+if (Sha(substitute) == libSha)
+    throw new InvalidOperationException("Precondition: the substitute must differ from the pinned reference.");
 
 Verified("Direct", "MultiFixture.Application::Direct(ulong)", "Tests/MultiAssembly/Direct.lean", referencedBody: true);
 Proved("Counter", "MultiFixture.CounterCaller::Read(ulong)", "Tests/MultiAssembly/Counter.lean", referencedBody: true);
@@ -691,4 +691,3 @@ CheckExtractedSlices(Path.Combine(root, "binding-slices"), FixturePackage(),
     (strictFixture, []), (app, [lib]), (lib, []),
     (generic.App, [generic.Lib]), (generic.Lib, []), forwarded);
 CheckBindingScaling(Path.Combine(root, "binding-scaling"));
-CheckDeepBinding(root, cli, Artifact("Direct"), app, lib, libName, Verify(Artifact("Direct")));

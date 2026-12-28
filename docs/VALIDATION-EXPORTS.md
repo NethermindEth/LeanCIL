@@ -83,7 +83,7 @@ Full integration results come from the CI partition jobs. The routing tests,
   the generated equality proof. The body decoder rejects a scalar-unsafe reference paired with the external
   identity of Avx2.And. Model agreement rejects a different instruction at a kept call. The specialization and
   raw/translated metadata rejection cases run alongside.
-- `Tests/AllocationImports.cs`, in `core`, checks that the CIL umbrella omits allocation
+- `Tests/AllocationImports.cs`, in `core-replay`, checks that the CIL umbrella omits allocation
   refinement, builds both explicit allocation acceptance modules, and jointly replays every
   additional imported module, which ordinary consumers do not import. The compiled namespace
   audit checks their theorem axiom closures even on warm builds and binds the audited paths and
@@ -326,13 +326,13 @@ These regressions cover joint replay:
 
 ### Evidence-suite reuse
 
-- The `evidence` runner compiles its test modules once against the authenticated CIL library,
+- Each `evidence*` runner compiles its test modules once against the authenticated CIL library,
   without asking Lake to rebuild that library from copied build traces. Child fixtures validate
   the parent's source/output hashes before reusing a completed test; a standalone fixture
-  invocation builds on its own. Both `evidence` and `dispatch` compile up to two test modules
-  at once. Each module can start as soon as its imports finish. Run preparation alone with
-  `dotnet run --file Tests/ExtractionEvidence.cs -- --prepare-only` or
-  `Tests/DispatchEvidence.cs -- --prepare-only`.
+  invocation builds on its own. The three evidence suites and `dispatch` compile up to two test
+  modules at once. Each module can start as soon as its imports finish. To run preparation alone,
+  use `dotnet run --file Tests/ExtractionEvidence.cs -- --prepare-only`. The same argument works
+  with `Tests/ExtractionMemory.cs`, `Tests/ExtractionCalls.cs` and `Tests/DispatchEvidence.cs`.
 - Generated rejection batches keep each mutation's expected diagnostic markers. A Lean command
   saves and restores the complete command state around each case, including its declarations,
   attributes, scopes and options. Messages are collected with `#guard_msgs` and associated with

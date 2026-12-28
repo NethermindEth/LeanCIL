@@ -20,14 +20,14 @@ dotnet run --file scripts/Test.cs -- --suite outlines
 - A suite builds its own prerequisites, checks every Lean proof fresh and writes
   `artifacts/test-results-<suite>.json`; a full run writes `artifacts/test-results.json`.
 - Suites build and mutate `artifacts/`, so run concurrent suites in separate checkouts.
-- The `cli` and `lookups` suites run their independent checks at once. Their child processes
+- The `cli-binding` and `lookups` suites run their independent checks at once. Their child processes
   run one per processor while their reservations fit in nine tenths of the machine's memory.
   A process reserves 3 GiB unless its check reserves a measured peak: 4 to 6 GiB for a deep CLI
   verify, up to 9 GiB for the largest lookup checks, and 20 GiB for a verify whose joint kernel
   replay is rejected, which therefore runs alone on a 16 GB runner. Larger reservations start first. A heartbeat count
   does not depend on the processes beside it, and the checks that time Lean run before the
   others start.
-- The `unsafe` suite checks large span-constructor, unaligned-memory and reference
+- The `unsafe` and `unsafe-spans` suites check large span-constructor, unaligned-memory and reference
   mutation batches in two processes under the same limits. The complete generated
   `RejectedBatch.lean` and `KernelRefutations.lean` files can be checked individually.
 - In CI one job builds the extractor and example assembly with `--build-tools`, and suite jobs set
@@ -68,19 +68,20 @@ on manual dispatch in `.github/workflows/self-admission.yml` across six parallel
 
 | Changed area | Relevant suites or checks |
 | --- | --- |
-| Extraction certificates and metadata | `evidence`, plus the affected opcode or runtime-helper suite |
+| Extraction certificates and metadata | `evidence`, `evidence-memory`, `evidence-calls`, plus the affected opcode or runtime-helper suite |
 | Interface and managed dispatch, constant flag calls, stack allocation, compiler coverage | `dispatch` |
 | Arithmetic and representations | `integer`, `narrow`, `primitive`, `checked`, `conversions`, `native` |
-| Memory and references | `unsafe`, `blocks`, `copy`, `arguments`, `layout` |
+| Memory and references | `unsafe`, `unsafe-spans`, `blocks`, `copy`, `arguments`, `layout` |
+| SIMD intrinsics | `intrinsics`, `intrinsics-transfers`, `intrinsics-operands` |
 | Calls and contracts | `callers`, `contracts`, `outcomes`, `imports` |
-| Referenced assemblies and pins | `assemblies`, `evidence`, `dispatch`, `exportstyped` |
-| Class-instance proofs over linked objects | `pool`, `evidence` |
-| ArrayPool runtime calls and rental cleanup | `arraypool`, `evidence` |
-| `List<T>` runtime models and the collection table | `evidence` |
+| Referenced assemblies and pins | `assemblies`, `assemblies-binding`, `assemblies-metadata`, `evidence`, `dispatch`, `exportstyped` |
+| Class-instance proofs over linked objects | `pool`, `evidence-memory` |
+| ArrayPool runtime calls and rental cleanup | `arraypool`, `evidence-memory` |
+| `List<T>` runtime models and the collection table | `evidence-memory` |
 | Loop contracts, runtime comparisons and control-flow validation | `loops` |
 | Generated proof outlines | `outlines`, `outlines-components` |
 | Shared stepping, return and contract tactics | `loops`, `outlines`, `outlines-components`, examples, and `Tests.Automation`, `Tests.StoreFacts`, `Tests.MethodContract`, `Tests.CodeAt`; compare [proof cost](#proof-cost) with the base |
-| CLI, artifact identity and theorem selection | `core`, `cli`, `failures`, `workspace`, `audit` |
+| CLI, artifact identity and theorem selection | `core`, `core-replay`, `core-packages`, `cli`, `cli-binding`, `failures`, `workspace`, `audit` |
 | Admission reports and self-admission of the extractor | `blockers`; see [self-admission](COMPILER-COVERAGE.md#self-admission) |
 | Exported interfaces and implementation checks | The affected `exports` partition in the [suite table](#suites) |
 | Documentation, its Lean snippets, cited names and documented command output | `docs`, plus `scripts/CheckDocReferences.cs`; see [documentation checks](CI.md#documentation-checks) |
@@ -106,14 +107,16 @@ The full run may exhaust memory on a machine that can run the declaration checks
 
 ## Suites
 
-This table lists every name `--suite` accepts, in the order a full run executes them. The names
+This table lists every name `--suite` accepts. The names
 come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 [ExportVerificationSuites.cs](../scripts/CI/ExportVerificationSuites.cs);
 `scripts/CheckDocReferences.cs` fails when this table and those registries disagree.
 
 | Suite | Checks |
 | --- | --- |
-| `core` | the runner's own checks: example proofs and their rejections, the shared Lean test libraries including the public proof surface, replay diagnostics, return narrowing and metadata restrictions, value opcode decoding, the extractor's table of decoded opcodes and decoding bodies with unreachable instructions and checking their frames and links, methods decoded from body bytes and defined by evaluating the decoder, Add extracted with no method literal, object array steps, embedding retention and profiles, full transfer, SHA-1 and assembly and pin index scaling, admission of address-only locals in time linear in the method, binding catalogs and certified integer binding families, gate plans and required results, method selectors, caches, support audit reuse bound to extraction identity, batched extraction and joint kernel replay |
+| `core` | example proofs and their rejections, the shared Lean test libraries and public proof surface, decoded methods, method selectors, metadata restrictions, certificate schema and feature profiles |
+| `core-replay` | library, extraction and verification caches, summary calls, batched extraction, joint kernel replay, allocation imports, initialized types, decoded opcodes, index and local scaling |
+| `core-packages` | consumer packages and support candidates, binding catalogs and certified integer binding families, proof measurement imports, gate plans and required results |
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
 | `imports` | implementation-bound contract imports and conditional caller verification |
@@ -121,16 +124,21 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |
-| `evidence` | independent extraction certificates, malformed evidence rejection, the metadata decoder's method names against Cecil's, framework argument guards, inline arrays, primitive `CompareTo` and integer `Nullable<T>` |
+| `evidence` | extraction certificates and malformed evidence rejection, metadata names against Cecil's, inline arrays, primitive `CompareTo` and integer `Nullable<T>` |
+| `evidence-memory` | static fields, arrays and element references, spans, pointers, managed references, objects and lists |
+| `evidence-calls` | throws and exception classes, guards and call-site agreement |
 | `dispatch` | constrained and managed dispatch, constant calls, stack allocation and pinned compiler coverage |
 | `loops` | cyclic control flow, universal termination, divergence and wrong-return refutations of the same contracts, and class/word-array composition |
 | `outlines` | representative control-flow, object and buffer proof outlines, completed proofs and rejection checks |
 | `outlines-components` | struct, receiver-loop, word-reader and saved-local component proof outlines and mutation rejections |
 | `generics` | C# and F# generic method specialization, instance members of closed generic types, provenance and rejection proofs |
 | `blocks` | block memory, alignment prefixes, runtime comparisons and safety faults |
-| `unsafe` | layout-based Unsafe sizes, reference offsets, metadata validation and span-field cursor reads and writes against the runtime |
+| `unsafe` | layout-based Unsafe sizes, field cursors, reference offsets, metadata validation, vector storage and unaligned memory |
+| `unsafe-spans` | span constructors, static spans, marshaling, reference operations, array results and aggregate spans against the runtime |
 | `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |
 | `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, SHA3 steps, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
+| `intrinsics-transfers` | vector counts and unsafe vector transfers |
+| `intrinsics-operands` | byte masks, vector products, checked hardware member signatures and the ARM64 Keccak translation |
 | `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults and layout rejection |
 | `fsharp` | F# arithmetic, branches, calls, references and struct construction |
 | `constructors` | struct construction, initialized temporaries and constructor faults |
@@ -138,6 +146,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `nested` | nested struct layout, snapshots, copies and metadata validation |
 | `enums` | integer enum storage, flags, runtime comparisons and metadata validation |
 | `cli` | CLI proof verification and incorrect implementation rejection |
+| `cli-binding` | CLI verification against physical metadata, pinned images and deep binding diagnostics |
 | `failures` | failure reports that classify and locate each failed obligation |
 | `integer` | integer opcode encodings, boundary cases and universal negation proofs |
 | `narrow` | narrow integer conversions, storage, method boundaries and rejection proofs |
@@ -162,7 +171,9 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `lookups` | lookup equations of extracted methods, hand-written bodies and templates, and the scalar certificate of array element addresses, loaded and addressed integer locals and native-int locals consumed by calli, the closed argument storage of those native-int locals, and the feature certificate of local loads, stores and addresses, at a per-instruction cost that does not grow with the method or with locals holding no known word and grows linearly with the known facts, embeddings of bodies with many calls at a per-call kernel cost that does not grow with the calls, type identity equality at a cost that does not grow with the name, the method name clause of the call operand check and the encoding of a metadata name at a per-byte cost that does not grow with the name, the bytes of a name stored as its bytes at a per-byte cost that does not grow with the name and, with the name's definition, below the cost of the bytes of its literal, and one native method table step and one load of its first entry at a kernel cost that does not grow with the table's entries; the managed-call check of a body with many call sites at a per-site cost that does not grow with the call sites; the call check and the evidence theorem of a body with no call at a per-statement and a total cost that do not grow with the body; the proof that 8, 32 and 128 evidence records decode to their methods at a per-record cost that does not grow with the records; the closure of a method in a program at a cost per unit of methods times program length plus link callees that does not grow with the methods, the callees or the program; the argument facts of `cil_resolution_facts` and the reads through them at a per-argument cost that does not grow with the parameters, and its static site facts and the reads through them at a per-site cost that does not grow with the sites; the program's static identity check at a per-site cost that grows less than 1.35 times from 8 to 32 to 128 sites; the array element shape facts of `cil_resolution_facts` and the reads through them at a per-element-type cost that does not grow with the layouts or the sites naming each type; a runtime model lookup at a kernel cost that does not grow with the model table, and the runtime model agreement check at a per-site cost that does not grow with the call sites; the shape facts of `cil_field_shape` and the reads through them at a per-field cost that grows less than 1.35 times from 8 to 32 to 128 fields in one struct and from 8 to 32 to 128 to 512 fields in a struct each, and the facts of `cil_value_shape` and their reads at a per-type cost that grows less than 1.35 times from 8 to 32 to 128 to 512 struct types; locating a class field on an instance, and rejecting a field whose owner is outside the instance's lineage, at a per-base cost that grows less than 1.35 times from 2 to 8 to 32 bases; the kernel check of one body at a cost independent of the methods and metadata rows of its extraction, and at a per-instruction cost that does not grow with the string tokens of the body; the kernel's selection of a calli body at a cost linear in the length of the pointer's owner; raw value opcode decoding and the method decoded from a raw body at a per-instruction kernel cost that does not grow with the body, and the method `cil_decoded_method` defines from that body at a per-instruction cost that does not grow with the body; and the certificate index, feature getter, layout projection and extraction home index libraries |
 | `gates` | manifest project builds, extraction, named profiles, contract imports, per-variant and templated proofs, witness refutations, kernel statement comparison, binding catalogs, planned groups, changed-source selection, mutation expectations and the program comparison and refutation of a method bound to CoreLib constructor rows |
 | `stepping` | full scalar, checked-memory, reference-offset, native-table-offset, running-sum, locals, contract, loop, loop-facts, outcome, lemma, depth, hypotheses, snapshot, faulting, arguments, homes, array-allocation, calls, table-calls, class-field-load, statics, construction, object-constructor and array-element bodies with per-instruction heartbeat and proof-size budgets and a per-hypothesis heartbeat limit |
-| `assemblies` | bodies, layouts and generic instantiations from pinned referenced assemblies, attribution and substitution rejection, the strict binding library and audit, and the checked-in strict binding fixture module |
+| `assemblies` | bodies, layouts and generic instantiations from pinned referenced assemblies, attribution and substitution rejection |
+| `assemblies-metadata` | metadata indexes and exact bytes, the strict binding fixture, deep sessions and consumer checks |
+| `assemblies-binding` | deep binding and audit of an extracted call into a pinned assembly |
 | `pool` | object pool reuse, creation, exhaustion, null-pool and free-list search proofs, the mutations they reject, a null exception message that keeps the throw folded, and shared templates binding Rent's CoreLib constructor rows in two profiles |
 | `arraypool` | exact primitive pool signatures, rejection of unsupported pool members, length limits, empty zero-length rentals, null-argument and receiver exceptions, excess capacity, fresh allocation contents, Boolean byte representations on reuse, conditional clearing, rental obligations and numbers, stale aliases, pools held in instance fields, starting proofs of pooled methods and compiled finally cleanup on normal, early and exceptional exits, with `FinallyReturns` proved for every prior buffer content |
 | `blockers` | admission reports with deduplicated blockers, call chains, profile-excluded branches, runtime-async refusal, self-admission, the admitted hole corpus and the methods extracted for the examples' admitted entries under each profile |
@@ -189,7 +200,7 @@ partition.
 
 ### Dispatch catalog checks
 
-The `cli` suite checks a complete virtual dispatch catalog against the pinned assemblies and
+The `cli-binding` suite checks a complete virtual dispatch catalog against the pinned assemblies and
 requires the deep verification report to mark it as reconfirmed. It then checks that each
 omission causes a mismatch at the caller. The cases omit explicit overrides, a nested subclass
 that inherits an override, or a marker interface with no methods.
@@ -205,12 +216,12 @@ refutation result. A failed proof on its own cannot satisfy a rejection.
 
 | Suite | Family | Rejected variant and profiles |
 | --- | --- | --- |
-| `core` | Equal, Different, And, Xor | `wrong-result` reverses equality or inequality, or substitutes bitwise OR, on scalar and x64-v3 |
+| `core-packages` | Equal, Different, And, Xor | `wrong-result` reverses equality or inequality, or substitutes bitwise OR, on scalar and x64-v3 |
 | `gates` | first | `wrong-xor` on scalar and x64-v3, `wrong-sub` on scalar |
 | `gates` | second | `wrong-add` on scalar, x64-v3 and the named profile plain |
 | `gates` | third-scalar, third-x64-v3 | `wrong-product` adds instead of multiplying on both profiles |
 | `gates` | percent, rent | `zero` changes the return and `null-returns` returns from a null pool, both on scalar |
-| `cli` | packed | `wrong-pack` moves the field without changing the read instructions on scalar |
+| `cli-binding` | packed | `wrong-pack` moves the field without changing the read instructions on scalar |
 
 The separate plan fixtures exercise scheduling, filtering and result collection. Their synthetic
 rows do not assert contracts.

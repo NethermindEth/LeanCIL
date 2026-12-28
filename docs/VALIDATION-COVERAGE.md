@@ -40,7 +40,7 @@ modified output files.
 - `Tests/InstructionIndexes.cs`, `Tests/ConstrainedResolution.cs` and
   `Tests/ConsumerSupportCandidates.cs` cover identity, fresh traversal, branch/switch prefix
   bypasses, reverse-ordered chains, cycles, missing imports and support source bindings.
-- Admission finds the locals a body loads or stores by value in one pass over its instructions. In the `core` suite, `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 two-span locals built in place and requires the admission time per local to at most double. It rejects both copying such a local and passing it by value. It also rejects reading a field from a single-span holder's value and passing an inline array of two spans by value, and admits the same field read through an `in` parameter.
+- Admission finds the locals a body loads or stores by value in one pass over its instructions. In the `core-replay` suite, `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 two-span locals built in place and requires the admission time per local to at most double. It rejects both copying such a local and passing it by value. It also rejects reading a field from a single-span holder's value and passing an inline array of two spans by value, and admits the same field read through an `in` parameter.
 - Validation, emission and exception linting each compute one reachability result per method and
   reuse it within that phase, so no analysis is cached across method mutation or profile changes.
   Feature evidence uses the same incoming states as instruction selection.
@@ -300,7 +300,7 @@ declarations.
 
 ### Consumer batch setup
 
-`Tests/ConsumerBatchSetup.cs` runs the fixed mixed-outcome consumer checks used by the `core`
+`Tests/ConsumerBatchSetup.cs` runs the fixed mixed-outcome consumer checks used by the `core-packages`
 suite, with one certified-base preparation.
 
 - Imported axioms, unchecked declarations, expected-rejection mismatches and invalid execution
@@ -312,7 +312,7 @@ suite, with one certified-base preparation.
   with caches disabled for the measured requests. When a certified artifact is supplied, copy
   counts are asserted as one versus three.
 - Mutable-source, environment, provenance, receipt-tampering and process-progress tests are
-  separate. The `core` test copies only its exact framework cache entry into its private cache.
+  separate. The `core-packages` test copies only its exact framework cache entry into its private cache.
 
 ```sh
 dotnet run --file Tests/ConsumerBatchSetup.cs -- --separate
@@ -499,12 +499,12 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   operations, scope, arity and range selection, or load width and signedness, must fail the Lean
   scalar certificate. `Tests/PrimitiveArrays.lean` covers empty and null arrays, signed and native
   indices, initialization, authority, invalid extents, local storage and neighboring-byte
-  preservation. Both run in the `evidence` suite.
+  preservation. Both run in the `evidence-memory` suite.
 - `Tests/ArrayElementReferences.cs` checks compiled `ldelema` returns, helper reads and writes
   against runtime behavior, preserving neighboring contents and rejecting a forged element type at
   the raw token the address is decoded from.
   `Tests/ArrayElementReferences.lean` covers null, empty and out-of-range accesses, expired
-  references and address formation without granting memory authority. Both run in the `evidence`
+  references and address formation without granting memory authority. Both run in the `evidence-memory`
   suite.
 - `Tests/SpanHomeReads.cs` adds a method that stores a span local, takes its address, stores
   another span and reads the length through the address, checks the CLR result and proves that the
@@ -516,7 +516,7 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   covers a recursive callee that stores to its own slot while the caller holds a home, a linked
   callee receiving the view, a homed parameter, uninitialized slots, a relocated home, homes refused
   at entry, return, `stloc` and `stobj`, and shows that `ScalarFlowValid` refuses an address at a
-  by-value span parameter for every certificate. The first runs in the `evidence` suite and the
+  by-value span parameter for every certificate. The first runs in the `evidence-memory` suite and the
   second in the `core` suite.
 - `Tests/SpanFields.lean` stores a view in a span field of a byref-like struct, replaces it, reads it through `ldflda` and `ldfld`, faults on an unassigned field, reads a zeroed field as the default view, keeps a copied field's view when the original is reassigned, compares two span fields loaded with `ldfld` through `SequenceEqual`, keeps a `stackalloc` buffer in a struct of the same frame and refuses, at the callee's `stfld`, a callee buffer stored in its caller's struct. It faults at `ldflda` through a struct reinterpreted with `Unsafe.As` as one whose span field has another element width, another access or another offset, faults at `Slice` given a struct home or a span local that holds a span of another element width or access, and steps `ldflda` of a span field symbolically to the field's address through a writable and a read-only receiver. It also checks that a holder has no `Unsafe.ReadUnaligned`, `WriteUnaligned`, `BitCast` or `MemoryMarshal.Read` model while a reference-free struct of the same size keeps them, that reading a holder out of ordinary bytes stops at the call, that a `newobj` link must match the holder layout, and that object admission refuses `cpobj`, `stobj` and `initobj` while admitting `sizeof` and the typed `ldobj` of a single-span holder. On the model functions it checks that a load faults once the buffer or the home expires, that raw byte access to the field, an assignment without write authority or through a readonly receiver, and a view of another width, access or extent are refused, and that span operands given as field addresses each read their own field. `Tests/EnumBufferEvidence.lean` checks that `ldflda` of an enum span field pushes the kind its span members take as receiver. `Tests/Blockers.cs` admits a struct built in place, checks its reserved span field in the extracted layout, checks the scalar kind of an enum span field's address in the extracted certificate, refuses a span field over a struct element, admits closed single-span owners constructed by `newobj`, and refuses `Unsafe.ReadUnaligned`, `WriteUnaligned`, `Read` and `BitCast` in either direction over a span field owner. `Tests/SequentialLayout.cs` compares the extracted offsets, size and span slots of byref-like structs with span fields, unpacked and under `Pack` 1 and 4, with CoreCLR's, and `Tests/LayoutAccumulation.lean` checks the element width and writability of a generic owner's span field. `Tests/SpanFieldSteps.lean` steps `stfld`, `ldflda` and `ldfld` of a span field over symbolic memory from the field's address and the span-field operation's result, checks that an assignment is confined to the field's 16 bytes, and keeps the field's load and type across a write to another field. `Tests/SpanFields.lean`, `Tests/SpanFieldSteps.lean`, `Tests/EnumBufferEvidence.lean` and `Tests/LayoutAccumulation.lean` run in the `core` suite, `Tests/Blockers.cs` in the `blockers` suite and `Tests/SequentialLayout.cs` in the `layout` suite.
 - `Tests/SpanFields.lean` checks private parameter homes, layout mismatches, expired backing storage and preservation of unknown bytes through a copy in the `core` suite. In the `unsafe` suite, `Tests/SpanFieldCursors.cs` compares a cursor passed by value with the runtime. The compiled entry accepts uninitialized padding but rejects reading an uninitialized position, raw aggregate bytes and views with the wrong element width or access.
@@ -534,12 +534,12 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   body that the scalar check and that equation accept, it shows that the pair refuses a forged
   flag or element type, a final `readonly.`, a second `readonly.`, a `nop` or an `ldelem` after
   `readonly.`, and `ldelema` after `unaligned.`, and that a call after `readonly.` has no
-  decoding and the `readonly.` before it is refused at its own site. Both run in the `evidence` suite.
+  decoding and the `readonly.` before it is refused at its own site. Both run in the `evidence-memory` suite.
 - `Tests/ReadOnlyReturns.cs` gives a compiled array-element accessor the `ref readonly` return
   signature and proves that it returns the element's address and that a caller reading through it
   returns the element, and that a caller storing through it writes the element as through a plain
   reference. It rejects `modopt`, other `modreq`, by-value, nested, foreign-scope and
-  flattened-name return modifiers both at the entry and behind its caller. It runs in the `evidence` suite; `Tests/ReturnMetadataBinding.lean`
+  flattened-name return modifiers both at the entry and behind its caller. It runs in the `evidence-memory` suite; `Tests/ReturnMetadataBinding.lean`
   checks the same modifier forms against the metadata row in the `core` suite.
 - `Tests/StaticScalarValues.cs` compares 16 compiled readonly-field loads with the runtime,
   covering integer widths, Boolean/Char, native integers, signed/unsigned enums, helper
@@ -549,7 +549,7 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   from `RandomNumberGenerator`, it verifies `OpaqueSeeds.lean` for every seed, checks the reported
   `opaqueStaticValues`, and rejects a proof that reads a seed without a caller binding, a value
   forged into a seed's placeholder, `ldsflda` of a seed, and missing assumptions, mutable fields,
-  repeated stores and outside stores. It runs in the `evidence` suite.
+  repeated stores and outside stores. It runs in the `evidence-memory` suite.
 - `Tests/StaticArrays.cs` compares eight compiled loads of `static readonly` primitive arrays
   (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a
   read-only span over one) with the runtime. It rejects missing initialization assumptions,
@@ -560,7 +560,7 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   static constructor writing an element, repeated and conditional stores, non-constant lengths, a different element type, a length above the size limit, field data of
   the wrong size, `InitializeArray` mixed with stores, element stores with extra operands, out of
   bounds or of the wrong width. Independent Lean checks reject a forged element type, byte count
-  and element byte. It runs in the `evidence` suite.
+  and element byte. It runs in the `evidence-memory` suite.
 
 ## Standalone scaling workloads
 
@@ -620,7 +620,7 @@ or `--proof` takes no proof from an earlier certificate.
 The `core` suite checks that `verify` refuses a certificate of the previous schema, one without a
 binding section, one whose binding facts are missing, reordered, repeated or unknown, one with an
 unknown, numeric, absent or misplaced status, one whose default section names a digest file or lacks
-its images, and one whose binding section has mode `deep`. Its consumer test republishes an
+its images, and one whose binding section has mode `deep`. The `core-packages` consumer test republishes an
 authenticated proof receipt with an unknown status and checks that the next run verifies afresh.
 `scripts/TestProofCost.cs` checks that the proof cost measurement refuses the same certificates.
 

@@ -10,6 +10,68 @@ internal static class VerificationSuites
     /// <summary>The runner's own in-process checks, which also run when no suite is named.</summary>
     internal const string Core = "core";
 
+    internal const string Replay = "core-replay";
+    internal const string Packages = "core-packages";
+
+    /// <summary>A fixture's script supplies both its build inputs and the command the suite runs.</summary>
+    internal sealed record Check(string Script, string Progress, string? Result = null, string[]? Arguments = null);
+
+    /// <summary>Certificate reuse, extraction boundaries and the generated instruction checks.</summary>
+    internal static readonly Check[] ReplayChecks =
+    [
+        new("Tests/LibraryCache.cs", "Library cache checks",
+            "library cache integrity and source keys"),
+        new("Tests/EnvironmentLimit.cs", "Lean environment limit checks",
+            "Lean environment blocks counted as Lean builds them and rejected before Lake drops LEAN_PATH"),
+        new("Tests/BuildReuse.cs", "Prepared build reuse checks",
+            "prepared extractor source and output identity"),
+        new("Tests/VerificationCache.cs", "Certified verification cache checks",
+            "certified artifact receipts and cache tampering rejection"),
+        new("Tests/SupportExtractionCache.cs", "Support extraction cache checks",
+            "support audit reuse bound to extraction identity"),
+        new("Tests/VerificationReuse.cs", "Certified verification reuse checks",
+            "cold and warm verification, proof-edit invalidation and unchecked helper rejection"),
+        new("Tests/InstructionIndexes.cs", "Instruction index checks"),
+        new("Tests/TemplateIndexes.cs", "Template index checks"),
+        new("Tests/OutlineStops.cs", "Outline stop checks"),
+        new("Tests/ImportIndexes.cs", "Import index checks"),
+        new("Tests/StaticValueIndexes.cs", "Static value index checks",
+            "instruction indexes and prefix target rejection"),
+        new("Tests/AddressOnlyLocalScaling.cs", "Address-only local admission",
+            "address-only locals admitted in time linear in the method"),
+        new("Tests/ExtractionBatch.cs", "Extraction batch checks",
+            "batched extraction identities, input freshness and failure isolation"),
+        new("Tests/BatchVerification.cs", "Generated verification batch checks",
+            "batched extraction and proof checking, independent identities and negative regressions"),
+        new("Tests/JointReplay.cs", "Joint kernel replay checks",
+            "joint kernel replay, untargeted-import fallback and forged declaration attribution"),
+        new("Tests/AllocationImports.cs", "Selective allocation imports",
+            "explicit allocation refinement imports, retained local initializers and complete kernel replay"),
+        new("Tests/InitializedTypes.cs", "Initialization assumptions",
+            "explicit type initialization assumptions and identity"),
+        new("Tests/SummaryCalls.cs", "Byref calls through a decoded summary",
+            "1, 4 and 16 byref calls by stepping and through a decoded summary"),
+        new("Tests/DecodedOpcodes.cs", "Decoded opcode table",
+            "the extractor's decoded opcode table against Instruction.valueOpcode")
+    ];
+
+    /// <summary>Consumer packages, published proof catalogs and binding families.</summary>
+    internal static readonly Check[] PackageChecks =
+    [
+        new("Tests/ConsumerVerification.cs", "Consumer proof packages",
+            "external consumer proof package and transitive source identity"),
+        new("Tests/ProofBindingCatalog.cs", "Consumer binding catalogs",
+            "binding catalogs as data, exact LF sources and check mode without writes"),
+        new("Tests/GatePlans.cs", "Gate plans and required results",
+            "deterministic gate plans, plan groups and required results"),
+        new("Tests/ProofCostFrontend.cs", "Proof measurement imports",
+            "proof measurements reject missing imports before diagnostic assertions"),
+        new("Tests/ConsumerSupportCandidates.cs", "Coherent extraction restoration",
+            "complete authenticated extraction generations remain stable during proof builds", ["--lake"]),
+        new("Tests/ProofBindingFamilies.cs", "Generated integer binding families",
+            "certified equality and bitwise binding families with rejected binding and body mutations")
+    ];
+
     /// <summary>
     /// Suites excluded from automatic PR and main verification runs and invoked through manual workflows or locally.
     /// </summary>
@@ -34,7 +96,7 @@ internal static class VerificationSuites
     /// </summary>
     internal static readonly string[] ProofSuites =
     [
-        Core, "loops", "outlines", "outlines-components"
+        Core, Replay, Packages, "loops", "outlines", "outlines-components"
     ];
 
     /// <summary>
@@ -46,12 +108,18 @@ internal static class VerificationSuites
     {
         [Core] =
         [
-            "Add", "AddContract", "AddModel", "Alias", "Calls", "CallsSummary", "CertificateReuse", "Choose",
-            "ConsumerBatchA", "ConsumerBatchB", "ConsumerBatchContract", "ConsumerSupportUnion",
-            "CountCallsSummary", "DecodedAdd", "Escape", "Hardware",
-            "IdentitySummary", "InitializedTypes", "LargeStruct", "PastEnd", "ProofBindingFamilies", "RepeatedSummary",
-            "StaticData", "Struct", "StructCopy", "SummaryCalls", "SupportExtractionCache", "VectorSummary",
-            "VerificationReuse", "WrongAdd"
+            "Add", "AddContract", "AddModel", "Alias", "Calls", "CallsSummary", "Choose", "CountCallsSummary",
+            "DecodedAdd", "Escape", "Hardware", "IdentitySummary", "LargeStruct", "PastEnd", "RepeatedSummary",
+            "StaticData", "Struct", "StructCopy", "VectorSummary", "WrongAdd"
+        ],
+        [Replay] =
+        [
+            "InitializedTypes", "SummaryCalls", "SupportExtractionCache", "VerificationReuse"
+        ],
+        [Packages] =
+        [
+            "CertificateReuse", "ConsumerBatchA", "ConsumerBatchB", "ConsumerBatchContract",
+            "ConsumerSupportUnion", "ProofBindingFamilies"
         ],
         ["loops"] = ["Loops", "WordArrayOutlines"],
         ["outlines"] = ["ProofOutlines/core"],
@@ -78,9 +146,11 @@ internal static class VerificationSuites
         new("contracts", "Tests/UniversalContracts.cs",
             "universal checked contracts, caller memory preservation and incorrect implementations"),
         new("evidence", "Tests/ExtractionEvidence.cs",
-            "independent extraction certificates, malformed evidence rejection, the metadata decoder's method " +
-            "names against Cecil's and framework argument guards"),
-        // Split from evidence so neither job approaches the CI timeout.
+            "layout, parameter, generic, feature and type-test evidence, metadata decoding and rejection"),
+        new("evidence-memory", "Tests/ExtractionMemory.cs",
+            "static field, array, span, pointer, managed reference, object and collection evidence"),
+        new("evidence-calls", "Tests/ExtractionCalls.cs",
+            "exception and guard calls and call-site agreement"),
         new("dispatch", "Tests/DispatchEvidence.cs",
             "constrained and managed dispatch, constant calls, stack allocation and pinned compiler coverage"),
         new("loops", "Tests/Loops.cs",
@@ -94,12 +164,17 @@ internal static class VerificationSuites
             "rejection proofs"),
         new("blocks", "Tests/Blocks.cs", "block memory, alignment prefixes, runtime comparisons and safety faults"),
         new("unsafe", "Tests/UnsafeLayouts.cs",
-            "layout-based Unsafe sizes, reference offsets and metadata validation"),
+            "layout-based Unsafe sizes, field cursors, reference offsets and metadata validation"),
+        new("unsafe-spans", "Tests/UnsafeSpans.cs",
+            "span and array access, transfers, comparisons, reversal and construction"),
         new("math", "Tests/IntegerMath.cs",
             "integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum"),
         new("intrinsics", "Tests/ExactIntrinsics.cs",
-            "exact SIMD call signatures, byte shuffles, AES rounds, SHA3 steps, unspecified lanes, opaque locals, " +
-            "profile rejection and the library of generated runtime comparisons"),
+            "exact SIMD execution, shuffles, opaque locals, profile rejections and host comparisons", ["--execution"]),
+        new("intrinsics-transfers", "Tests/ExactIntrinsics.cs",
+            "vector count and memory transfer operands and execution", ["--transfers"]),
+        new("intrinsics-operands", "Tests/ExactIntrinsics.cs",
+            "byte masks, products, hardware MemberRef identities and Keccak translation", ["--operands"]),
         new("divrem", "Tests/TupleDivision.cs",
             "X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults " +
             "and layout rejection"),
@@ -109,7 +184,8 @@ internal static class VerificationSuites
         new("instance", "Tests/StructMethods.cs", "struct instance calls, managed this and constructor calls"),
         new("nested", "Tests/NestedStructs.cs", "nested struct layout, snapshots, copies and metadata validation"),
         new("enums", "Tests/Enums.cs", "integer enum storage, flags, runtime comparisons and metadata validation"),
-        new("cli", "Tests/CliVerification.cs", "CLI proof verification and incorrect implementation rejection"),
+        new("cli", "Tests/CliVerification.cs", "CLI proofs and incorrect implementation rejection", ["--basic"]),
+        new("cli-binding", "Tests/CliVerification.cs", "physical metadata and implementation binding", ["--binding"]),
         new("failures", "Tests/FailureReporting.cs",
             "failure reports that classify and locate each failed obligation"),
         new("integer", "Tests/IntegerOpcodes.cs",
@@ -198,9 +274,11 @@ internal static class VerificationSuites
             "stepping of scalar, memory, hypotheses-in-scope and snapshot bodies with per-instruction work and " +
             "proof-size budgets and a per-hypothesis heartbeat limit"),
         new("assemblies", "Tests/MultiAssembly.cs",
-            "bodies, layouts and generic instantiations from pinned referenced assemblies, attribution and " +
-            "substitution rejection, the strict binding library and audit, and the checked-in strict binding " +
-            "fixture module"),
+            "referenced assemblies, generic instantiations, substitutions, physical slices and strict binding"),
+        new("assemblies-metadata", "Tests/AssemblyMetadata.cs",
+            "assembly indexes, metadata bytes, image and session inputs, diagnostics and consumer binding"),
+        new("assemblies-binding", "Tests/MultiAssembly.cs",
+            "joint verification and rejection of altered image and method evidence", ["--binding"]),
         new("pool", "Tests/ItemPool.cs",
             "object pool reuse, creation, exhaustion, null-pool and free-list search proofs, the mutations " +
             "they reject, and shared templates binding Rent's CoreLib constructor rows in two profiles"),
@@ -216,10 +294,10 @@ internal static class VerificationSuites
             "documentation Lean snippets, cited library names and documented commands against the library and tool")
     ];
 
-    /// <summary>Every suite name: core, the single-fixture suites, then the export partitions.</summary>
+    /// <summary>The core checks, single-fixture suites and export partitions.</summary>
     internal static string[] Names() =>
     [
-        Core, .. Independent.Select(suite => suite.Name),
+        Core, Replay, Packages, .. Independent.Select(suite => suite.Name),
         .. ExportVerificationSuites.Plan().Select(entry => entry.Name)
     ];
 }

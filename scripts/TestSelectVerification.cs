@@ -40,9 +40,11 @@ Test("each Lean test is built by the test library or supplied to a suite", () =>
         .Order(StringComparer.Ordinal).ToArray();
     Require(missing.Length == 0, "Import in Tests.lean or register with a runner: " + string.Join(", ", missing));
     Equal(Select(["Tests/SnapshotWriteScaling.lean"]), ["core"]);
-    Equal(Select(["Tests/StrictBinding/ImportedLayoutCases.lean"]), ["cli"]);
-    Equal(Select(["Tests/Objects/ClassIdentity.lean"]), ["evidence"]);
-    Equal(Select(["Tests/MemorySpanWriteContracts.lean"]), ["evidence"]);
+    Equal(Select(["Tests/StrictBinding/ImportedLayoutCases.lean"]), ["cli", "cli-binding"]);
+    Equal(Select(["Tests/DeepCli.cs"]), ["cli", "cli-binding"]);
+    Equal(Select(["Tests/MultiAssembly/Direct.lean"]), ["assemblies", "assemblies-binding", "cli", "cli-binding"]);
+    Equal(Select(["Tests/Objects/ClassIdentity.lean"]), ["evidence-memory"]);
+    Equal(Select(["Tests/MemorySpanWriteContracts.lean"]), ["evidence-memory"]);
 });
 Test("longest-first preserves selection", () =>
 {
@@ -163,16 +165,17 @@ Test("test entry points", () =>
     foreach (var path in new[] { "Tests/ProofBindingCatalog.cs", "Tests/ProofBindingFamilies.cs",
         "Tests/BindingFamilies/Bindings.json", "Tests/BindingFamilies/Negative.json",
         "Tests/BindingFamilies/Binding.lean.in", "Tests/BindingFamilies/Methods.cs",
-        "Tests/BindingFamilies/Support.lean", "Tests/GatePlans.cs", "Tests/PublicProofSurface.lean" })
+        "Tests/BindingFamilies/Support.lean", "Tests/GatePlans.cs" })
     {
         var selected = Select([path]);
-        Require(selected.Contains("core") && selected.All(suite => suite is "core" or "docs"),
-            "Binding and public-surface fixtures must select core without unrelated suites: " + path);
+        Require(selected.Contains("core-packages") && selected.All(suite => suite is "core-packages" or "docs"),
+            "Binding fixtures must select the package checks without unrelated suites: " + path);
     }
+    Equal(Select(["Tests/PublicProofSurface.lean"]), ["core", "docs"]);
     Equal(Select(["Tests/Loops.cs"]), ["loops"]);
     Equal(Select(["Tests/LoopVariants/CountCallsDiscarded.lean.in"]), ["loops"]);
     foreach (var path in new[] { "Tests/ProofCostFrontend.cs", "Tests/ProofCostDiscovery.lean" })
-        Equal(Select([path]), ["core"]);
+        Equal(Select([path]), ["core-packages"]);
     Equal(Select(["Tests/SteppingScaling.cs"]), []);
     Equal(Select(["Tests/LookupScaling.cs"]), []);
     Equal(Select(["Tests/TranslationScaling.cs"]), []);
@@ -192,18 +195,22 @@ Test("test entry points", () =>
     Equal(Select(["Tests/ProgramClosures/Proof.lean"]), ["closures"]);
     Equal(Select(["Tests/SkipInitialization.cs"]), ["unsafe"]);
     Equal(Select(["Tests/NullReferences.cs"]), ["unsafe"]);
-    foreach (var name in new[] { "BatchVerification", "VerificationCache", "VerificationReuse" })
-        Equal(Select([$"Tests/{name}.cs"]), ["core"]);
+    foreach (var name in new[] { "BatchVerification", "VerificationCache", "VerificationReuse", "SummaryCalls" })
+        Equal(Select([$"Tests/{name}.cs"]), ["core-replay"]);
     Equal(Select(["Tests/PinnedIndexScaling/Construction.lean"]), ["core"]);
-    Equal(Select(["Tests/StaticScalarValues.cs"]), ["evidence"]);
-    Equal(Select(["Tests/StaticArrays.cs"]), ["evidence"]);
+    Equal(Select(["Tests/StaticScalarValues.cs"]), ["evidence-memory"]);
+    Equal(Select(["Tests/StaticArrays.cs"]), ["evidence-memory"]);
+    Equal(Select(["Tests/StaticValues.cs"]), ["evidence-memory"]);
+    Equal(Select(["Tests/Throws.cs"]), ["evidence-calls"]);
     Equal(Select(["Tests/MetadataDifferential.cs"]), ["evidence"]);
     Equal(Select(["Tests/GeneratedEvidence.cs"]),
-        ["arraypool", "assemblies", "core", "dispatch", "enums", "evidence", "generics",
-            "imports", "intrinsics", "unsafe"]);
+        ["arraypool", "assemblies", "assemblies-binding", "core-packages", "core-replay", "dispatch", "enums",
+            "evidence", "evidence-calls", "evidence-memory", "generics", "imports", "intrinsics",
+            "intrinsics-operands", "intrinsics-transfers", "unsafe", "unsafe-spans"]);
     Equal(Select(["Tests/GenericOwners.cs"]), ["generics"]);
-    Equal(Select(["Tests/MultiAssemblyGenerics.cs"]), ["assemblies"]);
-    Equal(Select(["Tests/MultiAssemblyFixture.cs"]), ["assemblies", "audit", "cli"]);
+    Equal(Select(["Tests/MultiAssemblyGenerics.cs"]), ["assemblies", "assemblies-binding"]);
+    Equal(Select(["Tests/MultiAssemblyFixture.cs"]),
+        ["assemblies", "assemblies-binding", "assemblies-metadata", "audit", "cli", "cli-binding"]);
     Equal(Select(["Tests/DeepVerify.cs"]), ["audit"]);
     Equal(Select(["Tests/GenericLayouts.cs"]), ["generics"]);
     Equal(Select(["Tests/GenericClasses.cs"]), ["generics"]);
@@ -211,14 +218,16 @@ Test("test entry points", () =>
     Equal(Select(["Tests/NativeMethodTables.lean"]), ["core", "dispatch"]);
     Equal(Select(["Tests/ConstrainedEvidence.lean"]), ["core", "dispatch"]);
     Equal(Select(["Tests/StackAllocationEvidence.lean"]), ["core", "dispatch"]);
-    Equal(Select(["Tests/ManagedPointerValues.lean"]), ["core", "evidence"]);
+    Equal(Select(["Tests/ManagedPointerValues.lean"]), ["core", "evidence-memory"]);
     Equal(Select(["Tests/CompilerCorpusCoverage.cs"]), ["dispatch"]);
     foreach (var name in new[]
         { "AggregateSpans", "ViewAccessors", "BinarySpans", "SpanSearch", "SpanReverse", "SpanConstructors",
             "AggregateSpanFill", "AggregateArrays" })
-        Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
+        Equal(Select([$"Tests/{name}.cs"]), ["unsafe-spans"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
-    Equal(Select(["Tests/ArrayResults.cs"]), ["unsafe"]);
+    Equal(Select(["Tests/SpanFieldCursors.cs"]), ["unsafe"]);
+    Equal(Select(["Tests/StaticSpans.cs"]), ["unsafe-spans"]);
+    Equal(Select(["Tests/ArrayResults.cs"]), ["unsafe-spans"]);
     Equal(Select(["Tests/VectorStorage.lean"]), ["core", "unsafe"]);
     // Sources compiled into the extractor change the self-admission scan, as does its baseline.
     Equal(Select(["Tests/SelfAdmissionBaseline.txt"]), ["blockers"]);
@@ -232,7 +241,7 @@ Test("test entry points", () =>
 });
 Test("proof and transitive imports", () =>
 {
-    Equal(Select(["Examples/Proofs/Countdown.lean"]), ["cli", "contracts", "fsharp", "loops"]);
+    Equal(Select(["Examples/Proofs/Countdown.lean"]), ["cli", "cli-binding", "contracts", "fsharp", "loops"]);
     Equal(Select(["Tests/Support.lean"]), allSuites);
     Equal(Select(["Tests/UnsafeCallEvidence.lean"]), ["core", "unsafe"]);
     // A proof a documented command verifies changes what that command prints.
@@ -274,8 +283,9 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
         Require(loops.Contains(expected), "LoopScaffold selection missed " + expected);
     Require(loops.Length < allSuites.Length, "LoopScaffold selection should stay narrower than all suites");
     var aes = Select(["CIL/SIMD/AES.lean"]);
-    Equal(aes, ["core", "dispatch", "divrem", "docs", "evidence", "exportsprofiles",
-        "gates", "intrinsics", "templates", "unsafe"]);
+    Equal(aes, ["core", "core-packages", "core-replay", "dispatch", "divrem", "docs", "evidence",
+        "evidence-calls", "evidence-memory", "exportsprofiles", "gates", "intrinsics", "intrinsics-operands",
+        "intrinsics-transfers", "templates", "unsafe", "unsafe-spans"]);
     Equal(Select(["CIL/SIMD/Sha3.lean"]), aes);
     var strict = Select(["StrictBinding/Bind.lean"]);
     foreach (var expected in new[] { "assemblies", "audit", "cli", "core", "docs", "imports", "workspace",
@@ -283,13 +293,17 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
         Require(strict.Contains(expected), "StrictBinding selection missed " + expected);
     Require(!strict.Contains("division") && !strict.Contains("outlines") && !strict.Contains("intrinsics"),
         "StrictBinding selection included unrelated suites");
-    Equal(Select(["Extractor/ExceptionLint.cs"]), ["blockers", "cli", "docs"]);
-    Equal(Select(["Extractor/Blockers.cs"]), ["blockers", "cli", "docs"]);
+    Equal(Select(["Extractor/ExceptionLint.cs"]), ["blockers", "cli", "cli-binding", "docs"]);
+    Equal(Select(["Extractor/Blockers.cs"]), ["blockers", "cli", "cli-binding", "docs"]);
     Equal(Select(["Extractor/ProofOutlineLoops.cs"]),
-        ["blockers", "cli", "core", "docs", "loops", "outlines", "outlines-components"]);
+        ["blockers", "cli", "cli-binding", "core", "core-packages", "core-replay", "docs",
+            "loops", "outlines", "outlines-components"]);
     Equal(Select(["Extractor/TemplateEmitter.cs"]),
-        ["blockers", "cli", "core", "docs", "gates", "pool", "templates"]);
-    Equal(Select(["Extractor/ProofGates.cs"]), ["blockers", "cli", "core", "docs", "gates"]);
+        ["blockers", "cli", "cli-binding", "core", "core-packages", "core-replay", "docs",
+            "gates", "pool", "templates"]);
+    Equal(Select(["Extractor/ProofGates.cs"]),
+        ["blockers", "cli", "cli-binding", "core", "core-packages", "core-replay", "docs",
+            "gates"]);
     var contractExport = Select(["Extractor/ContractExportManifest.cs"]);
     foreach (var expected in new[] { "blockers", "cli", "core", "docs", "evidence", "imports",
         "exports", "exportsfull", "exportstyped" })
@@ -313,6 +327,27 @@ Test("multiple changes and deleted paths", () =>
     Equal(Select(["README.md", "Tests/Loops.cs", "Tests/Division.cs"]),
         ["division", "docs", "loops"]);
     Equal(Select(["Tests/Deleted.cs"]), allSuites);
+});
+Test("partitioned suites run each fixture mode once", () =>
+{
+    string[] Modes(string script) => VerificationSuites.Independent
+        .Where(suite => suite.Script == "Tests/" + script + ".cs")
+        .Select(suite => string.Join(" ", suite.Arguments ?? []))
+        .Order(StringComparer.Ordinal).ToArray();
+    Equal(Modes("ExactIntrinsics"), ["--execution", "--operands", "--transfers"]);
+    Equal(Modes("MultiAssembly"), ["", "--binding"]);
+    Equal(Modes("CliVerification"), ["--basic", "--binding"]);
+    var checks = VerificationSuites.ReplayChecks.Concat(VerificationSuites.PackageChecks).ToArray();
+    Require(checks.Select(check => check.Script).Distinct(StringComparer.Ordinal).Count() == checks.Length,
+        "A fixture runs twice in the replay or package partitions");
+    foreach (var (name, fixtures) in new[]
+        {
+            (VerificationSuites.Replay, VerificationSuites.ReplayChecks),
+            (VerificationSuites.Packages, VerificationSuites.PackageChecks)
+        })
+        foreach (var fixture in fixtures)
+            Require(suiteInputs[name].Contains(fixture.Script) && File.Exists(Path.Combine(root, fixture.Script)),
+                $"Missing input {fixture.Script} for {name}");
 });
 Test("every registered suite has its entry point", () =>
 {
