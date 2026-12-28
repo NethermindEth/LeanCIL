@@ -47,10 +47,14 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     }
 
     /// <summary>Only catalog numbers and CLI group identifiers enter the Actions matrix.</summary>
-    internal string Plan(string manifest, string regressions, int limit, string costs, string only, bool audit)
+    internal string Plan(string manifest, string regressions, int maxParallel, string costs, string only, bool audit,
+        int groups = 0)
     {
-        if (limit is < 1 or > MatrixLimit)
+        if (maxParallel is < 1 or > MatrixLimit)
             throw new InvalidDataException("max-parallel must be an integer between 1 and 256.");
+        if (groups == 0) groups = maxParallel;
+        if (groups is < 1 or > MatrixLimit)
+            throw new InvalidDataException("groups must be an integer between 0 and 256.");
         Directory.CreateDirectory(plans);
         List<Catalog> catalogs = [];
         List<Job> jobs = [];
@@ -62,7 +66,7 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
             var number = catalogs.Count + 1;
             string[] filters = number == 1 ? [.. Lines(only).SelectMany(value => new[] { "--only", value })] : [];
             var cost = costs.Length > 0 ? Path.Combine(Input(costs), number + ".json") : null;
-            if (Tool(["gates", Input(path), "--plan", limit.ToString(CultureInfo.InvariantCulture), "--format",
+            if (Tool(["gates", Input(path), "--plan", groups.ToString(CultureInfo.InvariantCulture), "--format",
                     "json", .. filters, .. cost is null ? Array.Empty<string>() : ["--costs", cost]],
                     out var output) != 0)
                 throw new InvalidOperationException("Planning failed for " + path + "\n" + output);
@@ -75,7 +79,7 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
             foreach (var group in plan.GetProperty("groups").EnumerateArray())
             {
                 string id = "job-" + ++index;
-                if (group.GetProperty("id").GetString() != id || index > limit)
+                if (group.GetProperty("id").GetString() != id || index > groups)
                     throw new InvalidDataException("Unexpected group in " + path);
                 jobs.Add(new(number, id));
             }

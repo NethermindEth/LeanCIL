@@ -19,8 +19,17 @@ on:
         type: string
         default: ''
       max-parallel:
+        description: Maximum number of workers across all catalogs and the optional audit.
         type: number
         default: 2
+      groups:
+        description: Groups to plan per catalog. Zero uses max-parallel.
+        type: number
+        default: 0
+      group-timeout:
+        description: Time limit in minutes for each worker.
+        type: number
+        default: 60
       runners:
         description: JSON array of Linux x64 runner labels.
         type: string
@@ -137,6 +146,8 @@ jobs:
           REGRESSIONS: ${{ inputs.regressions }}
           ONLY: ${{ inputs.only }}
           LIMIT: ${{ inputs.max-parallel }}
+          GROUP_COUNT: ${{ inputs.groups }}
+          GROUP_TIMEOUT: ${{ inputs.group-timeout }}
           COSTS: ${{ inputs.costs }}
           AUDIT_PROJECT: ${{ inputs.audit-project }}
           AUDIT_MODULE: ${{ inputs.audit-module }}
@@ -180,7 +191,7 @@ jobs:
       contents: read
       actions: read
     runs-on: ${{ fromJSON(inputs.runners) }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.group-timeout }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max-parallel }}

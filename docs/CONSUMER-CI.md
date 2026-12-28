@@ -31,7 +31,9 @@ jobs:
     uses: NethermindEth/LeanCIL/.github/workflows/consumer.yml@LEANCIL_COMMIT
     with:
       manifest: leancil.gates.json
-      max-parallel: 2
+      groups: 8
+      max-parallel: 4
+      group-timeout: 90
       build: |
         cd Proofs
         lake env lean --version
@@ -59,13 +61,18 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `regressions` | Additional manifest paths, one per line. Each has its own plan. |
 | `only` | Optional `--only` prefixes, one per line, for the primary manifest. Empty selects all rows. |
 | `revision` | Optional extra assertion that the called workflow commit equals this full SHA. |
-| `max-parallel` | Integer from 1 to 256. Default 2. The limit applies across all catalogs and the optional audit. The combined matrix must fit 256 jobs. |
+| `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
+| `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
+| `group-timeout` | Positive integer minutes per worker, including setup, build and upload. Default 60. |
 | `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
 | `build` | Trusted Bash commands, run once per worker. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
 | `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
 | `audit-prefixes` | Theorem namespace prefixes, one per line. Defaults to the module name. Each prefix must match at least one theorem. |
 | `fresh` | Set to `true` to force [fresh consumer replay](CLI.md#verify) without proof or support cache hits. |
+
+The example plans up to eight groups per catalog and runs at most four workers at once.
+Each worker has 90 minutes. A catalog with fewer gate and profile pairs produces fewer groups.
 
 When the module and theorem namespaces differ, set the prefixes explicitly in the workflow
 or `run-shard` inputs. For example, a package under `Proofs` can expose two theorem namespaces
