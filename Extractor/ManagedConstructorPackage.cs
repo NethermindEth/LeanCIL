@@ -165,14 +165,14 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The sites bound across a multi-method extraction, or null when it binds none. Every bound caller carries the
+    /// The sites bound to one constructor image, or null when none bind. Every bound caller carries the
     /// dependency slices of one overload, so sites of a second overload keep their fold, as do all sites of a method
     /// whose metadata also names a type of a second overload. A base <c>Exception(string)</c> call has no fold, so its
     /// overload is the one bound whenever a method makes one, whatever the method order.
     /// </summary>
     internal static Package? Bind(MethodDefinition[] methods, FeatureProfile profile, int imports)
     {
-        if (imports != 0 || Site(methods, profile, imports) is not null) return null;
+        if (imports != 0) return null;
         var bound = methods.Select(method => (Method: method, Sites: Sites(method, profile)))
             .Where(entry => entry.Sites.Count != 0).ToArray();
         if (bound.Length == 0) return null;

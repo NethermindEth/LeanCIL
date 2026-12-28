@@ -242,7 +242,7 @@ Test("shared unknown and workflow inputs", () =>
         "CIL/OleanAudit.lean", "CIL/SIMD/Availability.lean", "Extractor/UnsafeModels.cs",
         "Extractor/LeanEmitter.cs", "Extractor/ContractInterface.cs", "Extractor/NewCore.cs",
         "global.json", "Examples/Assembly/SkipInitialization.cs", "Tests/NewTest.cs",
-        ".github/workflows/verification.yml", "scripts/SelectVerification.cs" })
+        ".github/workflows/verification.yml", ".github/workflows/consumer.yml", "scripts/SelectVerification.cs" })
         Equal(Select([path]), allSuites);
 });
 Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extractor subsystems", () =>
@@ -567,7 +567,19 @@ Test("a missing registered export fixture fails selection", () =>
     }
     finally { Directory.Delete(isolated, recursive: true); }
 });
-Test("required gate, all 768 actual Bash status combinations", () =>
+Test("consumer fixture only runs for its inputs and complete runs", () =>
+{
+    foreach (var path in new[] { ".github/workflows/consumer.yml", ".github/workflows/verification.yml",
+        ".github/actions/setup/action.yml", "Examples/Gates/Proofs/Add.lean", "scripts/ConsumerWorkflow.cs",
+        "scripts/CI/ConsumerJobs.cs", "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
+        Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
+            "Consumer fixture would skip " + path);
+    Require(!VerificationSelection.ConsumerFixture("pull_request", ["docs/CLI.md", "Tests/Loops.cs"]),
+        "Unrelated changes should skip the consumer fixture");
+    foreach (var trigger in new[] { "push", "workflow_dispatch" })
+        Require(VerificationSelection.ConsumerFixture(trigger, []), "Missing fixture for " + trigger);
+});
+Test("required check, all 9216 actual Bash status combinations", () =>
 {
     var bash = OperatingSystem.IsWindows() ? "C:/Program Files/Git/bin/bash.exe" :
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
@@ -579,21 +591,27 @@ Test("required gate, all 768 actual Bash status combinations", () =>
     var start = workflow.LastIndexOf(marker, StringComparison.Ordinal);
     Require(start >= 0, "Missing workflow gate");
     var gate = WorkflowPatterns.StepIndent.Replace(workflow[(start + marker.Length)..], "");
-    // Each case runs in its own errexit subshell. Invoking it inside an if would disable errexit.
-    var script = new StringBuilder("check_gate() (\nset -e\n").Append(gate).Append("\n)\n");
+    // The case statement returns the required result, so every combination can share a Bash process.
+    var script = new StringBuilder("check_gate() {\n").Append(gate).Append("\n}\n");
     var cases = new List<(string Name, bool Expected)>();
     string[] statuses = ["success", "failure", "cancelled", "skipped"];
     foreach (var planned in statuses)
     foreach (var selected in new[] { "true", "false", "" })
+    foreach (var fixture in new[] { "true", "false", "" })
     foreach (var prepared in statuses)
     foreach (var tools in statuses)
     foreach (var result in statuses)
+    foreach (var consumer in statuses)
     {
-        var expected = planned == "success" && ((selected, prepared, tools, result) is
-            ("true", "success", "success", "success") or ("false", "skipped", "skipped", "skipped"));
-        cases.Add(($"{planned}/{selected}/{prepared}/{tools}/{result}", expected));
-        script.Append($"SELECT_RESULT={planned} HAS_SUITES={selected} PREPARE_RESULT={prepared} ")
-            .Append($"TOOLS_RESULT={tools} SUITES_RESULT={result} check_gate >&2\nprintf '%d\\n' \"$?\"\n");
+        var expected = planned == "success" && (selected, fixture, prepared, tools, result, consumer) is
+            ("true", "true", "success", "success", "success", "success") or
+            ("true", "false", "success", "success", "success", "skipped") or
+            ("false", "false", "skipped", "skipped", "skipped", "skipped");
+        cases.Add(($"{planned}/{selected}/{fixture}/{prepared}/{tools}/{result}/{consumer}", expected));
+        script.Append($"SELECT_RESULT={planned} HAS_SUITES={selected} HAS_CONSUMER={fixture} ")
+            .Append($"PREPARE_RESULT={prepared} ")
+            .Append($"TOOLS_RESULT={tools} SUITES_RESULT={result} CONSUMER_RESULT={consumer} ")
+            .Append("check_gate >&2\nprintf '%d\\n' \"$?\"\n");
     }
     var command = new ProcessStartInfo(bash, "-s")
     {
@@ -618,7 +636,13 @@ Test("certified library binding, main republication and observability", () =>
     string workflow = File.ReadAllText(Path.Combine(root, ".github/workflows/verification.yml"));
     const string dollar = "$";
     foreach (string text in new[] {
-        "needs: [select, prepare, tools]", "needs: [select, prepare, tools, suites]",
+        "needs: [select, prepare, tools]", "needs: [select, prepare, tools, suites, consumer]",
+        "uses: ./.github/workflows/consumer.yml", "manifest: Examples/Gates/leancil.gates.json",
+        "if: needs.select.outputs.has-consumer == 'true'",
+        "artifact-ids: " + dollar + "{{ needs.consumer.outputs.results-id }}",
+        ".id == \"add/scalar/production\" and .status == \"verified\"",
+        ".id == \"add/scalar/subtract\" and .status == \"rejected\"",
+        ".refutation.status == \"verified\" and .statement.status == \"same\"",
         "artifact-ids: " + dollar + "{{ needs.tools.outputs.artifact-id }}", "LEANCIL_PREBUILT_TOOLS: true",
         "LEANCIL_CERTIFIED_LIBRARY_SHA256: " + dollar + "{{ needs.prepare.outputs.manifest-sha256 }}",
         "artifact-ids: " + dollar + "{{ needs.prepare.outputs.artifact-id }}",
@@ -685,6 +709,10 @@ Test("certified library binding, main republication and observability", () =>
     var suites = workflow[workflow.IndexOf("  suites:", StringComparison.Ordinal)..];
     Require(!suites.Contains("uses: leanprover/lean-action@", StringComparison.Ordinal),
         "Suite jobs must restore the producer toolchain without another installation");
+    var downloads = suites[..suites.IndexOf("        id: restore-toolchain", StringComparison.Ordinal)];
+    int downloadCount = downloads.Split("uses: actions/download-artifact@").Length - 1;
+    Require(downloadCount == 3 && !downloads.Contains("background: true", StringComparison.Ordinal),
+        "Suite downloads must finish before another step can rewrite the runner event file");
     var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..
         workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
     Require(installer.Contains("/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz",
@@ -732,6 +760,15 @@ Test("each way to reach another repository is found in a scratch copy of a workf
         int stepLine = original[..stepStart].Count(character => character == '\n') + 3;
         Equal(ExternalSources.Scan(scratch, [copy]),
             [$".github/workflows/verification.yml:{stepLine}: checkout-repository"]);
+        string consumer = File.ReadAllText(Path.Combine(root, ".github/workflows/consumer.yml"));
+        string called = Path.Combine(workflowDirectory, "consumer.yml");
+        foreach (string unpinned in new[] { consumer.Replace("job.workflow_sha", "github.sha"),
+            consumer.Replace("job.workflow_repository", "github.repository") })
+        {
+            File.WriteAllText(called, unpinned);
+            Require(ExternalSources.Scan(scratch, [called]).Any(rule => rule.EndsWith("checkout-repository")),
+                "Only the called workflow's own pinned checkout is allowed");
+        }
         var cases = new (string Rule, string File, string Text)[]
         {
             ("fetch-repository", ".github/workflows/mutant.yml",
@@ -821,7 +858,9 @@ static partial class ExternalSources
         new[] { ".github/workflows/*.yml", ".github/workflows/*.yaml", "Tests/*.cs" }
             .SelectMany(pattern => Directory.GetFiles(Path.Combine(root, Path.GetDirectoryName(pattern)!),
                 Path.GetFileName(pattern)))
-            .Concat(Directory.GetFiles(Path.Combine(root, "scripts"), "*.cs", SearchOption.AllDirectories));
+            .Concat(Directory.GetFiles(Path.Combine(root, "scripts"), "*.cs", SearchOption.AllDirectories))
+            .Concat(Directory.GetFiles(Path.Combine(root, ".github/actions"), "action.yml",
+                SearchOption.AllDirectories));
 
     /// <summary>One finding per rule broken on a line, as file:line: rule. Cost is linear in total lines.</summary>
     internal static List<string> Scan(string root, IEnumerable<string> files)
@@ -830,11 +869,17 @@ static partial class ExternalSources
         foreach (string file in files)
         {
             string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-            bool workflow = relative.StartsWith(".github/workflows/", StringComparison.Ordinal);
+            bool workflow = relative.StartsWith(".github/", StringComparison.Ordinal);
             string[] lines = File.ReadAllLines(file);
             for (int index = 0; index < lines.Length; index++)
+            {
+                // The reusable workflow checks out its own actions from the commit defining this job.
+                if (relative == ".github/workflows/consumer.yml" &&
+                    lines[index].Trim() == "repository: ${{ job.workflow_repository }}" &&
+                    lines.ElementAtOrDefault(index + 1)?.Trim() == "ref: ${{ job.workflow_sha }}") continue;
                 foreach (string rule in Broken(root, file, workflow, lines[index]))
                     if (!Exempt.ContainsKey((relative, rule))) found.Add($"{relative}:{index + 1}: {rule}");
+            }
         }
         return found;
     }

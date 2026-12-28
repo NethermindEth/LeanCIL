@@ -18,10 +18,11 @@ artifacts are kept for 14 days.
 | `prepare` | `Prepare certified Lean library` | 45 minutes | Installs the toolchain and reuses or builds the [certified library](#certified-library) |
 | `tools` | `Build extractor, examples and shared fixtures` | 10 minutes | Tests suite helpers and builds the tools every suite job restores |
 | `suites` | `Verify (<suites>)` | Per group, at least 30 minutes | Runs one group of suites; at most eight jobs run at once |
+| `consumer` | `Consumer fixture` | One worker after the suites | Calls the [consumer workflow](CONSUMER-CI.md) with the prepared library |
 | `proof-cost` | `Proof cost report` (`Proof cost` on pushes) | 10 minutes | Compares or publishes [proof cost](#proof-cost) rows |
 | `verify` | `Build and verify` | 5 minutes | The [required check](#required-check) |
 
-`prepare`, `tools` and `suites` are skipped when selection reports that no suite is needed. In that case,
+`prepare`, `tools`, `suites` and `consumer` are skipped when selection reports that no suite is needed. In that case,
 the suite helper tests run in `select`.
 
 ## Suite selection
@@ -38,7 +39,7 @@ the Lean modules those import.
 | --- | --- |
 | `README.md`, Markdown under `docs/` or `skills/` | `docs` only |
 | Other Markdown, `LICENSE` | none |
-| A workflow file other than `verification.yml` | none; that workflow runs its own jobs |
+| A workflow file other than `verification.yml` or `consumer.yml` | none; that workflow runs its own jobs |
 | Opt-in `CIL/` modules not reachable from `CIL.lean`, extracted imports, the auditor or observation hooks (such as `CIL/Embedding/`, `CIL/Safety/Embedding/`, `CIL/Safety/AllocationRefinement.lean` and its renaming helpers, and `CIL/Safety/LoopScaffold.lean`) | suites that transitively import them, plus `docs` (falls back to all if unowned) |
 | Pure ISA-model SIMD leaf modules (`CIL/SIMD/{AES,AVX,AVX2,AVX512,AVX512DQ,AdvSimd,ArmBase,BMI1,BMI2,SSE,Sha3,X86Base}.lean`) | `core`, `dispatch`, `divrem`, `docs`, `evidence`, `exportsprofiles`, `gates`, `intrinsics`, `templates`, `unsafe` |
 | `StrictBinding.lean`, `StrictBinding/` | `assemblies`, `audit`, `cli`, `core`, `docs`, `imports`, `workspace`, every `exports*` partition and any direct owners |
@@ -54,10 +55,20 @@ Lean build or fixture SDK project.
 
 ## Required check
 
-The required `Build and verify` check always runs. It succeeds only when selection succeeds and
-every selected suite passes, or when selection explicitly reports that no suites are needed; a
-failed or cancelled selection or suite fails it. Keep this aggregate check required, since
+The required `Build and verify` check always runs. Selection must succeed, every selected job
+must pass and every unselected job must be skipped. Keep this aggregate check required, since
 individual matrix jobs may be absent on a PR.
+
+The consumer fixture runs on main, manual runs and PRs that change its workflows, actions,
+example, planning, library preparation or toolchain inputs. It runs after the suites with one
+worker and the same certified library. The proof package pins the workflow's own checkout.
+Its [example manifest](../Examples/Gates/leancil.gates.json)
+verifies wrapping addition and requires a checked refutation of a subtraction build.
+The required check reads the merged artifact for this commit and checks both verdicts,
+including the program comparison and the refutation of the production contract.
+The `tools` job runs `dotnet run --file scripts/TestConsumerWorkflow.cs` after building the
+extractor. These checks exercise the planner and required results against incomplete, stale,
+duplicate and failed results, and skipped or cancelled jobs.
 
 ## Suite jobs
 
@@ -193,8 +204,10 @@ refs, unknown merge bases and other runs.
 ## Toolchain and shared tools
 
 The preparation job searches for a certified library donor while it installs and packages Lean.
-Each suite job downloads the toolchain, certified library and shared tools concurrently into
-separate directories. It waits for both authenticated restores before starting verification.
+Each suite job downloads the toolchain, certified library and shared tools in sequence. The
+runner rewrites the job's event file at each step, and the download action reads it at startup.
+The authenticated toolchain and library restores run in parallel. Both must succeed before
+verification starts.
 
 The `prepare` job installs elan 4.2.4 from its Linux x64 release archive and checks the pinned
 SHA-256 before extracting or executing the installer; it uses no moving installer script or

@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 // Kernel replay, olean theorem/axiom auditing and extraction manifest checks.
@@ -448,9 +449,12 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     static readonly string[] ApprovedAxioms = ["propext", "Quot.sound", "Classical.choice"];
 
+    /// <summary>A reviewed contract constant and the SHA-256 of its canonical declaration closure.</summary>
+    internal sealed record ContractPin(string constant, string sha256);
+
     sealed record AuditRequest(string name, object? type = null, string[]? axioms = null,
         bool statement = false, bool refutation = false, string[]? allowedModules = null, bool term = false,
-        object? expected = null);
+        object? expected = null, [property: JsonIgnore] ContractPin? pin = null);
     /// <summary>
     /// The contract a refutation theorem refutes, the program constant and method index it names when the audit
     /// could read them, and the theorem's position.
@@ -521,19 +525,20 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     sealed record AuditedTheorem(string name, string? error, string[]? axioms, string? statement,
         AuditRefutation? refutes,
         JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null,
-        AuditClaim? holds = null);
+        AuditClaim? holds = null, [property: JsonIgnore] ContractPin? pin = null);
 
     /// <summary>
     /// What a gate asks of a verified theorem's statement: its <c>term</c>, to compare other statements with, or
     /// that the kernel accept the theorem at <c>Expected</c>, the term of another theorem, or, when <c>Refuted</c>, at
     /// the counterexample predicate of the contract whose <c>Holds</c> that term states.
     /// </summary>
-    sealed record StatementRequest(bool Term, string? Expected = null, bool Refuted = false)
+    sealed record StatementRequest(bool Term, string? Expected = null, bool Refuted = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? Pin = null)
     {
         /// <summary>The audit request fields, with <c>Expected</c> as the JSON the audit decodes.</summary>
         internal AuditRequest Apply(AuditRequest audit) => audit with
         {
-            term = Term,
+            term = Term, pin = Pin,
             expected = Expected is null ? null
                 : new { term = JsonDocument.Parse(Expected).RootElement, refuted = Refuted }
         };
@@ -545,7 +550,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// contract <c>Holds</c> it states, if any.
     /// </summary>
     sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch,
-        AuditClaim? holds = null);
+        AuditClaim? holds = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null);
 
     /// <summary>
     /// A theorem that verified but that the kernel did not accept at the statement its request expected, so it
@@ -555,10 +561,41 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         $"Verified statement does not match the requested contract: {mismatch}");
 
     static StatementIdentity Identity(AuditedTheorem audited) =>
-        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds);
+        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds, audited.pin);
     sealed record AuditConstantRequest(string name, object value, object? type = null, string[]? axioms = null);
     sealed record AuditedInterfaces(string? error);
     sealed record AuditedClosure(string name, string? error, string? kind, string? canonical);
+
+    /// <summary>Production must prove the named contract at the extracted entry. A variant must
+    /// prove or refute production's statement with the same contract definitions in its own image.</summary>
+    static AuditedTheorem CheckPinnedContract(AuditRequest request, AuditedTheorem proof,
+        ContractPin pin, AuditedClosure closure)
+    {
+        if (proof.error is not null) return proof;
+        AuditedTheorem Reject(string reason) =>
+            proof with { error = $"Expected contract {pin.constant} for {proof.name}: {reason}" };
+        if (closure.error is not null || closure.canonical is null)
+            return Reject(closure.error ?? "missing canonical contract closure");
+        var digest = ContentKey(closure.canonical);
+        if (digest != pin.sha256)
+            return Reject($"closure SHA-256 is {digest}, expected {pin.sha256}");
+        if (request.term)
+        {
+            string? predicate = closure.kind switch
+            {
+                "method" => "CIL.Safety.MethodContract.Holds",
+                "outcome" => "CIL.Safety.OutcomeContract.Holds",
+                _ => null
+            };
+            if (predicate is null || proof.holds is not
+                { entryContract: { } named, program: ExtractedProgram, method: 0, usesImports: false } claim ||
+                named.constant != pin.constant || claim.contract != predicate)
+                return Reject("the theorem must state its Holds on Extracted.program at method 0");
+        }
+        else if (request.expected is null || proof.matches != true)
+            return Reject(proof.mismatch ?? "no matching production statement");
+        return proof with { pin = pin };
+    }
     sealed record AuditNamespaces(string[] prefixes, string[] axioms);
     sealed record AuditedNamespaces(int count, Dictionary<string, int> prefixes, Dictionary<string, int> modules, string[] axioms,
         AuditedTheorem[] rejected, string? error);
@@ -604,6 +641,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             constants ??= [];
             interfaces ??= [];
             closures ??= [];
+            bool pinned = theorems.Any(theorem => theorem.pin is not null);
+            if (pinned)
+                closures = [.. closures.Concat(theorems.Where(t => t.pin is not null)
+                    .Select(t => t.pin!.constant)).Distinct(StringComparer.Ordinal)];
             File.WriteAllText(request, JsonSerializer.Serialize(new { modules, theorems, constants, interfaces,
                 closures = closures.Select(name => new { name }), namespaces, replayTargets }, AuditJson));
             Run([executable, request, result], leanPath: leanPath, environment: LeanEnvironment,
@@ -621,6 +662,14 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 (replayTargets is not null && (audited.replayed is null || audited.fused is null ||
                     !audited.replayed.SequenceEqual(replayTargets))))
                 throw new InvalidDataException("Incomplete theorem audit result");
+            if (pinned)
+            {
+                var byName = audited.closures.ToDictionary(closure => closure.name, StringComparer.Ordinal);
+                for (int i = 0; i < theorems.Length; i++)
+                    if (theorems[i].pin is { } pin)
+                        audited.theorems[i] = CheckPinnedContract(theorems[i], audited.theorems[i],
+                            pin, byName[pin.constant]);
+            }
             if (replayTargets is not null) LogAuditFused(audited.fused, modules);
             return audited;
         }

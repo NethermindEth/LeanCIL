@@ -10,6 +10,7 @@ commands and their output are in the [CLI reference](CLI.md).
 | Verify a proof that imports your own modules | [Consumer proof packages](#consumer-proof-packages) |
 | Verify every method, profile and proof of a project | [Run a proof catalog](#run-a-proof-catalog) |
 | Split a catalog over CI jobs and check that every job passed | [Plan jobs](#plan-jobs) |
+| Verify a catalog on every pull request | [Reusable GitHub Actions workflow](CONSUMER-CI.md) |
 | Generate proof sources from a table of variables | [Binding catalogs](#binding-catalogs) |
 | Verify a list of existing extractions | [Batch verification](#batch-verification) |
 | Compile proofs without certifying them | [Check compilation](#check-compilation) |
@@ -110,6 +111,7 @@ A change to a named interface source selects the gate with `--changed`.
 | `assembly` or `build` | Exactly one per gate and variant: a built assembly, or a project of `projects` to build. |
 | `projects.<name>` | The project's `path`, the file name of the `assembly` it builds and default build `properties`. |
 | `build.properties` | Build properties that replace the project's defaults of the same name. |
+| `expectedContract` | The reviewed contract constant and its [closure digest](#pin-a-reviewed-contract). Applies to production and every proof or refutation of a variant. |
 | `variants[].profiles` | A nonempty subset of the gate's profiles; the default is all of them. |
 | `variants[].expect` | `certifies`, `rejected` or `unchanged`; see the table of verdicts below. |
 | `variants[].proof`, `variants[].theorem` | Given together, they replace the gate's proof and theorem for the variant. `proof` is a path, or a `template` and optional `values` as for a refutation. |
@@ -139,7 +141,9 @@ reference other projects, and a multi-targeted project should select one framewo
 `TargetFramework` property. A build failure fails every variant that uses it; the other variants
 still run. The build runs the consumer's project, which is executable code like its Lake package.
 
-A gate that a catalog generates has no variants and takes its assembly or build from `defaults`.
+A gate that a catalog generates takes its production assembly or build from `defaults`.
+The family's optional `gate.variants` list applies unchanged to every row. Its paths and project
+names use the same rules as variants listed directly in the manifest.
 No gate the manifest lists may name a method that a catalog generates; give a different proof for
 one of a catalog's rows as a `handwritten` entry of the catalog. `gates` writes the sources of
 every catalog, then every template-generated proof, before it reads or hashes any proof source,
@@ -161,7 +165,7 @@ within the compared program (or that decode to `unadmitted` under the profile), 
 assembly's scope and version, program-wide static-field identity hashes (retaining exact aliasing
 between sites), and struct layout declarations that do not change computed field offsets, sizes,
 alignments, storage types or `byRefLike` (such as `Sequential` vs `Explicit` layout kind and
-interface lists). In an extraction of several methods, a CoreLib constructor row that an exception
+interface lists). Even for a single caller, a CoreLib constructor row that an exception
 construction appends after the local methods compares by its CoreLib definition and its decoded
 method, and a row where the other program has a local method gives `different`. The gate compares
 method signatures separately. Equal bodies and signatures give `same`. A signature change alone
@@ -365,6 +369,12 @@ result, with `status` `verified`, `verified-assuming`, `verified-composed`, `rej
 all files together, so a callee proved in another group discharges its callers, and prints a
 `COMPOSED` or `ASSUMING` line for each row that ends so. A plan with no rows passes.
 
+Add `--format json` to the results check for a single object with a boolean `passed`,
+a `problems` array of diagnostic strings and a `results` object in the same format as
+`--results`. Check `passed` and the exit code before relying on the report. The merged
+`results.rows` follow plan order and carry the verdicts after composition across groups.
+The report retains failed rows for diagnosis and omits missing, duplicate and foreign rows.
+
 Each group can export and restore [portable support](#portable-support-across-machines) like any
 run. Restore only support that a trusted run exported, such as a run of the same repository on a
 protected branch, and take its digest from that run's output, never from the downloaded artifact.
@@ -463,9 +473,9 @@ expands as follows:
 - Each `assign` entry, in order, adds its `set` variables to every row that matches its `match`.
 - A `handwritten` entry gives variables, a `proof` and a `theorem`. Every row it matches takes
   that proof and theorem and generates no source. An entry that matches no row adds a row of its
-  own, which needs the variables of the gate's name, method and profiles.
+  own, which needs the variables of the gate's name, method, profiles and any expected contract.
 - Each row yields a gate by recursively expanding each `@NAME@` and `@for NAME [sep "TEXT"]@ ... @end for@`
-  block of the `gate` patterns with the row's values, and, unless the row is handwritten, a source
+  block of the `gate` patterns outside `variants` with the row's values and, unless handwritten, a source
   at `proof` with the template's text expanded the same way. Values in `dimensions`, `rows`, and
   `assign[].set` are strings (which may be empty or span lines) or JSON arrays of objects for
   `@for` repetition (including nested arrays); `exclude`, `assign[].match`, and `handwritten` match
@@ -495,6 +505,39 @@ a catalog's `generatedRoot` that no row produces, and verifies each generated ga
 one. Generated sources are ordinary proof sources: they are hashed, elaborated, kernel-replayed
 and audited like handwritten files, and generation establishes no theorem. Use the extractor's
 [profile templates](PROOFS-BINDING.md#generated-profile-templates) for shared extracted bodies.
+
+### Pin a reviewed contract
+
+To check a generated proof against a separately reviewed specification, add these fields to the
+family's `gate` and supply `spec` and `digest` in each row. A gate listed directly in the manifest
+can use literal values for both fields.
+
+```json
+{
+  "expectedContract": { "constant": "@spec@", "sha256": "@digest@" },
+  "variants": [
+    { "name": "other", "assembly": "alternate/Library.dll", "expect": "certifies" }
+  ]
+}
+```
+
+In a Lean file importing `CIL.Interface.Closure` and the reviewed definitions, run
+`#leancil_contract_closure Arithmetic.add` with the fully qualified contract name. Use that name
+as `constant` and the lowercase SHA-256 of the UTF-8 bytes of the decoded `canonical` JSON string
+as `sha256`, with no trailing newline. Review changes to that digest separately from the proof.
+The [canonical closure](CONTRACT-INTERFACES.md#sidecar-schema-1) covers the definition and the
+consumer definitions it depends on. It references CIL and toolchain declarations by name.
+
+Production must state the named method or outcome contract's `Holds` directly on
+`Extracted.program` at index zero. The audit compares the closure in the replayed proof environment
+before writing a certificate. A certifying variant proves the same statement and a rejected
+variant refutes it, each with the same closure. A pinned gate disallows `statement: independent`.
+An `unchanged` variant only compares programs. Compile-only checks make no contract claim.
+
+A mismatch fails the affected row and identifies its gate, profile and variant. A passing proof
+row records `expectedContract` in the results and in the certificate's `statementIdentity` when
+it has a certificate. When collecting jobs, `--require-results` checks the recorded pin too.
+
 ## Proof-authoring workspace
 
 `leancil workspace` generates one method's extraction into the proof's Lake package so the proof
