@@ -173,7 +173,10 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
 Only the kernel decides `BodyDecodes`: the elaborator's `decide` is refused at once with `failed to reduce`.
 Extractions prove it per method as `method{n}_body_validated`, whose `bodyMatches` part uses `cil_body_decodes`:
 it runs `decide +kernel` and, when the kernel refutes it, reports the method and either the error the check
-raised or the part of the decoded body that differs from the emitted definition. The kernel keeps nothing between
+raised or the part of the decoded body that differs from the emitted definition. An instruction
+mismatch identifies the first differing byte offset, opcode, operand or branch target index by
+its zero-based instruction position. A mismatched exception table is reported separately.
+The kernel keeps nothing between
 declarations, so the lookup tables of the method's own metadata slice are written out as a literal (see below)
 and the method's check reads them by name: its cost is its own bytes and tokens times a logarithm of its slice,
 whatever the number of methods or rows of the extraction.
