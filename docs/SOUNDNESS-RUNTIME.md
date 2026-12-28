@@ -914,6 +914,7 @@ The search resolves only references that name a static field of a private compil
 A reference through an unpinned assembly to a field with such a name is refused, since that assembly could forward it to the cache.
 The singleton is a `static readonly` field of the lambda's class that only that class's static constructor stores, and that constructor is [unobservable](SOUNDNESS-SPEC.md), so the delegate's receiver is a field-less `<>c` instance that the lambda never reads.
 The extractor requires a private compiler-generated nested class, shared fields and no `UnsafeAccessor` methods in the module.
+The cache and the singleton must each have a field name of their own on that class, since the search finds a field by its name and its type's full name, not by the type's assembly.
 As with readonly storage, the model excludes writes from outside the module through reflection or other unmodeled access.
 Allocating the delegate and the singleton is not charged to `Memory.heapBudget`, since neither object is observable.
 For a generic lambda class, the cache load, singleton load, target and cache store must all name the same instantiation.

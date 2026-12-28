@@ -218,6 +218,12 @@ internal static class DelegateCaches
         {
             throw Refusal(fold, "a private compiler-generated class owns the cache");
         }
+        // Cecil matches a field's type by full name whatever its assembly, so `Uses` could miss a write to a namesake.
+        if (owner.Fields.Count(field => field.Name == cacheField.Name) != 1 ||
+            owner.Fields.Count(field => field.Name == receiverField.Name) != 1)
+        {
+            throw Refusal(fold, "the cache and the receiver each have a unique field name on their owner");
+        }
         if (StaticValues.ThreadStatic(cacheField) || StaticValues.ThreadStatic(receiverField) ||
             StaticValues.UnsafeAccessor(module) is not null)
         {

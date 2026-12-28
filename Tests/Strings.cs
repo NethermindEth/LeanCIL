@@ -194,6 +194,8 @@ foreach (var (mutation, expected) in new[]
     ("publicOwner", "a private compiler-generated class owns the cache"),
     ("threadReceiver", "both fields are shared"),
     ("singletonStored", "no code but its static constructor writes or addresses the receiver"),
+    ("cacheNamesake", "the cache and the receiver each have a unique field name on their owner"),
+    ("singletonNamesake", "the cache and the receiver each have a unique field name on their owner"),
     ("receiverRead", "the target is a non-virtual instance method that never reads its receiver"),
 })
 {
@@ -227,6 +229,26 @@ foreach (var (mutation, expected) in new[]
                 stars.InsertBefore(first, stars.Create(OpCodes.Ldnull));
                 stars.InsertBefore(first, stars.Create(OpCodes.Stsfld, singleton));
                 break;
+            case "cacheNamesake":
+                var action = (GenericInstanceType)cache.FieldType;
+                var vendorAction = new TypeReference(action.Namespace, action.Name, module, Vendor());
+                foreach (var _ in action.GenericArguments)
+                {
+                    vendorAction.GenericParameters.Add(new GenericParameter(vendorAction));
+                }
+                var vendorInstance = new GenericInstanceType(vendorAction);
+                foreach (var argument in action.GenericArguments)
+                {
+                    vendorInstance.GenericArguments.Add(argument);
+                }
+                ClearBehindNamesake(cache, vendorInstance);
+                break;
+            case "singletonNamesake":
+                ClearBehindNamesake(singleton, new TypeReference("", lambdas.Name, module, Vendor())
+                {
+                    DeclaringType = new TypeReference(strings.Namespace, strings.Name, module, Vendor())
+                });
+                break;
             case "receiverRead":
                 var lambda = lambdas.Methods
                     .Single(method => method.Name.StartsWith("<Repeat>", StringComparison.Ordinal))
@@ -238,6 +260,25 @@ foreach (var (mutation, expected) in new[]
             default: throw new InvalidOperationException("Unknown delegate cache fixture: " + mutation);
         }
         module.Write(dll);
+
+        AssemblyNameReference Vendor()
+        {
+            var vendor = module.AssemblyReferences.SingleOrDefault(reference => reference.Name == "Vendor");
+            if (vendor is null)
+            {
+                module.AssemblyReferences.Add(vendor = new AssemblyNameReference("Vendor", new Version(1, 0, 0, 0)));
+            }
+            return vendor;
+        }
+
+        // The CLR stores to `field` through this reference, but Cecil resolves it to the namesake, which comes first.
+        void ClearBehindNamesake(FieldDefinition field, TypeReference namesakeType)
+        {
+            lambdas.Fields.Insert(0, new FieldDefinition(field.Name, field.Attributes, namesakeType));
+            stars.InsertBefore(first, stars.Create(OpCodes.Ldnull));
+            stars.InsertBefore(first, stars.Create(OpCodes.Stsfld,
+                new FieldReference(field.Name, field.FieldType, lambdas)));
+        }
     }
     var result = Execute(["dotnet", ExtractorPath, "extract", dll, repeatSelector, output]);
     if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
