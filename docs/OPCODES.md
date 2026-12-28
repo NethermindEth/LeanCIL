@@ -720,7 +720,9 @@ A parameterless static getter on a nongeneric class may load its own private rea
 The field and return type must name the same fieldless local class closed over one local reference-free struct.
 The initializer must directly construct that exact class and store the result once.
 The [static storage checks](SOUNDNESS-RUNTIME.md#static-storage) apply even with `--assume-initialized`.
-Addresses, arbitrary uses of the field and other generic class returns remain unsupported.
+The owner must be a class the model admits as an [instance type](SOUNDNESS-RUNTIME.md#class-instances), so it has no finalizer, and the struct has no span fields.
+Only the getter itself is admitted, as the extracted method: extracting a caller of it is rejected, because a caller's scalar flow has no kind for the returned object.
+Generic getters, addresses, arbitrary uses of the field and other generic class returns remain unsupported.
 
 Import `CIL.Safety.StaticBindings` to prepare a caller for such a getter.
 For a getter extracted as `method0`, use `CIL.Safety.Memory.boundStaticSingletons (Extracted.method0.staticSites.map Prod.snd)`.

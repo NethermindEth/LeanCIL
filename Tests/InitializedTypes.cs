@@ -142,6 +142,11 @@ CheckSingletonGetter("ExtraWork", "fresh instance of the exact fieldless class")
 CheckSingletonGetter("Mutable", "Unsupported static field load");
 CheckSingletonGetter("NonGetter", "Unsupported type: Examples.SingletonTag");
 CheckSingletonGetter("OtherConsumer", "Unsupported singleton use");
+CheckSingletonGetter("Caller", "Unsupported singleton use");
+CheckSingletonGetter("GenericGetter", "Unsupported type: Examples.SingletonTag");
+CheckSingletonGetter("OwnerFinalizer", "Expected a private singleton closed over one local value type.");
+CheckSingletonGetter("SpanArgument", "Unsupported by-value struct with span fields: Examples.ByteCursor");
+CheckSingletonGetter("UnpinnedField");
 
 string SingletonAssembly(string scenario, string directory)
 {
@@ -153,7 +158,8 @@ string SingletonAssembly(string scenario, string directory)
         var tag = owner.Properties.Single(property => property.Name == "Tag");
         var field = owner.Fields.Single(candidate => candidate.Name == "<Tag>k__BackingField");
         var closed = new GenericInstanceType(module.GetType("Examples.SingletonTag`1"));
-        closed.GenericArguments.Add(module.GetType("Examples.InitializedValue"));
+        closed.GenericArguments.Add(module.GetType(
+            scenario == "SpanArgument" ? "Examples.ByteCursor" : "Examples.InitializedValue"));
         tag.PropertyType = tag.GetMethod.ReturnType = field.FieldType = closed;
         var initializer = owner.Methods.Single(method => method.IsConstructor && method.IsStatic).Body;
         var store = initializer.Instructions.Single(instruction => instruction.Operand == field);
@@ -183,6 +189,43 @@ string SingletonAssembly(string scenario, string directory)
             case "NonGetter":
                 tag.GetMethod.Body.Instructions.Insert(0, Instruction.Create(OpCodes.Nop));
                 break;
+            case "Caller":
+                AddStatic("Touch", module.TypeSystem.Void, Instruction.Create(OpCodes.Call, tag.GetMethod),
+                    Instruction.Create(OpCodes.Pop));
+                break;
+            case "GenericGetter":
+                var generic = AddStatic("Get", closed, Instruction.Create(OpCodes.Ldsfld, field));
+                generic.GenericParameters.Add(new GenericParameter("T", generic));
+                break;
+            case "OwnerFinalizer":
+                var finalizer = new MethodDefinition("Finalize", MethodAttributes.Family | MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig, module.TypeSystem.Void);
+                finalizer.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                owner.Methods.Add(finalizer);
+                break;
+            case "SpanArgument":
+                const GenericParameterAttributes allowsRefStruct = (GenericParameterAttributes)0x20;
+                module.GetType("Examples.SingletonTag`1").GenericParameters.Single().Attributes |= allowsRefStruct;
+                break;
+            case "UnpinnedField":
+                var vendor = new AssemblyNameReference("Vendor", new Version(1, 0, 0, 0));
+                module.AssemblyReferences.Add(vendor);
+                var version = new FieldReference("Version", module.TypeSystem.Int32,
+                    new TypeReference("Vendor", "Settings", module, vendor));
+                AddStatic("Read", new ByReferenceType(module.TypeSystem.Int32),
+                    Instruction.Create(OpCodes.Ldsflda, version));
+                break;
+        }
+        MethodDefinition AddStatic(string name, TypeReference result, params Instruction[] code)
+        {
+            var added = new MethodDefinition(name, MethodAttributes.Public | MethodAttributes.Static, result);
+            foreach (var instruction in code)
+            {
+                added.Body.Instructions.Add(instruction);
+            }
+            added.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+            owner.Methods.Add(added);
+            return added;
         }
         module.Write(dll);
     }
@@ -193,8 +236,15 @@ void CheckSingletonGetter(string scenario, string? rejection = null)
 {
     var directory = Path.Combine(output, "Getter-" + scenario);
     var dll = SingletonAssembly(scenario, directory);
-    var method = scenario == "OtherConsumer" ? singletons : "FreshSingletons::get_Tag()";
-    string[] command = [.. cli, "extract", dll, method, directory];
+    var method = scenario switch
+    {
+        "OtherConsumer" => singletons,
+        "Caller" => "FreshSingletons::Touch()",
+        "GenericGetter" => "FreshSingletons::Get()",
+        _ => "FreshSingletons::get_Tag()"
+    };
+    string[] command = [.. cli, "extract", dll, method, directory,
+        .. scenario == "GenericGetter" ? ["--type-argument", "Examples.InitializedValue"] : Array.Empty<string>()];
     string[] initialized = [.. command, "--assume-initialized", "Examples.FreshSingletons"];
     if (rejection is not null)
     {
@@ -209,6 +259,12 @@ void CheckSingletonGetter(string scenario, string? rejection = null)
         !slots[0].GetString()!.Contains("SingletonTag`1<Examples.InitializedValue>"))
     {
         throw new InvalidOperationException("The direct getter must retain its closed caller-bound field.");
+    }
+    // The certificate and the static field evidence hold only if Lean accepts the emitted module.
+    if (Run(["lake", "env", "lean", Path.Combine(directory, "Extracted.lean")], cwd: FixturePackage())
+        .Contains("sorryAx", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("The singleton extraction depends on sorryAx.");
     }
     Run(initialized);
     Run([.. cli, "check", directory]);

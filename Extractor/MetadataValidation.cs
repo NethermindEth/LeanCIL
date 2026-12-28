@@ -1009,7 +1009,8 @@ internal static class MetadataValidation
                     }
                     if (ObjectTypes.GenericCandidate(field.FieldType))
                     {
-                        if (!local || !StaticValues.SingletonGetter(method))
+                        // Caller flow has no kind for the returned object, so only the entry may be a getter.
+                        if (!local || method != entry || !StaticValues.SingletonGetter(method))
                         {
                             throw new InvalidDataException($"Unsupported singleton use: {loaded.FullName}");
                         }
