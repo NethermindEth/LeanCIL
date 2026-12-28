@@ -46,17 +46,13 @@ def handler : Handler World := Handler.ofValues fun method arguments memory worl
   | none => .raised memory world (.unsupported "Probe does not cover this return type") none
 
 /-- Execute the actual compiled wrapper only when every parameter has a probe representation. -/
-def exercise : Option (Progress World) := do
+def exercise : Option (Outcome World) := do
   let arguments ← Extracted.method0Original.parameters.mapM argument
-  pure (run Extracted.program handler 64
-    (enter Extracted.program 0 arguments memory ⟨0, []⟩))
+  pure (External.invoke Extracted.program handler 64 0 arguments memory ⟨0, []⟩)
 
 /-- Observe only a normal settled return, never an unsupported or unfinished execution. -/
-def observation : Option (Progress World) → Option (World × List Value)
-  | some (.settled state) =>
-    match state.thread with
-    | .returned values => some (state.world, values)
-    | _ => none
+def observation : Option (Outcome World) → Option (World × List Value)
+  | some (.returned _ world values) => some (world, values)
   | _ => none
 
 end SurfaceProof

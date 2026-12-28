@@ -173,6 +173,7 @@ Console.WriteLine($"PASS all {surface.Count} public primitive Monitor signatures
 
 foreach (var (selector, arguments, final) in new[] {
     ("ExternalExample.AtomicCell::Read()", "", 0),
+    ("ExternalExample.AtomicCell::ReadFresh()", "", 0),
     ("ExternalExample.AtomicCell::CompareExchange(System.Int32,System.Int32)",
         ".scalar (.i32 9), .scalar (.i32 0)", 9),
     ("ExternalExample.AtomicCell::IncrementIfUnchanged()", "", 1)

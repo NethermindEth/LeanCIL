@@ -10,7 +10,8 @@ open CIL.Safety CIL.Safety.External CIL.Extraction
 
 /-- The extracted class has one scalar field; its identity comes from the original metadata. -/
 def memory : Memory :=
-  { Memory.empty with
+  if Extracted.method0.declared.receiver.isNone then Memory.empty
+  else { Memory.empty with
     allocations := fun identity =>
       if identity = 0 then some
         ⟨.object ⟨Extracted.method0Original.receiverClass.getD .void, []⟩,
@@ -53,18 +54,15 @@ def handler : Handler Nat := fun method arguments memory calls =>
   | .ok (next, values) => .returned next (calls + 1) values
 
 /-- Execute the actual selected method under explicit consumer atomics. -/
-def execute (arguments : List Value) : Progress Nat :=
-  run Extracted.program handler 64
-    (enter Extracted.program 0 (.object (.address ⟨0, 0⟩) :: arguments) memory 0)
+def execute (arguments : List Value) : Outcome Nat :=
+  External.invoke Extracted.program handler 64 0
+    (if Extracted.method0.declared.receiver.isSome then
+      .object (.address ⟨0, 0⟩) :: arguments else arguments) memory 0
 
 /-- Observe only a settled normal return and the complete scalar field. -/
-def observation : Progress Nat → Option (List Value × List (BitVec 8) × Nat)
-  | .settled state =>
-    match state.thread with
-    | .returned values =>
-      some (values, (List.range 4).map (fun offset => (state.memory.cells 0 offset).bits),
-        state.world)
-    | _ => none
+def observation : Outcome Nat → Option (List Value × List (BitVec 8) × Nat)
+  | .returned memory calls values =>
+    some (values, (List.range 4).map (fun offset => (memory.cells 0 offset).bits), calls)
   | _ => none
 
 end AtomicProof

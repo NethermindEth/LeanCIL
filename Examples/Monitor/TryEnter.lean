@@ -26,12 +26,9 @@ theorem reentrant :
 /-- Contention stops at the original Enter instruction, before any protected count update. -/
 theorem contention :
     match gateRun 0 false false false ⟨0, fun _ => ⟨some 1, 2⟩⟩ with
-    | .blocked state =>
-      match state.thread with
-      | .running (activation :: _) =>
-        activation.method = 0 ∧ activation.pc = 7 ∧
-          (state.memory.cells 0 8).bits = 0 ∧ state.world.locks 1 = ⟨some 1, 2⟩
-      | _ => False
+    | .blocked pending =>
+      pending.call.caller = 0 ∧ pending.call.pc = 7 ∧
+        (pending.call.memory.cells 0 8).bits = 0 ∧ pending.world.locks 1 = ⟨some 1, 2⟩
     | _ => False := by
   exact ⟨rfl, rfl, rfl, rfl⟩
 #print axioms contention

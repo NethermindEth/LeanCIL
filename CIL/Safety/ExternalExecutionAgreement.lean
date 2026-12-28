@@ -1,92 +1,133 @@
 import CIL.Safety.ExternalExecution
 
 /-!
-# Agreement with ordinary checked execution
+# Ordinary specialization of external execution
 
-Without external declarations, the extension delegates each instruction to the ordinary
-checked step. Handler-free executions with local control flow preserve ordinary normal
-results, including memory. Managed-call, exception and constructor equivalence is not claimed.
+Without external declarations, the operand adapter introduces no requests. The shared core
+then preserves ordinary execution at identical fuel, including managed calls, construction,
+tail calls, handlers, and the complete fault memory.
 -/
 
 namespace CIL.Safety.External
 
-/-- A checked action continues or returns within the current activation. -/
-def LocalAction : FrameAction → Prop
-  | .next .. | .returned .. => True
-  | _ => False
+/-- Ordinary operands adapt the checked action's stack without changing its other effects. -/
+theorem ordinary_values (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Value) (memory : Memory) :
+    ordinary body operation pc args frame (stack.map Argument.value) memory =
+      (CIL.Safety.step body operation pc args frame stack memory).map
+        (FrameAction.mapStack (List.map Argument.value)) := by
+  simp only [ordinary, Argument.splitValues_map]
+  cases checked : CIL.Safety.step body operation pc args frame stack memory with
+  | error fault => rfl
+  | ok action =>
+    cases action <;> simp [FrameAction.mapStack, Except.map, Functor.map, List.append_nil]
 
-/-- Successful steps at the body's code locations never transfer control to another driver. -/
-def LocalBody (body : CIL.Method) : Prop :=
-  ∀ pc instruction args frame stack memory action,
-    body.code[pc]? = some instruction →
-    CIL.Safety.step body instruction pc args frame stack memory = .ok action → LocalAction action
+#print axioms ordinary_values
 
-/-- A body without declarations uses exactly the ordinary checked action at each instruction. -/
-theorem step_without_external (program : CIL.Program) (handler : Handler World)
-    (activation : Activation) (memory : Memory) (world : World)
-    (body : CIL.Method) (instruction : CIL.Instruction)
-    (found : program[activation.method]? = some body)
-    (atCode : body.code[activation.pc]? = some instruction)
-    (undeclared : body.externalCalls = []) :
-    step program handler ⟨memory, world, .running [activation]⟩ =
-      step.ordinary program ⟨memory, world, .running [activation]⟩ activation [] body
-        instruction := by
-  cases instruction <;> simp [step, found, atCode, undeclared, step.fieldReference]
+/-- A body without declarations never suspends, and its actions are the ordinary checked ones. -/
+theorem instruction_without_external (caller : Nat) (body : CIL.Method)
+    (operation : CIL.Instruction) (pc : Nat) (args : List Value) (frame : Frame)
+    (stack : List Value) (memory : Memory) (undeclared : body.externalCalls = []) :
+    instruction caller body operation pc args frame (stack.map Argument.value) memory =
+      .done ((CIL.Safety.step body operation pc args frame stack memory).map
+        (FrameAction.mapStack (List.map Argument.value))) := by
+  cases operation <;>
+    simp [instruction, undeclared, ordinary_values]
 
-#print axioms step_without_external
+#print axioms instruction_without_external
 
-/-- Local handler-free normal execution agrees with the original checked interpreter.
-    The extra step observes settlement after recording the method return. -/
-theorem run_local_agrees (program : CIL.Program) (handler : Handler World) (method : Nat)
-    (body : CIL.Method) (found : program[method]? = some body)
-    (undeclared : body.externalCalls = []) (handlers : body.handlers = [])
-    (localSteps : LocalBody body) (fuel pc : Nat) (args : List Value) (frame : Frame)
-    (stack : List Value) (memory final : Memory) (values : List Value) (world : World)
-    (finished : CIL.Safety.runFaulting (program[·]?) fuel method pc args frame stack memory =
-      .ok (final, values)) :
-    run program handler (fuel + 1)
-      ⟨memory, world, .running [⟨method, pc, args, frame, stack.map Argument.value⟩]⟩ =
-      .settled ⟨final, world, .returned values⟩ := by
-  induction fuel generalizing pc frame stack memory final values with
-  | zero => simp [CIL.Safety.runFaulting] at finished
+/-- The external operand backend has exactly the ordinary outcome when no body declares effects. -/
+theorem run_without_external (lookup : Nat → Option CIL.Method)
+    (undeclared : ∀ method body, lookup method = some body → body.externalCalls = [])
+    (fuel method pc : Nat) (args : List Value) (frame : Frame) (stack : List Value)
+    (memory : Memory) :
+    (runExecution backend lookup fuel method pc args frame (stack.map Argument.value) memory).run =
+      .done (runFaulting lookup fuel method pc args frame stack memory) := by
+  induction fuel generalizing method pc args frame stack memory with
+  | zero => rfl
   | succ fuel ih =>
-    have unprotected : body.unprotectedAt pc = true := by
-      simp [CIL.Method.unprotectedAt, handlers]
-    cases atCode : body.code[pc]? with
-    | none => simp [CIL.Safety.runFaulting, found, atCode] at finished
-    | some instruction =>
-      have ordinary := step_without_external program handler
-        ⟨method, pc, args, frame, stack.map Argument.value⟩ memory world body instruction
-        found atCode undeclared
-      cases checked : CIL.Safety.step body instruction pc args frame stack memory with
-      | error failure =>
-        simp [CIL.Safety.runFaulting, found, atCode, checked,
-          recover_of_unprotected unprotected] at finished
-      | ok action =>
-        have localControl := localSteps pc instruction args frame stack memory action atCode
-          checked
-        cases action with
-        | next nextPc nextStack nextFrame nextMemory =>
-          simp only [CIL.Safety.runFaulting, found, atCode, checked] at finished
-          have later := ih nextPc nextFrame nextStack nextMemory final values finished
-          simp only [run, ordinary, step.ordinary, Argument.splitValues_map,
-            List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false,
-            checked, List.append_nil]
-          exact later
-        | returned result returnedMemory =>
-          cases returned : result.mapM (checkedValue (leaveFrame frame returnedMemory)) with
-          | error failure =>
-            simp only [CIL.Safety.runFaulting, found, atCode, checked, returned] at finished
-            change Except.error _ = Except.ok _ at finished
-            cases finished
-          | ok result =>
-            simp [CIL.Safety.runFaulting, found, atCode, checked, returned] at finished
-            obtain ⟨rfl, rfl⟩ := finished
-            rw [run, ordinary]
-            simp only [step.ordinary, Argument.splitValues_map, List.isEmpty_nil, Bool.not_true,
-              Bool.false_and, Bool.false_eq_true, ite_false, checked, returned]
-            rfl
-        | call | tailCall | construct | raise => simp [LocalAction] at localControl
+    have emptyRun (callee pc : Nat) (arguments : List Value) (childFrame : Frame)
+        (entered : Memory) :
+        (runExecution backend lookup fuel callee pc arguments childFrame [] entered).run =
+          .done (runFaulting lookup fuel callee pc arguments childFrame [] entered) :=
+      ih callee pc arguments childFrame [] entered
+    rw [runExecution, runFaulting_succ]
+    cases found : lookup method with
+    | none => rfl
+    | some body =>
+      have noEffects := undeclared method body found
+      dsimp only [backend, ExceptT.lift, ExceptT.run, ExceptT.mk,
+        ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+        liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw, Computation.bind]
+      cases fetched : body.code[pc]? with
+      | none => rfl
+      | some operation =>
+        try dsimp only
+        rw [instruction_without_external method body operation pc
+          args frame stack memory noEffects]
+        dsimp only [ExceptT.lift, ExceptT.run, ExceptT.mk,
+          ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+          liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw, Computation.bind]
+        dsimp only [backend, ExceptT.run] at ih emptyRun
+        try simp only [ih, emptyRun]
+        cases checked : CIL.Safety.step body operation pc args frame stack memory with
+        | error fault =>
+          simp only [Except.map]
+          simp only [Computation.bind, ExceptT.bindCont, Function.comp_apply,
+            Argument.splitValues_map]
+          repeat' (split <;> try simp_all only [Except.bind])
+          all_goals rfl
+        | ok action =>
+          simp only [Except.map]
+          cases action <;> simp only [FrameAction.mapStack]
+          all_goals
+            simp only [Computation.bind, ExceptT.bindCont, Function.comp_apply,
+              Argument.splitValues_map, ← List.map_append, ih]
+            repeat' (split <;> try simp_all only [Except.bind, Except.mapError])
+            all_goals rfl
 
-#print axioms run_local_agrees
+#print axioms run_without_external
+
+/-- Checked entry introduces no requests when the complete managed program declares no effects. -/
+theorem computation_without_external (program : CIL.Program)
+    (undeclared : ∀ (method : Nat) (body : CIL.Method),
+      program[method]? = some body → body.externalCalls = [])
+    (fuel method : Nat) (args : List Value) (memory : Memory) :
+    computation program fuel method args memory =
+      .done (invokeFaulting (program[·]?) fuel method args memory) := by
+  have enteredRun (arguments : List Value) (frame : Frame) (entered : Memory) :
+      (runExecution backend (program[·]?) fuel method 0 arguments frame [] entered).run =
+        .done (runFaulting (program[·]?) fuel method 0 arguments frame [] entered) :=
+    run_without_external (program[·]?) undeclared fuel method 0 arguments frame [] entered
+  unfold computation
+  rw [invokeFaulting_eq]
+  dsimp only [invokeExecution, backend, ExceptT.lift, ExceptT.run, ExceptT.mk,
+    ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+    liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw, Computation.bind]
+  dsimp only [backend, ExceptT.run] at enteredRun
+  simp only [enteredRun]
+  repeat' (split <;> try simp_all only [Except.bind, Except.mapError])
+  all_goals rfl
+
+#print axioms computation_without_external
+
+/-- Without declarations, every normal or exceptional outcome and all fault memory agree at
+    identical fuel. The handler is never called, so the consumer world is unchanged. -/
+theorem invoke_without_external (program : CIL.Program)
+    (undeclared : ∀ (method : Nat) (body : CIL.Method),
+      program[method]? = some body → body.externalCalls = [])
+    (handler : Handler World) (fuel method : Nat) (args : List Value)
+    (memory : Memory) (world : World) :
+    invoke program handler fuel method args memory world =
+      match invokeFaulting (program[·]?) fuel method args memory with
+      | .ok (final, values) => .returned final world values
+      | .error fault => .raised world fault := by
+  unfold invoke
+  rw [computation_without_external program undeclared]
+  cases result : invokeFaulting (program[·]?) fuel method args memory with
+  | error fault => rfl
+  | ok pair => rcases pair with ⟨_, _⟩; rfl
+
+#print axioms invoke_without_external
+
 end CIL.Safety.External

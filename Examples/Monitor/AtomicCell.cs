@@ -8,6 +8,8 @@ public sealed class AtomicCell
 
     public int Read() => Volatile.Read(ref this.value);
 
+    public static int ReadFresh() => new AtomicCell().Read();
+
     public int CompareExchange(int replacement, int expected) =>
         Interlocked.CompareExchange(ref this.value, replacement, expected);
 

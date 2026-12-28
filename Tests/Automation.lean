@@ -904,9 +904,10 @@ error: Tactic `rfl` failed: The left-hand side
     | Except.error err => Except.error err
     | Except.ok v => Except.ok (Value.reference (ManagedReference.address v)) with
   | Except.error err => Except.error err
-  | Except.ok v => Except.ok (FrameAction.next 1 [v] frame memory)
+  | Except.ok v => Except.ok (FrameAction.next (List Value) 1 [v] frame memory)
 is not definitionally equal to the right-hand side
-  Except.ok (FrameAction.next 1 [Value.reference (ManagedReference.address reference)] frame memory)
+  Except.ok (FrameAction.next (List Value) 1
+    [Value.reference (ManagedReference.address reference)] frame memory)
 
 body : CIL.Method
 frame : Frame
@@ -920,10 +921,11 @@ reference : Reference
       | Except.error err => Except.error err
       | Except.ok v => Except.ok (Value.reference (ManagedReference.address v)) with
     | Except.error err => Except.error err
-    | Except.ok v => Except.ok (FrameAction.next 1 [v] frame memory)) =
-    Except.ok (FrameAction.next 1 [Value.reference (ManagedReference.address reference)] frame memory)
+    | Except.ok v => Except.ok (FrameAction.next (List Value) 1 [v] frame memory)) =
+    Except.ok (FrameAction.next (List Value) 1
+      [Value.reference (ManagedReference.address reference)] frame memory)
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 example (body : CIL.Method) (frame : Frame) (memory : Memory) (reference : Reference) :
     modelStep (some (.memory .asRef)) body 0 frame [.reference (.address reference)] memory =
       .ok (.next 1 [.reference (.address reference)] frame memory) := by

@@ -127,7 +127,8 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
         before.enterActivation =
           .ok (.next 3 [.reference output] frame before.enterActivation) := by
       change (do let adjusted ← referenceSubtract before input (.i32 4)
-                 pure (FrameAction.next 3 [.reference adjusted] frame before.enterActivation)) = _
+                 pure (FrameAction.next 3 [Value.reference adjusted]
+                   frame before.enterActivation)) = _
       rw [moved]
       rfl
     rw [run_next lookup sub stepSub]

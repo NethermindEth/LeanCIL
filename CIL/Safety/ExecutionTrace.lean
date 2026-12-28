@@ -194,28 +194,28 @@ private theorem RunTrace.faulting {program : CIL.Program} {fuel method pc : Nat}
   induction trace with
   | next step _ ih =>
     obtain ⟨body, op, hb, ho, hs⟩ := step
-    rw [runFaulting]
+    simp only [runFaulting_zero, runFaulting_succ]
     simpa only [hb, ho, hs] using ih
   | returned step checked =>
     obtain ⟨body, op, hb, ho, hs⟩ := step
-    rw [runFaulting]
+    simp only [runFaulting_zero, runFaulting_succ]
     simp only [hb, ho, hs, checked, Except.mapError, Bind.bind, Except.bind, Pure.pure,
       Except.pure]
   | call step lookup enter finish _ _ _ ih =>
     obtain ⟨body, op, hb, ho, hs⟩ := step
-    rw [runFaulting]
+    simp only [runFaulting_zero, runFaulting_succ]
     simpa only [hb, ho, hs, lookup, enter, succeeded finish, Except.mapError, Bind.bind,
       Except.bind] using ih
   | tailCall step bodyLookup lookup returns check enter _ _ ih =>
     obtain ⟨body, op, hb, ho, hs⟩ := step
     have same := Option.some.inj (hb.symm.trans bodyLookup)
     subst same
-    rw [runFaulting]
+    simp only [runFaulting_zero, runFaulting_succ]
     simpa only [hb, ho, hs, lookup, returns, check, enter, Except.mapError, Bind.bind,
       Except.bind, Bool.false_eq_true, ite_false] using ih
   | construct step lookup enter finish _ load _ _ ih =>
     obtain ⟨body, op, hb, ho, hs⟩ := step
-    rw [runFaulting]
+    simp only [runFaulting_zero, runFaulting_succ]
     simpa only [hb, ho, hs, lookup, enter, succeeded finish, load, Except.mapError, Bind.bind,
       Except.bind, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false] using ih
 

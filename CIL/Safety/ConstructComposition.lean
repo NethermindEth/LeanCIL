@@ -42,7 +42,7 @@ theorem run_construct_of_invoke {program : CIL.Program} {fuel method pc callee :
         simp only [invoke_eq, hb, ha, he, Except.mapError, Bind.bind, Except.bind] at child
         have childRun := runFaulting_of_run_ok child
         unfold run runWith at continuation ⊢
-        rw [runFaulting]
+        simp only [runFaulting_zero, runFaulting_succ]
         simp only [methodFound, instructionFound, stepped, hb, he, childRun,
           loaded, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false,
           Except.mapError, Bind.bind, Except.bind]

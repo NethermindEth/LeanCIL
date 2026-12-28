@@ -733,7 +733,8 @@ theorem SegmentContract.branch {program : CIL.Program} {method pc target : Nat}
       (if taken arguments before then target else pc + 1) 1 arguments before
       { frame := before.frame, stack := popped arguments before, memory := before.memory } := by
     intro fuel
-    simp only [run, runWith, runFaulting, found, instruction, stepped arguments before permitted]
+    simp only [run, runWith, runFaulting_zero, runFaulting_succ,
+      found, instruction, stepped arguments before permitted]
   exact Exists.intro (.reaches (if taken arguments before then target else pc + 1)
     { frame := before.frame, stack := popped arguments before, memory := before.memory })
     (And.intro (Exists.intro 1 (And.intro (by decide) exactRun.reaches))

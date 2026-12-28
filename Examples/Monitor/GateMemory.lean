@@ -35,21 +35,17 @@ def lockWorld : MonitorModel.World := ⟨0, fun _ => ⟨none, 0⟩⟩
 /-- Execute the unchanged selected method with its original object receiver. -/
 def gateRun (active : W32) (closed signaled failed : Bool)
     (world : MonitorModel.World := lockWorld) :
-    Progress MonitorModel.World :=
-  run Extracted.program (MonitorModel.handler MonitorModel.methods) 100
-    (enter Extracted.program 0 [.object (.address ⟨0, 0⟩)]
-      (gateMemory active closed signaled failed) world)
+    Outcome MonitorModel.World :=
+  External.invoke Extracted.program (MonitorModel.handler MonitorModel.methods) 100 0
+    [.object (.address ⟨0, 0⟩)] (gateMemory active closed signaled failed) world
 
 /-- Observe the complete field bytes and released lock only after a normal method return. -/
-def observation : Progress MonitorModel.World →
+def observation : Outcome MonitorModel.World →
     Option (List Value × List (BitVec 8) × BitVec 8 × BitVec 8 × BitVec 8 × MonitorModel.Lock)
-  | .settled state =>
-    match state.thread with
-    | .returned values =>
-      some (values, (List.range 4).map (fun offset => (state.memory.cells 0 (8 + offset)).bits),
-        (state.memory.cells 0 16).bits, (state.memory.cells 0 24).bits,
-        (state.memory.cells 0 32).bits, state.world.locks 1)
-    | _ => none
+  | .returned memory world values =>
+    some (values, (List.range 4).map (fun offset => (memory.cells 0 (8 + offset)).bits),
+      (memory.cells 0 16).bits, (memory.cells 0 24).bits,
+      (memory.cells 0 32).bits, world.locks 1)
   | _ => none
 
 end RundownProof

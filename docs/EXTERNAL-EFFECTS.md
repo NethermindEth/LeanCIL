@@ -69,35 +69,44 @@ caller memory and consumer-owned abstract world. It returns one `Effect World`:
   new memory and world. A consumer can release ownership and register a waiter without
   completing the call; retrying the same continuation can later reacquire and return.
 
-`External.enter` uses the selected compiled method's argument and frame checks.
+`External.invoke program handler fuel method arguments memory world` uses the selected
+compiled method's argument and frame checks.
 Arguments are ordinary checked values or typed symbolic class-field references.
 The optional driver keeps field identity and receiver identity, never exposing the
 model's class offset as a CLR pointer. A consumer interprets atomic field access through
 checked field loads and stores. Ordinary CIL execution still refuses scalar class-field addresses;
 struct-typed class fields retain their ordinary separately allocated storage and address semantics.
-symbolic operands cannot be returned as ordinary values, used in pointer arithmetic or
+Symbolic operands cannot be returned as ordinary values, used in pointer arithmetic or
 carried across `leave`. `Handler.ofValues` adapts consumers that need only ordinary values
 and explicitly refuses symbolic field arguments.
-`External.step` delegates ordinary instructions to the checked CIL step and reuses handler
-recovery. Managed caller continuations retain the call-site pc until the child returns, so
-child exceptions meet the caller's handlers at the original call.
+The operand adapter delegates ordinary instructions to the checked CIL step. Both ordinary
+and external execution use `runExecution`, one shared loop over Lean's standard `ExceptT`.
+Managed calls, tail calls, constructors, frame retirement and exception recovery have no
+separate implementation in the external backend. A suspended request retains the return and
+recovery continuations composed by that same loop.
 
-`External.run` executes a finite instruction prefix. `advanced` is an unfinished prefix,
-not a completed result; `blocked` is pending, not a successful return or a runtime fault.
-`settled` retains whether the thread returned or raised. Tail calls and construction are
-explicitly unsupported in this first runner.
-`External.Ensures` requires a normal settled result satisfying the selected postcondition.
-An unfinished, pending or exceptional execution cannot establish it.
+The result is an `Outcome`: `returned memory world values`, `raised world fault`, or
+`blocked pending`. A pending call exposes its original caller index and pc, current memory
+and world. `External.resume handler pending` retries it without advancing its continuation.
+Arguments are rechecked against the current memory before each retry. A consumer can change
+memory or world while blocking, but cannot turn blocking into a successful return.
 
-`Handler.Preserves`, `step_preserves_world` and `run_preserves` compose an invariant of the
-external world across checked execution. The invariant must be proved for normal and
-exceptional outcomes and state-changing pending effects. These theorems do not infer protected-memory invariants,
-runtime correspondence or progress.
+Fuel has the ordinary interpreter's recursive accounting: a managed child and its caller
+each retain the remaining recursive budget. There is no global-step budget or extra step
+to observe settlement. Fuel exhaustion and unsupported faults remain incomplete model
+executions, not CLR exception theorems. External tail calls remain unsupported.
+`External.Ensures` requires a finite normal return satisfying the selected postcondition;
+blocking and every raised outcome fail that requirement.
 
-`ExternalExecutionAgreement` proves that methods without declarations use ordinary checked steps,
-and that handler-free local normal executions agree with the original checked interpreter,
-including their final memory. The extra execution step observes settlement after recording
-the return. This is not a general equivalence proof for managed calls, exceptions or constructors.
+`Handler.Preserves`, `interpret_preserves`, `invoke_preserves` and `resume_preserves` compose
+an invariant of the consumer world. Handler preservation must cover normal, raised and
+state-changing blocked effects. These theorems do not infer protected-memory invariants,
+runtime correspondence, fairness or progress.
+
+`ExternalExecutionAgreement` proves exact ordinary agreement for programs whose methods have
+no external declarations, at identical fuel. This includes managed calls, tail calls,
+constructors, handlers, final memory and complete fault states. Such execution never calls
+the supplied handler and leaves its world unchanged.
 
 ## Monitor API coverage
 
@@ -122,6 +131,12 @@ addresses; validated methods opt into symbolic field operands only when they car
 declarations. Scalar encoding facts expose that same flag rather than silently weakening
 the ordinary guarantee. The optional driver never turns a symbolic field into a byte pointer.
 
+`FrameAction` parameterizes its operand stack, defaulting to the original `List Value`.
+The shared loop accepts an instruction/operand backend; ordinary `runFaulting` and
+`invokeFaulting` are its `Id` specializations. Ordinary proof code uses
+`runFaulting_zero`, `runFaulting_succ` and `invokeFaulting_eq` rather than unfolding the
+specialization into computation-monad details.
+
 ## Monitor example
 
 The optional [Monitor model](../Examples/Monitor/MonitorModel.lean) uses a stable object
@@ -140,8 +155,8 @@ updates, memory visibility, `Wait`/`Pulse` and fairness are outside this model.
 
 The [rundown example](../Examples/Monitor/RundownGate.cs) keeps its original object lock,
 inline state updates and `finally` lowering. Its proof uses the actual extracted program.
-The universal claim is consistent ownership/depth across every finite prefix under the
-declared model. Concrete controls additionally exercise admission, completion, failed
+The universal claim is consistent ownership/depth for every bounded invocation and pending
+resumption under the declared model. Concrete controls additionally exercise admission, completion, failed
 settlement, close, observation and normal release. Admission controls retain an outer
 reentrant level and stop contention at the original Enter instruction before the count
 changes. A compiled mutation omitting Exit still extracts and returns normally, but a
