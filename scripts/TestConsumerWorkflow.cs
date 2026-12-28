@@ -66,6 +66,9 @@ foreach (var (project, module, prefixes) in new[] { ("", "", "Model"), ("Proofs"
     throw new InvalidOperationException("Incomplete supporting audit accepted.");
 }
 Expect(workflow.Contains("max-parallel: ${{ inputs.max-parallel }}") &&
+    workflow.Contains("GROUP_COUNT: ${{ inputs.groups }}") &&
+    workflow.Contains("timeout-minutes: ${{ inputs.group-timeout }}") &&
+    workflow.Contains("GROUP_TIMEOUT: ${{ inputs.group-timeout }}") &&
     workflow.Contains("matrix-result: ${{ needs.shard.result }}") &&
     workflow.Contains("needs: [plan, shard]"), "bounded matrix and mandatory result");
 
@@ -197,3 +200,29 @@ foreach (int limit in new[] { -1, 0, 257 })
     throw new InvalidOperationException("Invalid job limit accepted: " + limit);
 }
 Console.WriteLine("PASS invalid parallelism rejected");
+
+var many = Path.Combine(scratch, "many.json");
+File.WriteAllText(many, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = ".", outputRoot = "many",
+    gates = Enumerable.Range(1, 256).Select(index => new
+    {
+        name = "sum" + index, assembly = "unused.dll", method = "Fixture.Arithmetic::Add(ulong,ulong)",
+        proof = "Add.lean", theorem = "Addition.correct", profiles = new[] { "scalar" }
+    })
+}));
+var planner = new ConsumerJobs(tool, root, scratch, revision);
+int Workers(int groups, bool audit = false, int parallel = 4, string extra = "")
+{
+    var plan = planner.Plan(Path.GetRelativePath(root, many), extra, parallel, "", "", audit, groups);
+    return JsonNode.Parse(plan)!["include"]!.AsArray().Count;
+}
+Expect(Workers(0) == 4 && Workers(8) == 8 && Workers(2) == 2, "group count independent of parallelism");
+Expect(Workers(8, true, extra: fixture) == 10 && Workers(255, true) == 256, "catalog and audit matrix sizes");
+foreach (var (groups, audit, parallel) in new[] { (-1, false, 4), (257, false, 4), (256, true, 4), (8, false, 0) })
+{
+    try { Workers(groups, audit, parallel); }
+    catch (InvalidDataException) { continue; }
+    throw new InvalidOperationException($"Accepted {groups} groups, audit={audit} and max-parallel={parallel}.");
+}
+Console.WriteLine("PASS invalid group count, parallelism and combined matrix rejected");

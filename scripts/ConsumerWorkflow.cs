@@ -10,10 +10,12 @@ var jobs = new ConsumerJobs(Input("LEANCIL_TOOL"), Input("CONSUMER_ROOT"), Input
 switch (args)
 {
     case ["plan"]:
+        if (int.Parse(Input("GROUP_TIMEOUT")) < 1)
+            throw new InvalidDataException("group-timeout must be a positive number of minutes.");
         var prefixes = ConsumerJobs.AuditPrefixes(Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"),
             Optional("AUDIT_PREFIXES"));
         var matrix = jobs.Plan(Input("MANIFEST"), Optional("REGRESSIONS"), int.Parse(Input("LIMIT")),
-            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0);
+            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0, int.Parse(Input("GROUP_COUNT")));
         File.AppendAllText(Input("GITHUB_OUTPUT"), "matrix=" + matrix + "\n");
         return 0;
     case ["run"]:
