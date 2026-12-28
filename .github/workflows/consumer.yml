@@ -122,14 +122,34 @@ jobs:
       archive-sha256: ${{ steps.pack.outputs.archive-sha256 || inputs.archive-sha256 }}
     steps:
       # The verifier always comes from the called workflow commit. The caller is a sibling checkout.
+      - &sdk
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.100'
       - &identity
-        name: Require a called workflow identity
-        shell: bash
+        name: Require a called workflow identity and complete library inputs
+        shell: dotnet run --file "{0}"
+        working-directory: ${{ runner.temp }}
         env:
           SOURCE: ${{ job.workflow_repository }}
           REVISION: ${{ job.workflow_sha }}
+          ID: ${{ inputs.library-id }}
+          RUN: ${{ inputs.library-run }}
+          MANIFEST: ${{ inputs.manifest-sha256 }}
+          ARCHIVE: ${{ inputs.archive-sha256 }}
         run: |
-          [[ -n "$SOURCE" && "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          #!/usr/bin/env dotnet
+          #:property PublishAot=false
+          using System.Text.RegularExpressions;
+          static string Value(string name) => Environment.GetEnvironmentVariable(name) ?? "";
+          if (string.IsNullOrWhiteSpace(Value("SOURCE")) || !Regex.IsMatch(Value("REVISION"), @"\A[0-9a-f]{40}\z"))
+              throw new InvalidDataException("Missing called workflow identity.");
+          string id = Value("ID"), run = Value("RUN"), manifest = Value("MANIFEST"), archive = Value("ARCHIVE");
+          if ((id + run + manifest + archive).Length == 0) return;
+          const string number = @"\A[1-9][0-9]*\z", digest = @"\A[0-9a-f]{64}\z";
+          if (!Regex.IsMatch(id, number) || !Regex.IsMatch(run, number) ||
+              !Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest))
+              throw new InvalidDataException("Expected a library ID, run ID and both SHA256 digests.");
       - &verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,20 +165,9 @@ jobs:
           persist-credentials: false
       - uses: ./leancil/.github/actions/setup
         with:
+          sdk-installed: 'true'
           revision: ${{ inputs.revision || job.workflow_sha }}
           lean: ${{ inputs.library-run != github.run_id }}
-      - name: Validate the library source
-        shell: bash
-        env:
-          ID: ${{ inputs.library-id }}
-          RUN: ${{ inputs.library-run }}
-          MANIFEST: ${{ inputs.manifest-sha256 }}
-          ARCHIVE: ${{ inputs.archive-sha256 }}
-        run: |
-          if [[ -n "$ID$RUN$MANIFEST$ARCHIVE" ]]; then
-            [[ "$ID" =~ ^[1-9][0-9]*$ && "$RUN" =~ ^[1-9][0-9]*$ ]]
-            [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ && "$ARCHIVE" =~ ^[0-9a-f]{64}$ ]]
-          fi
       - name: Find certified inputs from main
         id: lookup
         if: inputs.reuse || (inputs.library-id != '' && inputs.library-run != github.run_id)
@@ -257,6 +266,7 @@ jobs:
       max-parallel: ${{ inputs.max-parallel }}
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
+      - *sdk
       - *identity
       - *verifier
       - &consumer
@@ -266,6 +276,7 @@ jobs:
           persist-credentials: false
       - uses: ./leancil/.github/actions/setup
         with:
+          sdk-installed: 'true'
           revision: ${{ inputs.revision || job.workflow_sha }}
       - &schedule
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -345,15 +356,21 @@ jobs:
     outputs:
       results-id: ${{ steps.results.outputs.artifact-id }}
     steps:
+      - *sdk
       - name: Require successful planning
-        env:
-          RESULT: ${{ needs.plan.result }}
-        run: test "$RESULT" = success
+        if: needs.plan.result != 'success'
+        shell: dotnet run --file "{0}"
+        working-directory: ${{ runner.temp }}
+        run: |
+          #!/usr/bin/env dotnet
+          #:property PublishAot=false
+          throw new InvalidDataException("The planning job did not succeed.");
       - *identity
       - *verifier
       - *consumer
       - uses: ./leancil/.github/actions/setup
         with:
+          sdk-installed: 'true'
           revision: ${{ inputs.revision || job.workflow_sha }}
           lean: 'false'
       - *schedule

@@ -480,6 +480,8 @@ Test("export leaf selection, strict files and shared inputs", () =>
         Require(Selects("Tests/FullImportVerification.cs", entry.Name), "Full change lost " + entry.Name);
     Equal(Select(["scripts/CI/ExportVerificationSuites.cs"]), allSuites);
     Equal(Select(["scripts/CI/VerificationSuites.cs"]), allSuites);
+    Equal(Select(["scripts/VerificationWorkflow.cs"]), allSuites);
+    Equal(Select(["scripts/CI/VerificationSteps.cs"]), allSuites);
     Equal(Select(["Tests/ModularStaticExports.cs"]).Order(StringComparer.Ordinal),
         ["exportsfullstatics", "exportsstatics"]);
     Equal(Select(["Tests/TransitiveImports.cs"]), ["exportstransitive"]);
@@ -571,7 +573,8 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
         ".github/actions/setup/action.yml", "Examples/Gates/Proofs/Add.lean", "scripts/ConsumerWorkflow.cs",
         "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
         "scripts/CI/ActionsApi.cs", "scripts/CI/ConsumerArtifacts.cs", "scripts/FindConsumerArtifacts.cs",
-        "scripts/CI/ConsumerReuse.cs",
+        "scripts/CI/ConsumerReuse.cs", "scripts/CI/CertifiedLibraryArchive.cs",
+        "scripts/Toolchain.cs", "scripts/CI/ElanInstaller.cs", "scripts/CI/ToolchainArchive.cs",
         "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
             "Consumer fixture would skip " + path);
@@ -648,9 +651,14 @@ Test("certified library binding, main republication and observability", () =>
             "steps.donor.outputs.artifact-id }}",
         "artifact-run-id: " + dollar + "{{ steps.library-artifact.outputs.artifact-id && github.run_id || " +
             "steps.donor.outputs.run-id }}",
-        "--reuse \"" + dollar + "DONATED_SHA256\" \"" + dollar + "{producer[@]}\"",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- prepare",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- compare",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- authenticate",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- run",
+        "path: " + dollar + "{{ runner.temp }}/verification-tools",
+        "FIXTURE_CHECKSUMS_SHA256: " + dollar + "{{ needs.tools.outputs.fixture-checksums-sha256 }}",
+        "PRECOMPILED: " + dollar + "{{ !contains(matrix.suites, 'blockers') && !contains(matrix.suites, 'outlines') }}",
         "REVIEWED_PRODUCER: " + dollar + "{{ steps.donor.outputs.reviewed-producer }}",
-        "if [ \"" + dollar + "REVIEWED_PRODUCER\" = true ]; then producer=(--producer-replayed); fi",
         "name: verification-results-" + dollar + "{{ matrix.suite }}-" + dollar + "{{ github.run_attempt }}",
         // A job measures its own proof suites by the group runner's record of when each started.
         "if: " + dollar + "{{ !cancelled() && matrix.proof }}",
@@ -660,7 +668,9 @@ Test("certified library binding, main republication and observability", () =>
         "pattern: proof-cost-head-rows-*",
         // The proof cost job searches the checked-out history and authenticates rows from main.
         "fetch-depth: 12", "Compare proof cost with the nearest published rows",
-        "--merge-base \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
+        "--merge-base \"" + dollar + "BASE\"",
+        "BASE: " + dollar + "{{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}",
+        "--base HEAD^1", "--jobs auto",
         "--repository \"" + dollar + "GITHUB_REPOSITORY\" --workflow verification.yml --downloads \"" +
             dollar + "RUNNER_TEMP/published-rows\"",
         "--commit \"" + dollar + "GITHUB_SHA\"",
@@ -685,10 +695,19 @@ Test("certified library binding, main republication and observability", () =>
         Require(workflow.Contains(text, StringComparison.Ordinal), "Missing workflow binding: " + text);
     var status = File.ReadAllText(Path.Combine(root, ".github/workflows/proof-cost-status.yml"));
     Require(status.Contains("workflow_run:") && status.Contains("github.event.workflow_run.head_sha") &&
-        status.Contains("proof-cost-" + dollar + "ATTEMPT-uncompared-") && status.Contains("conclusion=neutral") &&
-        status.Contains(string.Join('|', new[] { "libraries" }.Concat(VerificationSuites.ProofSuites))) &&
+        status.Contains("github.event.workflow_run.event == 'pull_request'") &&
+        status.Contains("github.event.workflow_run.path == '.github/workflows/verification.yml'") &&
+        status.Contains("checks: write") && status.Contains("actions: read") &&
+        status.Contains("proof-cost-{attempt}-uncompared-") && status.Contains("conclusion = \"neutral\"") &&
+        status.Contains(string.Join(", ", new[] { "libraries" }.Concat(VerificationSuites.ProofSuites)
+            .Select(source => $"\"{source}\""))) &&
         !status.Contains("actions/checkout") && !status.Contains("download-artifact"),
         "The neutral check must recognize every proof source without checking out or downloading PR content");
+    var cleanup = File.ReadAllText(Path.Combine(root, ".github/workflows/cache-cleanup.yml"));
+    Require(cleanup.Contains("pull_request_target:") && cleanup.Contains("types: [closed]") &&
+        cleanup.Contains("actions: write") && cleanup.Contains("pull-requests: read") &&
+        cleanup.Contains("github.event.pull_request.number") && !cleanup.Contains("actions/checkout") &&
+        !cleanup.Contains("download-artifact"), "Only the trusted workflow may remove closed and expired PR caches");
     // A run measures only its own tree: checking out and verifying a merge base cost a shared runner
     // most of an hour.
     Require(!workflow.Contains("git worktree", StringComparison.Ordinal), "A job checks out a second tree");
@@ -702,21 +721,19 @@ Test("certified library binding, main republication and observability", () =>
     int downloadCount = downloads.Split("uses: actions/download-artifact@").Length - 1;
     Require(downloadCount == 3 && !downloads.Contains("background: true", StringComparison.Ordinal),
         "Suite downloads must finish before another step can rewrite the runner event file");
-    var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..
-        workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
-    Require(installer.Contains("/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz",
-            StringComparison.Ordinal) &&
+    const string toolchain = "dotnet run --file scripts/Toolchain.cs -- ";
+    Require(workflow.Contains(toolchain + "install") && workflow.Contains(toolchain + "pack") &&
+        suites.Contains(toolchain + "restore") && !suites.Contains(toolchain + "install"),
+        "The producer installs and packs the toolchain; workers must only restore it");
+    var installer = File.ReadAllText(Path.Combine(root, "scripts/CI/ElanInstaller.cs"));
+    Require(installer.Contains("/releases/download/v4.2.4/", StringComparison.Ordinal) &&
+        installer.Contains("elan-x86_64-unknown-linux-gnu.tar.gz", StringComparison.Ordinal) &&
         installer.Contains("42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63",
             StringComparison.Ordinal), "Elan must bind an exact release archive and digest");
-    var authenticated = installer.IndexOf("sha256sum --check --status", StringComparison.Ordinal);
-    Require(authenticated >= 0 && authenticated < installer.IndexOf("tar -xzf", StringComparison.Ordinal),
-        "Authenticate the elan archive before extracting or executing it");
     Require(!workflow.Contains("uses: leanprover/lean-action@", StringComparison.Ordinal) &&
         !installer.Contains("/latest/", StringComparison.Ordinal) &&
         !installer.Contains("/master/", StringComparison.Ordinal),
         "Toolchain preparation must not run a moving elan installer or release");
-    Require(workflow.ReplaceLineEndings("\n").Split("timeout-minutes: 3\n", StringSplitOptions.None).Length == 3,
-        "Both toolchain installation attempts must have bounded timeouts");
 });
 Test("CI and suite scripts reach no repository, package source or path outside this one", () =>
 {
@@ -808,7 +825,7 @@ static partial class ExternalSources
         [("scripts/CI/CertifiedLibraryDonor.cs", "other-url")] =
             "compares a pull request side with this repository by the API URL that run metadata gives",
         [("scripts/CI/ActionsApi.cs", "other-url")] =
-            "reads Actions metadata under the caller repository only, with redirects disabled",
+            "reads only this repository via the API and sends no token to download redirects",
         [("scripts/TestFindCertifiedLibrary.cs", "other-url")] =
             "uses other and forked repositories as fixtures that donor selection must reject",
         [("Tests/CompilerCoverage.cs", "nuget-host")] =

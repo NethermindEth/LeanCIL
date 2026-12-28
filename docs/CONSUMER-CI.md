@@ -89,7 +89,7 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
 | `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
-| `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
+| `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. Setup needs Git on PATH. Composite steps use sh to launch dotnet. The pinned SDK downloads and checks elan, which installs the Lean release named in `lean-toolchain`. |
 | `build` | C# file to run once per worker. Defaults to empty. |
 | `after-group` | C# file to run after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
@@ -166,6 +166,11 @@ checkout and setting `costs` to that path. Timings influence scheduling only.
 
 ## Trust and integration
 
+Before either checkout, the workflow installs the SDK pinned in `global.json` and runs a
+C# check from the workflow itself with `dotnet run --file`. Each job requires the called
+repository and its full commit SHA. A supplied library needs both positive decimal IDs and
+both lowercase SHA256 digests. An incomplete set fails before consumer code can run.
+
 The workflow checks out its own [job workflow revision](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
 separately from the caller, installs the pinned toolchain, and builds the matching verifier.
 This needs GitHub.com. GitHub Enterprise Server lacks these job fields. A local
@@ -197,8 +202,10 @@ Only the lookup and cross-run download steps receive the token for reading prior
 
 To use an existing trusted producer in the same repository, supply all four of `library-id`
 (artifact ID), `library-run` (run ID), `manifest-sha256` and `archive-sha256` as strings from
-that job's outputs. The artifact must contain `certified-library.tar.zst`. Never derive the
-expected digests from the download. A producer in the current run supplies the library
+that job's outputs. The artifact must contain `certified-library.tar.zst`. The pinned .NET SDK
+reads the archive directly. Keep the artifact name and digest inputs when switching to that
+reader. Never derive the expected digests from the download.
+A producer in the current run supplies the library
 directly. A producer in another run must be a successful push to this repository's
 `main` branch. Its library goes through the same checks and replay as an automatic match.
 
@@ -207,7 +214,9 @@ For a custom pipeline, check out the pinned LeanCIL commit in `leancil/` and inv
 [restore-library](../.github/actions/restore-library/action.yml),
 [run-shard](../.github/actions/run-shard/action.yml) and
 [require-results](../.github/actions/require-results/action.yml) actions by their local paths.
-Setup sets `LEANCIL_ROOT`, `LEANCIL_REVISION` and `LEANCIL_TOOL` for later steps. Pass the
+Setup installs the SDK unless the caller has already installed the pinned version and sets
+`sdk-installed: 'true'`. Setup sets `LEANCIL_ROOT`, `LEANCIL_REVISION` and `LEANCIL_TOOL`
+for later steps. Pass the
 restore destination as `library` and the producer's `manifest-sha256` to `run-shard` for the
 worker's own check.
 To restore support, pass `support` as the download directory and `support-sha256` as the

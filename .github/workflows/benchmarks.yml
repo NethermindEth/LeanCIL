@@ -41,25 +41,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Install pinned elan
-        timeout-minutes: 6
-        shell: bash
-        run: |
-          archive="$RUNNER_TEMP/elan.tar.gz"
-          curl --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 \
-            https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz \
-            --output "$archive"
-          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  $archive" | sha256sum --check --status
-          mkdir -p "$RUNNER_TEMP/elan-installer"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/elan-installer"
-          "$RUNNER_TEMP/elan-installer/elan-init" -y --default-toolchain none --no-modify-path
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Install Lean toolchain
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          lean --version
-          lake --version
+      - name: Install pinned elan and the Lean toolchain
+        timeout-minutes: 16
+        run: dotnet run --file scripts/Toolchain.cs -- install
       - name: Prepare certified Lean library
         run: dotnet run --file scripts/PrepareLibrary.cs -- artifacts/certified-library
       - name: Run benchmark suite

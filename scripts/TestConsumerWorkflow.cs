@@ -59,7 +59,8 @@ Expect(restore >= 0 && restore < run &&
     !workflow.Contains("--producer-replayed"), "library digest validation precedes the consumer build");
 var restoreAction = File.ReadAllText(Path.Combine(root, ".github/actions/restore-library/action.yml"));
 var workerAction = File.ReadAllText(Path.Combine(root, ".github/actions/run-shard/action.yml"));
-Expect(!restoreAction.Contains("GITHUB_ENV") && !workerAction.Contains("GITHUB_ENV") &&
+Expect(restoreAction.Contains("scripts/LibraryArchive.cs -c Release -- restore-required") &&
+    !restoreAction.Contains("GITHUB_ENV") && !workerAction.Contains("GITHUB_ENV") &&
     workflow[run..].Contains("library: ${{ runner.temp }}/library") &&
     workflow[run..].Contains("manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}") &&
     workerAction.Contains("LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}") &&
@@ -89,7 +90,7 @@ Expect(workflow.Contains("BASE_SHA: ${{ github.event.pull_request.base.sha }}") 
     workflow.Contains("HEAD_SHA: ${{ github.event.pull_request.head.sha }}") &&
     workflow.Contains("inputs.changed && github.event_name == 'pull_request' && '0' || '1'") &&
     workflow.ReplaceLineEndings("\n").Contains("needs: plan\n    if: needs.plan.outputs.has-work == 'true'") &&
-    workflow.Contains("if: always()") && workflow.Contains("RESULT: ${{ needs.plan.result }}"),
+    workflow.Contains("if: always()") && workflow.Contains("if: needs.plan.result != 'success'"),
     "pull request history is available and the final check runs on an empty matrix");
 int prepare = workflow.IndexOf("if: inputs.changed && github.event_name == 'pull_request' && " +
     "inputs.before-plan != ''", StringComparison.Ordinal);

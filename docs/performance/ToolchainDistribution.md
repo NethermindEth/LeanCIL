@@ -2,53 +2,49 @@
 
 <!-- audience: maintainers -->
 
-This page describes how CI passes the installed Lean toolchain from the preparation job to the
-suite jobs, and how to measure the archive. Read it before changing the toolchain steps of
-`.github/workflows/verification.yml`. Every suite job downloads and restores this archive, so
-its size and restore time are paid once per job.
+The preparation job uses `scripts/Toolchain.cs` to pass one Linux x64 installation to every
+verification worker. The release workflow installs the toolchain separately on each target OS.
+It publishes certified library ZIPs, which use a [different format](LibraryDistribution.md).
 
 ## Format
 
-The preparation job installs the pinned Lean toolchain once and archives the complete
-installation with the Elan launchers and settings. No installation file is removed, so native
-compilation, kernel replay and ordinary Lean and Lake commands find the same files. Executable
-permissions, hard links and symlinks are preserved. Artifact upload disables ZIP compression.
+The producer archives elan's launchers and settings and the full installation selected by
+`lean --print-prefix`. The prefix must be a direct child of the job's elan toolchain directory
+and contain an executable `bin/leanchecker`. The runner does not need a separate compressor
+or archive utility.
 
-Each suite job checks the archive and the `lean-toolchain` file against the SHA256 hashes in the
-producer's outputs before extracting or executing anything.
+`scripts/CI/ToolchainArchive.cs` streams a PAX tar into one Zstandard frame at level 4 with
+a checksum. The upload action disables additional ZIP compression. The tar retains executable
+permissions and relative symbolic links. On Linux, the packer uses the device and inode from
+the OS's `statx` API to preserve hard links between launchers.
 
-The archive is a tar stream compressed by `zstd -T2 -6` and restored by `tar --zstd`. Zstandard
-is part of the
-[Ubuntu 24.04 runner image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md).
+The producer records SHA256 digests for both the compressed bytes and the checkout's
+`lean-toolchain`. Each worker compares both before extraction, uses a fresh staging directory,
+and checks the end of the compressed stream. The worker publishes the restored installation
+to later steps only after both Lean and Lake report their versions. The worker downloads no
+separate release.
 
 ## Measuring
 
-On Linux, with the toolchain installed by Elan under `$HOME/.elan`, time the workflow's pack and
-restore commands and a decompression to `/dev/null`, reading and writing a Linux file system:
+Run this command at the repository root with an installed elan home and the selected toolchain's
+directory. Use absolute paths and quote each path containing spaces.
 
 ```sh
-prefix="$(lean --print-prefix)"
-toolchain="${prefix#"$HOME/"}"
-time (tar -C "$HOME" -cf - .elan/bin .elan/settings.toml "$toolchain" \
-  | zstd -T2 -6 -q > lean-toolchain.tar.zst)
-time zstd -d -q -c lean-toolchain.tar.zst > /dev/null
-mkdir restored && time tar --zstd -xf lean-toolchain.tar.zst --no-same-owner -C restored
-ELAN_HOME="$PWD/restored/.elan" restored/.elan/bin/lean --version
+dotnet run --file scripts/Toolchain.cs -c Release -- measure <elan-home> <installed-prefix>
 ```
 
-Check the size with `wc -c lean-toolchain.tar.zst`. The workflow hashes the compressed archive
-and never the decoded stream. When you change the compressor or level, compare
-`zstd -d -c <archive> | sha256sum` before and after by hand; the tar stream must be identical.
+The command needs room for the compressed file and a fresh installation in the system temporary
+directory. It packs and restores the supplied files without launching them. It prints archive
+bytes, elapsed time for each operation and the peak working set of the measuring process.
+The figures include hashing and exclude compilation and network transfer.
 
-The reference figures are for the Linux x64 installation of Lean 4.35.0, on Ubuntu 24.04 under
-WSL on an AMD Ryzen 9 9950X, with no other build running:
+These individual runs used the Linux x64 Lean 4.35.0 installation and .NET SDK 11.0.100 on
+a busy development machine. The Linux run used the WSL Ubuntu filesystem.
 
-| Measure | Figure |
-| --- | ---: |
-| Archive bytes | 724,623,552 |
-| Compression | 10.79 s |
-| Decompression to `/dev/null` | 2.49 s |
-| Full `tar --zstd` restore | 7.89 s |
+| Measurement host | Archive bytes | Pack | Restore | Peak working set |
+| --- | ---: | ---: | ---: | ---: |
+| Linux x64 | 768,760,453 | 16.92 s | 12.61 s | 71.0 MiB |
+| Windows x64 | 768,753,061 | 11.49 s | 14.59 s | 58.8 MiB |
 
-The times were measured locally. They do not include the artifact transfer, which depends on
-the hosted runner's network.
+The Windows measurement writes each launcher as a separate file. Use a Linux host to measure
+the production hard links and file modes.

@@ -9,8 +9,8 @@
 #:include Checking/DeepCheckInputs.cs
 #:include ../Tests/DirectoryLinks.cs
 
-using System.Diagnostics;
 using System.Formats.Tar;
+using System.IO.Compression;
 
 var root = Path.Combine(Path.GetTempPath(), "leancil-archive-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -35,8 +35,7 @@ void Reject(string name, Action action, string? diagnostic = null, bool decoding
     catch (Exception error) when (error is InvalidDataException or IOException)
     {
         Require(diagnostic is null || error.Message.Contains(diagnostic), "Wrong rejection: " + error);
-        Require(!decoding || error is EndOfStreamException ||
-            (error is InvalidDataException && error.Message.StartsWith("zstd failed:", StringComparison.Ordinal)),
+        Require(!decoding || error is EndOfStreamException or InvalidDataException,
             "Expected decoder failure: " + error);
         Require(!Directory.Exists(Path.Combine(root, "rejected")), "Rejected archive was published");
         checks++;
@@ -45,31 +44,35 @@ void Reject(string name, Action action, string? diagnostic = null, bool decoding
     }
     throw new Exception("Invalid archive accepted: " + name);
 }
-void Run(string executable, params string[] arguments)
-{
-    var start = new ProcessStartInfo(executable) { UseShellExecute = false };
-    foreach (var argument in arguments) start.ArgumentList.Add(argument);
-    using var process = Process.Start(start)!;
-    process.WaitForExit();
-    Require(process.ExitCode == 0, "Failed " + executable);
-}
 try
 {
-    if (OperatingSystem.IsLinux()) Run("ln", executable, Path.Combine(source, "hard-link"));
+    if (OperatingSystem.IsLinux())
+        Require(TryHardLink(executable, Sha(executable), Path.Combine(source, "hard link & alias")),
+            "Could not create the hard-link fixture");
     Reject("archive inside the library", () => CertifiedLibraryArchive.Pack(source,
         Path.Combine(source, "nested", CertifiedLibraryArchive.FileName), manifest), "outside the library");
     // An archive spelled through a link into the library would be packed into itself.
-    var intoSource = Path.Combine(root, "into-source");
-    if (TryLinkDirectory(intoSource, source))
+    var intoSource = Path.Combine(root, "into source & %TEMP%");
+    var junction = OperatingSystem.IsWindows() && TryJunction(intoSource, source);
+    if (OperatingSystem.IsWindows() && !junction)
+        Console.WriteLine("SKIP junction fixture: trying a directory symbolic link instead");
+    if (junction || TryLinkDirectory(intoSource, source))
     {
+        Require(File.Exists(Path.Combine(intoSource, "cache-manifest.json")), "Link did not resolve to the library");
         Reject("archive reached through a link into the library", () => CertifiedLibraryArchive.Pack(source,
             Path.Combine(intoSource, CertifiedLibraryArchive.FileName), manifest), "outside the library");
         Directory.Delete(intoSource);
+        Require(File.Exists(executable), "Unlinking removed the target");
     }
     else Console.WriteLine("SKIP archive reached through a link: no directory link or junction could be made");
     var digest = CertifiedLibraryArchive.Pack(source, archive, manifest);
     var restored = Path.Combine(root, "restored");
-    CertifiedLibraryArchive.Restore(download, restored + Path.DirectorySeparatorChar, manifest, digest);
+    CertifiedLibraryArchive.RestoreRequired(download, restored + Path.DirectorySeparatorChar, manifest, digest);
+    foreach (var (expectedManifest, expectedArchive) in
+        new[] { (manifest, ""), ("", digest), (manifest, digest + "\n") })
+        Reject("required archive needs two complete digests", () =>
+            CertifiedLibraryArchive.RestoreRequired(source, Path.Combine(root, "rejected"),
+                expectedManifest, expectedArchive), "Expected both producer digests");
     foreach (var path in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
     {
         var target = Path.Combine(restored, Path.GetRelativePath(source, path));
@@ -89,7 +92,39 @@ try
     var bytes = File.ReadAllBytes(archive);
     File.WriteAllBytes(archive, bytes[..(bytes.Length / 2)]);
     Reject("corrupted archive with original digest", () => Restore(digest), "digest mismatch");
-    Reject("truncated stream with matching digest", () => Restore(CertifiedLibraryArchive.Digest(archive)), decoding: true);
+    void RejectPayload(string name, byte[] payload, string? diagnostic = null)
+    {
+        File.WriteAllBytes(archive, payload);
+        Reject(name, () => Restore(CertifiedLibraryArchive.Digest(archive)), diagnostic, decoding: true);
+    }
+    RejectPayload("truncated stream with matching digest", bytes[..(bytes.Length / 2)]);
+    RejectPayload("missing last frame byte after the tar contents", bytes[..^1]);
+    RejectPayload("trailing compressed data", [.. bytes, 0], "Unexpected data");
+    RejectPayload("concatenated library archives", [.. bytes, .. bytes], "Unexpected data");
+    byte[] Compress(ReadOnlySpan<byte> payload)
+    {
+        using var buffer = new MemoryStream();
+        using (var compressor = new ZstandardStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+            compressor.Write(payload);
+        return buffer.ToArray();
+    }
+    using var tar = new MemoryStream();
+    using (var decoder = new ZstandardStream(new MemoryStream(bytes), CompressionMode.Decompress))
+        decoder.CopyTo(tar);
+    var contents = tar.ToArray();
+    const int blockSize = 512;
+    File.WriteAllBytes(archive, Compress([.. contents, .. new byte[2 * blockSize]]));
+    var padded = Path.Combine(root, "padded");
+    CertifiedLibraryArchive.Restore(download, padded, manifest, CertifiedLibraryArchive.Digest(archive));
+    Require(File.Exists(Path.Combine(padded, ".lake", "bin", "audit")), "Lost file from padded archive");
+    Console.WriteLine("PASS whole zero blocks of tar record padding");
+    checks++;
+    RejectPayload("partial record padding", Compress([.. contents, 0]), "Unexpected data");
+    RejectPayload("missing final tar block", Compress(contents.AsSpan(0, contents.Length - blockSize)));
+    contents[^1] = 1;
+    RejectPayload("nonzero last tar block", Compress(contents), "Unexpected data");
+    bytes[^1] ^= 1;
+    RejectPayload("changed frame checksum", bytes);
     File.Delete(archive);
     CertifiedLibraryArchive.Restore(source, Path.Combine(root, "legacy"), manifest, "");
     checks++;
@@ -113,9 +148,9 @@ try
         ("duplicate", TarEntryType.RegularFile)
     })
     {
-        var tar = Path.Combine(root, "invalid.tar");
-        using (var output = File.Create(tar))
-        using (var writer = new TarWriter(output))
+        using (var output = File.Create(archive))
+        using (var compressed = new ZstandardStream(output, CompressionLevel.Fastest))
+        using (var writer = new TarWriter(compressed))
         {
             using var manifestBytes = File.OpenRead(Path.Combine(source, "cache-manifest.json"));
             writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "cache-manifest.json")
@@ -127,7 +162,6 @@ try
             writer.WriteEntry(entry);
             if (name == "duplicate") writer.WriteEntry(new PaxTarEntry(type, name));
         }
-        Run("zstd", "-q", "-f", tar, "-o", archive);
         var diagnostic = name == "duplicate" ? "Duplicate library archive entry" :
             type == TarEntryType.RegularFile ? "Unsafe library archive path" : "Unsupported library archive entry";
         Reject("unsafe tar entry " + name, () => Restore(CertifiedLibraryArchive.Digest(archive)), diagnostic);

@@ -9,6 +9,9 @@
 #:include Checking/BindingImage.cs
 #:include Checking/DeepCheckInputs.cs
 
+static string Input(string key) => Environment.GetEnvironmentVariable(key) is { Length: > 0 } value
+    ? value : throw new InvalidDataException("Missing " + key);
+
 switch (args)
 {
     case ["pack", var source, var archive, var manifest]:
@@ -20,7 +23,11 @@ switch (args)
     case ["restore", var download, var destination, var manifest, var archiveDigest]:
         CertifiedLibraryArchive.Restore(download, destination, manifest, archiveDigest);
         break;
+    case ["restore-required"]:
+        CertifiedLibraryArchive.RestoreRequired(Input("DOWNLOAD"), Input("DESTINATION"),
+            Input("MANIFEST"), Input("ARCHIVE"));
+        break;
     default:
         throw new ArgumentException("Usage: LibraryArchive.cs pack <source> <archive> <manifest-sha256> | " +
-            "restore <download> <destination> <manifest-sha256> <archive-sha256-or-empty>");
+            "restore <download> <destination> <manifest-sha256> <archive-sha256-or-empty> | restore-required");
 }
