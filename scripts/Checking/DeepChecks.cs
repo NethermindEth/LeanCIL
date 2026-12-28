@@ -800,7 +800,9 @@ partial class Program
             "DispatchCatalogs", "Extracted.assemblies Extracted.methodEvidence Extracted.imports"));
         File.WriteAllText(ModuleSource(plan.Output, GenericConstraintsModule), CoverageSource(
             "checkGenericConstraints", "GenericConstraintsChecked", "genericConstraints", "constraintCoverage",
-            "GenericConstraints", "Extracted.methodEvidence Extracted.rawLayouts Extracted.imports"));
+            "GenericConstraints", "Extracted.methodEvidence Extracted.rawLayouts Extracted.imports", proof:
+                "by\n  unfold StrictBinding.GenericConstraintsChecked StrictBinding.checkGenericConstraints\n" +
+                "  rw [prepare_eq] <;> decide +kernel"));
         File.WriteAllText(ModuleSource(plan.Output, MemberLinksModule), CoverageSource(
             "MemberLinks.checkMemberLinks", "MemberLinksChecked", "memberLinks", "linkCoverage",
             "MemberLinks", "Extracted.methodEvidence", proof:

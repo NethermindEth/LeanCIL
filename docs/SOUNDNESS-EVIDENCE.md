@@ -407,9 +407,13 @@ What `MetadataResolution` and `MetadataBinding` check:
   time for rows in coded owner order and sorts out-of-order rows before indexing them.
   An owner's carried rows must form its
   whole zero-based run. An owner with none carried must be shown to have none by its neighbours in
-  the table, which ECMA-335 requires sorted by coded owner: the first carried row above the
+  the table. The first carried row above the
   owner's coded value is row 1 or follows a carried row below it, or the table's last row lies
-  below it, or the table is empty. A method whose signature lacks the GENERIC flag and that has
+  below it, or the table is empty. The default check trusts the coded owner order required by
+  ECMA-335. Deep verification checks adjacent physical rows in every pinned image under
+  `generic-constraints`, independently of the table header's sorted bit and the selection of
+  generic declarations. This order check also applies when constraint coverage is partial.
+  A method whose signature lacks the GENERIC flag and that has
   no carried run has none, as ECMA-335 requires of its rows. A `TypeDef` or pinned `TypeRef` that
   names a type alone, a class's base, and the declaring type of a `Field` or `MethodDef` token
   used as an operand have no generic parameters, and the head of a generic instance has one per

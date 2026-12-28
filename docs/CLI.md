@@ -456,7 +456,12 @@ Missing pins, constrained calls, unsupported constraint types, interface dispatc
 additional metadata modules and unsupported signatures leave the fact `not covered`. Conflicting
 class identities, supported catalogs or target tables fail verification.
 
-For `generic-constraints`, Lean locates each selected method and its declaring type in the
+For `generic-constraints`, Lean first checks that the GenericParam rows of every pinned image
+are sorted by coded owner, even when no generic parameters are selected. A decreasing owner
+fails the run with `unsortedTable 42` and the first offending row number. A successful check
+of this order alone leaves the rest of the fact uncovered.
+
+Lean locates each selected method and its declaring type in the
 pinned image. It compares each parameter's ordinal, flags and complete constraint list,
 including nested reference types in pinned generic interface constraints. For value-type layouts
 it compares the direct interface implementations. A local interface such as `IClosed<Box<int>>`
