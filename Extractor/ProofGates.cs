@@ -12,12 +12,12 @@ using Srm = System.Reflection.Metadata;
 partial class Program
 {
     sealed record GateProject(string path, string assembly, Dictionary<string, string>? properties = null);
-    sealed record GateBuild(string project, Dictionary<string, string>? properties = null);
+    internal sealed record GateBuild(string project, Dictionary<string, string>? properties = null);
     sealed record GateTemplate(string path, Dictionary<string, TemplateValue>? values = null);
     sealed record GateTemplateUse(string template, Dictionary<string, TemplateValue>? values = null);
-    sealed record GateRefutation(string theorem, string? proof = null, string? template = null,
+    internal sealed record GateRefutation(string theorem, string? proof = null, string? template = null,
         Dictionary<string, TemplateValue>? values = null);
-    sealed record GateVariant(string name, string expect, string? assembly = null, GateBuild? build = null,
+    internal sealed record GateVariant(string name, string expect, string? assembly = null, GateBuild? build = null,
         string[]? profiles = null, JsonElement? proof = null, string? theorem = null,
         string[]? initializedTypes = null, string? program = null, string? programOf = null,
         GateRefutation? refutation = null, string? statement = null);
@@ -27,7 +27,7 @@ partial class Program
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null,
         string[]? interfaceContracts = null, string[]? interfaceSources = null,
-        string? assumptions = null, string[]? references = null);
+        string? assumptions = null, string[]? references = null, ContractPin? expectedContract = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
@@ -69,7 +69,8 @@ partial class Program
         double elapsedSeconds, string gate, string profile, string variant, string? build, string? extraction,
         string? program, GateRefutationResult? refutation, GateStatement? statement,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract[]? assumes = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null);
 
     [JsonConverter(typeof(JsonStringEnumConverter<ContractKind>))]
     enum ContractKind
@@ -131,6 +132,7 @@ partial class Program
         internal required string Gate, Profile, Variant, Expect, Output, Proof, Theorem;
         internal required string? Assembly, ExpectedProgram, ProgramOf, RefutationProof, RefutationTheorem, Statement;
         internal required GateBuildPlan? Build;
+        internal required ContractPin? Pin;
         internal required GateGenerated[] Generated;
         internal required string[]? InitializedTypes, TypeArguments;
         internal required string Method, ExtractionProfile;
@@ -523,6 +525,8 @@ partial class Program
             ? Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
                 .ToArray() : [];
         var planned = plan.selected.ToHashSet(StringComparer.Ordinal);
+        var pins = gates.Rows.Where(row => row.Pin is not null)
+            .ToDictionary(row => row.Name, row => row.Pin!, StringComparer.Ordinal);
         var found = new Dictionary<string, List<(string File, GateResult Row)>>(StringComparer.Ordinal);
         var problems = new List<string>();
         foreach (var file in files)
@@ -548,6 +552,9 @@ partial class Program
             else if (results.Count > 1)
                 problems.Add($"DUPLICATE {id} in " + string.Join(", ", results.Select(result =>
                     CliPaths.Display(result.File))));
+            else if (pins.TryGetValue(id, out var pin) && passing.Contains(results[0].Row.status) &&
+                results[0].Row.expectedContract != pin)
+                problems.Add($"FAILED {id} (missing or different expected contract {pin.constant})");
             else if (!passing.Contains(results[0].Row.status))
             {
                 var row = results[0].Row;
@@ -664,7 +671,7 @@ partial class Program
             JsonSerializer.Serialize(new BatchManifest(1, gates.ProofRoot, [.. requests]), Json) + "\n");
         var statements = new StatementRequest?[requests.Count];
         foreach (var (row, index) in requestIndex.Where(pair => pair.Key.Variant == "production" && !options.CheckOnly))
-            statements[index.Proof] = new(Term: true);
+            statements[index.Proof] = new(Term: true, Pin: row.Pin);
         var first = Run(0, firstCount);
         foreach (var row in compared)
         {
@@ -673,9 +680,12 @@ partial class Program
             var index = requestIndex[row];
             // Without production's statement the variant still verifies, and its statement is unavailable; a raw
             // statement has no counterexample predicate, so a refutation of it is never compared.
-            if (origin is { } term && (row.Expect != "rejected" || StatesContract(term)))
-                statements[row.Expect == "rejected" ? index.Refutation!.Value : index.Proof] =
-                    new(false, term.GetRawText(), row.Expect == "rejected");
+            bool refuted = row.Expect == "rejected";
+            string? expected = origin is { } term && (!refuted || StatesContract(term))
+                ? term.GetRawText() : null;
+            // Missing production evidence must also block publication of a pinned variant's certificate.
+            if (expected is not null || row.Pin is not null)
+                statements[refuted ? index.Refutation!.Value : index.Proof] = new(false, expected, refuted, row.Pin);
         }
         var second = Run(firstCount, requests.Count);
         var run = new BatchRun([.. first.Results, .. second.Results],
@@ -687,13 +697,17 @@ partial class Program
                 gates.OutputRoot, options, [.. statements.Skip(start).Take(end - start)]);
         Report? Verified(int? index) => index is { } at ? run.Verified[at] : null;
         // A compared variant also depends on production when the selection omits production itself.
+        static string? ContractProblem(GateRow row, Report proved) =>
+            row.Pin is { } pin && proved.statementIdentity?.expectedContract != pin
+                ? $"No audit of the expected contract {pin.constant} for {row.Name}." : null;
         var invalidClaims = new Dictionary<GateRow, string>();
         foreach (var (row, index) in requestIndex)
         {
             if (options.CheckOnly || row.Variant != "production" || Verified(index.Proof) is not { } proved)
                 continue;
-            if (GateClaimProblem(proved.theorem, proved.statementIdentity?.holds, ReadIdentity(row.Output))
-                is not { } problem) continue;
+            var problem = ContractProblem(row, proved) ??
+                GateClaimProblem(proved.theorem, proved.statementIdentity?.holds, ReadIdentity(row.Output));
+            if (problem is null) continue;
             invalidClaims.Add(row, problem);
             File.Delete(Path.Combine(row.Output, "verified.json"));
         }
@@ -702,6 +716,7 @@ partial class Program
             if (options.CheckOnly || !requestIndex.TryGetValue(row, out var index)) return (null, null);
             if (row.Variant == "production") return (null, invalidClaims.GetValueOrDefault(row));
             var own = Verified(row.Expect == "rejected" ? index.Refutation : index.Proof);
+            if (own is not null && ContractProblem(row, own) is { } error) return (null, error);
             if (row.Statement == "independent")
                 return (new("independent", null, own is null ? null : StatementOf(own)), null);
             var origin = production[(row.Gate, row.Profile)];
@@ -732,6 +747,9 @@ partial class Program
             CliDiagnostics.Write(new CliFailure(StatementIdentityStage, new InvalidOperationException(result.error)),
                 StatementIdentityStage, invalid: true);
         }
+        foreach (var (row, result) in selected.Zip(results))
+            if (!options.Json && row.Pin is not null && result.status == "failed" && result.stage == "theorem audit")
+                Console.WriteLine($"FAIL {row.Name} (expected contract {row.Pin.constant})");
         foreach (var result in results.Where(result => result.status == VerifiedAssuming && !options.Json))
             Console.WriteLine($"ASSUMING {result.id}: verified only under imported contracts assumed without proof; " +
                 $"see {CliPaths.Display(Path.Combine(result.output, "verified.json"))}");
@@ -818,7 +836,8 @@ partial class Program
             manifestMethods.Contains(gate.Method)
             ? throw new InvalidDataException($"The manifest lists a gate for {gate.Method}, which " +
                 $"{CliPaths.Display(catalog.Path)} also generates; give that proof as a handwritten catalog entry.")
-            : (Entry: new ProofGateEntry(gate.Name, gate.Method, gate.Profiles, gate.Proof, gate.Theorem),
+            : (Entry: new ProofGateEntry(gate.Name, gate.Method, gate.Profiles, gate.Proof, gate.Theorem,
+                    variants: gate.Variants, expectedContract: gate.ExpectedContract),
                 gate.Inputs))).ToArray();
         var defaults = manifest.defaults ?? new();
         if (defaults.assembly is not null && defaults.build is not null)
@@ -913,6 +932,7 @@ partial class Program
                 gate.profiles.Distinct(StringComparer.Ordinal).Count() != gate.profiles.Length)
                 throw new InvalidDataException("Invalid or duplicate gate entry " + gate.name + "; a gate gives " +
                     "one of assembly or build, or takes it from defaults.");
+            ValidateContractPin(gate.name, gate.expectedContract, gate.variants);
             var gatePlan = Plan(gate.name, gate.build);
             var (imports, interfaces) = GateImports(gate, directory);
             if (gate.references?.Any(string.IsNullOrWhiteSpace) == true)
@@ -1001,6 +1021,7 @@ partial class Program
                 return new()
                 {
                     Gate = gate.name, Profile = profile, Variant = variant, Expect = expect,
+                    Pin = expect == "unchanged" ? null : gate.expectedContract,
                     Output = Path.Combine(outputRoot, gate.name, ContentKey(profile)[..12], variant),
                     Proof = proofPath, Theorem = theorem,
                     Assembly = assembly is null ? null : Path.GetFullPath(assembly, directory), Build = plan,
@@ -1020,8 +1041,20 @@ partial class Program
         return rows;
     }
 
+    /// <summary>A reviewed contract binds every proof of a gate, including certifying variants.</summary>
+    static void ValidateContractPin(string gate, ContractPin? pin, GateVariant[]? variants)
+    {
+        if (pin is null) return;
+        if (string.IsNullOrWhiteSpace(pin.constant) || pin.constant.Split('.').Any(string.IsNullOrEmpty) ||
+            pin.constant.Any(char.IsWhiteSpace) || pin.sha256 is not { Length: 64 } ||
+            !pin.sha256.All(char.IsAsciiHexDigitLower))
+            throw new InvalidDataException($"Gate {gate} expectedContract requires a constant and lowercase SHA-256.");
+        if (variants?.Any(variant => variant?.statement == "independent") == true)
+            throw new InvalidDataException($"Gate {gate} has an expectedContract and cannot compare independently.");
+    }
+
     /// <summary>
-    /// The contract imports a gate names, as the `extract` options of the same names; sidecar and implementation
+    /// The contract imports a gate names, as the `extract` options of the same names. Sidecar and implementation
     /// paths are relative to the manifest's directory.
     /// </summary>
     static (ImportOptions, InterfaceAssumptions) GateImports(ProofGateEntry gate, string directory)
@@ -1348,7 +1381,8 @@ partial class Program
                 refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
             status == VerifiedAssuming ? LocalAssumptions(proof.output, report!) : null,
             status == "verified" && row.Variant == "production" && report is not null
-                ? ProvedContract(proof.output, report) : null);
+                ? ProvedContract(proof.output, report) : null,
+            passed && !mismatch && !checkOnly ? row.Pin : null);
     }
 
     /// <summary>The exact extraction the theorem was checked against, including its contract sources.</summary>

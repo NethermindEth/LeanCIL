@@ -82,14 +82,15 @@ partial class Program
         Dictionary<string, TemplateValue>[]? rows = null, CatalogAssign[]? assign = null,
         Dictionary<string, string>[]? handwritten = null);
     sealed record CatalogAssign(Dictionary<string, string> match, Dictionary<string, TemplateValue> set);
-    sealed record CatalogGatePattern(string name, string method, string[] profiles, string proof, string theorem);
+    sealed record CatalogGatePattern(string name, string method, string[] profiles, string proof, string theorem,
+        ContractPin? expectedContract = null, GateVariant[]? variants = null);
 
     /// <summary>
     /// A gate that a binding catalog row yields. `Proof` is absolute. `Inputs` are the catalog and the family
     /// template the gate comes from, so a change to either selects it.
     /// </summary>
     internal sealed record CatalogGate(string Name, string Method, string[] Profiles, string Proof, string Theorem,
-        string[] Inputs);
+        string[] Inputs, ContractPin? ExpectedContract, GateVariant[]? Variants);
 
     /// <summary>
     /// A loaded binding catalog: its gates, and the exact text of each source it generates under
@@ -356,7 +357,11 @@ partial class Program
                     $"{JsonSerializer.Serialize(assigns[index].Match)} matches no row.");
         if (rows.Count == 0) throw new InvalidDataException(owner + ": the family has no rows.");
 
-        string[] patterns = [pattern.name, pattern.method, .. pattern.profiles, pattern.proof, pattern.theorem];
+        var pin = pattern.expectedContract;
+        if (pin is not null && (string.IsNullOrWhiteSpace(pin.constant) || string.IsNullOrWhiteSpace(pin.sha256)))
+            throw new InvalidDataException($"{owner}: expectedContract requires constant and sha256.");
+        string[] patterns = [pattern.name, pattern.method, .. pattern.profiles, pattern.proof, pattern.theorem,
+            .. pin is null ? Array.Empty<string>() : [pin.constant, pin.sha256]];
         var assignMatchKeys = assigns.SelectMany(assign => assign.Match.Keys).ToHashSet(StringComparer.Ordinal);
         var directReferenced = patterns.Prepend(template).SelectMany(TemplateReferences)
             .Concat(assignMatchKeys).ToHashSet(StringComparer.Ordinal);
@@ -374,6 +379,9 @@ partial class Program
                 }
             }
             var name = Fill(pattern.name, "gate name");
+            var expected = pin is null ? null : new ContractPin(Fill(pin.constant, "contract constant"),
+                Fill(pin.sha256, "contract digest"));
+            ValidateContractPin(name, expected, pattern.variants);
             var method = Fill(pattern.method, "method");
             var profiles = pattern.profiles.Select(profile => Fill(profile, "profile")).ToArray();
             string proof, theorem;
@@ -407,7 +415,7 @@ partial class Program
                     throw new InvalidDataException($"{owner}: rows generate different sources at {relative}.");
                 (spellings[proof], sources[proof]) = (proof, source);
             }
-            gates.Add(new(name, method, profiles, proof, theorem, [catalog, templatePath]));
+            gates.Add(new(name, method, profiles, proof, theorem, [catalog, templatePath], expected, pattern.variants));
         }
     }
 

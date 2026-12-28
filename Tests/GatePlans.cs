@@ -30,6 +30,7 @@ File.WriteAllText(Path.Combine(proofs, "Catalog.json"), """
                 "proof": "@op@@file@.lean", "theorem": "Binding.@op@@file@" } } ] }
     """);
 var manifest = Path.Combine(root, "gates.json");
+var reviewed = new { constant = "Second.contract", sha256 = new string('a', 64) };
 var assembly = Path.GetRelativePath(root, At("Examples/Assembly/bin/Examples.dll")).Replace('\\', '/');
 JsonObject Manifest() => JsonNode.Parse($$"""
     { "schema": 1, "proofRoot": "Proofs", "outputRoot": "Outputs",
@@ -42,6 +43,7 @@ JsonObject Manifest() => JsonNode.Parse($$"""
           "variants": [ { "name": "again", "assembly": {{JsonSerializer.Serialize(assembly)}},
                           "profiles": [ "scalar" ], "expect": "certifies" } ] },
         { "name": "second", "method": "Missing::Second(ulong,ulong)", "profiles": [ "scalar" ],
+          "expectedContract": {{JsonSerializer.Serialize(reviewed)}},
           "proof": "Second.lean", "theorem": "Second.correctness" } ] }
     """)!.AsObject();
 void Write(JsonObject document) => File.WriteAllText(manifest, document.ToJsonString());
@@ -205,12 +207,25 @@ var failing = Require();
 Expect(failing.Code == 1 && all.All(id => failing.Output.Contains($"FAILED {id} (status: failed, stage: extraction)")),
     "Failed rows were not reported by id:\n" + failing.Output);
 CheckReport("FAILED ", status: "failed");
+string? secondResult = null;
 foreach (var file in Directory.GetFiles(results, "*.json", SearchOption.AllDirectories))
 {
     var document = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-    foreach (var row in document["rows"]!.AsArray()) row!["status"] = "verified";
+    foreach (var row in document["rows"]!.AsArray())
+    {
+        row!["status"] = "verified";
+        if (row["gate"]!.GetValue<string>() == "second") secondResult = file;
+    }
     File.WriteAllText(file, document.ToJsonString());
 }
+CheckReport("FAILED second/scalar/production (missing or different expected contract");
+var group = JsonNode.Parse(File.ReadAllText(secondResult!))!;
+var pinned = group["rows"]!.AsArray().Single(row => row!["gate"]!.GetValue<string>() == "second")!;
+pinned["expectedContract"] = JsonSerializer.SerializeToNode(reviewed with { sha256 = new string('b', 64) });
+File.WriteAllText(secondResult!, group.ToJsonString());
+CheckReport("FAILED second/scalar/production (missing or different expected contract");
+pinned["expectedContract"] = JsonSerializer.SerializeToNode(reviewed);
+File.WriteAllText(secondResult!, group.ToJsonString());
 Expect(Require().Code == 0, "Every planned row passing did not satisfy the plan:\n" + Require().Output);
 CheckReport();
 var second = Path.Combine(results, "job-2", "results.json");

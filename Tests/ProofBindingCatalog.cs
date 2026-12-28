@@ -92,6 +92,20 @@ try
         Fails(Bindings("--check"), expected, message);
     }
     JsonObject Variables(string json) => JsonNode.Parse(json)!.AsObject();
+    Invalid("expectedContract requires constant and sha256", "A contract without a digest was accepted",
+        family => family["gate"]!["expectedContract"] = Variables("""{ "constant": "Add.contract" }"""));
+    Invalid("lowercase SHA-256", "A malformed contract digest was accepted", family =>
+        family["gate"]!["expectedContract"] = Variables("""{ "constant": "@op@.contract", "sha256": "BAD" }"""));
+    Invalid("cannot compare independently", "A variant bypassed its gate's contract", family =>
+    {
+        family["gate"]!["expectedContract"] = new JsonObject
+        {
+            ["constant"] = "@op@.contract", ["sha256"] = new string('a', 64)
+        };
+        family["gate"]!["variants"] = JsonNode.Parse("""
+            [ { "name": "other", "expect": "certifies", "assembly": "other.dll", "statement": "independent" } ]
+            """);
+    });
     Invalid("yields gate Add32-scalar twice", "A duplicated gate was accepted", family =>
         family["rows"]!.AsArray().Add(Variables(
             """{ "op": "Add", "symbol": "+", "width": "32", "family": "scalar", "profile": "scalar" }""")));
