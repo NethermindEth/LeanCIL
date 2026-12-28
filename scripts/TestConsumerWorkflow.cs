@@ -129,13 +129,30 @@ File.WriteAllText(Path.Combine(consumer, script), """
     """);
 foreach (var invalid in new[] { "../other.cs", Path.Combine(consumer, script), "run.cmd", "dotnet build", "a\nb.cs" })
     RejectHook(() => ConsumerHooks.Run(consumer, invalid, "before-plan"), "invalid hook path");
-if (!OperatingSystem.IsWindows())
+void CheckLinkedHooks()
 {
-    File.CreateSymbolicLink(Path.Combine(consumer, "linked.cs"), Path.Combine(consumer, script));
-    Directory.CreateSymbolicLink(Path.Combine(consumer, "linked"), Path.Combine(consumer, "my checks"));
-    foreach (var linked in new[] { "linked.cs", "linked/Run.cs" })
-        RejectHook(() => ConsumerHooks.Run(consumer, linked, "build"), "linked hook path " + linked);
+    FileSystemInfo? fileLink = null, folderLink = null;
+    try
+    {
+        fileLink = File.CreateSymbolicLink(Path.Combine(consumer, "linked.cs"), Path.Combine(consumer, script));
+        folderLink = Directory.CreateSymbolicLink(Path.Combine(consumer, "linked"),
+            Path.Combine(consumer, "my checks"));
+        foreach (var linked in new[] { "linked.cs", "linked/Run.cs" })
+            RejectHook(() => ConsumerHooks.Run(consumer, linked, "build"), "linked hook path " + linked);
+    }
+    catch (Exception error) when (OperatingSystem.IsWindows() && folderLink is null &&
+        error is UnauthorizedAccessException or IOException)
+    {
+        Console.WriteLine("SKIP linked hooks: Windows did not permit symbolic links.");
+    }
+    finally
+    {
+        // The planner below scans the entire scratch directory and rejects linked sources.
+        folderLink?.Delete();
+        fileLink?.Delete();
+    }
 }
+CheckLinkedHooks();
 Expect(ConsumerHooks.Run(consumer, script, "before-plan") == 0 && File.Exists(Path.Combine(consumer, "before-plan")),
     "preparation runs at the consumer root");
 var library = Directory.CreateDirectory(Path.Combine(scratch, "library")).FullName;
