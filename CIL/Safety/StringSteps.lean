@@ -84,7 +84,8 @@ theorem stringFillInstruction_fresh {count : BitVec 32} (character : BitVec 32)
   · simp only [stringFillInstruction, notNegative, nonzero, within, ite_false, created,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
   · have kept := write_allocations _ _ _ _ _ written
-    exact (runtimeTypeOf_of_allocations kept _).trans (objectMemory_runtimeTypeOf memory stringType _)
+    exact (runtimeTypeOf_of_allocations kept _).trans
+      (objectMemory_runtimeTypeOf memory stringType _)
 
 #print axioms stringFillInstruction_fresh
 
