@@ -50,6 +50,15 @@ instructions, dead prefix positions and opcodes other than `unaligned.`, and the
 methods skipped. The per-method lists are written to `artifacts/HoleCorpus/methods.json`; admission
 results are reused from the self-admission check.
 
+The same suite runs `dotnet run --file Tests/ExampleAdmission.cs` on the built examples.
+`artifacts/ExampleAdmission/folded-throws.tsv` lists the
+[folded exception constructors](COMPILER-COVERAGE.md#folded-exception-constructors) by resource
+use (`always` or `other`), profile, containing method, IL offset and constructor. Each site
+appears once per profile even if several entries reach it. The `dispatch` suite adds the
+tail prefixes required for its cyclic callers. Their inventories are the `foldedThrows`
+rows in `artifacts/ManagedDispatch/blockers.json` and
+`artifacts/NativeManagedDispatch/blockers.json`.
+
 `dotnet run --file Tests/SelfAdmission.cs -- --lean-check` also extracts each admitted method alone and
 elaborates it against the certified `CIL` library, printing each method Lean refuses and failing when
 there is one, which finds an admission the extractor grants and the Lean checks refuse. Pass

@@ -16,6 +16,29 @@ internal static class Throws
         Dictionary<Instruction, ExceptionType> Raises, HashSet<Instruction> Operands, HashSet<Instruction> Interior,
         HashSet<Instruction> ParameterNames, HashSet<Instruction> Protected);
 
+    /// <summary>A live construction replaced by a named fault, at the IL offset of its newobj.</summary>
+    internal sealed record Folded(string Method, int Offset, string Constructor, bool AlwaysReadsResource);
+
+    /// <summary>Collect live folds after selecting the constructors that run from the bound image.</summary>
+    internal static void CollectFoldedSites(MethodDefinition method, IReadOnlySet<Instruction> reachable,
+        IReadOnlySet<Instruction>? bound, List<Folded> sites)
+    {
+        foreach (var (site, owner) in Analyze(method, bound).Raises)
+        {
+            if (!reachable.Contains(site)) continue;
+            var creation = site.Previous;
+            var constructor = (MethodReference)creation.Operand;
+            // In the admitted .NET 11 overloads, a single string on these two types is a parameter name.
+            var alwaysReadsResource = constructor.Parameters.Count switch
+            {
+                0 => owner != ExceptionType.BaseException,
+                1 => owner is ExceptionType.ArgumentNull or ExceptionType.ArgumentOutOfRange,
+                _ => false
+            };
+            sites.Add(new(method.FullName, creation.Offset, constructor.FullName, alwaysReadsResource));
+        }
+    }
+
     const string Message = "System.String";
     const string Inner = "System.Exception";
     const string Actual = "System.Object";

@@ -10,6 +10,7 @@
 #:include PreparedLeanFixtures.cs
 #:include GeneratedEvidence.cs
 #:include RejectedEvidence.cs
+#:include DispatchThrows.cs
 
 using System.Text.RegularExpressions;
 using System.Reflection;
@@ -47,6 +48,7 @@ using (var module = ModuleDefinition.ReadModule(assembly))
     selector = methods.Single(method => method.Name == "Dispatch").FullName;
     module.Write(dll);
 }
+CheckDispatchThrow(dll, selector, "System.Int32 Examples.ManagedDispatch::Raise(System.Int32)", "ArgumentException");
 var normalDll = Path.Combine(root, "ManagedDispatchNormal.dll");
 using (var module = ModuleDefinition.ReadModule(dll))
 {
