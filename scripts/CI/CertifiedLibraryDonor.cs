@@ -161,21 +161,6 @@ static class CertifiedLibraryDonor
         return kind + " " + sha;
     }
 
-    /// <summary>Retries transient HTTP failures at most twice; unsuccessful responses are never parsed.</summary>
-    public static string Request(Func<(int ExitCode, string Output, string Error)> send, Action<TimeSpan> delay)
-    {
-        const int maximumAttempts = 3;
-        for (var attempt = 1; ; attempt++)
-        {
-            var result = send();
-            if (result.ExitCode == 0) return result.Output;
-            if (attempt == maximumAttempts ||
-                !Regex.IsMatch(result.Error, @"\(HTTP (408|429|500|502|503|504)\)"))
-                throw new InvalidOperationException(result.Error.Trim());
-            delay(TimeSpan.FromSeconds(attempt));
-        }
-    }
-
     /// <summary>The line <c>PrepareLibrary.cs</c> prints for the library it certified.</summary>
     public const string DigestLine = "Certified library manifest SHA256: ";
 

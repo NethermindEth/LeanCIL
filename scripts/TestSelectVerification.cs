@@ -808,7 +808,7 @@ static partial class ExternalSources
         [("scripts/CI/CertifiedLibraryDonor.cs", "other-url")] =
             "compares a pull request side with this repository by the API URL that run metadata gives",
         [("scripts/CI/ActionsApi.cs", "other-url")] =
-            "reads Actions metadata under the caller repository only, with redirects disabled",
+            "reads only this repository via the API and sends no token to download redirects",
         [("scripts/TestFindCertifiedLibrary.cs", "other-url")] =
             "uses other and forked repositories as fixtures that donor selection must reject",
         [("Tests/CompilerCoverage.cs", "nuget-host")] =
