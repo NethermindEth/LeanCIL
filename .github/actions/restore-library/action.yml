@@ -16,13 +16,11 @@ inputs:
 runs:
   using: composite
   steps:
-    - shell: bash
+    - shell: sh
       working-directory: ${{ env.LEANCIL_ROOT }}
       env:
         DOWNLOAD: ${{ inputs.download }}
         DESTINATION: ${{ inputs.destination }}
         MANIFEST: ${{ inputs.manifest-sha256 }}
         ARCHIVE: ${{ inputs.archive-sha256 }}
-      run: |
-        [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ && "$ARCHIVE" =~ ^[0-9a-f]{64}$ ]]
-        dotnet run --file scripts/LibraryArchive.cs -c Release -- restore "$DOWNLOAD" "$DESTINATION" "$MANIFEST" "$ARCHIVE"
+      run: dotnet run --file scripts/LibraryArchive.cs -c Release -- restore-required

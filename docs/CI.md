@@ -239,9 +239,13 @@ the ordinary IL-only build because they extract methods from the extractor itsel
 start with the precompiled tool to reduce repeated JIT compilation. Each extraction records the
 digest of the executable that produced it.
 
-Suite jobs authenticate the producer's checksum list before running the archive helper, which reports
-authentication, extraction and publication time separately, and authenticate the fixture manifest
-and compiled outputs before reuse. A source, SDK or runtime change falls back to a local build, and
+Before running any prepared program, `scripts/VerificationWorkflow.cs` checks the checksum file
+against the producer job's SHA256 output. It recomputes the list from an isolated download
+under the runner's temporary directory. Any changed, missing, additional or linked file fails
+the check. Only then does the worker move the extractor, example binaries and fixtures into
+the checkout and select the extractor build. The archive helper reports authentication, extraction and publication
+time separately. The worker checks the fixture manifest and compiled outputs before reuse.
+A source, SDK or runtime change falls back to a local build, and
 assembly mutation tests rebuild their changed inputs. The
 [coverage page](VALIDATION-COVERAGE.md#preparation-and-shared-infrastructure) describes the
 fixture identity.
@@ -258,8 +262,9 @@ also names the merge base because it includes intervening changes on the base br
 ### Measures
 
 `scripts/ProofCost.cs measure` builds `scripts/ProofCost.lean` once with the checkout's Lean
-toolchain. Each module runs in a fresh process on one thread. The report records one row per
-command and one per module.
+toolchain. Each module runs in a fresh process on one thread. CI passes `--jobs auto` to use
+the processor count available to .NET. Without `--jobs`, local measurements use half that
+count, rounded down with a minimum of one. The report records one row per command and one per module.
 
 | Measure | Meaning | Decides the result |
 | --- | --- | --- |

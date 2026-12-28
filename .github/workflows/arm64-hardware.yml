@@ -34,9 +34,7 @@ jobs:
       - name: Compare ARM64 EOR3, BCAX, RAX1 and XAR with the Lean model
         run: dotnet run --file Tests/Sha3Hardware.cs
       - name: Record the installed servicing runtime
-        run: |
-          mkdir -p artifacts
-          dotnet run --file scripts/ProbeRuntimeProfiles.cs -- artifacts/macos-runtime.json
+        run: dotnet run --file scripts/ProbeRuntimeProfiles.cs -- artifacts/macos-runtime.json
       - name: Check observed profiles in both validators
         run: |
           dotnet build Extractor/Extractor.csproj -c Release

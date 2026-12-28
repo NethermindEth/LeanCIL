@@ -1,5 +1,6 @@
 #:include ActionsApi.cs
 
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,6 +9,22 @@ using System.Text.RegularExpressions;
 internal sealed class VerificationRuns(string repository, string workflow, Action<string> warning)
 {
     internal const int RunsPerCommit = 10;
+
+    /// <summary>Resolve the run's checkout or its first parent for donor and proof cost lookup.</summary>
+    internal static string Revision(string revision)
+    {
+        if (revision is not ("HEAD" or "HEAD^1")) return revision;
+        var start = new ProcessStartInfo("git") { RedirectStandardOutput = true };
+        start.ArgumentList.Add("rev-parse");
+        start.ArgumentList.Add(revision);
+        start.Environment.Remove("GH_TOKEN");
+        using var process = Process.Start(start) ?? throw new IOException("Could not start Git.");
+        var sha = process.StandardOutput.ReadToEnd().Trim();
+        process.WaitForExit();
+        if (process.ExitCode != 0 || !Regex.IsMatch(sha, @"\A[0-9a-f]{40}\z"))
+            throw new InvalidDataException("Could not resolve " + revision);
+        return sha;
+    }
 
     static readonly HttpClient Client = ActionsApi.CreateClient();
     readonly ActionsApi api = new(repository, Environment.GetEnvironmentVariable("GH_TOKEN") ?? "", Client);
