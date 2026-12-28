@@ -280,6 +280,10 @@ def MetadataEnv.chainFields (env : MetadataEnv) :
     let own ← env.ownFields index position (← env.chainFieldCount rest) (stop - start) start
     return (← env.chainFields rest) ++ own
 
+section
+
+attribute [local instance] lexOrd
+
 /-- The declared layouts in a class's scope, keyed by the unscoped spelling and the separate
     namespace and name columns at each level. Distinct declarations can share a spelling. -/
 structure ClassLayouts where
@@ -310,6 +314,8 @@ def ClassLayouts.ownsStorage (layouts : ClassLayouts) : ResolvedType → Bool
       (ClassName.ofParts? named.parts).any fun declaration =>
         layouts.names.contains (named.name, layoutColumns declaration.levels)
   | _ => false
+
+end
 
 /-- Whether `listed` names, in index order, exactly those of a class's instance `fields` that get
     storage of their own. Each supplied layout index must independently name the right row. -/
