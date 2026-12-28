@@ -352,11 +352,11 @@ foreach ((string name, string selector, string proof) in new[]
     {
         if (name == "Forward")
         {
-            // Pair nests Leaf, so the selected layouts stay uncovered even with the implementation pinned.
+            // Both structs implement interfaces outside the coverage of the layout reader.
             string pins = Path.Combine(root, "imported-layouts.sha256");
             foreach (var (images, reason) in new[]
             {
-                (new[] { app }, "the implementation digest"), (new[] { app, lib }, "a nested struct field")
+                (new[] { app }, "the implementation digest"), (new[] { app, lib }, "has interfaces")
             })
             {
                 File.WriteAllLines(pins, images.Select(image => Sha(image) + "  " + image));
