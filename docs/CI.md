@@ -539,10 +539,11 @@ and uploaded `artifacts/SelfAdmission/` files.
 
 ## Maintenance and releases
 
-The hosted maintenance jobs install the SDK pinned in `global.json` with `actions/setup-dotnet`.
-They need the Actions token, HTTPS access to GitHub and, when the SDK is missing, access to
-Microsoft's .NET download hosts. The two jobs below run the C# in the
-trusted workflow directly from runner temporary storage, without a checkout or artifact download.
+The hosted maintenance jobs use `actions/setup-dotnet` to make the SDK version from `global.json`
+available. They run the C# in the trusted workflow from runner temporary storage without a
+checkout or artifact download. In that directory, `dotnet` can select a newer installed SDK.
+The jobs need the Actions token, HTTPS access to GitHub and, when the SDK is missing, access to
+Microsoft's .NET download hosts.
 
 - `cache-cleanup.yml` has Actions write and pull request read access. Closing a PR removes
   caches for its merge ref. The hourly sweep and manual runs also catch late writes to closed PRs

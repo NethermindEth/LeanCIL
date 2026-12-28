@@ -240,8 +240,14 @@ partial class Program
                 throw new InvalidDataException("Invalid release ref or commit.");
             var (id, draft, publish) = await Destination(plan, commit);
             var assets = await Assets(id);
-            // A failed-job rerun can reuse an old plan after a newer push has already published this key.
-            if (plan.MainPush && !draft && Complete(assets)) return;
+            if (plan.MainPush && !draft)
+            {
+                // A newer push can publish this key before a failed-job rerun reuses an old plan.
+                if (Complete(assets)) return;
+                // Keep the release visibly incomplete until the existing descriptors match the rebuilt archives.
+                files = files.OrderBy(file => file.Extension == ".json" &&
+                    assets.GetValueOrDefault(file.Name)?.Uploaded != true).ToArray();
+            }
             foreach (var file in files) await Upload(id, file, assets.GetValueOrDefault(file.Name));
             if (!publish) return;
             using var timeout = new CancellationTokenSource(RequestLimit);

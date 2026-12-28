@@ -91,6 +91,13 @@ using (var unused = new GitHubReleases("owner/repo", "test", new ReleaseServer(_
 async Task CheckPublication(ReleasePlan plan, FileInfo[] files, bool existing = false, bool broken = false)
 {
     int uploaded = 0, deleted = 0, drafts = 0, published = 0;
+    var expected = files.ToList();
+    if (existing && plan.MainPush)
+    {
+        // Only the last descriptor survived. Repair it before supplying either missing descriptor.
+        expected.Remove(files[^1]);
+        expected.Insert(expected.FindIndex(file => file.Extension == ".json"), files[^1]);
+    }
     using var api = new GitHubReleases("owner/repo", "test", new ReleaseServer(request =>
     {
         var uri = request.RequestUri!;
@@ -105,7 +112,7 @@ async Task CheckPublication(ReleasePlan plan, FileInfo[] files, bool existing = 
             return !existing ? Data(Array.Empty<object>()) : Data(new[]
             {
                 new { id = 1, name = "keep.md", state = "uploaded" },
-                new { id = 2, name = files[0].Name, state = "uploaded" }
+                new { id = 2, name = plan.MainPush ? files[^1].Name : files[0].Name, state = "uploaded" }
             });
         if (method == HttpMethod.Delete && path == "/repos/owner/repo/releases/assets/2")
         {
@@ -132,7 +139,7 @@ async Task CheckPublication(ReleasePlan plan, FileInfo[] files, bool existing = 
             published++;
             return Data(release);
         }
-        var file = files[uploaded++];
+        var file = expected[uploaded++];
         Check(method == HttpMethod.Post && uri.Host == "uploads.github.com" &&
             path == "/repos/owner/repo/releases/42/assets?name=" + file.Name, "Wrong upload path");
         var content = request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
