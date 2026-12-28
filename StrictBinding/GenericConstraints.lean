@@ -1,4 +1,5 @@
 import StrictBinding.PlatformKinds
+import StrictBinding.Sorted
 import CIL.Extraction.Translation
 
 /-! Check generic parameter declarations and the direct interfaces used to satisfy them
@@ -345,17 +346,26 @@ private def checkMethodConstraints (images : List PreparedImage) (item : MethodE
     parameterDeclarations image declaring item.original.ownerParameters images)
   return method && owner
 
-/-- Check every method, its owner and the interfaces of concrete arguments in the extraction.
-    Imports, unsupported layout arguments and unhandled signatures leave the result partial. -/
-def checkGenericConstraints (images : List PinnedImage) (methods : List MethodEvidence)
+/-- Check the declarations and direct interfaces of selected generic arguments. -/
+private def selectedConstraints (prepared : List PreparedImage) (methods : List MethodEvidence)
     (layouts : List RawLayout) (imports : List CIL.ImportSlot) : Except AuditError Bool := do
   let selected := methods.any fun method =>
     !method.original.genericParameters.isEmpty || !method.original.ownerParameters.isEmpty
   unless selected || layouts.any (·.generic.isSome) do return false
-  let prepared ← prepare images
   let declarations ← methods.mapM (checkMethodConstraints prepared)
   let interfaces ← layouts.mapM (fun layout => constraintCovered (layoutInterfaces prepared layout))
   return imports.isEmpty && declarations.all id && interfaces.all id
+
+/-- Column two holds the coded TypeOrMethodDef owner of each GenericParam row. -/
+def genericOwnerKey : List Nat := [2]
+
+/-- Check every pinned owner table, even when no carried row shows a generic selection.
+    Imports, unsupported layout arguments and unhandled signatures leave coverage partial. -/
+def checkGenericConstraints (images : List PinnedImage) (methods : List MethodEvidence)
+    (layouts : List RawLayout) (imports : List CIL.ImportSlot) : Except AuditError Bool := do
+  let prepared ← prepare images
+  let _ ← prepared.mapM fun image => sortedBound image Table.genericParam genericOwnerKey
+  selectedConstraints prepared methods layouts imports
 
 /-- The completeness argument is computed from the same image and extraction as the proof. -/
 def GenericConstraintsChecked (images : List PinnedImage) (methods : List MethodEvidence)
@@ -374,6 +384,42 @@ private theorem constraintCovered_ok {check : Except AuditError Unit}
   | error err => cases err <;> simp [constraintCovered] at complete
 #print axioms constraintCovered_ok
 
+/-- Even partial coverage requires the owner order independently of the selected declarations. -/
+private theorem GenericConstraintsChecked.read {images : List PinnedImage}
+    {methods : List MethodEvidence} {complete : Bool}
+    {layouts : List RawLayout} {imports : List CIL.ImportSlot}
+    (checked : GenericConstraintsChecked images methods layouts imports complete) :
+    ∃ prepared, prepare images = .ok prepared ∧
+      (∀ image ∈ prepared, KeysSorted image Table.genericParam genericOwnerKey) ∧
+      selectedConstraints prepared methods layouts imports = .ok complete := by
+  have done : checkGenericConstraints images methods layouts imports = .ok complete := by
+    cases result : checkGenericConstraints images methods layouts imports with
+    | error err => simp [GenericConstraintsChecked, result, Except.toOption] at checked
+    | ok value =>
+      have yes : value = complete := by
+        simpa [GenericConstraintsChecked, result, Except.toOption] using checked
+      rw [yes]
+  unfold checkGenericConstraints at done
+  obtain ⟨prepared, built, done⟩ := CIL.Safety.except_bind_ok done
+  obtain ⟨_, sorted, selected⟩ := CIL.Safety.except_bind_ok done
+  refine ⟨prepared, built, ?_, selected⟩
+  intro image member
+  obtain ⟨⟨⟩, _, read⟩ := read_member member sorted
+  exact keysSorted_of_sortedBound read
+#print axioms GenericConstraintsChecked.read
+
+/-- Every pinned GenericParam table is sorted by its coded owner, even for a method
+    with no selected generic parameters. -/
+theorem GenericConstraintsChecked.ownerOrder {images : List PinnedImage}
+    {methods : List MethodEvidence} {complete : Bool}
+    {layouts : List RawLayout} {imports : List CIL.ImportSlot}
+    (checked : GenericConstraintsChecked images methods layouts imports complete) :
+    ∃ prepared, prepare images = .ok prepared ∧
+      ∀ image ∈ prepared, KeysSorted image Table.genericParam genericOwnerKey := by
+  obtain ⟨prepared, built, sorted, _⟩ := checked.read
+  exact ⟨prepared, built, sorted⟩
+#print axioms GenericConstraintsChecked.ownerOrder
+
 /-- Full coverage identifies the pinned image and physical owner for every selected method
     and binds each concrete layout's interfaces in the same set of images. -/
 theorem GenericConstraintsChecked.physical {images : List PinnedImage}
@@ -387,18 +433,11 @@ theorem GenericConstraintsChecked.physical {images : List PinnedImage}
         parameterDeclarations image item.original.token item.original.genericParameters prepared = .ok () ∧
         parameterDeclarations image declaring item.original.ownerParameters prepared = .ok ()) ∧
       (∀ layout ∈ layouts, layoutInterfaces prepared layout = .ok ()) := by
-  have done : checkGenericConstraints images methods layouts imports = .ok true := by
-    cases result : checkGenericConstraints images methods layouts imports with
-    | error err => simp [GenericConstraintsChecked, result, Except.toOption] at checked
-    | ok value =>
-      have yes : value = true := by
-        simpa [GenericConstraintsChecked, result, Except.toOption] using checked
-      rw [yes]
-  unfold checkGenericConstraints at done
+  obtain ⟨prepared, built, _, done⟩ := checked.read
+  unfold selectedConstraints at done
   dsimp only at done
   split at done
-  · obtain ⟨prepared, built, done⟩ := CIL.Safety.except_bind_ok done
-    obtain ⟨declarations, declarationsRead, done⟩ := CIL.Safety.except_bind_ok done
+  · obtain ⟨declarations, declarationsRead, done⟩ := CIL.Safety.except_bind_ok done
     obtain ⟨interfaces, interfacesRead, done⟩ := CIL.Safety.except_bind_ok done
     have complete := Except.ok.inj done
     simp only [Bool.and_eq_true] at complete
