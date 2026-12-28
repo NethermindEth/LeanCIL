@@ -63,18 +63,59 @@ internal static partial class VerifyReports
     /// The open goal of `text`, a message `CIL.Observe` logged under `cil.goals`, or null for any other message:
     /// why it is open, in the report's words, and the goal as Lean prints it.
     /// </summary>
-    internal static (string Kind, string Goal)? Goal(string text)
+    internal static (string Kind, string Goal)? Goal(string text) => Goal(text, out _);
+
+    // The marker line carries optional structured data. Everything after its newline is display text.
+    static (string Kind, string Goal)? Goal(string text, out string? location)
     {
+        location = null;
         if (!text.StartsWith(Program.GoalMarker, StringComparison.Ordinal)) return null;
         var parts = text[Program.GoalMarker.Length..].Split('\n', 2);
-        var kind = parts[0] switch
+        var header = parts[0].Split(' ', 2);
+        var kind = header[0] switch
         {
             "sorry" => "sorry",
             "error" => "failing tactic",
             "unsolved" => "unsolved",
             _ => null
         };
+        if (header.Length == 2)
+        {
+            if (!header[1].StartsWith('{')) return null;
+            location = header[1];
+        }
         return kind is null || parts.Length != 2 ? null : (kind, parts[1]);
+    }
+
+    sealed record GoalLocation(int? method, int? pc, string? instruction, bool invocation);
+
+    /// <summary>One open goal and the position observed in its elaboration context, when available.</summary>
+    static JsonObject OpenGoal(string proof, int line, int column, string message, ManifestMethod[] methods)
+    {
+        var (kind, text) = Goal(message, out var location)!.Value;
+        var record = new JsonObject
+        {
+            ["file"] = proof, ["line"] = line, ["column"] = column, ["kind"] = kind, ["goal"] = text
+        };
+        GoalLocation? observed = null;
+        if (location is not null)
+        {
+            // Losing optional metadata, including a Nat outside the manifest index range, never hides a goal.
+            try { observed = JsonSerializer.Deserialize<GoalLocation>(location); }
+            catch (JsonException) { }
+        }
+        var unknown = new JsonObject();
+        const string unavailable = "no position on the extracted program was observed for this goal";
+        if (observed?.method is null)
+            unknown["method"] = observed is null ? unavailable : "the method index did not reduce to a numeral";
+        if (observed?.pc is null)
+            unknown["pc"] = observed is null ? unavailable : observed.invocation
+                ? "the goal invokes the method before an instruction has run" : "the pc did not reduce to a numeral";
+        else if (observed.instruction is null)
+            unknown["cil.leanInstruction"] = "the instruction lookup did not reduce";
+        Position(record, unknown, methods, observed?.method, observed?.pc, observed?.instruction);
+        record["unknown"] = unknown;
+        return record;
     }
 
     /// <summary>Whether `text` is a step of the `CIL.step` trace.</summary>
@@ -203,38 +244,8 @@ internal static partial class VerifyReports
             unknown.Remove("obligation");
             record["tactic"] = tactic["tactic"]?.DeepClone();
             record["stopped"] = tactic["stopped"]?.DeepClone();
-            var index = tactic["method"]?.GetValue<int>();
-            var pc = tactic["pc"]?.GetValue<int>();
-            var known = index is { } i && i >= 0 && i < methods.Length ? methods[i] : null;
-            record["method"] = index is null ? null
-                : new JsonObject { ["index"] = index, ["signature"] = known?.Signature };
-            if (index is not null && known is null)
-                unknown["method.signature"] = "the manifest lists no method " + index;
-            var line = known is { } method && pc is { } at && at >= 0 && at < method.Instructions.Length
-                ? ManifestInstruction.Match(method.Instructions[at]) : null;
-            // The C# statement the pc belongs to starts at the last visible sequence point at or before it.
-            var point = pc is { } stepped ? known?.Points?.LastOrDefault(point => point.Pc <= stepped) : null;
-            record["cil"] = pc is null ? null : new JsonObject
-            {
-                ["pc"] = pc,
-                ["ilOffset"] = line is { Success: true } ? Convert.ToInt32(line.Groups["offset"].Value, 16) : null,
-                ["instruction"] = line is { Success: true } ? line.Groups["text"].Value : null,
-                ["leanInstruction"] = tactic["instruction"]?.DeepClone(),
-                ["source"] = point is null ? null
-                    : new JsonObject { ["file"] = point.File, ["line"] = point.Line, ["column"] = point.Column },
-            };
-            if (pc is not null && line is not { Success: true })
-                unknown["cil.ilOffset"] = "the manifest lists no instruction at this method and pc";
-            if (pc is not null && point is null)
-                unknown["cil.source"] = known is null ? "the manifest lists no method " + index
-                    : known.Points is null ? NoSymbols
-                    : "the PDB has no visible sequence point at or before this pc in the method";
-            if (pc is null)
-            {
-                unknown["cil"] = unknown["pc"]?.DeepClone() ?? "the tactic reported no pc";
-                unknown.Remove("cil.leanInstruction");
-            }
-            unknown.Remove("pc");
+            Position(record, unknown, methods, tactic["method"]?.GetValue<int>(), tactic["pc"]?.GetValue<int>(),
+                tactic["instruction"]?.DeepClone());
             var reached = tactic["reached"]?.AsObject();
             var expected = tactic["expected"]?.AsObject();
             record["state"] = reached is { Count: > 0 } || expected is { Count: > 0 }
@@ -249,6 +260,50 @@ internal static partial class VerifyReports
         record["obligations"] = obligations;
         record["unknown"] = unknown;
         return record;
+    }
+
+    /// <summary>Join the observed method and pc to the same manifest and PDB for failures and open goals.</summary>
+    static void Position(JsonObject record, JsonObject unknown, ManifestMethod[] methods,
+        int? index, int? pc, JsonNode? instruction)
+    {
+        // A tactic can step a different Lean program with exactly the same method index and pc.
+        var unbound = unknown["method.signature"]?.GetValue<string>();
+        var known = unbound is null && index is { } i && i >= 0 && i < methods.Length ? methods[i] : null;
+        record["method"] = index is null ? null
+            : new JsonObject { ["index"] = index, ["signature"] = known?.Signature };
+        if (index is not null && known is null && unbound is null)
+            unknown["method.signature"] = "the manifest lists no method " + index;
+        var line = known is { } method && pc is { } at && at >= 0 && at < method.Instructions.Length
+            ? ManifestInstruction.Match(method.Instructions[at]) : null;
+        // The C# statement the pc belongs to starts at the last visible sequence point at or before it.
+        var point = line is { Success: true } && pc is { } stepped
+            ? known?.Points?.LastOrDefault(point => point.Pc <= stepped) : null;
+        record["cil"] = pc is null ? null : new JsonObject
+        {
+            ["pc"] = pc,
+            ["ilOffset"] = line is { Success: true } ? Convert.ToInt32(line.Groups["offset"].Value, 16) : null,
+            ["instruction"] = line is { Success: true } ? line.Groups["text"].Value : null,
+            ["leanInstruction"] = instruction,
+            ["source"] = point is null ? null
+                : new JsonObject { ["file"] = point.File, ["line"] = point.Line, ["column"] = point.Column },
+        };
+        if (pc is not null && line is not { Success: true })
+        {
+            var missing = unbound ?? "the manifest lists no instruction at this method and pc";
+            unknown["cil.ilOffset"] = missing;
+            unknown["cil.instruction"] = missing;
+        }
+        if (pc is not null && point is null)
+            unknown["cil.source"] = known is null || line is not { Success: true }
+                ? unbound ?? "no manifest instruction was located for this pc"
+                : known.Points is null ? NoSymbols
+                : "the PDB has no visible sequence point at or before this pc in the method";
+        if (pc is null)
+        {
+            unknown["cil"] = unknown["pc"]?.DeepClone() ?? "the tactic reported no pc";
+            unknown.Remove("cil.leanInstruction");
+        }
+        unknown.Remove("pc");
     }
 
     /// <summary>The report of a run: `verified`, or `failed` with one record per failure, never both.</summary>
@@ -332,14 +387,7 @@ internal static partial class VerifyReports
             // Each goal at a `sorry`, before a failing tactic or left unsolved, as `CIL.Observe` logged it.
             ["goals"] = !goalsRequested || !proofChecked ? null
                 : new JsonArray([.. all.Where(message => Goal(message.Text) is not null).Select(message =>
-                {
-                    var (kind, goal) = Goal(message.Text)!.Value;
-                    return (JsonNode?)new JsonObject
-                    {
-                        ["file"] = proof, ["line"] = message.Line, ["column"] = message.Column,
-                        ["kind"] = kind, ["goal"] = goal
-                    };
-                })]),
+                    (JsonNode?)OpenGoal(proof, message.Line, message.Column, message.Text, methods))]),
             // Each step the proof took, as `CIL.Observe` traced it under `--trace`.
             ["trace"] = !traceRequested || !proofChecked ? null
                 : new JsonArray([.. all.Where(message => IsStep(message.Text)).Select(message =>

@@ -65,6 +65,9 @@ partial class Program
     /// </summary>
     bool showsGoals { get; init; }
 
+    /// <summary>Identify the proof and dependencies in the single request's own source snapshot.</summary>
+    Action<SortedDictionary<string, string>, string>? observeInputs { get; init; }
+
     /// <summary>The Lean option `cil.goals`, which `CIL.Observe` reads.</summary>
     internal const string GoalsOption = "-Dweak.cil.goals=true";
 
@@ -690,6 +693,7 @@ partial class Program
         var before = Inputs(proof, settings);
         if (before["proof:" + proof] != proofSourceHash)
             throw new InvalidOperationException("Proof inputs changed before their source snapshot");
+        observeInputs?.Invoke(before, proof);
         ExtractionIdentity extraction = ExtractionIdentity.Read(output);
         if (initialDigest is { } acceptedDigest) extraction.RequireDigest(acceptedDigest);
         Sha256Digest RecheckManifest()
