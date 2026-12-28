@@ -130,9 +130,9 @@ theorem lessFlag_run (frame : CIL.Safety.Frame) (memory : CIL.Safety.Memory)
         [.scalar (.i32 (if left < right then 1 else 0))]) := by
   cil_checked_steps 2
   by_cases lower : left < right
-  · rw [if_pos lower]
+  · rw [ite_eq_left lower]
     cil_checked_steps [lower]
-  · rw [if_neg lower]
+  · rw [ite_eq_right lower]
     cil_checked_steps [lower]
 #print axioms lessFlag_run
 
