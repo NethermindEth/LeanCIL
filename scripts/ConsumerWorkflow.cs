@@ -2,6 +2,7 @@
 #:property PublishAot=false
 #:include CI/ConsumerJobs.cs
 #:include CI/ConsumerHooks.cs
+#:include CI/ConsumerReuse.cs
 
 using System.Text.Json;
 
@@ -9,6 +10,9 @@ using System.Text.Json;
 static string Optional(string key) => Environment.GetEnvironmentVariable(key) ?? "";
 static string Input(string key) => Optional(key) is { Length: > 0 } value
     ? value : throw new InvalidDataException("Missing input " + key);
+if (args is ["prepare"])
+    return ConsumerReuse.Prepare(Input("RUNNER_TEMP"), Input("GITHUB_OUTPUT"),
+        Optional("MANIFEST"), Optional("ARCHIVE"));
 var root = Input("CONSUMER_ROOT");
 switch (args)
 {
@@ -36,11 +40,16 @@ switch (args)
         File.AppendAllText(Input("GITHUB_OUTPUT"), $"matrix={matrix}\nhas-work={hasWork}\n");
         return 0;
     case ["run"]:
-        return jobs.Run(new(int.Parse(Input("CATALOG")), Input("GROUP")), Input("OUTPUT"),
-            Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"), Optional("AUDIT_PREFIXES"),
-            bool.Parse(Input("FRESH")));
+        var fresh = bool.Parse(Input("FRESH"));
+        var group = Input("GROUP");
+        ConsumerReuse.Support(fresh, group, Optional("SUPPORT"), Optional("DIGESTS"),
+            Environment.SetEnvironmentVariable);
+        return jobs.Run(new(int.Parse(Input("CATALOG")), group), Input("OUTPUT"),
+            Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"), Optional("AUDIT_PREFIXES"), fresh);
     case ["require"]:
         return jobs.Require(Input("DOWNLOADS"), Input("PREFIX"), Input("OUTPUT"),
             Input("GITHUB_STEP_SUMMARY"), Input("MATRIX_RESULT"));
-    default: throw new ArgumentException("Usage: ConsumerWorkflow.cs before-plan|plan|build|run|after-group|require");
+    default:
+        throw new ArgumentException(
+            "Usage: ConsumerWorkflow.cs before-plan|plan|prepare|build|run|after-group|require");
 }

@@ -96,6 +96,7 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
 | `audit-prefixes` | Theorem namespace prefixes, one per line. Defaults to the module name. Each prefix must match at least one theorem. |
 | `fresh` | Set to `true` to force [fresh consumer replay](CLI.md#verify) without proof or support cache hits. |
+| `reuse` | Set to `true` on both producers and receivers to reuse certified inputs from earlier successful pushes to `main`. Default `false`. |
 
 The example plans up to eight groups per catalog and runs at most four workers at once.
 Each worker has 90 minutes. A catalog with fewer gate and profile pairs produces fewer groups.
@@ -172,15 +173,34 @@ This needs GitHub.com. GitHub Enterprise Server lacks these job fields. A local
 the public LeanCIL repository so the caller's token needs no access to another private repository.
 It prepares and kernel-replays a certified library once. Each worker verifies the archive
 SHA-256 before unpacking and the manifest SHA-256 before running the consumer build.
-The verifier checks the certified files and their source binding. GitHub artifact downloads
-fail on digest mismatch. Consumer support exports appear as separate artifacts when available.
-Only reuse them with [independently trusted digests](CONSUMERS.md#portable-support-across-machines).
+The verifier checks the certified files and their source binding. A bad library in the
+current run fails the worker before the consumer build.
+
+With `reuse: true`, the planner looks at the five latest successful pushes to `main` of the
+same caller workflow in this repository. It takes the latest matching library and the latest
+matching set of support files independently. Each comes from a successful attempt. Pull
+request runs cannot supply later runs. The artifact names bind the LeanCIL commit,
+toolchain and expected SHA-256 digests. The planner reads those names through GitHub's
+[workflow run artifacts API](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts).
+The planner uses .NET for lookup. Planning and worker jobs use `actions: read`.
+Only the lookup and cross-run download steps receive the token for reading prior artifacts.
+
+- The planner authenticates the archive and manifest, checks the files and source identity,
+  and kernel-replays the restored library. If lookup, download, authentication or replay fails,
+  the planner builds a fresh library in a separate directory. Either path publishes a library
+  for the current run.
+- Each group can restore [portable consumer support](CONSUMERS.md#portable-support-across-machines)
+  from one run. Unavailable or expired inputs fall back to normal verification. The CLI checks
+  each supplied manifest against its trusted digest and checks the compiled files it restores.
+  A digest mismatch during verification fails the group. `fresh: true` disables support reuse
+  while still allowing library replay.
 
 To use an existing trusted producer in the same repository, supply all four of `library-id`
 (artifact ID), `library-run` (run ID), `manifest-sha256` and `archive-sha256` as strings from
 that job's outputs. The artifact must contain `certified-library.tar.zst`. Never derive the
-expected digests from the download. Only the worker requests `actions: read`. It supplies the
-token to the download action only for a different run in the caller repository.
+expected digests from the download. A producer in the current run supplies the library
+directly. A producer in another run must be a successful push to this repository's
+`main` branch. Its library goes through the same checks and replay as an automatic match.
 
 For a custom pipeline, check out the pinned LeanCIL commit in `leancil/` and invoke its
 [setup](../.github/actions/setup/action.yml),
@@ -190,6 +210,9 @@ For a custom pipeline, check out the pinned LeanCIL commit in `leancil/` and inv
 Setup sets `LEANCIL_ROOT`, `LEANCIL_REVISION` and `LEANCIL_TOOL` for later steps. Pass the
 restore destination as `library` and the producer's `manifest-sha256` to `run-shard` for the
 worker's own check.
+To restore support, pass `support` as the download directory and `support-sha256` as the
+comma-separated digests from trusted producer metadata. The action exposes the verifier's
+`consumer-support-sha256` output when it exports support.
 The worker and final actions use
 the same `schedule.json` produced by the workflow's planning step. The workflow shows the
 artifact names, paths and inputs expected by each action.

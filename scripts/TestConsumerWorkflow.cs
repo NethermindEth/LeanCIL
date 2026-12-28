@@ -2,6 +2,10 @@
 #:property PublishAot=false
 #:include CI/ConsumerJobs.cs
 #:include CI/ConsumerHooks.cs
+#:include CI/ConsumerArtifacts.cs
+#:include CI/ConsumerReuse.cs
+#:include CI/ActionsApi.cs
+#:include CI/CertifiedLibraryDonor.cs
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -40,10 +44,19 @@ static void Expect(bool accepted, string name)
 var workflow = File.ReadAllText(Path.Combine(root, ".github/workflows/consumer.yml"));
 int restore = workflow.IndexOf("uses: ./leancil/.github/actions/restore-library", StringComparison.Ordinal);
 int run = workflow.IndexOf("uses: ./leancil/.github/actions/run-shard", StringComparison.Ordinal);
+var optional = workflow.ReplaceLineEndings("\n").Split("\n      - ")
+    .Where(step => step.Contains("continue-on-error")).ToArray();
+Expect(optional.Select(step => step.Split('\n')[0]).SequenceEqual(["id: cached-library", "id: cached-support"]) &&
+    optional.All(step => step.Contains("uses: actions/download-artifact@") &&
+        step.Contains("digest-mismatch: error")) &&
+    workflow.Contains("steps.cached-library.outcome == 'success' && steps.lookup.outputs.manifest-sha256") &&
+    workflow.Contains("steps.cached-support.outcome == 'success' && needs.plan.outputs.support-sha256"),
+    "only optional downloads can fail without failing the job and failed downloads supply no digests");
 Expect(restore >= 0 && restore < run &&
     workflow[restore..run].Contains("archive-sha256: ${{ needs.plan.outputs.archive-sha256 }}") &&
     workflow[restore..run].Contains("manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}") &&
-    !workflow.Contains("continue-on-error"), "library digest validation precedes the consumer build");
+    workflow.Contains("run: dotnet run --file scripts/ConsumerWorkflow.cs -- prepare") &&
+    !workflow.Contains("--producer-replayed"), "library digest validation precedes the consumer build");
 var restoreAction = File.ReadAllText(Path.Combine(root, ".github/actions/restore-library/action.yml"));
 var workerAction = File.ReadAllText(Path.Combine(root, ".github/actions/run-shard/action.yml"));
 Expect(!restoreAction.Contains("GITHUB_ENV") && !workerAction.Contains("GITHUB_ENV") &&
@@ -216,6 +229,194 @@ void CheckFixture()
         "fixture refuses another revision, a changed statement or a failed comparison");
 }
 CheckFixture();
+
+void CheckRestore()
+{
+    string first = new('a', 64), missing = new('b', 64), last = new('c', 64);
+    var folder = Directory.CreateDirectory(Path.Combine(scratch, "support files")).FullName;
+    string PathFor(string key) => Path.Combine(folder, key + ".json");
+    foreach (var key in new[] { first, last }) File.WriteAllText(PathFor(key), "{}");
+    foreach (var (fresh, group, keys, restoreFiles) in new[]
+    {
+        (false, "job-1", $"{first},{missing},{last}", true), (true, "job-1", first, false),
+        (false, "audit", first, false), (false, "job-1", missing, false), (false, "job-1", "", false)
+    })
+    {
+        var variables = new Dictionary<string, string?>
+        {
+            ["LEANCIL_CONSUMER_SUPPORT"] = "stale", ["LEANCIL_CONSUMER_SUPPORT_SHA256"] = "stale",
+            ["LEANCIL_RESTORE_CONSUMER_SUPPORT"] = "true"
+        };
+        ConsumerReuse.Support(fresh, group, folder, keys, (key, value) => variables[key] = value);
+        var paths = PathFor(first) + Path.PathSeparator + PathFor(last);
+        Expect(variables["LEANCIL_CONSUMER_SUPPORT"] == (restoreFiles ? paths : null) &&
+            variables["LEANCIL_CONSUMER_SUPPORT_SHA256"] == (restoreFiles ? first + "," + last : null) &&
+            variables["LEANCIL_RESTORE_CONSUMER_SUPPORT"] == (restoreFiles ? "true" : null),
+            "worker uses only available pairs for " + group + ", fresh=" + fresh);
+    }
+    RejectHook(() => ConsumerReuse.Support(false, "job-1", folder, "../outside", (_, _) => { }),
+        "invalid support digest");
+
+    void Prepare(string name, bool available, int restoreStatus, int replayStatus, int buildStatus, string[] order)
+    {
+        var temp = Directory.CreateDirectory(Path.Combine(scratch, name)).FullName;
+        var output = Path.Combine(temp, "output");
+        var candidate = Path.Combine(temp, "candidate");
+        var attempted = new List<string>();
+        int Run(string[] command)
+        {
+            if (command.SequenceEqual(["run", "--file", "scripts/LibraryArchive.cs", "-c", "Release", "--",
+                "restore", Path.Combine(temp, "cached-library"), candidate, first, last]))
+            {
+                attempted.Add("restore");
+                return restoreStatus;
+            }
+            if (command.SequenceEqual(["run", "--file", "scripts/PrepareLibrary.cs", "--",
+                candidate, "--reuse", first]))
+            {
+                attempted.Add("replay");
+                return replayStatus;
+            }
+            if (!command.SequenceEqual(["run", "--file", "scripts/PrepareLibrary.cs", "--",
+                Path.Combine(temp, "library")]))
+                throw new InvalidOperationException("Unexpected library command: " + string.Join(" ", command));
+            attempted.Add("build");
+            return buildStatus;
+        }
+        var status = ConsumerReuse.Prepare(temp, output, available ? first : "", last, Run);
+        var expected = order[^1] == "replay" ? "candidate" : "library";
+        Expect(status == buildStatus && attempted.SequenceEqual(order) &&
+            (status == 0 ? File.ReadAllText(output) == "directory=" + expected + "\n" : !File.Exists(output)), name);
+    }
+    Prepare("authenticated library", true, 0, 0, 0, ["restore", "replay"]);
+    Prepare("no successful download", false, 0, 0, 0, ["build"]);
+    Prepare("invalid archive", true, 1, 0, 0, ["restore", "build"]);
+    Prepare("replay refusal", true, 0, 1, 0, ["restore", "replay", "build"]);
+    Prepare("fresh build fails", true, 0, 1, 7, ["restore", "replay", "build"]);
+}
+CheckRestore();
+
+void CheckApi()
+{
+    const string path = "repos/owner/consumer/actions/runs/123";
+    using var handler = new MetadataHandler();
+    using var client = new HttpClient(handler);
+    var api = new ActionsApi("owner/consumer", "fixture", client);
+    Expect(api.Read(path).GetProperty("id").GetInt32() == 123 && handler.Count == 1, "Actions metadata via .NET");
+    foreach (var invalid in new[] { "https://example.invalid/" + path, "repos/another/consumer/actions/runs" })
+    {
+        try { api.Read(invalid); }
+        catch (InvalidOperationException) when (handler.Count == 1) { continue; }
+        throw new InvalidOperationException("Foreign endpoint was not refused before the request.");
+    }
+    foreach (var status in new[] { System.Net.HttpStatusCode.Redirect, System.Net.HttpStatusCode.Forbidden })
+    {
+        handler.Status = status;
+        var warnings = new List<string>();
+        var result = CertifiedLibraryDonor.Available("lookup", () => new[] { api.Read(path) }, warnings.Add);
+        Expect(result.Length == 0 && warnings.Count == 1 && !warnings[0].Contains("fixture"),
+            "unavailable Actions metadata omits response and token for " + status);
+    }
+}
+CheckApi();
+
+void CheckSources()
+{
+    const string repository = "Owner/Consumer";
+    string key = ConsumerArtifacts.Key(revision, "lean-a");
+    string manifest = new('a', 64), archive = new('b', 64), first = new('c', 64), second = new('d', 64);
+    string library = $"leancil-library-2-{key}-{manifest}-{archive}";
+    string support = $"leancil-support-2-{key}-1-job-";
+    JsonObject Run() => JsonSerializer.SerializeToNode(new
+    {
+        id = 80, workflow_id = 4, run_attempt = 2, @event = "push", head_branch = "main", head_sha = revision,
+        status = "completed", conclusion = "success",
+        repository = new { full_name = repository, id = 11 }, head_repository = new { full_name = repository }
+    })!.AsObject();
+    object FileEntry(int id, string name, bool expired = false, int run = 80, int repo = 11) => new
+    {
+        id, name, expired, workflow_run = new
+        {
+            id = run, repository_id = 11, head_repository_id = repo, head_branch = "main", head_sha = revision
+        }
+    };
+    var producer = Run();
+    var newer = Run();
+    newer["id"] = 81;
+    string? recent = null;
+    bool listed = false;
+    JsonElement Api(string path)
+    {
+        const string prefix = "repos/" + repository + "/actions/";
+        if (path == prefix + "runs/90") return JsonSerializer.SerializeToElement(new { workflow_id = 4 });
+        if (path == prefix + "runs/80") return JsonSerializer.SerializeToElement(producer);
+        if (path == prefix + "workflows/4/runs?event=push&branch=main&status=success&per_page=5")
+            return JsonSerializer.SerializeToElement(new
+            {
+                workflow_runs = recent is null ? new[] { producer } : new[] { newer, producer }
+            });
+        listed = true;
+        if (path == prefix + "runs/81/artifacts?per_page=100&page=1")
+            return JsonSerializer.SerializeToElement(new
+            {
+                total_count = 1, artifacts = new[] { FileEntry(201, recent!, run: 81) }
+            });
+        if (path == prefix + "runs/80/artifacts?per_page=100&page=1")
+            return JsonSerializer.SerializeToElement(new
+            {
+                total_count = 109, artifacts = Enumerable.Range(1, 100).Select(i => FileEntry(i, "other-" + i))
+            });
+        if (path != prefix + "runs/80/artifacts?per_page=100&page=2") throw new InvalidDataException(path);
+        return JsonSerializer.SerializeToElement(new
+        {
+            total_count = 109,
+            artifacts = new[]
+            {
+                FileEntry(101, library, expired: true), FileEntry(102, library, run: 81),
+                FileEntry(103, library, repo: 12), FileEntry(104, library.Replace("library-2-", "library-1-")),
+                FileEntry(105, library), FileEntry(106, support + "1-" + first),
+                FileEntry(107, support + "2-" + second), FileEntry(108, support + "3-" + first),
+                FileEntry(109, support + "4-" + archive + "\n")
+            }
+        });
+    }
+    var lookup = new ConsumerArtifacts(repository, Api);
+    var found = lookup.Find(90, key, true, true);
+    var requested = new ConsumerArtifacts.Library(80, 105, manifest, archive);
+    Expect(found.Library == requested && found.Support is { Run: 80, Ids: [106, 107] } &&
+        found.Support.Digests.SequenceEqual([first, second]), "trusted artifact names bind both digests and support");
+    recent = support + "1-" + second;
+    Expect(lookup.Find(90, key, true, true) is { Library.Run: 80, Support: { Run: 81, Ids: [201] } },
+        "newer support keeps the older library without mixing support attempts");
+    recent = library;
+    Expect(lookup.Find(90, key, true, true) is { Library.Run: 81, Support: { Run: 80, Ids: [106, 107] } },
+        "a newer library leaves older support available");
+    recent = null;
+    Expect(lookup.Check(requested) == requested && lookup.Check(requested with { Id = 101 }) is null &&
+        lookup.Check(requested with { Id = 102 }) is null, "explicit producer must own a live artifact");
+    Expect(lookup.Find(90, key, true, false) is { Library: not null, Support: null } &&
+        lookup.Find(90, key, false, true) is { Library: null, Support: not null },
+        "fresh consumer replay and a caller-supplied library disable independent inputs");
+    foreach (var other in new[] { ConsumerArtifacts.Key(revision, "lean-b"), ConsumerArtifacts.Key("other", "lean-a") })
+        Expect(lookup.Find(90, other, true, true) is { Library: null, Support: null },
+            "another verifier or toolchain cannot supply cached inputs");
+    producer["workflow_id"] = 5;
+    listed = false;
+    Expect(lookup.Find(90, key, true, true) is { Library: null, Support: null } && !listed,
+        "automatic lookup ignores other workflows");
+    foreach (var (property, value) in new[] { ("event", "pull_request"), ("event", "workflow_dispatch"),
+        ("head_branch", "patch"), ("conclusion", "failure"), ("status", "in_progress"),
+        ("repository", "Other/Project"), ("head_repository", "Fork/Consumer") })
+    {
+        producer = Run();
+        if (property.EndsWith("repository", StringComparison.Ordinal)) producer[property]!["full_name"] = value;
+        else producer[property] = value;
+        listed = false;
+        Expect(lookup.Find(90, key, true, true) is { Library: null, Support: null } &&
+            lookup.Check(requested) is null && !listed, "ignore untrusted " + property + " " + value);
+    }
+}
+CheckSources();
 
 string Check(string name, bool expected, string matrix = "success", bool multiple = false,
     string? fault = null, bool audit = false, string costs = "")
@@ -458,3 +659,25 @@ void EmptySelection(string matrix, bool success)
 EmptySelection("skipped", true);
 EmptySelection("cancelled", false);
 EmptySelection("failure", false);
+
+sealed class MetadataHandler : HttpMessageHandler
+{
+    internal int Count { get; private set; }
+    internal System.Net.HttpStatusCode Status { get; set; } = System.Net.HttpStatusCode.OK;
+
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Count++;
+        if (request.RequestUri?.Host != "api.github.com" || request.RequestUri.Scheme != "https" ||
+            request.RequestUri.AbsolutePath != "/repos/owner/consumer/actions/runs/123" ||
+            request.Headers.Authorization?.ToString() != "Bearer fixture" || request.Headers.UserAgent.Count == 0)
+            throw new InvalidOperationException("Wrong Actions request.");
+        return new(Status)
+        {
+            Content = new StringContent(Status == System.Net.HttpStatusCode.OK ? "{\"id\":123}" : "fixture")
+        };
+    }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+        throw new NotSupportedException();
+}
