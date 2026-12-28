@@ -78,6 +78,7 @@ internal static partial class Blockers
         internal string[] TypeArguments { get; init; } = [];
         /// <summary>The full names of the extracted methods, each defined from its decoder.</summary>
         internal string[] DecodedMethods { get; init; } = [];
+        internal IReadOnlyList<Throws.Folded> FoldedThrows { get; init; } = [];
     }
 
     static string Option(string[] args, ref int index)
@@ -240,7 +241,7 @@ internal static partial class Blockers
             {
                 var decoded = admission.DecodedMethods ?? throw new InvalidDataException("Missing extraction result");
                 outcomes.Add(new(signature, profileName, "admitted", methods[0].FullName, null, methods.Length, [])
-                    { TypeArguments = typeArguments, DecodedMethods = decoded });
+                    { TypeArguments = typeArguments, DecodedMethods = decoded, FoldedThrows = admission.FoldedThrows });
                 continue;
             }
             var entryFindings = new List<Finding>();
@@ -295,6 +296,11 @@ internal static partial class Blockers
                 method = o.Method, reason = o.Reason,
                 reachableMethods = o.ReachableMethods,
                 decodedMethods = o.DecodedMethods,
+                foldedThrows = o.FoldedThrows.Select(site => new
+                {
+                    method = site.Method, ilOffset = site.Offset, constructor = site.Constructor,
+                    alwaysReadsResource = site.AlwaysReadsResource
+                }),
                 blockers = o.Findings.Select(f => f.Id)
             }),
             methods = methodTable,
@@ -354,6 +360,7 @@ internal static partial class Blockers
     {
         internal string? Symbols => symbols;
         internal string[]? DecodedMethods { get; set; }
+        internal List<Throws.Folded> FoldedThrows { get; } = [];
         internal List<(Mono.Cecil.Cil.Instruction Instruction, object Operand)> Rewrites { get; } = [];
 
         internal PinnedAssemblies RequirePins(string command, string path, string hash,
