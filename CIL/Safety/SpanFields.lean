@@ -283,33 +283,33 @@ theorem spanFieldOperand_ok {memory : Memory} {value result : Value}
        · cases converted; exact .inr ⟨_, rfl⟩)
 #print axioms spanFieldOperand_ok
 
-/-- A holder load reads only ordinary bytes as bytes. Its field must have the declared
-    width and access, and its backing storage must still be live. -/
+/-- A holder load copies ordinary cells without observing uninitialized bytes.
+    Its field must have the declared width and access and live backing storage. -/
 def loadHolder (memory : Memory) (home : Reference) (size : Nat) (field : SpanField) :
     ExecutionResult Value := do
   let stop := field.offset + spanFieldSize
   if size < stop then .error .invalidState else
-    let front ← checkedAt (.address home) field.offset (read memory home field.offset 1)
+    let front ← checkedAt (.address home) field.offset (readSnapshot memory home field.offset 1)
     let address := { home with offset := home.offset + field.offset }
     let view ← checkedAt (.address address) spanFieldSize (loadSpanField memory address)
     if view.width != field.width || view.writable != field.writable then .error .invalidState
     else
       let tail := { home with offset := home.offset + stop }
-      let back ← checkedAt (.address tail) (size - stop) (read memory tail (size - stop) 1)
+      let back ← checkedAt (.address tail) (size - stop) (readSnapshot memory tail (size - stop) 1)
       return .holder (front, back) view
 
-/-- A holder store checks both byte ranges and assigns the view through the reserved slot,
-    including the same lifetime check as a direct field store. -/
+/-- A holder store preserves the initialization flags on both sides of the span.
+    The reserved slot checks the same type and lifetime as a direct field store. -/
 def storeHolder (memory : Memory) (home : Reference) (size : Nat) (field : SpanField)
-    (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView) : ExecutionResult Memory := do
+    (bytes : HolderBytes) (view : SpanView) : ExecutionResult Memory := do
   let stop := field.offset + spanFieldSize
   if bytes.1.length != field.offset || stop + bytes.2.length != size ||
       view.width != field.width || view.writable != field.writable then
     .error .invalidState
   else
-    let first ← checkedAt (.address home) field.offset (write memory home bytes.1 1)
+    let first ← checkedAt (.address home) field.offset (writeSnapshot memory home bytes.1 1)
     let tail := { home with offset := home.offset + stop }
-    let second ← checkedAt (.address tail) bytes.2.length (write first tail bytes.2 1)
+    let second ← checkedAt (.address tail) bytes.2.length (writeSnapshot first tail bytes.2 1)
     let address := { home with offset := home.offset + field.offset }
     checkedAt (.address address) spanFieldSize (storeSpanField second address view)
 

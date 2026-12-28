@@ -96,8 +96,9 @@ decodes to `nop`. Closed method construction requires the next raw instruction t
 `ldelema` with a type operand, even at a dead site. The scalar check also applies
 `readOnlyPrefixMatches` to every reachable prefix. Object loads, stores, initializations, copies
 and sizes decode with their type tokens.
-`ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand, and
-refuses every object opcode but `sizeof` that names a struct with span fields.
+`ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand.
+For a struct with span fields it admits `sizeof` and, with exactly one such field, a typed `ldobj`.
+A parameter home for a struct with a span field must match the computed size and reserve exactly that field.
 For methods with aggregate object instructions, the extractor supplies the named shape fact at
 each site in instruction order. `ObjectOperandsValid.of_sites` checks this sequence against the
 raw body and proves that it covers every distinct operand.

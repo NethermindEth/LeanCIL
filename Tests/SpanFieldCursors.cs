@@ -29,16 +29,30 @@ string Run(string name, int length, bool writable, string memory, string extra =
     $"[.bufferSpan ⟨.address ⟨0, 1⟩, {length}, 1, {writable.ToString().ToLowerInvariant()}⟩{extra}] {memory}";
 string Faults(string run, string fault) =>
     $"(match {run} with | .error ⟨_, _, {fault}⟩ => true | _ => false) = true";
-foreach (var method in metadata.GetType("Examples.SpanFieldCursors").Methods.Where(method => method.IsPublic))
+var methods = metadata.GetType("Examples.SpanFieldCursors").Methods;
+foreach (var method in methods.Where(method => method.IsPublic || method.Name == "ReadParameter"))
 {
     var name = method.Name;
     var output = Path.Combine(root, name);
     Directory.CreateDirectory(output);
     var proof = Path.Combine(output, "Proof.lean");
     var claims = new List<string>();
-    var runtimeMethod = runtime.GetMethod(name)!;
-    if (name == "PutTwo")
+    if (name == "ReadParameter")
     {
+        string Invoke(string argument) => $"CIL.Safety.invoke Extracted.program 512 0 [{argument}] memory";
+        const string position = "List.replicate 4 (0, true)";
+        string Cursor(int width, bool writable, string prefix = position) =>
+            Invoke($".holder ([], {prefix} ++ List.replicate 4 (97, false)) ⟨.address ⟨0, 1⟩, 2, {width}, " +
+                $"{writable.ToString().ToLowerInvariant()}⟩");
+        claims.Add($"({Cursor(1, false)}).map Prod.snd = .ok [.scalar (.i32 {Bytes()[1]})]");
+        claims.Add(Faults(Cursor(1, false, "List.replicate 4 (97, false)"), ".memory .uninitialized _ _"));
+        claims.Add(Faults(Cursor(2, false), ".invalidState"));
+        claims.Add(Faults(Cursor(1, true), ".invalidState"));
+        claims.Add(Faults(Invoke(".scalar (.aggregate (List.replicate 24 0))"), ".invalidState"));
+    }
+    else if (name == "PutTwo")
+    {
+        var runtimeMethod = runtime.GetMethod(name)!;
         var bytes = Bytes();
         runtimeMethod.CreateDelegate<PutBytes>()(bytes.AsSpan(1, 4), 7, 9);
         claims.Add($"({Run(name, 4, true, "memory", ", .scalar (.i32 7), .scalar (.i32 9)")}).map (fun result => " +
@@ -50,7 +64,7 @@ foreach (var method in metadata.GetType("Examples.SpanFieldCursors").Methods.Whe
     }
     else
     {
-        var read = runtimeMethod.CreateDelegate<ReadBytes>();
+        var read = runtime.GetMethod(name)!.CreateDelegate<ReadBytes>();
         foreach (var length in new[] { 2, 5 })
             claims.Add($"({Run(name, length, false, "memory")}).map Prod.snd = " +
                 $".ok [.scalar (.i32 {read(Bytes().AsSpan(1, length))})]");
@@ -75,7 +89,7 @@ foreach (var method in metadata.GetType("Examples.SpanFieldCursors").Methods.Whe
           views := [⟨0, 0, 48, true, false⟩] }
         /-- The cursor reads and writes through the span its field holds, as the runtime does. -/
         """ + "\ntheorem correctness :\n" + string.Join(" ∧\n", claims) +
-        " := by\n  repeat' apply And.intro\n  all_goals rfl\n" +
+        " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n" +
         "#print axioms correctness\nend ExampleProof\n");
     queue.Add(new(method.FullName, proof, output), () => Console.WriteLine("PASS span field cursor: " + name));
 }

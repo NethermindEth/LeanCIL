@@ -86,21 +86,21 @@ theorem Memory.Equivalent.formObject {m n : Memory} (same : m.Equivalent n)
 theorem Memory.Equivalent.loadHolder {m n : Memory} (same : m.Equivalent n)
     (home : Reference) (size : Nat) (field : SpanField) :
     CIL.Safety.loadHolder m home size field = CIL.Safety.loadHolder n home size field := by
-  simp only [CIL.Safety.loadHolder, same.read, same.loadSpanField]
+  simp only [CIL.Safety.loadHolder, same.readSnapshot, same.loadSpanField]
 #print axioms Memory.Equivalent.loadHolder
 
 /-- A holder store checks equivalent permissions, type and lifetime in either memory. -/
 theorem Memory.Equivalent.storeHolder {m n : Memory} (same : m.Equivalent n)
     (home : Reference) (size : Nat) (field : SpanField)
-    (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView) :
+    (bytes : HolderBytes) (view : SpanView) :
     ResultEquivalent Memory.Equivalent (CIL.Safety.storeHolder m home size field bytes view)
       (CIL.Safety.storeHolder n home size field bytes view) := by
   simp only [CIL.Safety.storeHolder]
   split
   · exact .error _
-  · apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+  · apply ResultEquivalent.bind ((same.writeSnapshot _ _ _).mapError _)
     intro _ _ first
-    apply ResultEquivalent.bind ((first.write _ _ _).mapError _)
+    apply ResultEquivalent.bind ((first.writeSnapshot _ _ _).mapError _)
     intro _ _ second
     exact (second.storeSpanField _ _).mapError _
 #print axioms Memory.Equivalent.storeHolder

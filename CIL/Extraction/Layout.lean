@@ -401,10 +401,12 @@ def isModeledExternalLayout (raw : RawLayout) : Bool :=
   else false
 
 /-- CoreCLR repeats the one field of an `[InlineArray(n)]` struct `n` times, ignoring any
-    declared size; it rejects an explicit layout, a nonpositive count or other field counts. -/
+    declared size; it rejects an explicit layout, a nonpositive count or other field counts.
+    A repeated span is rejected too: `ComputedLayout.spans` would record only its first copy. -/
 private def inlineArrayRejected (raw : RawLayout) : Bool :=
   match raw.inlineLength with
-  | some length => raw.explicit || raw.declaredSize > 0 || length == 0 || raw.fields.length != 1
+  | some length => raw.explicit || raw.declaredSize > 0 || length == 0 ||
+      raw.fields.length != 1 || (length > 1 && raw.holdsSpans)
   | none => false
 
 /-- The size of a struct whose fields end at `size` with alignment `alignment`. -/

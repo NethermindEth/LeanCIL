@@ -92,9 +92,12 @@ theorem rejects_explicit_span_field :
         { type := .signed32, offset := some 0 }] }] .scalar = none := by decide
 #print axioms rejects_explicit_span_field
 
+/-- `Tests::Holder` as a type argument. -/
+private def holderType : TypeExpr := .aggregate "Tests::Holder" 0
+
 /-- `Holder.Buffer`. -/
 private def buffer : FieldRef :=
-  { owner := .aggregate "Tests::Holder" 0, index := 0, type := byteSpan, name := name!"Buffer" }
+  { owner := holderType, index := 0, type := byteSpan, name := name!"Buffer" }
 
 /-- The local kind of a `Holder`. -/
 private def holderKind : LocalKind := .structWithSpans 24 [⟨0, 1, false⟩]
@@ -217,11 +220,71 @@ theorem holder_moves :
         (locals := 2) (initial := zero)] 24 0 [view 3, view 5 1] memory).map Prod.snd =
       .ok [view 3] ∧
     (invoke [method [.ldloc 0, .ret] (initial := zero)] 8 0 [] memory).map Prod.snd =
-      .ok [.holder ([], List.replicate 8 0) ⟨.null, 0, 1, false⟩] ∧
+      .ok [.holder ([], List.replicate 8 (0, true)) ⟨.null, 0, 1, false⟩] ∧
     (invoke [method [.ldloc 0, .ret]] 8 0 [] memory).map Prod.snd =
       .error ⟨0, 0, .memory .uninitialized (.address ⟨2, 0⟩) spanFieldSize⟩ := by
   decide +kernel
 #print axioms holder_moves
+
+/-- `Holder.Tag` occupies four bytes after the view and leaves four bytes of padding. -/
+private def holderTag : FieldRef :=
+  { owner := holderType, index := 1, type := .primitive .int32, name := name!"Tag" }
+
+/-- A caller that assigns only the declared fields may pass the holder to a managed callee. -/
+theorem holder_padding_copy :
+    let caller := method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .ldc_i4 7,
+      .stfld holderTag, .ldloc 0, .call (Tests.callee 1), .ret] (links := [(7, .direct 1)])
+    let callee : Method := {
+      code := [.ldarga 0, .ldfld holderTag, .ret]
+      environment, locals := [], parameterHomes := [(0, holderKind)], returnsValue := true }
+    (invoke [caller, callee] 24 0 [view 3] memory).map Prod.snd = .ok [.scalar (.i32 7)] := by
+  decide +kernel
+#print axioms holder_padding_copy
+
+/-- Copying over a zeroed home preserves each unknown byte, even when it contains nonzero bits. -/
+theorem holder_unknown_bytes :
+    let run := fun code bytes =>
+      let copy := method ([.ldarg 0, .stloc 0] ++ code)
+        (initial := .aggregate (List.replicate 24 0))
+      (invoke [copy] 16 0 [.holder ([], bytes) ⟨.null, 0, 1, false⟩] memory).map Prod.snd
+    let padding := List.replicate 4 ((97 : BitVec 8), false)
+    let suffix := List.replicate 4 ((0 : BitVec 8), true) ++ padding
+    run [.ldloc 0, .ret] suffix = .ok [.holder ([], suffix) ⟨.null, 0, 1, false⟩] ∧
+      run [.ldloca 0, .ldfld holderTag, .ret] (padding ++ padding) =
+        .error ⟨0, 3, .memory .uninitialized (.address ⟨2, 16⟩) 4⟩ := by
+  decide +kernel
+#print axioms holder_unknown_bytes
+
+/-- Replace the view in the parameter's home and return its new length. -/
+private def replaceParameter : Method := {
+  code := [.ldarga 0, .ldarg 1, .stfld buffer, .ldarga 0, .ldflda buffer,
+    .call byteLength {}, .ret]
+  environment, locals := [], parameterHomes := [(0, holderKind)], returnsValue := true }
+
+/-- Reassigning the callee's parameter leaves the caller's field unchanged. -/
+theorem holder_parameter_is_private :
+    let caller := method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloc 0, .ldarg 1,
+        .call (Tests.callee 2), .ldloca 0, .ldflda buffer, .call byteLength {}, .add, .ret]
+      (links := [(5, .direct 1)]) (initial := .aggregate (List.replicate 24 0))
+    (invoke [caller, replaceParameter] 40 0 [view 3, view 2 1] memory).map Prod.snd =
+      .ok [.scalar (.i32 5)] := by
+  decide +kernel
+#print axioms holder_parameter_is_private
+
+/-- A parameter cannot change the field type, skip padding or revive expired storage. -/
+theorem holder_parameter_checks :
+    let run := fun backing bytes field =>
+      (invoke [replaceParameter] 16 0 [.holder ([], bytes) field, view 2] backing).map Prod.snd
+    let bytes := List.replicate 8 ((0 : BitVec 8), true)
+    let field : SpanView := ⟨.address ⟨0, 0⟩, 1, 1, false⟩
+    run memory bytes field = .ok [.scalar (.i32 2)] ∧
+      run memory bytes { field with width := 4 } = .error ⟨0, 0, .invalidState⟩ ∧
+      run memory bytes { field with writable := true } = .error ⟨0, 0, .invalidState⟩ ∧
+      run memory [] field = .error ⟨0, 0, .invalidState⟩ ∧
+      run (expire memory 0) bytes field =
+        .error ⟨0, 0, .memory .expiredLifetime (.address ⟨0, 0⟩) 0⟩ := by
+  decide +kernel
+#print axioms holder_parameter_checks
 
 /-- `Fill(ref Holder holder) { byte* pointer = stackalloc byte[2];
     holder.Buffer = new ReadOnlySpan<byte>(pointer, 2); }`. `localloc` needs an otherwise empty
@@ -395,9 +458,6 @@ theorem operands_read_their_fields :
   rfl
 #print axioms operands_read_their_fields
 
-/-- `Tests::Holder` as a type argument. -/
-private def holderType : TypeExpr := .aggregate "Tests::Holder" 0
-
 /-- `Unsafe.As<Holder, long>(ref holder)`, which names the span field's first 8 bytes as a word. -/
 private def asWord : MethodRef := {
   owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
@@ -492,6 +552,25 @@ private def writableSlice : MethodRef := {
 private def writableLength : MethodRef := {
   owner := writableSpan, name := name!"get_Length", hasThis := true, genericArity := 0,
   returnType := .primitive .int32, parameters := [] }
+
+/-- Reassigning a holder changes the target of writes without granting write permission. -/
+theorem holder_parameter_writes :
+    let item : MethodRef := {
+      owner := writableSpan, name := name!"get_Item", hasThis := true, genericArity := 0,
+      returnType := .byref (.primitive .byte), parameters := [.primitive .int32] }
+    let write : Method := {
+      code := [.ldarg 1, .starg 0, .ldarga 0, .ldflda writableBuffer, .ldc_i4 0,
+        .call item {}, .ldc_i4 42, .stind .i1, .ldarg 0, .ret]
+      environment, locals := [], returnsValue := true
+      parameterHomes := [(0, .structWithSpans 24 [⟨0, 1, true⟩])] }
+    let value := fun offset => Safety.Value.holder ([], List.replicate 8 (0, true))
+      ⟨.address ⟨0, offset⟩, 1, 1, true⟩
+    let run := fun backing => (invoke [write] 16 0 [value 0, value 1] backing).map
+      fun (after, result) => (read after ⟨0, 0⟩ 2 1, result)
+    run { repeating with views := [⟨0, 0, 8, true, true⟩] } = .ok (.ok [0, 42], [value 1]) ∧
+      run repeating = .error ⟨0, 7, .memory .unwritable (.address ⟨0, 1⟩) 1⟩ := by
+  constructor <;> rfl
+#print axioms holder_parameter_writes
 
 /-- The casts and span members below resolve to their models. -/
 example : runtimeModel environment .call
@@ -744,6 +823,18 @@ theorem checked_holder_links :
     valid ⟨0, 4, false⟩ = false ∧ valid ⟨0, 1, true⟩ = false := by
   decide
 #print axioms checked_holder_links
+
+/-- A parameter home must reserve the exact field and size of a single-span layout. -/
+theorem checked_holder_parameters :
+    let valid := fun kind layout =>
+      let body := { replaceParameter with parameterHomes := [(0, kind)] }
+      validateLayoutUse environment.rawLayouts environment.layouts body (.parameter 0 layout)
+    valid holderKind 0 ∧ ¬ valid pairKind 1 ∧ ¬ valid (.aggregate 24) 0 ∧
+      ¬ valid holderKind 2 ∧ ¬ valid holderKind 3 ∧
+      ¬ valid (.structWithSpans 24 [⟨8, 1, false⟩]) 0 ∧
+      ¬ valid (.structWithSpans 32 [⟨0, 1, false⟩]) 0 := by
+  decide +kernel
+#print axioms checked_holder_parameters
 
 /-- A static method whose only instruction is the object opcode `opcode` over `type`. -/
 private def objectSite (opcode : Nat) (type : TypeExpr) : RawMethod :=

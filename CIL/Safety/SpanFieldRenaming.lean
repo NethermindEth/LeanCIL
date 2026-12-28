@@ -300,7 +300,7 @@ theorem Memory.Renamed.loadHolder (related : Memory.Renamed mapping scopes sourc
   simp only [CIL.Safety.loadHolder]
   split
   · exact .error _
-  · apply (related.checkedRead home bound field.offset 1 (.address home) field.offset).bind
+  · apply (related.checkedReadSnapshot home bound field.offset 1 (.address home) field.offset).bind
     rintro front _ rfl
     let address := { home with offset := home.offset + field.offset }
     apply ((related.loadSpanField formed address bound).checkedAt (.address address)
@@ -312,7 +312,8 @@ theorem Memory.Renamed.loadHolder (related : Memory.Renamed mapping scopes sourc
     · simp only [AllocationRenaming.spanView, mismatch, Bool.false_eq_true, ite_false]
       let stop := field.offset + spanFieldSize
       let tail := { home with offset := home.offset + stop }
-      apply (related.checkedRead tail bound (size - stop) 1 (.address tail) (size - stop)).bind
+      apply (related.checkedReadSnapshot tail bound (size - stop) 1
+        (.address tail) (size - stop)).bind
       rintro back _ rfl
       exact .ok rfl
 #print axioms Memory.Renamed.loadHolder
@@ -320,7 +321,7 @@ theorem Memory.Renamed.loadHolder (related : Memory.Renamed mapping scopes sourc
 /-- A holder store checks the same byte ranges and reference lifetime in related memories. -/
 theorem Memory.Renamed.storeHolder (related : Memory.Renamed mapping scopes source target)
     (home : Reference) (bound : home.allocation < mapping.sourceLimit)
-    (size : Nat) (field : SpanField) (bytes : List (BitVec 8) × List (BitVec 8))
+    (size : Nat) (field : SpanField) (bytes : HolderBytes)
     (view : SpanView) (viewBound : view.reference.Below mapping.sourceLimit) :
     ResultRenamed mapping (Memory.Renamed mapping scopes)
       (CIL.Safety.storeHolder source home size field bytes view)
@@ -332,10 +333,10 @@ theorem Memory.Renamed.storeHolder (related : Memory.Renamed mapping scopes sour
     simp only [CIL.Safety.storeHolder, AllocationRenaming.spanView, mismatch, ite_true,
       Bool.false_eq_true, ite_false]
   · exact .error _
-  · apply (related.checkedWrite home bound bytes.1 1 (.address home) field.offset).bind
+  · apply (related.checkedWriteSnapshot home bound bytes.1 1 (.address home) field.offset).bind
     intro _ _ first
     let tail := { home with offset := home.offset + (field.offset + spanFieldSize) }
-    apply (first.checkedWrite tail bound bytes.2 1 (.address tail) bytes.2.length).bind
+    apply (first.checkedWriteSnapshot tail bound bytes.2 1 (.address tail) bytes.2.length).bind
     intro _ _ second
     let address := { home with offset := home.offset + field.offset }
     exact (second.storeSpanField address bound view viewBound).checkedAt (.address address)

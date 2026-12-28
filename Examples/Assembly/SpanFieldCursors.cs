@@ -74,6 +74,15 @@ public static class SpanFieldCursors
         return Peek(ref cursor) + cursor.Next();
     }
 
+    public static int NextOfParameter(ReadOnlySpan<byte> data)
+    {
+        var cursor = new ByteCursor(data);
+        cursor.Next();
+        return ReadParameter(cursor) + cursor.Next();
+    }
+
+    static int ReadParameter(ByteCursor cursor) => cursor.Next();
+
     public static int RemainingAfterCopy(ReadOnlySpan<byte> data)
     {
         ByteCursor cursor = new(data);

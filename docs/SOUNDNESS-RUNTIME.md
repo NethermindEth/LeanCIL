@@ -955,6 +955,7 @@ layout audit reads the count for a supported scalar inline array from its defini
 It requires the runtime constructor with one `int` parameter, a prolog of 1, a positive
 little-endian signed length and zero named arguments. A second instance field, an explicit
 layout, a declared size or a duplicate inline attribute is rejected.
+An inline array of more than one span, or of a struct holding one, is rejected as well: a layout row describes the single field, so it cannot place the spans of later elements.
 
 Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate
@@ -980,16 +981,25 @@ The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed
 
 The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; their elements are primitives, enums or integer vectors, and a generic owner's must be primitive.
 Lean gives a span of structs no field type, so the extractor refuses such a field at admission.
-A struct with exactly one span field can also move by value through `ldloc`, `stloc`, `ldobj`, `newobj` and a method return.
-The value carries the ordinary bytes before and after the field separately from its view.
-A load checks that both byte ranges, including padding, are initialized and readable, and revalidates the view.
+A struct with exactly one span field can move by value through `ldloc`, `stloc`, `ldobj`, `newobj`, parameters and returns.
+The value carries snapshots of the ordinary bytes before and after the field separately from its view.
+A load checks read access to both ranges and revalidates the view.
+Each snapshot preserves the bits and initialization flag of every byte, including padding.
+The holder can move after a constructor assigns just its declared fields. Reading an uninitialized byte as data still faults.
 A store checks both byte counts, the field's width and access, and the permissions and lifetime required by `stfld`.
 Each copy has its own position and field while retaining the same backing buffer and view bounds.
+An entry or managed callee that takes the parameter's address or assigns to it receives a private home.
+Lean checks the home's size and its single reserved field's offset, element width and access against the computed layout.
+Entry stores the incoming `.holder` with the same checks as a local copy and rejects ordinary aggregate bytes.
+An argument only loaded by `ldarg` has no home. Its caller supplies the declared shape and the load revalidates the backing storage.
+Replacing the callee's field leaves the caller's field unchanged, while writes through a writable span affect the shared buffer.
 An `in` argument naming the field keeps its address across the call, so another argument that writes the field changes subsequent reads through the first.
 A `.holder` constructor link must match the checked size, field offset, element width and access. Its caller-owned temporary starts zeroed with an empty span and the same slot protection as a local.
 
+`ldfld` reads a field through the holder's address.
+The extractor refuses it on a holder value, as in `ldarg.0; ldfld` of a by-value parameter, because the model reads no field out of a `.holder` value.
 Multiple span fields still require address-only access.
-By-value parameters and `stobj`, `initobj`, `cpobj`, `Unsafe` and `MemoryMarshal` byte transfers of structs with span fields are refused.
+The extractor refuses `stobj`, `initobj`, `cpobj`, `Unsafe` and `MemoryMarshal` byte transfers of structs with span fields.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
 Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 
