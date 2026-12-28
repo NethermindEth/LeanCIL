@@ -1,0 +1,258 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+partial class Program
+{
+    static readonly string[] ReleaseRuntimes = ["linux-x64", "win-x64", "osx-arm64"];
+
+    sealed record ReleasePlan(string Source, string Tag, string Version, bool MainPush, bool Publish)
+    {
+        public const string MarkerPrefix = "<!-- LeanCIL certified library ";
+        public string Marker => MarkerPrefix + Source + " -->";
+
+        public static ReleasePlan For(string key, string reference, string trigger, string? input)
+        {
+            if (!Regex.IsMatch(key, @"\A[0-9a-f]{64}\z")) throw new InvalidDataException("Invalid source key.");
+            var tagged = reference.StartsWith("refs/tags/v", StringComparison.Ordinal);
+            var main = reference == "refs/heads/main" && trigger == "push";
+            var tag = tagged ? reference["refs/tags/".Length..] : main ? MainReleaseTag(key) :
+                string.IsNullOrEmpty(input) ? "v0.0.0-manual" : input;
+            var version = main ? "0.1.0-main." + key[..12] : tag.StartsWith('v') ? tag[1..] : tag;
+            if (version.Length == 0 || !Regex.IsMatch(tag, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+                throw new InvalidDataException("Invalid release tag or package version.");
+            return new(key, tag, version, main, tagged || main);
+        }
+
+        public string[] Outputs(bool needed) =>
+        [
+            "source-key=" + Source, "release-tag=" + Tag, "package-version=" + Version,
+            "prerelease=" + (!Publish || MainPush ? "true" : "false"),
+            "publish-needed=" + (needed ? "true" : "false")
+        ];
+
+        /// <summary>Only the three descriptor/archive pairs and the packed tool may enter a release.</summary>
+        public FileInfo[] CheckedFiles(string directory, string? packages = null)
+        {
+            var root = new DirectoryInfo(directory);
+            var files = new List<FileInfo>();
+            var descriptors = new List<FileInfo>();
+            foreach (var runtime in ReleaseRuntimes)
+            {
+                var descriptor = new FileInfo(Path.Combine(directory, ReleaseDescriptorName(runtime)));
+                var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(
+                    File.ReadAllText(descriptor.FullName), Json);
+                if (asset?.Tag != Tag || asset.LibraryKey == null ||
+                    !Regex.IsMatch(asset.LibraryKey, @"\A[0-9a-f]{64}\z") ||
+                    !ValidReleaseAsset(asset, asset.LibraryKey, runtime))
+                    throw new InvalidDataException("Invalid release descriptor for " + runtime);
+                var archive = new FileInfo(Path.Combine(directory, asset.Archive));
+                if (archive.Length != asset.ArchiveBytes || Sha(archive.FullName) != asset.ArchiveSha256)
+                    throw new InvalidDataException("Release archive does not match descriptor for " + runtime);
+                files.Add(archive);
+                descriptors.Add(descriptor);
+            }
+            if (root.GetFileSystemInfos().Length != files.Count + descriptors.Count)
+                throw new InvalidDataException("Unexpected files in the release directory.");
+            if (packages != null)
+            {
+                var tools = new DirectoryInfo(packages).GetFiles("*.nupkg");
+                if (tools.Length != 1 || !tools[0].Name.StartsWith("Nethermind.LeanCIL.", StringComparison.Ordinal))
+                    throw new InvalidDataException("Expected one LeanCIL tool package.");
+                files.Add(tools[0]);
+            }
+            // A main push skips rebuilding when all three descriptors are present. Upload them last.
+            return [.. files, .. descriptors];
+        }
+    }
+
+    sealed class GitHubReleases : IDisposable
+    {
+        readonly HttpClient client;
+        readonly string repository;
+        static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(30);
+        static readonly TimeSpan UploadLimit = TimeSpan.FromMinutes(5);
+
+        public GitHubReleases(string repository, string token, HttpMessageHandler handler)
+        {
+            if (!Regex.IsMatch(repository, @"\A[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*\z"))
+                throw new InvalidDataException("Invalid release repository.");
+            this.repository = repository;
+            client = new HttpClient(handler)
+            {
+                BaseAddress = new UriBuilder("https", "api.github.com") { Path = $"/repos/{repository}/" }.Uri,
+                Timeout = UploadLimit
+            };
+            client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("LeanCIL/1.0");
+        }
+
+        public void Dispose() => client.Dispose();
+
+        static long ReleaseId(JsonElement release, string tag, bool draft)
+        {
+            var id = release.GetProperty("id").GetInt64();
+            if (id <= 0 || release.GetProperty("tag_name").GetString() != tag ||
+                release.GetProperty("draft").GetBoolean() != draft)
+                throw new InvalidDataException("Unexpected GitHub release.");
+            return id;
+        }
+
+        async Task<long?> Find(string tag)
+        {
+            using var timeout = new CancellationTokenSource(RequestLimit);
+            using var result = await client.GetAsync("releases/tags/" + Uri.EscapeDataString(tag), timeout.Token);
+            if (result.StatusCode == HttpStatusCode.NotFound) return null;
+            result.EnsureSuccessStatusCode();
+            return ReleaseId(await result.Content.ReadFromJsonAsync<JsonElement>(timeout.Token), tag, draft: false);
+        }
+
+        async IAsyncEnumerable<JsonElement> Entries(string resource)
+        {
+            const int pageSize = 100;
+            for (int page = 1; ; page++)
+            {
+                using var timeout = new CancellationTokenSource(RequestLimit);
+                var path = $"{resource}?per_page={pageSize}&page={page}";
+                using var response = await client.GetAsync(path, timeout.Token);
+                response.EnsureSuccessStatusCode();
+                var items = await response.Content.ReadFromJsonAsync<JsonElement>(timeout.Token);
+                foreach (var entry in items.EnumerateArray()) yield return entry;
+                if (items.GetArrayLength() < pageSize) yield break;
+            }
+        }
+
+        sealed record Asset(long Id, bool Uploaded, string? Digest);
+
+        async Task<Dictionary<string, Asset>> Assets(long release)
+        {
+            var assets = new Dictionary<string, Asset>(StringComparer.Ordinal);
+            await foreach (var entry in Entries($"releases/{release}/assets"))
+            {
+                var name = entry.GetProperty("name").GetString()!;
+                var id = entry.GetProperty("id").GetInt64();
+                if (id <= 0) throw new InvalidDataException("Invalid release asset ID.");
+                var digest = entry.TryGetProperty("digest", out var value) ? value.GetString() : null;
+                assets.Add(name, new(id, entry.GetProperty("state").GetString() == "uploaded", digest));
+            }
+            return assets;
+        }
+
+        static bool Complete(IReadOnlyDictionary<string, Asset> assets) => ReleaseRuntimes.All(runtime =>
+            assets.GetValueOrDefault(ReleaseDescriptorName(runtime))?.Uploaded == true);
+
+        public async Task<bool> Complete(string tag) =>
+            await Find(tag) is long id && Complete(await Assets(id));
+
+        static string MainNotes(ReleasePlan plan, string commit) =>
+            plan.Marker + "\n\n" +
+                $"Certified LeanCIL libraries ({string.Join(", ", ReleaseRuntimes)}) for source key " +
+                $"`{plan.Source}` built from `{commit}`. Download `certified-library-release.*.json` " +
+                "into a pinned directory and set `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR`, " +
+                "or install the attached `leancil` tool package.";
+
+        async Task<long> CreateDraft(ReleasePlan plan, string commit)
+        {
+            object data = plan.MainPush
+                ? new { tag_name = plan.Tag, name = "Certified library " + plan.Source, target_commitish = commit,
+                    draft = true, prerelease = true, body = MainNotes(plan, commit) }
+                : new { tag_name = plan.Tag, name = plan.Tag, draft = true, body = plan.Marker + "\n\n",
+                    generate_release_notes = true };
+            using var timeout = new CancellationTokenSource(RequestLimit);
+            using var created = await client.PostAsJsonAsync("releases", data, timeout.Token);
+            created.EnsureSuccessStatusCode();
+            var release = await created.Content.ReadFromJsonAsync<JsonElement>(timeout.Token);
+            return ReleaseId(release, plan.Tag, draft: true);
+        }
+
+        async Task<(long Id, bool Draft, bool Publish)> Destination(ReleasePlan plan, string commit)
+        {
+            if (await Find(plan.Tag) is long published) return (published, false, false);
+            // The by-tag endpoint omits drafts. Resume an interrupted run without publishing a maintainer's draft.
+            await foreach (var release in Entries("releases"))
+            {
+                if (release.GetProperty("tag_name").GetString() != plan.Tag) continue;
+                var draft = release.GetProperty("draft").GetBoolean();
+                var notes = release.GetProperty("body").GetString() ?? "";
+                var own = draft && release.GetProperty("author").GetProperty("login").GetString() ==
+                    "github-actions[bot]" && notes.StartsWith(ReleasePlan.MarkerPrefix, StringComparison.Ordinal);
+                if (own && !notes.StartsWith(plan.Marker, StringComparison.Ordinal))
+                    throw new InvalidDataException("The release draft belongs to a different library source key.");
+                return (ReleaseId(release, plan.Tag, draft), draft, own);
+            }
+            return (await CreateDraft(plan, commit), true, true);
+        }
+
+        static bool Transient(Exception error) => error is TaskCanceledException or HttpIOException ||
+            error is HttpRequestException http && (http.StatusCode == null ||
+                (int)http.StatusCode is 408 or 429 or >= 500);
+
+        async Task Upload(long release, FileInfo file, Asset? existing)
+        {
+            const int attempts = 3;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    // A lost response can leave either a complete upload or a partial starter asset.
+                    if (attempt > 1) existing = (await Assets(release)).GetValueOrDefault(file.Name);
+                    if (existing is { Uploaded: true, Digest: not null } &&
+                        existing.Digest == "sha256:" + Sha(file.FullName))
+                        return;
+                    await UploadOnce(release, file, existing);
+                    return;
+                }
+                catch (Exception error) when (attempt < attempts && Transient(error))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(attempt));
+                }
+            }
+        }
+
+        async Task UploadOnce(long release, FileInfo file, Asset? existing)
+        {
+            // The upload token goes only to GitHub's fixed upload host, never a URL from release metadata.
+            var url = new UriBuilder("https", "uploads.github.com")
+            {
+                Path = $"/repos/{repository}/releases/{release}/assets",
+                Query = "name=" + Uri.EscapeDataString(file.Name)
+            };
+            using var content = new StreamContent(file.OpenRead());
+            content.Headers.ContentType = new("application/octet-stream");
+            if (existing != null)
+            {
+                using var timeout = new CancellationTokenSource(RequestLimit);
+                using var deleted = await client.DeleteAsync("releases/assets/" + existing.Id, timeout.Token);
+                if (deleted.StatusCode != HttpStatusCode.NotFound) deleted.EnsureSuccessStatusCode();
+            }
+            using var result = await client.PostAsync(url.Uri, content);
+            result.EnsureSuccessStatusCode();
+            var saved = await result.Content.ReadFromJsonAsync<JsonElement>();
+            if (saved.GetProperty("name").GetString() != file.Name ||
+                saved.GetProperty("state").GetString() != "uploaded" ||
+                saved.GetProperty("size").GetInt64() != file.Length)
+                throw new InvalidDataException("GitHub did not accept the complete asset " + file.Name);
+        }
+
+        public async Task Publish(ReleasePlan plan, string commit, FileInfo[] files)
+        {
+            if (!plan.Publish || !Regex.IsMatch(commit, @"\A[0-9a-f]{40}\z"))
+                throw new InvalidDataException("Invalid release ref or commit.");
+            var (id, draft, publish) = await Destination(plan, commit);
+            var assets = await Assets(id);
+            // A failed-job rerun can reuse an old plan after a newer push has already published this key.
+            if (plan.MainPush && !draft && Complete(assets)) return;
+            foreach (var file in files) await Upload(id, file, assets.GetValueOrDefault(file.Name));
+            if (!publish) return;
+            using var timeout = new CancellationTokenSource(RequestLimit);
+            // A later push can resume this draft with a different extractor but the same library key.
+            object update = plan.MainPush
+                ? new { draft = false, target_commitish = commit, body = MainNotes(plan, commit) }
+                : new { draft = false };
+            using var result = await client.PatchAsJsonAsync($"releases/{id}", update, timeout.Token);
+            result.EnsureSuccessStatusCode();
+            if (ReleaseId(await result.Content.ReadFromJsonAsync<JsonElement>(timeout.Token), plan.Tag, false) != id)
+                throw new InvalidDataException("Unexpected published release ID.");
+        }
+    }
+}

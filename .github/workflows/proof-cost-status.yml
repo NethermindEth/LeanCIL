@@ -19,27 +19,81 @@ jobs:
       actions: read
       checks: write
     steps:
-      # Fork runs have read-only tokens. Never check out their code or download their artifacts.
+      # Run only the C# in this workflow. No checkout or artifact download.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.100'
       - name: Report missing baselines on the PR
+        working-directory: ${{ runner.temp }}
+        shell: dotnet run --file "{0}"
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        shell: bash
         run: |
-          api="repos/$GITHUB_REPOSITORY"
-          names=$(gh api --paginate "$api/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')
-          prefix="proof-cost-$ATTEMPT-uncompared-"
-          source='(libraries|core|loops|outlines|outlines-components)'
-          while IFS= read -r name; do
-            [[ $name == "$prefix"* ]] || continue
-            missing=${name#"$prefix"}
-            [[ $missing =~ ^$source(,$source){0,4}$ ]] || continue
-            gh api --method POST "$api/check-runs" --silent \
-              -f name='Proof cost' -f head_sha="$HEAD_SHA" -f status=completed -f conclusion=neutral \
-              -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT" \
-              -f "output[title]=Not compared: ${missing//,/, }" \
-              -f 'output[summary]=No compatible baseline was published for these sources. See the proof cost report.'
-            break
-          done <<< "$names"
+          #!/usr/bin/env dotnet
+          #:property PublishAot=false
+          using System.Net.Http.Json;
+          using System.Text.Json;
+          using System.Text.RegularExpressions;
+
+          internal static class ProofCostStatus
+          {
+              static string Input(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
+                  ? value : throw new InvalidDataException("Missing " + name);
+
+              static HttpClient Repository()
+              {
+                  var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+                  {
+                      BaseAddress = new Uri($"{Input("GITHUB_API_URL")}/repos/{Input("GITHUB_REPOSITORY")}/"),
+                      Timeout = TimeSpan.FromSeconds(30)
+                  };
+                  client.DefaultRequestHeaders.Authorization = new("Bearer", Input("GH_TOKEN"));
+                  client.DefaultRequestHeaders.UserAgent.ParseAdd("LeanCIL/1.0");
+                  return client;
+              }
+
+              public static async Task Main()
+              {
+                  using var client = Repository();
+                  await Report(client, long.Parse(Input("RUN_ID")), int.Parse(Input("ATTEMPT")), Input("HEAD_SHA"),
+                      $"{Input("GITHUB_SERVER_URL")}/{Input("GITHUB_REPOSITORY")}");
+              }
+
+              internal static async Task Report(HttpClient client, long run, int attempt, string head, string repository)
+              {
+                  if (run <= 0 || attempt <= 0 || !Regex.IsMatch(head, @"\A[0-9a-f]{40}\z"))
+                      throw new InvalidDataException("Invalid verification run identity.");
+                  string[] allowed = ["libraries", "core", "loops", "outlines", "outlines-components"];
+                  var prefix = $"proof-cost-{attempt}-uncompared-";
+                  const int pageSize = 100;
+                  for (int page = 1; ; page++)
+                  {
+                      var path = $"actions/runs/{run}/artifacts?per_page={pageSize}&page={page}";
+                      var response = await client.GetFromJsonAsync<JsonElement>(path);
+                      var items = response.GetProperty("artifacts");
+                      foreach (var artifact in items.EnumerateArray())
+                      {
+                          var name = artifact.GetProperty("name").GetString() ?? "";
+                          if (!name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                          var sources = name[prefix.Length..].Split(',');
+                          if (sources.Length > allowed.Length || !sources.All(allowed.Contains)) continue;
+                          using var check = await client.PostAsJsonAsync("check-runs", new
+                          {
+                              name = "Proof cost", head_sha = head, status = "completed", conclusion = "neutral",
+                              details_url = $"{repository}/actions/runs/{run}/attempts/{attempt}",
+                              output = new
+                              {
+                                  title = "Not compared: " + string.Join(", ", sources),
+                                  summary = "No compatible baseline was published for these sources. See the proof cost report."
+                              }
+                          });
+                          check.EnsureSuccessStatusCode();
+                          return;
+                      }
+                      if (items.GetArrayLength() < pageSize) break;
+                  }
+              }
+          }

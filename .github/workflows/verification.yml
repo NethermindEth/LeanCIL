@@ -38,6 +38,8 @@ jobs:
           dotnet run --file scripts/TestSelectVerification.cs
           dotnet run --file scripts/TestVerificationWorkflow.cs
           dotnet run --file scripts/TestToolchain.cs
+          dotnet run --file scripts/TestMaintenance.cs
+          dotnet run --file scripts/TestReleasePublication.cs
           dotnet run --file scripts/TestVerificationGroup.cs -c Release
           dotnet run --file scripts/TestFindCertifiedLibrary.cs
           dotnet run --file scripts/TestLibraryArchive.cs -c Release

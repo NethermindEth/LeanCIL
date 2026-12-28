@@ -695,10 +695,19 @@ Test("certified library binding, main republication and observability", () =>
         Require(workflow.Contains(text, StringComparison.Ordinal), "Missing workflow binding: " + text);
     var status = File.ReadAllText(Path.Combine(root, ".github/workflows/proof-cost-status.yml"));
     Require(status.Contains("workflow_run:") && status.Contains("github.event.workflow_run.head_sha") &&
-        status.Contains("proof-cost-" + dollar + "ATTEMPT-uncompared-") && status.Contains("conclusion=neutral") &&
-        status.Contains(string.Join('|', new[] { "libraries" }.Concat(VerificationSuites.ProofSuites))) &&
+        status.Contains("github.event.workflow_run.event == 'pull_request'") &&
+        status.Contains("github.event.workflow_run.path == '.github/workflows/verification.yml'") &&
+        status.Contains("checks: write") && status.Contains("actions: read") &&
+        status.Contains("proof-cost-{attempt}-uncompared-") && status.Contains("conclusion = \"neutral\"") &&
+        status.Contains(string.Join(", ", new[] { "libraries" }.Concat(VerificationSuites.ProofSuites)
+            .Select(source => $"\"{source}\""))) &&
         !status.Contains("actions/checkout") && !status.Contains("download-artifact"),
         "The neutral check must recognize every proof source without checking out or downloading PR content");
+    var cleanup = File.ReadAllText(Path.Combine(root, ".github/workflows/cache-cleanup.yml"));
+    Require(cleanup.Contains("pull_request_target:") && cleanup.Contains("types: [closed]") &&
+        cleanup.Contains("actions: write") && cleanup.Contains("pull-requests: read") &&
+        cleanup.Contains("github.event.pull_request.number") && !cleanup.Contains("actions/checkout") &&
+        !cleanup.Contains("download-artifact"), "Only the trusted workflow may remove closed and expired PR caches");
     // A run measures only its own tree: checking out and verifying a merge base cost a shared runner
     // most of an hour.
     Require(!workflow.Contains("git worktree", StringComparison.Ordinal), "A job checks out a second tree");

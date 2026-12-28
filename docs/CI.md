@@ -537,12 +537,35 @@ the extractor in `Release` and runs
 any method the extractor admits and reporting refused methods and diagnostics in the job summary
 and uploaded `artifacts/SelfAdmission/` files.
 
-The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushed
-`v*` tags and on manual dispatch. It installs the pinned Lean toolchain, certifies `CIL` and
-`StrictBinding` with `scripts/PrepareLibrary.cs`, packages the release archive and descriptor with
-`scripts/PackageCertifiedLibrary.cs`, verifies the release roundtrip with `Tests/LibraryRelease.cs`,
-packs `Extractor/Extractor.csproj` with the generated descriptor embedded, and uploads the release
-assets to the tag's GitHub release.
+## Maintenance and releases
+
+The hosted maintenance jobs install the SDK pinned in `global.json` with `actions/setup-dotnet`.
+They need the Actions token, HTTPS access to GitHub and, when the SDK is missing, access to
+Microsoft's .NET download hosts. The two jobs below run the C# in the
+trusted workflow directly from runner temporary storage, without a checkout or artifact download.
+
+- `cache-cleanup.yml` has Actions write and pull request read access. Closing a PR removes
+  caches for its merge ref. The hourly sweep and manual runs also catch late writes to closed PRs
+  and remove caches for open PRs after 24 hours without access.
+- `proof-cost-status.yml` has Actions read and checks write access. It uses the triggering
+  verification run and attempt to post the [neutral check](#proof-cost) on the PR head.
+
+The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushes to
+`main`, `v*` tags and manual dispatch. A main push skips the build if all three platform descriptors
+are already uploaded for its [source key](performance/LibraryDistribution.md). Otherwise each
+platform installs the pinned Lean toolchain, certifies `CIL` and `StrictBinding`, packages the library
+and verifies the roundtrip with `Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each
+archive against its descriptor and packs one tool with all three descriptors.
+
+A manual run on a branch uploads only the workflow bundle and platform artifacts. The release
+step uses a contents write token only on a release tag or a push to `main`. New releases stay in
+draft until all uploads succeed. An interrupted run can resume the workflow's draft. Uploads
+to an existing maintainer draft leave it unpublished. Reruns keep identical and unrelated
+assets, retry transient failures and replace incomplete uploads. An older main run skips
+publication if a later push has already published all three descriptors for the same key.
+Run `dotnet run --file scripts/TestMaintenance.cs` and
+`dotnet run --file scripts/TestReleasePublication.cs` to check the operations with simulated
+GitHub responses. These tests use no credentials.
 
 Downstream libraries check their own compatibility with LeanCIL in their own CI, pinning a
 LeanCIL revision and advancing it through a reviewed change; LeanCIL's checks build no consumer.
