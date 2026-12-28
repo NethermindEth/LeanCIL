@@ -127,26 +127,66 @@ Console.WriteLine("PASS mixed delegate cache rejected");
 const string repeatSelector = "Strings::Repeat(System.Int32,System.Char)";
 
 // The search for other cache accesses covers the whole module, but it resolves only fields that can be a cache.
-var unrelated = Path.Combine(root, "UnpinnedField");
-Directory.CreateDirectory(unrelated);
-var unrelatedDll = Path.Combine(unrelated, "Examples.dll");
-using (var module = ModuleDefinition.ReadModule(assembly))
+// Vendor may forward a name it shares with the cache's class to this module, so that reference is refused.
+foreach (var (unpinned, refusal) in new[]
 {
-    var vendor = new AssemblyNameReference("Vendor", new Version(1, 0, 0, 0));
-    module.AssemblyReferences.Add(vendor);
-    var box = new TypeReference("Vendor", "Box", module, vendor);
-    var read = new MethodDefinition("ReadVendor", Mono.Cecil.MethodAttributes.Public |
-        Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
-    read.Parameters.Add(new ParameterDefinition(box));
-    var il = read.Body.GetILProcessor();
-    il.Emit(OpCodes.Ldarg_0);
-    il.Emit(OpCodes.Ldfld, new FieldReference("Value", module.TypeSystem.Int32, box));
-    il.Emit(OpCodes.Ret);
-    module.GetType("Examples.Strings").Methods.Add(read);
-    module.Write(unrelatedDll);
+    ("UnpinnedField", null),
+    ("UnpinnedNamesake", null),
+    ("UnpinnedCache", "Unpinned assembly reference: Vendor"),
+})
+{
+    var output = Path.Combine(root, unpinned);
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var vendor = new AssemblyNameReference("Vendor", new Version(1, 0, 0, 0));
+        module.AssemblyReferences.Add(vendor);
+        var strings = module.GetType("Examples.Strings");
+        var read = new MethodDefinition("ReadVendor", Mono.Cecil.MethodAttributes.Public |
+            Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+        var il = read.Body.GetILProcessor();
+        switch (unpinned)
+        {
+            case "UnpinnedField":
+                var box = new TypeReference("Vendor", "Box", module, vendor);
+                read.Parameters.Add(new ParameterDefinition(box));
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, new FieldReference("Value", module.TypeSystem.Int32, box));
+                break;
+            case "UnpinnedNamesake":
+                var inner = new TypeDefinition("", "Inner", Mono.Cecil.TypeAttributes.NestedPrivate,
+                    module.TypeSystem.Object);
+                inner.Fields.Add(new FieldDefinition("Value", Mono.Cecil.FieldAttributes.Public |
+                    Mono.Cecil.FieldAttributes.Static, module.TypeSystem.Int32));
+                strings.NestedTypes.Add(inner);
+                il.Emit(OpCodes.Ldsfld, new FieldReference("Value", module.TypeSystem.Int32, VendorNested("Inner")));
+                break;
+            case "UnpinnedCache":
+                var lambdas = VendorNested("<>c");
+                il.Emit(OpCodes.Ldsfld, new FieldReference("<>9", lambdas, lambdas));
+                break;
+            default: throw new InvalidOperationException("Unknown unpinned field fixture: " + unpinned);
+        }
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ret);
+        strings.Methods.Add(read);
+        module.Write(dll);
+
+        TypeReference VendorNested(string name) => new("", name, module, vendor)
+        {
+            DeclaringType = new TypeReference("Examples", "Strings", module, vendor)
+        };
+    }
+    var result = Execute(["dotnet", ExtractorPath, "extract", dll, repeatSelector, output]);
+    var extracted = File.Exists(Path.Combine(output, "Extracted.lean"));
+    if (refusal is null ? result.Code != 0 || !extracted
+        : result.Code != 1 || extracted || !result.Output.Contains(refusal, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException($"Unexpected delegate cache result beside {unpinned}\n{result.Output}");
+    }
+    Console.WriteLine($"PASS delegate cache {(refusal is null ? "beside" : "refused beside")} {unpinned}");
 }
-Run(["dotnet", ExtractorPath, "extract", unrelatedDll, repeatSelector, unrelated]);
-Console.WriteLine("PASS delegate cache beside a field of an unpinned assembly");
 
 foreach (var (mutation, expected) in new[]
 {

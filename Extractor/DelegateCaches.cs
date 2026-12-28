@@ -214,8 +214,7 @@ internal static class DelegateCaches
         var receiverField = fold.Receiver.Resolve() ?? throw Refusal(fold, "the receiver field resolves");
         var target = Definition(fold.Target) ?? throw Refusal(fold, "the target resolves");
         var owner = receiverField.DeclaringType;
-        if (!owner.IsNestedPrivate || !owner.CustomAttributes.Any(attribute =>
-                attribute.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+        if (!OwnsCaches(owner))
         {
             throw Refusal(fold, "a private compiler-generated class owns the cache");
         }
@@ -259,6 +258,11 @@ internal static class DelegateCaches
         }
     }
 
+    // Whether `type` is a private class the compiler generated, the only owner of an admitted cache and receiver.
+    static bool OwnsCaches(TypeDefinition type) =>
+        type.IsNestedPrivate && type.CustomAttributes.Any(attribute =>
+            attribute.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
+
     // The definition a target names, before any specialization of its owner.
     static MethodDefinition? Definition(MethodReference target) =>
         target.Resolve() is { } resolved ? MethodSpecialization.Definition(resolved) : null;
@@ -281,14 +285,15 @@ internal static class DelegateCaches
             _ => true
         });
 
-    // Every access of a private nested class's static field in the module, with the method holding it, by its field.
-    // `Validate` admits no other cache or receiver. Resolving any other field could need an unpinned assembly.
+    // Every access in the module of a static field that `Validate` can admit, with the method holding it, by its field.
+    // Resolving any other field could need an unpinned assembly.
+    // A reference is matched by name whatever its scope, since another assembly can forward it to this module.
     static Dictionary<FieldDefinition, List<(MethodDefinition Method, Instruction Site)>> Uses(
         ModuleDefinition module) =>
         uses.GetValue(module, static module =>
         {
             Dictionary<FieldDefinition, List<(MethodDefinition, Instruction)>> accesses = [];
-            var candidates = module.GetTypes().Where(type => type.IsNestedPrivate).SelectMany(type => type.Fields)
+            var candidates = module.GetTypes().Where(OwnsCaches).SelectMany(type => type.Fields)
                 .Where(field => field.IsStatic).Select(field => (field.DeclaringType.FullName, field.Name)).ToHashSet();
             foreach (var method in module.GetTypes().SelectMany(type => type.Methods).Where(method => method.HasBody))
             {

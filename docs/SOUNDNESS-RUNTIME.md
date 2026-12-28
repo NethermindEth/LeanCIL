@@ -910,7 +910,8 @@ The decoder folds the window into the `ldftn` alone, whose method pointer is the
 Lean checks the window's shape: the store names the cache the window loads, both static fields belong to the lambda's declaring class, the branch lands on the call, the constructor is the delegate's `(object, native int)` constructor, the delegate is the call's last parameter, and no branch or handler enters the window.
 The fold is equivalent to the runtime's run when both delegates the window can pass invoke the same method with an equivalent receiver, which needs two facts about the whole module that the extractor checks and Lean trusts (`DelegateCaches`).
 Every load and store of the cache in the module is a window of the same lambda and singleton, so the cache holds null or such a delegate.
-The search resolves only references that name a static field of a private nested class, so other code in the module may use fields of unpinned assemblies.
+The search resolves only references that name a static field of a private compiler-generated nested class, so other code in the module may use fields of unpinned assemblies.
+A reference through an unpinned assembly to a field with such a name is refused, since that assembly could forward it to the cache.
 The singleton is a `static readonly` field of the lambda's class that only that class's static constructor stores, and that constructor is [unobservable](SOUNDNESS-SPEC.md), so the delegate's receiver is a field-less `<>c` instance that the lambda never reads.
 The extractor requires a private compiler-generated nested class, shared fields and no `UnsafeAccessor` methods in the module.
 As with readonly storage, the model excludes writes from outside the module through reflection or other unmodeled access.
