@@ -20,7 +20,9 @@ def method2Signature : String := "System.UInt64 Outcomes.Calls::Percent(System.U
                                       locals := [], code :=
   [.ldarg 0, .call (Tests.callee 1) {}, .brfalse 5, .ldarg 0, .ret, .nop, .nop,
       .throw (some .argument)] }
-@[cil_code] def method2 : Method := { returnsValue := true, locals := [], code :=
+@[cil_code] def method2 : Method := {
+  declared := { parameters := [.primitive .uint64], returnType := .primitive .uint64 }
+  returnsValue := true, locals := [], code :=
   [.ldarg 0, .ldc_i4 (BitVec.ofInt 32 100), .conv_i8, .ble_un 7, .nop, .nop,
     .throw (some .argumentOutOfRange), .ldarg 0, .ret] }
 @[cil_code] def program : Program := [method0, method1, method2]
@@ -90,6 +92,38 @@ theorem percent_holds : percentContract.Holds Extracted.program percent := by
   · have bound : ¬ v ≤ 100#64 := within
     simp only [percentContract, within, ite_false]
     cil_raise_steps [bound]
+
+/-- A permitted value reaches the normal return at the inclusive bound. -/
+theorem percent_returns : percentContract.HasReturn Extracted.program percent :=
+  percent_holds.hasReturn 100 Memory.empty_wellFormed rfl trivial rfl
+#print axioms percent_returns
+
+/-- The next value witnesses the actual exception, independently of the normal witness. -/
+theorem percent_raises : percentContract.HasException Extracted.program percent :=
+  percent_holds.hasException 101 Memory.empty_wellFormed rfl trivial
+    (exception := .runtime .argumentOutOfRange) rfl
+#print axioms percent_raises
+
+/-- An entry witness cannot silently omit a parameter or supply a word of a different width. -/
+theorem witness_signature :
+    witnessArguments Extracted.program percent [] = false ∧
+    witnessArguments Extracted.program percent [.scalar (.i32 0)] = false ∧
+    witnessArguments Extracted.program percent [.scalar (.i64 1), .scalar (.i64 2)] = false ∧
+    witnessArguments Extracted.program 3 [.scalar (.i64 1)] = false :=
+  ⟨rfl, rfl, rfl, rfl⟩
+#print axioms witness_signature
+
+/-- With a contradictory precondition even the real return of Percent supplies no witness. -/
+theorem vacuous_has_no_witness :
+    let empty := { percentContract with pre := fun _ _ => False }
+    empty.Holds Extracted.program percent ∧ ¬ empty.HasReturn Extracted.program percent ∧
+      ¬ empty.HasException Extracted.program percent := by
+  refine ⟨fun _ _ impossible => False.elim impossible, ?_, ?_⟩
+  · rintro ⟨_, _, _, _, impossible, _⟩
+    exact impossible
+  · rintro ⟨_, _, _, _, impossible, _⟩
+    exact impossible
+#print axioms vacuous_has_no_witness
 
 /-- All three outcomes come from `Percent`'s contract; its body is not unfolded. Zero returns
     from the callee and then raises in this caller. -/

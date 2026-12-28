@@ -88,6 +88,40 @@ theorem OutcomeContract.Holds.normal {Input Output : Type} {c : OutcomeContract 
   fun input initial permitted =>
     WP.adequate.mpr (holds.returning permitted (never input initial permitted))
 
+/-- One permitted input selects the normal outcome and returns within the contract. -/
+def OutcomeContract.HasReturn {Input Output : Type} (c : OutcomeContract Input Output)
+    (program : CIL.Program) (method : Nat) : Prop :=
+  ∃ input initial, Memory.WellFormed initial ∧ witnessArguments program method (c.args input) ∧
+    c.pre input initial ∧ c.raises input initial = none ∧ ∃ fuel final values,
+      invoke program fuel method (c.args input) initial = .ok (final, values) ∧
+      Confined (c.footprint input) initial final ∧ c.Returns input initial final values
+
+/-- One permitted input selects and reaches the declared exception. -/
+def OutcomeContract.HasException {Input Output : Type} (c : OutcomeContract Input Output)
+    (program : CIL.Program) (method : Nat) : Prop :=
+  ∃ input initial, Memory.WellFormed initial ∧ witnessArguments program method (c.args input) ∧
+    c.pre input initial ∧ ∃ exception, c.raises input initial = some exception ∧
+      Raises program method (c.args input) initial exception
+
+/-- A normal witness requires an input on the contract's normal path. -/
+theorem OutcomeContract.Holds.hasReturn {Input Output : Type} {c : OutcomeContract Input Output}
+    {program : CIL.Program} {method : Nat} (holds : c.Holds program method)
+    (input : Input) {initial : Memory} (formed : initial.WellFormed)
+    (args : witnessArguments program method (c.args input) = true) (pre : c.pre input initial)
+    (normal : c.raises input initial = none) : c.HasReturn program method :=
+  ⟨input, initial, formed, args, pre, normal, holds.returning pre normal⟩
+#print axioms OutcomeContract.Holds.hasReturn
+
+/-- An exceptional witness requires an input selecting that exception. -/
+theorem OutcomeContract.Holds.hasException {Input Output : Type} {c : OutcomeContract Input Output}
+    {program : CIL.Program} {method : Nat} (holds : c.Holds program method)
+    (input : Input) {initial : Memory} (formed : initial.WellFormed)
+    (args : witnessArguments program method (c.args input) = true) (pre : c.pre input initial)
+    {exception : ExceptionIdentity} (raised : c.raises input initial = some exception) :
+    c.HasException program method :=
+  ⟨input, initial, formed, args, pre, exception, raised, holds.raising pre raised⟩
+#print axioms OutcomeContract.Holds.hasException
+
 /-- How a settled outcome at `input` from `initial` fails `c`: where `c` names an exception,
     anything but a throw of it; otherwise what `MethodContract.Violates` says. -/
 def OutcomeContract.Violates {Input Output : Type} (c : OutcomeContract Input Output)

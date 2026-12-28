@@ -450,7 +450,27 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     static readonly string[] ApprovedAxioms = ["propext", "Quot.sound", "Classical.choice"];
 
     /// <summary>A reviewed contract constant and the SHA-256 of its canonical declaration closure.</summary>
-    internal sealed record ContractPin(string constant, string sha256);
+    internal sealed record ContractPin(string constant, string sha256,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessRequest? witness = null);
+
+    /// <summary>A separate theorem witnessing one permitted execution of the reviewed contract.</summary>
+    internal sealed record WitnessRequest(string theorem, string kind)
+    {
+        internal string? Predicate => kind switch
+        {
+            "method-return" => "CIL.Safety.MethodContract.HasReturn",
+            "outcome-return" => "CIL.Safety.OutcomeContract.HasReturn",
+            "outcome-exception" => "CIL.Safety.OutcomeContract.HasException",
+            _ => null
+        };
+    }
+
+    /// <summary>A single witnessed execution says nothing about coverage of the input domain.</summary>
+    sealed record WitnessAudit(string theorem, string kind, string[] axioms)
+    {
+        public string scope => "oneModelExecution";
+        public string domainCoverage => "notChecked";
+    }
 
     sealed record AuditRequest(string name, object? type = null, string[]? axioms = null,
         bool statement = false, bool refutation = false, string[]? allowedModules = null, bool term = false,
@@ -525,7 +545,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     sealed record AuditedTheorem(string name, string? error, string[]? axioms, string? statement,
         AuditRefutation? refutes,
         JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null,
-        AuditClaim? holds = null, [property: JsonIgnore] ContractPin? pin = null);
+        AuditClaim? holds = null, [property: JsonIgnore] ContractPin? pin = null,
+        [property: JsonIgnore] WitnessAudit? witness = null);
 
     /// <summary>
     /// What a gate asks of a verified theorem's statement: its <c>term</c>, to compare other statements with, or
@@ -551,7 +572,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// </summary>
     sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch,
         AuditClaim? holds = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null);
 
     /// <summary>
     /// A theorem that verified but that the kernel did not accept at the statement its request expected, so it
@@ -561,15 +583,26 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         $"Verified statement does not match the requested contract: {mismatch}");
 
     static StatementIdentity Identity(AuditedTheorem audited) =>
-        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds, audited.pin);
+        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds, audited.pin,
+            audited.witness);
     sealed record AuditConstantRequest(string name, object value, object? type = null, string[]? axioms = null);
     sealed record AuditedInterfaces(string? error);
     sealed record AuditedClosure(string name, string? error, string? kind, string? canonical);
 
+    // The witness predicate lives in the same framework module as the pinned Holds predicate.
+    // Keep the proof's import closure so a neighboring proof cannot supply a missing witness.
+    static AuditRequest WitnessTheorem(AuditRequest proof, ContractPin pin, WitnessRequest witness)
+    {
+        var predicate = witness.Predicate ?? throw new InvalidDataException("Unsupported execution witness.");
+        var type = new { app = new object[] { AuditConstant(predicate), "_", "_", AuditConstant(pin.constant),
+            AuditConstant(ExtractedProgram), new { nat = 0 } } };
+        return new(witness.theorem, type, ApprovedAxioms, allowedModules: proof.allowedModules);
+    }
+
     /// <summary>Production must prove the named contract at the extracted entry. A variant must
     /// prove or refute production's statement with the same contract definitions in its own image.</summary>
     static AuditedTheorem CheckPinnedContract(AuditRequest request, AuditedTheorem proof,
-        ContractPin pin, AuditedClosure closure)
+        ContractPin pin, AuditedClosure closure, AuditedTheorem? execution)
     {
         if (proof.error is not null) return proof;
         AuditedTheorem Reject(string reason) =>
@@ -594,7 +627,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         }
         else if (request.expected is null || proof.matches != true)
             return Reject(proof.mismatch ?? "no matching production statement");
-        return proof with { pin = pin };
+        if (pin.witness is not { } witness) return proof with { pin = pin };
+        if (closure.kind != (witness.kind == "method-return" ? "method" : "outcome"))
+            return Reject($"unsupported execution witness {witness.kind} for a {closure.kind} contract");
+        if (execution is null || execution.name != witness.theorem || execution.error is not null ||
+            execution.axioms is null || execution.axioms.Any(axiom => !ApprovedAxioms.Contains(axiom)))
+            return Reject($"execution witness {witness.theorem} failed: {execution?.error ?? "missing audit"}");
+        return proof with { pin = pin, witness = new(witness.theorem, witness.kind, execution.axioms) };
     }
     sealed record AuditNamespaces(string[] prefixes, string[] axioms);
     sealed record AuditedNamespaces(int count, Dictionary<string, int> prefixes, Dictionary<string, int> modules, string[] axioms,
@@ -641,10 +680,15 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             constants ??= [];
             interfaces ??= [];
             closures ??= [];
-            bool pinned = theorems.Any(theorem => theorem.pin is not null);
+            var requested = theorems;
+            bool pinned = requested.Any(theorem => theorem.pin is not null);
             if (pinned)
-                closures = [.. closures.Concat(theorems.Where(t => t.pin is not null)
+            {
+                closures = [.. closures.Concat(requested.Where(t => t.pin is not null)
                     .Select(t => t.pin!.constant)).Distinct(StringComparer.Ordinal)];
+                theorems = [.. requested, .. requested.Where(t => t.pin?.witness is not null)
+                    .Select(t => WitnessTheorem(t, t.pin!, t.pin!.witness!))];
+            }
             File.WriteAllText(request, JsonSerializer.Serialize(new { modules, theorems, constants, interfaces,
                 closures = closures.Select(name => new { name }), namespaces, replayTargets }, AuditJson));
             Run([executable, request, result], leanPath: leanPath, environment: LeanEnvironment,
@@ -665,10 +709,16 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             if (pinned)
             {
                 var byName = audited.closures.ToDictionary(closure => closure.name, StringComparer.Ordinal);
-                for (int i = 0; i < theorems.Length; i++)
-                    if (theorems[i].pin is { } pin)
-                        audited.theorems[i] = CheckPinnedContract(theorems[i], audited.theorems[i],
-                            pin, byName[pin.constant]);
+                int nextWitness = requested.Length;
+                for (int i = 0; i < requested.Length; i++)
+                {
+                    if (requested[i].pin is not { } pin) continue;
+                    var execution = pin.witness is null ? null : audited.theorems[nextWitness++];
+                    audited.theorems[i] = CheckPinnedContract(requested[i], audited.theorems[i],
+                        pin, byName[pin.constant], execution);
+                }
+                // Callers address the original theorem list by position, including the extraction certificate.
+                audited = audited with { theorems = audited.theorems[..requested.Length] };
             }
             if (replayTargets is not null) LogAuditFused(audited.fused, modules);
             return audited;

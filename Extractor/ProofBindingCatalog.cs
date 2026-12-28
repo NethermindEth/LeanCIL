@@ -360,8 +360,11 @@ partial class Program
         var pin = pattern.expectedContract;
         if (pin is not null && (string.IsNullOrWhiteSpace(pin.constant) || string.IsNullOrWhiteSpace(pin.sha256)))
             throw new InvalidDataException($"{owner}: expectedContract requires constant and sha256.");
+        if (pin?.witness is { } witness && string.IsNullOrWhiteSpace(witness.theorem))
+            throw new InvalidDataException($"{owner}: an execution witness requires a theorem.");
         string[] patterns = [pattern.name, pattern.method, .. pattern.profiles, pattern.proof, pattern.theorem,
-            .. pin is null ? Array.Empty<string>() : [pin.constant, pin.sha256]];
+            .. pin is null ? Array.Empty<string>() : [pin.constant, pin.sha256],
+            .. pin?.witness is { } requested ? new[] { requested.theorem } : []];
         var assignMatchKeys = assigns.SelectMany(assign => assign.Match.Keys).ToHashSet(StringComparer.Ordinal);
         var directReferenced = patterns.Prepend(template).SelectMany(TemplateReferences)
             .Concat(assignMatchKeys).ToHashSet(StringComparer.Ordinal);
@@ -380,7 +383,8 @@ partial class Program
             }
             var name = Fill(pattern.name, "gate name");
             var expected = pin is null ? null : new ContractPin(Fill(pin.constant, "contract constant"),
-                Fill(pin.sha256, "contract digest"));
+                Fill(pin.sha256, "contract digest"), pin.witness is not { } proofOfExecution ? null :
+                    proofOfExecution with { theorem = Fill(proofOfExecution.theorem, "execution witness") });
             ValidateContractPin(name, expected, pattern.variants);
             var method = Fill(pattern.method, "method");
             var profiles = pattern.profiles.Select(profile => Fill(profile, "profile")).ToArray();

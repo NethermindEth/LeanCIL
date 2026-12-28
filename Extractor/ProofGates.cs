@@ -70,7 +70,8 @@ partial class Program
         string? program, GateRefutationResult? refutation, GateStatement? statement,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract[]? assumes = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null);
 
     [JsonConverter(typeof(JsonStringEnumConverter<ContractKind>))]
     enum ContractKind
@@ -555,6 +556,9 @@ partial class Program
             else if (pins.TryGetValue(id, out var pin) && passing.Contains(results[0].Row.status) &&
                 results[0].Row.expectedContract != pin)
                 problems.Add($"FAILED {id} (missing or different expected contract {pin.constant})");
+            else if (pin?.witness is { } witness && passing.Contains(results[0].Row.status) &&
+                (results[0].Row.status != "verified" || !WitnessMatches(witness, results[0].Row.nonVacuity)))
+                problems.Add($"FAILED {id} (missing or different execution witness {witness.theorem})");
             else if (!passing.Contains(results[0].Row.status))
             {
                 var row = results[0].Row;
@@ -697,9 +701,14 @@ partial class Program
                 gates.OutputRoot, options, [.. statements.Skip(start).Take(end - start)]);
         Report? Verified(int? index) => index is { } at ? run.Verified[at] : null;
         // A compared variant also depends on production when the selection omits production itself.
-        static string? ContractProblem(GateRow row, Report proved) =>
-            row.Pin is { } pin && proved.statementIdentity?.expectedContract != pin
-                ? $"No audit of the expected contract {pin.constant} for {row.Name}." : null;
+        static string? ContractProblem(GateRow row, Report proved)
+        {
+            if (row.Pin is not { } pin) return null;
+            if (proved.statementIdentity?.expectedContract != pin)
+                return $"No audit of the expected contract {pin.constant} for {row.Name}.";
+            return pin.witness is { } witness && !WitnessMatches(witness, proved.statementIdentity.nonVacuity)
+                ? $"No audit of the execution witness {witness.theorem} for {row.Name}." : null;
+        }
         var invalidClaims = new Dictionary<GateRow, string>();
         foreach (var (row, index) in requestIndex)
         {
@@ -933,6 +942,11 @@ partial class Program
                 throw new InvalidDataException("Invalid or duplicate gate entry " + gate.name + "; a gate gives " +
                     "one of assembly or build, or takes it from defaults.");
             ValidateContractPin(gate.name, gate.expectedContract, gate.variants);
+            if (gate.expectedContract?.witness is not null &&
+                (gate.imports is { Length: > 0 } || gate.interfaceContracts is { Length: > 0 } ||
+                    gate.assumptions is not null))
+                throw new InvalidDataException(
+                    $"Gate {gate.name} cannot witness execution under imported or assumed contracts.");
             var gatePlan = Plan(gate.name, gate.build);
             var (imports, interfaces) = GateImports(gate, directory);
             if (gate.references?.Any(string.IsNullOrWhiteSpace) == true)
@@ -1021,7 +1035,12 @@ partial class Program
                 return new()
                 {
                     Gate = gate.name, Profile = profile, Variant = variant, Expect = expect,
-                    Pin = expect == "unchanged" ? null : gate.expectedContract,
+                    Pin = expect switch
+                    {
+                        "unchanged" => null,
+                        "rejected" when gate.expectedContract is { } pin => pin with { witness = null },
+                        _ => gate.expectedContract
+                    },
                     Output = Path.Combine(outputRoot, gate.name, ContentKey(profile)[..12], variant),
                     Proof = proofPath, Theorem = theorem,
                     Assembly = assembly is null ? null : Path.GetFullPath(assembly, directory), Build = plan,
@@ -1041,6 +1060,10 @@ partial class Program
         return rows;
     }
 
+    static bool WitnessMatches(WitnessRequest witness, WitnessAudit? audit) =>
+        audit is { axioms: not null } && audit.theorem == witness.theorem && audit.kind == witness.kind &&
+        audit.axioms.All(axiom => ApprovedAxioms.Contains(axiom));
+
     /// <summary>A reviewed contract binds every proof of a gate, including certifying variants.</summary>
     static void ValidateContractPin(string gate, ContractPin? pin, GateVariant[]? variants)
     {
@@ -1049,6 +1072,10 @@ partial class Program
             pin.constant.Any(char.IsWhiteSpace) || pin.sha256 is not { Length: 64 } ||
             !pin.sha256.All(char.IsAsciiHexDigitLower))
             throw new InvalidDataException($"Gate {gate} expectedContract requires a constant and lowercase SHA-256.");
+        if (pin.witness is { } witness &&
+            (witness.Predicate is null || !ContractModules.Name(witness.theorem)))
+            throw new InvalidDataException($"Gate {gate} requires a named execution witness of kind " +
+                "method-return, outcome-return or outcome-exception.");
         if (variants?.Any(variant => variant?.statement == "independent") == true)
             throw new InvalidDataException($"Gate {gate} has an expectedContract and cannot compare independently.");
     }
@@ -1382,7 +1409,8 @@ partial class Program
             status == VerifiedAssuming ? LocalAssumptions(proof.output, report!) : null,
             status == "verified" && row.Variant == "production" && report is not null
                 ? ProvedContract(proof.output, report) : null,
-            passed && !mismatch && !checkOnly ? row.Pin : null);
+            passed && !mismatch && !checkOnly ? row.Pin : null,
+            status == "verified" ? report?.statementIdentity?.nonVacuity : null);
     }
 
     /// <summary>The exact extraction the theorem was checked against, including its contract sources.</summary>

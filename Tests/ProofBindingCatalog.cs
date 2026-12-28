@@ -96,6 +96,12 @@ try
         family => family["gate"]!["expectedContract"] = Variables("""{ "constant": "Add.contract" }"""));
     Invalid("lowercase SHA-256", "A malformed contract digest was accepted", family =>
         family["gate"]!["expectedContract"] = Variables("""{ "constant": "@op@.contract", "sha256": "BAD" }"""));
+    Invalid("named execution witness", "An unknown witness kind was accepted", family =>
+        family["gate"]!["expectedContract"] = new JsonObject
+        {
+            ["constant"] = "@op@.contract", ["sha256"] = new string('a', 64),
+            ["witness"] = Variables("""{ "theorem": "@op@.run", "kind": "unsupported" }""")
+        });
     Invalid("cannot compare independently", "A variant bypassed its gate's contract", family =>
     {
         family["gate"]!["expectedContract"] = new JsonObject
