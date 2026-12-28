@@ -12,26 +12,28 @@ mapping, and the lemmas mirror the call-composition lemmas of `CIL.Safety.Outcom
 namespace CIL.Safety
 
 /-- The CLR exception a fault surfaces as, if any; other faults are not exceptions. -/
-def ExecutionFault.clrException : ExecutionFault → Option ExceptionType
-  | .thrown exception => some exception
-  | .arithmetic .overflow => some .overflow
-  | .arithmetic .divideByZero => some .divideByZero
+def ExecutionFault.clrException : ExecutionFault → Option ExceptionIdentity
+  | .thrown exception => some (.runtime exception)
+  | .thrownClass identity => some (.declared identity)
+  | .arithmetic .overflow => some (.runtime .overflow)
+  | .arithmetic .divideByZero => some (.runtime .divideByZero)
   | _ => none
 
 /-- Some invocation fails with a fault that surfaces as exactly `exception`. -/
 def RaisesCLR (program : CIL.Program) (method : Nat) (args : List Value)
-    (memory : Memory) (exception : ExceptionType) : Prop :=
+    (memory : Memory) (exception : ExceptionIdentity) : Prop :=
   ∃ fuel fault, invoke program fuel method args memory = .error fault ∧
     fault.fault.clrException = some exception
 
 /-- `RaisesCLR` for a run already in progress at `pc`. -/
 def RunRaisesCLR (program : CIL.Program) (method pc : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) (memory : Memory) (exception : ExceptionType) : Prop :=
+    (frame : Frame) (stack : List Value) (memory : Memory) (exception : ExceptionIdentity) :
+    Prop :=
   ∃ fuel fault, run program fuel method pc args frame stack memory = .error fault ∧
     fault.fault.clrException = some exception
 
 /-- A fault that names a CLR exception is not fuel exhaustion, so more fuel cannot change it. -/
-theorem settled_of_clrException {fault : LocatedFault} {exception : ExceptionType}
+theorem settled_of_clrException {fault : LocatedFault} {exception : ExceptionIdentity}
     (named : fault.fault.clrException = some exception) :
     Settled (.error fault : Except LocatedFault α) := by
   cases fault with
@@ -39,14 +41,15 @@ theorem settled_of_clrException {fault : LocatedFault} {exception : ExceptionTyp
     cases fault <;> simp_all [ExecutionFault.clrException, Settled]
 
 theorem RaisesCLR.of_raises {program : CIL.Program} {method : Nat} {args : List Value}
-    {memory : Memory} {exception : ExceptionType}
+    {memory : Memory} {exception : ExceptionIdentity}
     (raised : Raises program method args memory exception) :
     RaisesCLR program method args memory exception := by
   obtain ⟨fuel, fault, invoked, thrown⟩ := raised
-  exact ⟨fuel, fault, invoked, by simp [thrown, ExecutionFault.clrException]⟩
+  exact ⟨fuel, fault, invoked, by
+    cases exception <;> simp [thrown, ExecutionFault.clrException]⟩
 
 theorem RaisesCLR.of_invoke {program : CIL.Program} {fuel method : Nat} {args : List Value}
-    {memory : Memory} {fault : LocatedFault} {exception : ExceptionType}
+    {memory : Memory} {fault : LocatedFault} {exception : ExceptionIdentity}
     (invoked : invoke program fuel method args memory = .error fault)
     (named : fault.fault.clrException = some exception) :
     RaisesCLR program method args memory exception :=
@@ -55,7 +58,7 @@ theorem RaisesCLR.of_invoke {program : CIL.Program} {fuel method : Nat} {args : 
 /-- A settled invocation result that names a different exception, or none, refutes
     `RaisesCLR`. An `unsupported` fault is not settled, so it refutes no expected exception. -/
 theorem RaisesCLR.not_of_invoke {program : CIL.Program} {fuel method : Nat} {args : List Value}
-    {memory : Memory} {fault : LocatedFault} {exception : ExceptionType}
+    {memory : Memory} {fault : LocatedFault} {exception : ExceptionIdentity}
     (settled : Settled (.error fault : Except LocatedFault (Memory × List Value)))
     (invoked : invoke program fuel method args memory = .error fault)
     (different : fault.fault.clrException ≠ some exception) :
@@ -80,7 +83,7 @@ def OutcomeContract.HoldsCLR {Input Output : Type} (c : OutcomeContract Input Ou
 
 theorem OutcomeContract.HoldsCLR.raising {Input Output : Type} {c : OutcomeContract Input Output}
     {program : CIL.Program} {method : Nat} {input : Input} {initial : Memory}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     (holds : c.HoldsCLR program method) (permitted : c.pre input initial)
     (raised : c.raises input initial = some exception) :
     RaisesCLR program method (c.args input) initial exception := by
@@ -182,7 +185,7 @@ theorem OutcomeContract.Holds.clr {Input Output : Type} {c : OutcomeContract Inp
   | some exception => exact RaisesCLR.of_raises (holds.raising permitted named)
 
 theorem raisesCLR_of_run {program : CIL.Program} {method : Nat} {body : CIL.Method}
-    {args : List Value} {frame : Frame} {memory entered : Memory} {exception : ExceptionType}
+    {args : List Value} {frame : Frame} {memory entered : Memory} {exception : ExceptionIdentity}
     (found : program[method]? = some body)
     (checked : args.mapM (checkedValue memory) = .ok args)
     (setup : enterFrame body args memory = .ok (frame, entered))
@@ -195,7 +198,7 @@ theorem raisesCLR_of_run {program : CIL.Program} {method : Nat} {body : CIL.Meth
 
 theorem run_next_raisesCLR {program : CIL.Program} {method pc target : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack values : List Value}
-    {frame nextFrame : Frame} {memory updated : Memory} {exception : ExceptionType}
+    {frame nextFrame : Frame} {memory updated : Memory} {exception : ExceptionIdentity}
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory =
       .ok (.next target values nextFrame updated))
@@ -208,7 +211,7 @@ theorem run_next_raisesCLR {program : CIL.Program} {method pc target : Nat}
 theorem run_fault_raisesCLR {program : CIL.Program} {method pc : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack : List Value} {frame : Frame}
     {memory : Memory}
-    {fault : ExecutionFault} {exception : ExceptionType}
+    {fault : ExecutionFault} {exception : ExceptionIdentity}
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory = .error fault)
     (named : fault.clrException = some exception)
@@ -223,7 +226,7 @@ theorem run_fault_raisesCLR {program : CIL.Program} {method pc : Nat}
 theorem run_call_raisesCLR_of_contract {Input Output : Type} {c : OutcomeContract Input Output}
     {program : CIL.Program} {method pc callee : Nat} {body : CIL.Method} {op : CIL.Instruction}
     {args stack arguments rest : List Value} {frame : Frame} {memory updated : Memory}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     (holds : c.HoldsCLR program callee) (input : Input)
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory =

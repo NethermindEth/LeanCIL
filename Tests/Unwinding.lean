@@ -70,7 +70,8 @@ bind_entry dividerEntry (memory : Memory) (wellFormed : memory.WellFormed) := di
 /-- The `throw` enters the finally handler, and its `endfinally` raises the exception out of
     the method; the unwound memory keeps the caller's. -/
 theorem direct_raises (memory : Memory) (wellFormed : memory.WellFormed) :
-    RaisesLeaving program 0 [] memory .invalidOperation fun final => Confined [] memory final := by
+    RaisesLeaving program 0 [] memory (.runtime .invalidOperation) fun final =>
+      Confined [] memory final := by
   obtain ⟨home, entered, enter⟩ := directEntry.checked memory wellFormed
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_unwind
@@ -80,7 +81,7 @@ theorem direct_raises (memory : Memory) (wellFormed : memory.WellFormed) :
 example (memory : Memory) (wellFormed : memory.WellFormed) : True := by
   obtain ⟨home, entered, enter⟩ := directEntry.checked memory wellFormed
   fail_if_success
-    have : LoopUnwinds program 0 [] .argument (fun final => Confined [] memory final)
+    have : LoopUnwinds program 0 [] (.runtime .argument) (fun final => Confined [] memory final)
         ⟨0, directEntry.frame memory home, [], entered⟩ := by
       cil_loop_unwind
   trivial
@@ -88,7 +89,7 @@ example (memory : Memory) (wellFormed : memory.WellFormed) : True := by
 /-- The handler runs before the exception leaves: the unwound memory is the memory its store
     left, with the frame expired. -/
 theorem direct_runs_handler (memory : Memory) (wellFormed : memory.WellFormed) :
-    ∃ home, RaisesLeaving program 0 [] memory .invalidOperation fun final =>
+    ∃ home, RaisesLeaving program 0 [] memory (.runtime .invalidOperation) fun final =>
       ∃ stored, final = leaveFrame (directEntry.frame memory home) stored ∧
         loadLocal stored (.bytes .word32 home) = .ok (.scalar (.i32 2)) := by
   obtain ⟨home, entered, enter⟩ := directEntry.checked memory wellFormed
@@ -104,7 +105,7 @@ def throwerContract : UnwindContract Unit Unit where
   pre _ _ := True
   footprint _ := []
   post _ _ _ _ := False
-  raises _ _ := some .invalidOperation
+  raises _ _ := some (.runtime .invalidOperation)
   unwound _ initial final := MemoryBelow initial.nextIdentity initial final
 
 /-- `thrower` meets `throwerContract`. -/
@@ -134,7 +135,8 @@ theorem quiet_holds : quietContract.Holds program 3 := by
 /-- The returning callee crosses through its contract, and the raising one enters the finally
     handler in the memory it unwound to; the handler's `endfinally` raises the exception out. -/
 theorem caller_raises (memory : Memory) (wellFormed : memory.WellFormed) :
-    RaisesLeaving program 1 [] memory .invalidOperation fun final => Confined [] memory final := by
+    RaisesLeaving program 1 [] memory (.runtime .invalidOperation) fun final =>
+      Confined [] memory final := by
   obtain ⟨home, entered, enter⟩ := callerEntry.checked memory wellFormed
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_unwind
@@ -145,7 +147,8 @@ theorem caller_raises (memory : Memory) (wellFormed : memory.WellFormed) :
 
 /-- A raising callee at a pc no clause protects raises its exception out of the caller. -/
 theorem forwarder_raises (memory : Memory) (wellFormed : memory.WellFormed) :
-    RaisesLeaving program 4 [] memory .invalidOperation fun final => Confined [] memory final := by
+    RaisesLeaving program 4 [] memory (.runtime .invalidOperation) fun final =>
+      Confined [] memory final := by
   obtain ⟨entered, enter⟩ := forwarderEntry.checked memory wellFormed
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_raise thrower_holds ()
@@ -153,7 +156,7 @@ theorem forwarder_raises (memory : Memory) (wellFormed : memory.WellFormed) :
 
 /-- The callee's exception suffices when the caller ignores the unwound memory. -/
 theorem forwarder_exception (memory : Memory) (wellFormed : memory.WellFormed) :
-    RaisesLeaving program 4 [] memory .invalidOperation fun _ => True := by
+    RaisesLeaving program 4 [] memory (.runtime .invalidOperation) fun _ => True := by
   obtain ⟨entered, enter⟩ := forwarderEntry.checked memory wellFormed
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_raise thrower_holds ()
@@ -162,7 +165,7 @@ theorem forwarder_exception (memory : Memory) (wellFormed : memory.WellFormed) :
 /-- The handler's exception escapes, and a memory-independent obligation remains open. -/
 theorem replacing_raises (memory : Memory) (wellFormed : memory.WellFormed)
     (n : Nat) (large : 101 < n) :
-    RaisesLeaving program 6 [] memory .argument fun _ => 100 < n := by
+    RaisesLeaving program 6 [] memory (.runtime .argument) fun _ => 100 < n := by
   obtain ⟨entered, enter⟩ := replacingEntry.checked memory wellFormed
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_raise thrower_holds ()
@@ -173,7 +176,8 @@ theorem replacing_raises (memory : Memory) (wellFormed : memory.WellFormed)
 /-- A division by zero in the protected range enters the finally handler, and the exception it
     raises again is `DivideByZeroException`. -/
 theorem divider_raises (memory : Memory) (wellFormed : memory.WellFormed) :
-    RaisesLeaving program 5 [] memory .divideByZero fun final => Confined [] memory final := by
+    RaisesLeaving program 5 [] memory (.runtime .divideByZero) fun final =>
+      Confined [] memory final := by
   obtain ⟨home, entered, enter⟩ := dividerEntry.checked memory wellFormed
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_unwind

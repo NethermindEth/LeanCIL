@@ -28,7 +28,7 @@ namespace CIL.Safety
     unwound, past the `finally` handlers on the way. Fuel exhaustion and every fault that names
     no CLR exception fail it. -/
 def LoopUnwinds (program : CIL.Program) (method : Nat) (args : List Value)
-    (exception : ExceptionType) (after : Memory → Prop) (state : LoopState) : Prop :=
+    (exception : ExceptionIdentity) (after : Memory → Prop) (state : LoopState) : Prop :=
   ∃ fuel stopped, runFaulting (program[·]?) fuel method state.pc args state.frame state.stack
       state.memory = .error stopped ∧
     stopped.location.fault.clrException = some exception ∧ after stopped.unwoundMemory
@@ -36,14 +36,14 @@ def LoopUnwinds (program : CIL.Program) (method : Nat) (args : List Value)
 /-- Invoking `method` with checked `args` enters its frame, and its body raises exactly
     `exception`, leaving memory that satisfies `after` once every activation has unwound. -/
 def RaisesLeaving (program : CIL.Program) (method : Nat) (args : List Value) (memory : Memory)
-    (exception : ExceptionType) (after : Memory → Prop) : Prop :=
+    (exception : ExceptionIdentity) (after : Memory → Prop) : Prop :=
   ∃ body frame entered, program[method]? = some body ∧
     args.mapM (checkedValue memory) = .ok args ∧
       enterFrame body args memory = .ok (frame, entered) ∧
     LoopUnwinds program method args exception after ⟨0, frame, [], entered⟩
 
 /-- A fault that names a CLR exception is not fuel exhaustion, so more fuel cannot change it. -/
-theorem stableState_of_clrException {stopped : FaultState} {exception : ExceptionType}
+theorem stableState_of_clrException {stopped : FaultState} {exception : ExceptionIdentity}
     (named : stopped.location.fault.clrException = some exception) :
     StableState (.error stopped : Except FaultState (Memory × List Value)) := by
   intro exhausted
@@ -52,7 +52,7 @@ theorem stableState_of_clrException {stopped : FaultState} {exception : Exceptio
 
 /-- A weaker predicate of the unwound memory holds wherever a stronger one does. -/
 theorem LoopUnwinds.mono {program : CIL.Program} {method : Nat} {args : List Value}
-    {exception : ExceptionType} {after weaker : Memory → Prop} {state : LoopState}
+    {exception : ExceptionIdentity} {after weaker : Memory → Prop} {state : LoopState}
     (unwinds : LoopUnwinds program method args exception after state)
     (implies : ∀ memory, after memory → weaker memory) :
     LoopUnwinds program method args exception weaker state :=
@@ -62,7 +62,7 @@ theorem LoopUnwinds.mono {program : CIL.Program} {method : Nat} {args : List Val
 
 /-- Forgetting the memory, the run raises the exception through the located-fault view. -/
 theorem LoopUnwinds.raisesCLR {program : CIL.Program} {method pc : Nat} {args : List Value}
-    {frame : Frame} {stack : List Value} {memory : Memory} {exception : ExceptionType}
+    {frame : Frame} {stack : List Value} {memory : Memory} {exception : ExceptionIdentity}
     {after : Memory → Prop}
     (unwinds : LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩) :
     RunRaisesCLR program method pc args frame stack memory exception := by
@@ -76,7 +76,7 @@ theorem LoopUnwinds.raisesCLR {program : CIL.Program} {method pc : Nat} {args : 
 
 /-- A raising body started in the frame that invocation sets up makes the invocation raise. -/
 theorem raises_leaving_of_loop {program : CIL.Program} {method : Nat} {body : CIL.Method}
-    {args : List Value} {frame : Frame} {memory entered : Memory} {exception : ExceptionType}
+    {args : List Value} {frame : Frame} {memory entered : Memory} {exception : ExceptionIdentity}
     {after : Memory → Prop}
     (found : program[method]? = some body) (checked : args.mapM (checkedValue memory) = .ok args)
     (setup : enterFrame body args memory = .ok (frame, entered))
@@ -88,7 +88,7 @@ theorem raises_leaving_of_loop {program : CIL.Program} {method : Nat} {body : CI
 /-- The invocation stops in a state whose fault names `exception` and whose unwound memory
     satisfies `after`. -/
 theorem RaisesLeaving.invoke {program : CIL.Program} {method : Nat} {args : List Value}
-    {memory : Memory} {exception : ExceptionType} {after : Memory → Prop}
+    {memory : Memory} {exception : ExceptionIdentity} {after : Memory → Prop}
     (raised : RaisesLeaving program method args memory exception after) :
     ∃ fuel stopped, invokeWithFaultState program fuel method args memory = .error stopped ∧
       stopped.location.fault.clrException = some exception ∧ after stopped.unwoundMemory := by
@@ -102,7 +102,7 @@ theorem RaisesLeaving.invoke {program : CIL.Program} {method : Nat} {args : List
 
 /-- Forgetting the memory, the invocation raises the exception through the located-fault view. -/
 theorem RaisesLeaving.raisesCLR {program : CIL.Program} {method : Nat} {args : List Value}
-    {memory : Memory} {exception : ExceptionType} {after : Memory → Prop}
+    {memory : Memory} {exception : ExceptionIdentity} {after : Memory → Prop}
     (raised : RaisesLeaving program method args memory exception after) :
     RaisesCLR program method args memory exception := by
   obtain ⟨fuel, stopped, invoked, named, _⟩ := raised.invoke
@@ -113,7 +113,7 @@ theorem RaisesLeaving.raisesCLR {program : CIL.Program} {method : Nat} {args : L
 
 /-- A weaker predicate of the unwound memory holds wherever a stronger one does. -/
 theorem RaisesLeaving.mono {program : CIL.Program} {method : Nat} {args : List Value}
-    {memory : Memory} {exception : ExceptionType} {after weaker : Memory → Prop}
+    {memory : Memory} {exception : ExceptionIdentity} {after weaker : Memory → Prop}
     (raised : RaisesLeaving program method args memory exception after)
     (implies : ∀ final, after final → weaker final) :
     RaisesLeaving program method args memory exception weaker :=
@@ -124,7 +124,7 @@ theorem RaisesLeaving.mono {program : CIL.Program} {method : Nat} {args : List V
 /-- From well-formed memory, the unwound memory is well formed and has allocated at least as far
     as the caller's. -/
 theorem RaisesLeaving.wellFormed {program : CIL.Program} {method : Nat} {args : List Value}
-    {memory : Memory} {exception : ExceptionType} {after : Memory → Prop}
+    {memory : Memory} {exception : ExceptionIdentity} {after : Memory → Prop}
     (raised : RaisesLeaving program method args memory exception after)
     (formed : memory.WellFormed) :
     RaisesLeaving program method args memory exception fun final =>
@@ -145,7 +145,7 @@ theorem RaisesLeaving.wellFormed {program : CIL.Program} {method : Nat} {args : 
     iteration may assume it for every smaller invariant state, and an exit proves it directly. -/
 theorem loop_unwinds_induction {α : Type} (program : CIL.Program) (method : Nat)
     (args : List Value) (configuration : α → LoopState) (invariant : α → Prop) (measure : α → Nat)
-    (exception : ExceptionType) (after : Memory → Prop)
+    (exception : ExceptionIdentity) (after : Memory → Prop)
     (progress : ∀ state, invariant state →
       (∀ next, invariant next → measure next < measure state →
         LoopUnwinds program method args exception after (configuration next)) →
@@ -162,7 +162,7 @@ theorem loop_unwinds_induction {α : Type} (program : CIL.Program) (method : Nat
 /-- A state raises if its fetched instruction steps to a state that raises. -/
 theorem loop_unwinds_next {program : CIL.Program} {method pc next : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack values : List Value}
-    {frame nextFrame : Frame} {memory updated : Memory} {exception : ExceptionType}
+    {frame nextFrame : Frame} {memory updated : Memory} {exception : ExceptionIdentity}
     {after : Memory → Prop}
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory = .ok (.next next values nextFrame updated))
@@ -177,7 +177,7 @@ theorem loop_unwinds_next {program : CIL.Program} {method pc next : Nat}
 /-- An exception named by a CLR fault enters the finally handler `finallyAt` names: execution
     resumes there with an empty stack, and the handler's `endfinally` raises it again. -/
 theorem recover_finallyAt {method : Nat} {body : CIL.Method} {pc index start : Nat}
-    {frame : Frame} {memory : Memory} {state : FaultState} {exception : ExceptionType}
+    {frame : Frame} {memory : Memory} {state : FaultState} {exception : ExceptionIdentity}
     (entered : body.finallyAt pc = some (index, start))
     (named : state.location.fault.clrException = some exception) :
     recover method body pc frame memory state =
@@ -237,7 +237,7 @@ theorem recover_finallyAt {method : Nat} {body : CIL.Method} {pc index start : N
     method, leaving the memory once its activation unwinds. -/
 theorem loop_unwinds_fault {program : CIL.Program} {method pc : Nat} {body : CIL.Method}
     {op : CIL.Instruction} {args stack : List Value} {frame : Frame} {memory : Memory}
-    {fault : ExecutionFault} {exception : ExceptionType} {after : Memory → Prop}
+    {fault : ExecutionFault} {exception : ExceptionIdentity} {after : Memory → Prop}
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (failed : step body op pc args frame stack memory = .error fault)
     (named : fault.clrException = some exception)
@@ -253,7 +253,7 @@ theorem loop_unwinds_fault {program : CIL.Program} {method pc : Nat} {body : CIL
     finally enters its handler with an empty stack, recording the fault for its `endfinally`. -/
 theorem loop_unwinds_fault_finally {program : CIL.Program} {method pc index start : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack : List Value} {frame : Frame}
-    {memory : Memory} {fault : ExecutionFault} {raised exception : ExceptionType}
+    {memory : Memory} {fault : ExecutionFault} {raised exception : ExceptionIdentity}
     {after : Memory → Prop}
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (failed : step body op pc args frame stack memory = .error fault)
@@ -277,7 +277,7 @@ theorem loop_unwinds_fault_finally {program : CIL.Program} {method pc index star
 theorem loop_unwinds_raise {program : CIL.Program} {method pc : Nat} {body : CIL.Method}
     {op : CIL.Instruction} {args stack : List Value} {frame raisedFrame : Frame}
     {memory updated : Memory} {location : LocatedFault} {object : Option Reference}
-    {exception : ExceptionType} {after : Memory → Prop}
+    {exception : ExceptionIdentity} {after : Memory → Prop}
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory =
       .ok (.raise location object raisedFrame updated))
@@ -295,7 +295,7 @@ theorem loop_unwinds_raise {program : CIL.Program} {method pc : Nat} {body : CIL
 theorem loop_unwinds_raise_finally {program : CIL.Program} {method pc index start : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack : List Value}
     {frame raisedFrame : Frame} {memory updated : Memory} {location : LocatedFault}
-    {object : Option Reference} {raised exception : ExceptionType} {after : Memory → Prop}
+    {object : Option Reference} {raised exception : ExceptionIdentity} {after : Memory → Prop}
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory =
       .ok (.raise location object raisedFrame updated))
@@ -355,7 +355,7 @@ theorem runFaulting_call_of_invoke {program : CIL.Program} {fuel method pc calle
 theorem loop_unwinds_call {Input Output : Type} {c : MethodContract Input Output}
     {program : CIL.Program} {method pc callee : Nat} {body : CIL.Method} {op : CIL.Instruction}
     {args stack arguments rest : List Value} {frame : Frame} {memory updated : Memory}
-    {exception : ExceptionType} {after : Memory → Prop}
+    {exception : ExceptionIdentity} {after : Memory → Prop}
     (holds : c.Holds program callee) (input : Input)
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (stepped :
@@ -404,7 +404,7 @@ def UnwindContract.Holds {Input Output : Type} (c : UnwindContract Input Output)
     contract states. -/
 theorem UnwindContract.Holds.raising {Input Output : Type} {c : UnwindContract Input Output}
     {program : CIL.Program} {method : Nat} {input : Input} {initial : Memory}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     (holds : c.Holds program method) (permitted : c.pre input initial)
     (raised : c.raises input initial = some exception) :
     RaisesLeaving program method (c.args input) initial exception fun final =>
@@ -432,7 +432,7 @@ theorem UnwindContract.Holds.outcomes {Input Output : Type} {c : UnwindContract 
 theorem loop_unwinds_call_raises {Input Output : Type} {c : UnwindContract Input Output}
     {program : CIL.Program} {method pc callee : Nat} {body : CIL.Method} {op : CIL.Instruction}
     {args stack arguments rest : List Value} {frame : Frame} {memory updated : Memory}
-    {exception : ExceptionType} {after : Memory → Prop}
+    {exception : ExceptionIdentity} {after : Memory → Prop}
     (holds : c.Holds program callee) (input : Input)
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)
     (stepped :
@@ -457,7 +457,7 @@ theorem loop_unwinds_call_raises {Input Output : Type} {c : UnwindContract Input
 theorem loop_unwinds_call_finally {Input Output : Type} {c : UnwindContract Input Output}
     {program : CIL.Program} {method pc callee index start : Nat} {body : CIL.Method}
     {op : CIL.Instruction} {args stack arguments rest : List Value} {frame : Frame}
-    {memory updated : Memory} {raisedException exception : ExceptionType}
+    {memory updated : Memory} {raisedException exception : ExceptionIdentity}
     {after : Memory → Prop}
     (holds : c.Holds program callee) (input : Input)
     (found : program[method]? = some body) (instruction : body.code[pc]? = some op)

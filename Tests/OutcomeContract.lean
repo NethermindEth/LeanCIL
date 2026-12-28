@@ -39,7 +39,7 @@ open CIL.Safety
 /-- Any live supported exception raises its own type, independently of its fields. -/
 theorem raises_argument (memory : Memory) (reference : Reference) (kind : CIL.ExceptionType)
     (object : ExceptionObject memory reference kind) :
-    Raises [raiseArgument] 0 [.object (.address reference)] memory kind := by
+    Raises [raiseArgument] 0 [.object (.address reference)] memory (.runtime kind) := by
   have entered : ExceptionObject memory.enterActivation reference kind :=
     ⟨object.start, object.classOf⟩
   cil_raise_steps [object.forms, entered.thrown []]
@@ -58,11 +58,11 @@ def percentContract : OutcomeContract CIL.W64 CIL.W64 where
   pre _ _ := True
   footprint _ := []
   post v _ _ out := out = v
-  raises v _ := if v ≤ 100 then none else some .argumentOutOfRange
+  raises v _ := if v ≤ 100 then none else some (.runtime .argumentOutOfRange)
 
-def strictRaises (v : CIL.W64) : Option CIL.ExceptionType :=
-  if v ≤ 100 then if v = 0 then some .argument else none
-  else some .argumentOutOfRange
+def strictRaises (v : CIL.W64) : Option ExceptionIdentity :=
+  if v ≤ 100 then if v = 0 then some (.runtime .argument) else none
+  else some (.runtime .argumentOutOfRange)
 
 def strictContract : OutcomeContract CIL.W64 CIL.W64 where
   args v := [.scalar (.i64 v)]
@@ -188,7 +188,7 @@ theorem root_formed (strictHolds : strictContract.Holds Extracted.program strict
 
 /-- The raising-after form: zero returns from `Percent` and then raises here. -/
 example (percentHolds : percentContract.Holds Extracted.program percent) (m : Memory) (formed : m.WellFormed) :
-    Raises Extracted.program strict [.scalar (.i64 0)] m .argument := by
+    Raises Extracted.program strict [.scalar (.i64 0)] m (.runtime .argument) := by
   cil_raise_steps []
   cil_formed_outcome_call percentHolds 0 at percentSite []
   case precondition => trivial
@@ -201,7 +201,7 @@ example (percentHolds : percentContract.Holds Extracted.program percent) (m : Me
 
 #print axioms root_formed
 
-/-! A raised outcome is exactly `.thrown`: no other fault satisfies it at any fuel. -/
+/-! Neither unsupported faults nor fuel exhaustion witness a raise. -/
 
 @[cil_code] def stuck : CIL.Method :=
   { returnsValue := false, locals := [], code := [.unadmitted 0] }
@@ -210,7 +210,8 @@ example (percentHolds : percentContract.Holds Extracted.program percent) (m : Me
 /-- A hole gives an unsupported fault and leaves the method's exception behavior unknown. -/
 example (m : Memory) :
     invoke [stuck] 1 0 [] m = .error ⟨0, 0, .unsupported "Opcode not admitted"⟩ ∧
-      (∀ exception, ExecutionFault.unsupported "Opcode not admitted" ≠ .thrown exception) ∧
+      (∀ exception : ExceptionIdentity,
+        ExecutionFault.unsupported "Opcode not admitted" ≠ exception.fault) ∧
       ¬ Settled (.error ⟨0, 0, .unsupported "Opcode not admitted"⟩ :
         Except LocatedFault (Memory × List Value)) :=
   ⟨rfl, fun _ => by simp, by decide⟩
@@ -221,7 +222,7 @@ theorem spin_exhausts (m : Memory) (frame : Frame) (fuel : Nat) :
   | zero => rfl
   | succ fuel ih => exact (show run [spin] (fuel + 1) 0 0 [] frame [] m = run [spin] fuel 0 0 [] frame [] m from rfl).trans ih
 
-example (m : Memory) : ¬ Raises [spin] 0 [] m .baseException := by
+example (m : Memory) : ¬ Raises [spin] 0 [] m (.runtime .baseException) := by
   rintro ⟨fuel, fault, ran, thrown⟩
   change run [spin] fuel 0 0 [] _ [] m.enterActivation = _ at ran
   rw [spin_exhausts] at ran

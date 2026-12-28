@@ -250,8 +250,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
   | zero =>
     intro _ _ _ _ _ _ _ ran transported
     subst ran
-    obtain ⟨_, thrown⟩ := transported
-    cases thrown
+    obtain ⟨exception, thrown⟩ := transported
+    cases exception <;> cases thrown
   | succ fuel ih =>
     intro method pc args frame stack memory outcome ran transported
     rw [run_succ _ _ _ _ _ _ _ _ (unpaddedFree.unprotected method pc)] at ran
@@ -260,8 +260,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
     | none =>
       simp only [fetched] at ran
       subst ran
-      obtain ⟨_, thrown⟩ := transported
-      cases thrown
+      obtain ⟨exception, thrown⟩ := transported
+      cases exception <;> cases thrown
     | some body =>
       simp only [fetched] at ran
       obtain ⟨target, found, code, steps, entries⟩ := refines.method method body fetched
@@ -269,8 +269,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
       | none =>
         simp only [decoded] at ran
         subst ran
-        obtain ⟨_, thrown⟩ := transported
-        cases thrown
+        obtain ⟨exception, thrown⟩ := transported
+        cases exception <;> cases thrown
       | some op =>
         simp only [decoded, bind, Except.bind] at ran
         cases stepped : step body op pc args frame stack memory with
@@ -281,7 +281,7 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
           dsimp only at thrown
           subst thrown
           have kept : StepKept (Except.error (ε := ExecutionFault) (α := FrameAction)
-              (.thrown exception)) := ⟨exception, rfl⟩
+              exception.fault) := ⟨exception, rfl⟩
           have padded := step_appendLocals target op pc args frame (extra method) stack memory
             _ (steps op pc args frame stack memory _ stepped kept) kept
           simp only [found, code, decoded, padded, Except.mapError, bind, Except.bind]
@@ -300,8 +300,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
             | none =>
               simp only [child] at ran
               subst ran
-              obtain ⟨_, thrown⟩ := transported
-              cases thrown
+              obtain ⟨exception, thrown⟩ := transported
+              cases exception <;> cases thrown
             | some childBody =>
               simp only [child] at ran
               obtain ⟨childTarget, childFound, _, _, childEntries⟩ :=
@@ -330,8 +330,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
             | none =>
               simp only [child] at ran
               subst ran
-              obtain ⟨_, thrown⟩ := transported
-              cases thrown
+              obtain ⟨exception, thrown⟩ := transported
+              cases exception <;> cases thrown
             | some childBody =>
               simp only [child] at ran
               obtain ⟨childTarget, childFound, _, childSteps, childEntries⟩ :=
@@ -343,7 +343,9 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
                   leaveFrame frame memory' := rfl
               simp only [retired]
               split at ran
-              · subst ran; obtain ⟨_, thrown⟩ := transported; cases thrown
+              · subst ran
+                obtain ⟨exception, thrown⟩ := transported
+                cases exception <;> cases thrown
               · rename_i returns
                 simp only [returns, Bool.false_eq_true, ↓reduceIte]
                 cases checked : arguments.mapM (checkedValue (leaveFrame frame memory')) with
@@ -361,8 +363,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
             | none =>
               simp only [child] at ran
               subst ran
-              obtain ⟨_, thrown⟩ := transported
-              cases thrown
+              obtain ⟨exception, thrown⟩ := transported
+              cases exception <;> cases thrown
             | some childBody =>
               simp only [child] at ran
               obtain ⟨childTarget, childFound, _, _, childEntries⟩ :=
@@ -385,8 +387,8 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
                   simp only [Functor.map, Except.map, padded]
                   split at ran
                   · subst ran
-                    obtain ⟨_, thrown⟩ := transported
-                    cases thrown
+                    obtain ⟨exception, thrown⟩ := transported
+                    cases exception <;> cases thrown
                   · rename_i empty
                     simp only [empty]
                     cases loaded : loadLocal returned.1 (constructorSlot kind temporary) with
@@ -416,8 +418,8 @@ theorem invoke_padded {unpadded program : CIL.Program} {extra : Nat → List Loc
   | none =>
     simp only [fetched] at invoked
     subst invoked
-    obtain ⟨_, thrown⟩ := transported
-    cases thrown
+    obtain ⟨exception, thrown⟩ := transported
+    cases exception <;> cases thrown
   | some body =>
     obtain ⟨target, found, _, _, entries⟩ := refines.method method body fetched
     simp only [fetched, found, entries, bind, Except.bind, Except.mapError] at invoked ⊢
@@ -511,9 +513,9 @@ theorem _root_.CIL.MethodEmbedsDeadLocals.invoke {program : CIL.Program} {index 
 theorem _root_.CIL.EmbedsDeadLocals.invoke_raise {program : CIL.Program} {index : Nat}
     {expected actual : CIL.Method} {map : List Nat} (found : program[index]? = some actual)
     (embeds : EmbedsDeadLocals expected actual map) {fuel method : Nat} {args : List Value}
-    {memory : Memory} {fault : LocatedFault} {exception : ExceptionType}
+    {memory : Memory} {fault : LocatedFault} {exception : ExceptionIdentity}
     (invoked : invoke (program.set index expected) fuel method args memory = .error fault)
-    (thrown : fault.fault = .thrown exception)
+    (thrown : fault.fault = exception.fault)
     (free : HandlerFree program := by handler_free) :
     invoke program fuel method args memory =
       .error (fault.relocate (deadLocalsRelocation index actual map)) :=
@@ -525,7 +527,7 @@ theorem _root_.CIL.EmbedsDeadLocals.invoke_raise {program : CIL.Program} {index 
     `program`. -/
 theorem _root_.CIL.MethodEmbedsDeadLocals.raises {program : CIL.Program} {index : Nat}
     {expected : CIL.Method} (embeds : MethodEmbedsDeadLocals program index expected)
-    {method : Nat} {args : List Value} {memory : Memory} {exception : ExceptionType}
+    {method : Nat} {args : List Value} {memory : Memory} {exception : ExceptionIdentity}
     (raised : Raises (program.set index expected) method args memory exception)
     (free : HandlerFree program := by handler_free) :
     Raises program method args memory exception := by

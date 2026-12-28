@@ -1,5 +1,7 @@
 import CIL.Embedding.Tactic
 import CIL.Safety.Embedding.Outcomes
+import CIL.Safety.Embedding.DeadLocals
+import CIL.Safety.RuntimeExceptions
 import CIL.Safety.SymbolicExecution
 import Tests.Support
 
@@ -32,7 +34,8 @@ theorem literal_set : literal = extracted.set 1 check := rfl
 
 theorem check_embeds : MethodEmbeds extracted 1 check := by cil_embed
 
-def raisesAbove (v : W64) : Option ExceptionType := if v ≤ 100 then none else some outOfRange
+def raisesAbove (v : W64) : Option ExceptionIdentity :=
+  if v ≤ 100 then none else some (.runtime outOfRange)
 
 def checkContract : OutcomeContract W64 W64 where
   args v := [.scalar (.i64 v)]
@@ -104,10 +107,10 @@ theorem extracted_outer : outerContract.Holds extracted 0 :=
   check_embeds.holds (literal_set ▸ outer_holds check_holds)
 
 -- Each branch of the transferred contract is available on the extraction.
-example (m : Safety.Memory) : Raises extracted 1 [.scalar (.i64 101)] m outOfRange :=
+example (m : Safety.Memory) : Raises extracted 1 [.scalar (.i64 101)] m (.runtime outOfRange) :=
   extracted_check.raising (input := 101) trivial (by show raisesAbove 101 = _; decide)
 
-example (m : Safety.Memory) : Raises extracted 0 [.scalar (.i64 101)] m outOfRange :=
+example (m : Safety.Memory) : Raises extracted 0 [.scalar (.i64 101)] m (.runtime outOfRange) :=
   extracted_outer.raising (input := 101) trivial (by show raisesAbove 101 = _; decide)
 
 example (m : Safety.Memory) : ∃ fuel final, Safety.invoke extracted fuel 0 [.scalar (.i64 100)] m = .ok (final, [.scalar (.i64 100)]) := by
@@ -130,11 +133,13 @@ theorem literal_direct : Safety.invoke literal 10 1 [.scalar (.i64 101)] empty =
 theorem literal_propagated : Safety.invoke literal 10 0 [.scalar (.i64 101)] empty = .error ⟨1, 6, .thrown outOfRange⟩ := rfl
 
 theorem extracted_direct : Safety.invoke extracted 10 1 [.scalar (.i64 101)] empty = .error ⟨1, 7, .thrown outOfRange⟩ :=
-  Embeds.invoke_raise (program := extracted) (index := 1) rfl check_embeds_at literal_direct rfl
+  Embeds.invoke_raise (program := extracted) (index := 1) (exception := .runtime outOfRange)
+    rfl check_embeds_at literal_direct rfl
 
 -- The helper's location is relocated by the helper's map; the caller's method is never blamed.
 theorem extracted_propagated : Safety.invoke extracted 10 0 [.scalar (.i64 101)] empty = .error ⟨1, 7, .thrown outOfRange⟩ :=
-  Embeds.invoke_raise (program := extracted) (index := 1) rfl check_embeds_at literal_propagated rfl
+  Embeds.invoke_raise (program := extracted) (index := 1) (exception := .runtime outOfRange)
+    rfl check_embeds_at literal_propagated rfl
 
 -- The relocation is the embedding's map, not the identity.
 example : (⟨1, 6, .thrown outOfRange⟩ : LocatedFault).relocate
@@ -172,8 +177,8 @@ example : MethodEmbeds [outer, lowerBound] 1 check := by cil_embed
 /-- The renamed build throws `ArgumentException` for 101, so the transferred contract cannot hold for it. -/
 example : ¬ checkContract.Holds [outer, renamedException] 1 := by
   intro holds
-  obtain ⟨_, fault, ran, named⟩ := holds.raising (input := 101) (initial := empty) (exception := outOfRange) trivial
-    (by decide)
+  obtain ⟨_, fault, ran, named⟩ := holds.raising (input := 101) (initial := empty)
+    (exception := .runtime outOfRange) trivial (by decide)
   have thrown : Safety.invoke [outer, renamedException] 10 1 (checkContract.args 101) empty =
       .error ⟨1, 7, .thrown .argument⟩ := rfl
   cases invoke_unique (by simp [Stable, named]) (by simp [Stable]) ran thrown
@@ -200,8 +205,8 @@ theorem hole_faults :
 
 example : ¬ Transported (.error ⟨1, 6, .unsupported "Opcode not admitted"⟩ :
     Except LocatedFault (Safety.Memory × List Safety.Value)) := by
-  rintro ⟨_, thrown⟩
-  cases thrown
+  rintro ⟨exception, thrown⟩
+  cases exception <;> cases thrown
 
 /-- The hole gives an unsupported model outcome, which cannot witness a contract refutation. -/
 example : ¬ Settled (.error ⟨1, 6, .unsupported "Opcode not admitted"⟩ :
@@ -210,17 +215,18 @@ example : ¬ Settled (.error ⟨1, 6, .unsupported "Opcode not admitted"⟩ :
 theorem literal_exhausted : Safety.invoke literal 0 1 [.scalar (.i64 101)] empty = .error ⟨1, 0, .fuelExhausted⟩ := rfl
 
 example : ¬ Transported (.error ⟨1, 0, .fuelExhausted⟩ : Except LocatedFault (Safety.Memory × List Safety.Value)) := by
-  rintro ⟨_, thrown⟩
-  cases thrown
+  rintro ⟨exception, thrown⟩
+  cases exception <;> cases thrown
 
 -- An exhausted run is not a throw, so it cannot be passed to the transport.
 /--
 but is expected to have type
-  { method := 1, instruction := 0, fault := ExecutionFault.fuelExhausted }.fault = ExecutionFault.thrown outOfRange
+  { method := 1, instruction := 0, fault := ExecutionFault.fuelExhausted }.fault =
 -/
 #guard_msgs (substring := true) in
 example : Safety.invoke extracted 0 1 [.scalar (.i64 101)] empty = .error ⟨1, 0, .fuelExhausted⟩ :=
-  Embeds.invoke_raise (program := extracted) (index := 1) (exception := outOfRange) rfl check_embeds_at literal_exhausted rfl
+  Embeds.invoke_raise (program := extracted) (index := 1) (exception := .runtime outOfRange)
+    rfl check_embeds_at literal_exhausted rfl
 
 /-- info: 'Tests.OutcomeEmbedding.extracted_outer' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms extracted_outer
@@ -244,5 +250,93 @@ example : Safety.invoke extracted 0 1 [.scalar (.i64 101)] empty = .error ⟨1, 
 
 /-- info: 'CIL.MethodEmbeds.raises' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms MethodEmbeds.raises
+
+/-- An exception class whose identity includes its declaring assembly. -/
+private def readerClass : Extraction.TypeExpr := .object "Reader" "Example.ReaderException"
+
+/-- Memory holding one live instance of the reader exception at allocation zero. -/
+private def readerMemory : Safety.Memory :=
+  { Safety.Memory.empty with
+    nextIdentity := 1
+    allocations := fun id => if id = 0 then
+      some ⟨.object ⟨readerClass, [.object Extraction.coreLibraryScope "System.Exception"]⟩,
+        ⟨8, 8, []⟩, true, []⟩ else none }
+
+/-- A method that throws its argument at pc 2. -/
+private def throwReader : Method :=
+  { code := [.ldarg 0, .br 2, .throw], locals := [], returnsValue := false }
+
+/-- The same throw at pc 3, beyond a dead instruction and with a dead reference local. -/
+private def paddedReader : Method :=
+  { code := [.ldarg 0, .br 3, .unadmitted 0, .throw], locals := [.nullRef],
+    localKinds := [.reference], returnsValue := false }
+
+/-- A contract that requires the reader exception to escape unchanged. -/
+private def readerContract : OutcomeContract Unit where
+  args _ := [.object (.address ⟨0, 0⟩)]
+  pre _ memory := memory = readerMemory
+  footprint _ := []
+  post _ _ _ _ := False
+  raises _ _ := some (.declared readerClass)
+
+/-- The declared runtime class satisfies the contract before relocation. -/
+theorem reader_holds : readerContract.Holds [throwReader] 0 := by
+  rintro ⟨⟩ memory permitted
+  change memory = readerMemory at permitted
+  subst memory
+  exact ⟨3, ⟨0, 2, .thrownClass readerClass⟩, by cil_kernel_rfl, rfl⟩
+#print axioms reader_holds
+
+/-- The protected throw enters a one-instruction finally handler. -/
+private def readerFinally (handler : Instruction) : Method :=
+  { throwReader with
+    code := throwReader.code ++ [handler]
+    handlers := [⟨0, 3, 3, 4, .finally⟩] }
+
+/-- A completed finally preserves both the declared class and the original throw site. -/
+theorem reader_finally : readerContract.Holds [readerFinally .endfinally] 0 := by
+  rintro ⟨⟩ memory permitted
+  change memory = readerMemory at permitted
+  subst memory
+  exact ⟨4, ⟨0, 2, .thrownClass readerClass⟩, by cil_kernel_rfl, rfl⟩
+#print axioms reader_finally
+
+/-- A replacing throw in the handler refutes the declared class outcome. -/
+theorem reader_replaced :
+    readerContract.RefutedCLR [readerFinally (.throw (some .argument))] 0 := by
+  refine OutcomeContract.RefutedCLR.of_fault (input := ()) (initial := readerMemory)
+    (observed := 4) (fault := ⟨0, 3, .thrown .argument⟩) rfl (by decide) ?_ ?_
+  · cil_kernel_rfl
+  · change some (ExceptionIdentity.runtime .argument) ≠ some (.declared readerClass)
+    decide
+#print axioms reader_replaced
+
+/-- Both readings of the same contract survive relocation and dead local padding. -/
+theorem reader_embeds :
+    readerContract.Holds [paddedReader] 0 ∧ readerContract.HoldsCLR [paddedReader] 0 := by
+  have embeds : MethodEmbedsDeadLocals [paddedReader] 0 throwReader := by cil_embed
+  have transferred : readerContract.Holds [paddedReader] 0 := embeds.holds reader_holds
+  exact ⟨transferred, transferred.clr⟩
+#print axioms reader_embeds
+
+/-- A same-named class from another assembly violates both readings of the contract. -/
+theorem reader_wrong_scope :
+    let other := ExecutionFault.thrownClass (.object "Other" "Example.ReaderException")
+    readerContract.Violates () readerMemory (.error ⟨0, 3, other⟩) ∧
+    readerContract.ViolatesCLR () readerMemory (.error ⟨0, 3, other⟩) := by
+  change ExecutionFault.thrownClass (.object "Other" "Example.ReaderException") ≠
+      .thrownClass readerClass ∧
+    some (ExceptionIdentity.declared (.object "Other" "Example.ReaderException")) ≠
+      some (.declared readerClass)
+  decide
+#print axioms reader_wrong_scope
+
+/-- A padded local read cannot turn a declared exception into a success. -/
+theorem reader_read_kept : ¬ ReadAgrees (.ok ()) (.error (.thrownClass readerClass)) := by
+  rintro (same | ⟨fault, failed, unthrown⟩)
+  · cases same
+  · cases failed
+    exact unthrown (.declared readerClass) rfl
+#print axioms reader_read_kept
 
 end Tests.OutcomeEmbedding

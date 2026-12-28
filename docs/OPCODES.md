@@ -322,9 +322,8 @@ scope. A class outside `ExceptionType` whose lineage includes `System.Exception`
 the object against its class and bases. Other classes produce an unsupported outcome. An empty
 stack, a scalar operand or an interior object address produces an invalid-state fault.
 
-An equality on the result of `CIL.Safety.invoke` can specify a `.thrownClass` fault.
-`OutcomeContract.raises`, `Raises` and the embedding lemmas for throws currently cover only
-exceptions named by `ExceptionType` ([#890](https://github.com/NethermindEth/LeanCIL/issues/890)).
+An [outcome contract](PROOFS-CONTRACTS.md#name-exceptional-outcomes) can name the exact
+runtime class of an escaping exception with `some (.declared identity)`.
 
 A fault inside a protected range runs the enclosing clauses innermost first. A typed catch takes
 a thrown object whose class or a base in its lineage is the catch class, and its handler starts

@@ -428,13 +428,16 @@ theorem invoke_bound {lib : CIL.Program} {fuel method : Nat} {args : List Value}
 
 /-- A raised exception is raised by the relocated method. -/
 theorem Raises.relocate {lib linked : CIL.Program} {f : Nat → Nat} {method : Nat}
-    {args : List Value} {memory : Memory} {exception : ExceptionType}
+    {args : List Value} {memory : Memory} {exception : ExceptionIdentity}
     (raised : Raises lib method args memory exception)
     (closed : Closed lib) (relocates : RelocatesInto lib linked f)
     (free : HandlerFree lib := by handler_free) :
     Raises linked (f method) args memory exception := by
   obtain ⟨fuel, fault, invoked, thrown⟩ := raised
-  have bound := invoke_bound (fun located same => by cases same; rw [thrown]; exact nofun) invoked
+  have bound := invoke_bound (fun located same => by
+    cases same
+    rw [thrown]
+    exact (ExecutionFault.invalidState_ne_raise exception).symm) invoked
   refine ⟨fuel, fault.relocateMethod f, ?_, thrown⟩
   rw [invoke_relocate closed relocates fuel method args memory bound, invoked]
   rfl

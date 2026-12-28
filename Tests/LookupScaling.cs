@@ -1005,8 +1005,9 @@ void ExceptionDecisionCosts()
         {
             $"#kernel_cost \"thrownEqual {member}\" {fault} = {fault}",
             $"#kernel_cost \"thrownUnequal {member}\" Not ({fault} = ExecutionFault.thrown .overflow)",
-            $"#kernel_cost \"clrUnequal {member}\" Not (({fault}).clrException = some .overflow)",
-            $"#kernel_cost \"raisesEqual {member}\" (some .{member} : Option ExceptionType) = some .{member}"
+            $"#kernel_cost \"clrUnequal {member}\" Not (({fault}).clrException = some (.runtime .overflow))",
+            $"#kernel_cost \"raisesEqual {member}\" (some (.runtime .{member}) : Option ExceptionIdentity) = " +
+                $"some (.runtime .{member})"
         };
     });
     var path = Path.Combine(directory, "Equality.lean");
