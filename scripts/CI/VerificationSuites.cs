@@ -21,8 +21,8 @@ internal static class VerificationSuites
     [
         new("Tests/LibraryCache.cs", "Library cache checks",
             "library cache integrity and source keys"),
-        new("Tests/EnvironmentLimit.cs", "Lean environment limit checks",
-            "Lean environment blocks counted as Lean builds them and rejected before Lake drops LEAN_PATH"),
+        new("Tests/LakeEnvironment.cs", "Lake environment checks",
+            "imports resolved when Lake starts Lean from a large environment"),
         new("Tests/BuildReuse.cs", "Prepared build reuse checks",
             "prepared extractor source and output identity"),
         new("Tests/VerificationCache.cs", "Certified verification cache checks",

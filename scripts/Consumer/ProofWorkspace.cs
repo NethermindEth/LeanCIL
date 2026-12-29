@@ -208,8 +208,6 @@ partial class Program
     {
         var root = settings.ProofRoot;
         var editor = Path.Combine(LinkedEditorPackage(root, settings.CreatedPackage), EditorSourceDirectory);
-        // The editor's `lake serve` starts Lean the same way; an oversized environment fails here, not as imports.
-        RequireLeanEnvironmentFits(["lake", "serve"], root, new System.Diagnostics.ProcessStartInfo().Environment);
         var selection = new EditorSelection(settings.Assembly, settings.Method, settings.Profile,
             settings.AssemblyIdentity, settings.InitializedTypes, []);
         var extraction = ExtractEditorSelection(selection);
