@@ -34,7 +34,7 @@ def listValue (element : CIL.ArrayElement) (number : Nat) : CIL.Value :=
 /-- The identity and contents of the list `receiver` names. A null receiver throws; any other
     must be a live instance whose contents are a list of `element`. -/
 def listItems (memory : Memory) (element : CIL.ArrayElement) (receiver : ManagedReference) :
-    ExecutionResult (AllocationId × List Nat) := do
+    ExecutionResult (AllocationId × ListContents) := do
   match receiver with
   | .null => .error (.thrown .nullReference)
   | .address reference =>
@@ -49,7 +49,7 @@ def listItems (memory : Memory) (element : CIL.ArrayElement) (receiver : Managed
 def createList (owner : CIL.Extraction.TypeExpr) (element : CIL.ArrayElement) (memory : Memory) :
     ExecutionResult (Reference × Memory) := do
   let (object, memory) ← allocateObject memory ⟨owner, []⟩ 0
-  return (object, setCollection memory object.allocation (.list element []))
+  return (object, setCollection memory object.allocation (.list element .empty))
 
 /-- Runs one `List<T>` member of the class `owner` over `element`s. The stack holds the receiver
     beneath the arguments; construction pushes the new instance. -/
@@ -73,10 +73,10 @@ def listInstruction (operation : CIL.ListOperation) (owner : CIL.Extraction.Type
     let (identity, items) ← listItems memory element receiver
     let some number := listNumber element value | .error .invalidState
     if items.length ≥ maxArrayLength then .error (.thrown .outOfMemory) else pure ()
-    return (setCollection memory identity (.list element (items ++ [number])), rest)
+    return (setCollection memory identity (.list element (items.push number)), rest)
   | .get, .scalar (.i32 index) :: .object receiver :: rest =>
     let (_, items) ← listItems memory element receiver
-    let some number := items[index.toNat]? | .error (.thrown .argumentOutOfRange)
+    let some number := items.entries.find? index.toNat | .error (.thrown .argumentOutOfRange)
     return (memory, .scalar (listValue element number) :: rest)
   | .set, .scalar value :: .scalar (.i32 index) :: .object receiver :: rest =>
     let (identity, items) ← listItems memory element receiver
@@ -85,7 +85,7 @@ def listInstruction (operation : CIL.ListOperation) (owner : CIL.Extraction.Type
     return (setCollection memory identity (.list element (items.set index.toNat number)), rest)
   | .clear, .object receiver :: rest =>
     let (identity, _) ← listItems memory element receiver
-    return (setCollection memory identity (.list element []), rest)
+    return (setCollection memory identity (.list element .empty), rest)
   | _, _ => .error .invalidState
 
 end CIL.Safety

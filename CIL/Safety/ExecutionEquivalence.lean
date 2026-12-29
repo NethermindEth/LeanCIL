@@ -598,7 +598,9 @@ theorem Memory.Equivalent.setCollection {m n : Memory} (same : m.Equivalent n)
     (CIL.Safety.setCollection m id state).Equivalent (CIL.Safety.setCollection n id state) :=
   ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
     same.stackLimit, same.heapBudget, same.slots, same.literals, same.pools,
-    by simp only [CIL.Safety.setCollection, same.collections]⟩
+    by
+      funext other
+      simp only [collections_setCollection, same.collections]⟩
 
 #print axioms Memory.Equivalent.setCollection
 
