@@ -1,6 +1,6 @@
 import CIL.Safety.ResumableImports
 
-/-! A managed caller adds ten to the result of two successive calls to the same import. -/
+/-! Nested imported calls and deterministic fault injection across a `finally` handler. -/
 
 namespace Tests.ResumableImports
 open CIL CIL.Safety CIL.Safety.Resumable
@@ -67,5 +67,52 @@ theorem wrong_slot :
     | .done (.error fault) => fault.location == ⟨1, 1, .invalidState⟩
     | _ => false) = true := by decide +kernel
 #print axioms wrong_slot
+
+/-- `Acquire(7); try { return Read(7); } finally { Release(7); }` -/
+private def client : Execution :=
+  let acquire := { increment with name := name!"Acquire", returnType := .void }
+  let fetch := { increment with name := name!"Read" }
+  let release := { acquire with name := name!"Release" }
+  let body : Method := {
+    locals := [.i32 0], localKinds := [.word32], returnsValue := true,
+    links := [(1, .direct 1), (3, .direct 2), (7, .direct 3)],
+    handlers := [⟨2, 6, 6, 9, .finally⟩],
+    code := [.ldc_i4 7, .call acquire {}, .ldc_i4 7, .call fetch {}, .stloc 0, .leave 9,
+      .ldc_i4 7, .call release {}, .endfinally, .ldloc 0, .ret] }
+  let imported (name : String) (method : Extraction.MethodRef) : ImportSlot :=
+    { slot with
+      identity := "Lib::Counter." ++ name, returnsValue := method.returnType != .void,
+      signature := some ⟨method.owner, name, [], method.returnType, method.parameters⟩ }
+  Resumable.invoke [body] [imported "Acquire" acquire, imported "Read" fetch,
+    imported "Release" release] 12 0 [] .empty
+
+/-- Refuse to answer an unexpected interaction, including a different resource argument. -/
+private def expect (name : String) (answer : Safety.Memory → Response) (call : Request) :
+    Option Response := do
+  guard (call.slot.identity == "Lib::Counter." ++ name)
+  let [.scalar (.i32 7)] := call.arguments | none
+  return answer call.memory
+
+/-- Both answers to the very same read must reach release before returning or propagating. -/
+theorem cleanup_on_both_paths :
+    (do
+      let reading ← advance? client (expect "Acquire" (fun memory => .returned memory []))
+      let release := expect "Release" (fun memory => .returned memory [])
+      let normal ← advance? reading (expect "Read" (fun m => .returned m [.scalar (.i32 42)]))
+      let failed ← advance? reading (expect "Read" (fun m => .raised m (.thrown .invalidOperation)))
+      let .done (.ok (_, [.scalar (.i32 42)])) ← advance? normal release | none
+      let .done (.error fault) ← advance? failed release | none
+      return fault.location == ⟨0, 3, .thrown .invalidOperation⟩) = some true := by decide +kernel
+#print axioms cleanup_on_both_paths
+
+/-- A script cannot skip acquisition or supply an extra answer after a fault. -/
+theorem unexpected_interactions_refused :
+    (advance? client (expect "Read" (fun m => .returned m [.scalar (.i32 1)]))).isNone &&
+    (match advance? client (expect "Acquire" (fun m => .raised m (.thrown .invalidOperation))) with
+    | some stopped@(.done (.error fault)) =>
+      fault.location == ⟨0, 1, .thrown .invalidOperation⟩ &&
+        (advance? stopped (fun call => some (.returned call.memory []))).isNone
+    | _ => false) := by decide +kernel
+#print axioms unexpected_interactions_refused
 
 end Tests.ResumableImports

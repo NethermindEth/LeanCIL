@@ -95,6 +95,13 @@ def invoke (program : Program) (imports : List ImportSlot) (fuel method : Nat)
     (arguments : List Value) (memory : Memory) : Execution :=
   (invokeExecution (backend program.length imports) (program[·]?) fuel method arguments memory).run
 
+/-- Answer exactly one request and stop at the next request or final outcome.
+    A finished execution or a declined request gives `none`; the input remains reusable. -/
+def advance? (execution : Execution) (answer : Request → Option Response) : Option Execution :=
+  match execution with
+  | .done _ => none
+  | .request call continueWith => (answer call).map continueWith
+
 /-- A handler can update its world without completing the current call. -/
 abbrev Handler (World : Type) := Request → World → World × Option Response
 

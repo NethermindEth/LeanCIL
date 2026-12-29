@@ -263,7 +263,19 @@ is either `.done` with the ordinary return or fault state, or `.request` with a 
 and its continuation. Slot zero starts at `program.length`. Only direct, non-tail static
 calls to external import slots suspend. Managed bodies and builtin models still run normally.
 
-`CIL.Safety.Resumable.resume handler world execution` runs until completion or blocking.
+For deterministic tests, `CIL.Safety.Resumable.advance? execution answer` handles **one**
+request. Inspect the slot, site and arguments in `answer`. Return `none` for an unexpected
+interaction or `some response` to run up to the next request or final outcome. Advancing
+a finished execution or declining the request yields `none`, not a successful test.
+
+For example, test `Acquire(7); try { return Read(7); } finally { Release(7); }` by
+answering `Acquire` once and keeping the execution stopped at `Read`. Use that same value
+twice: return `42` in one branch and raise an exception in the other. In each branch expect
+`Release(7)` next, answer it, then check for the original result or fault at `Read`.
+Matching the final outcome matters: an extra request should fail the test too.
+
+For automatic handling, `CIL.Safety.Resumable.resume handler world execution` runs until
+completion or blocking.
 The handler receives the request and world. Return `(nextWorld, none)` to keep the call
 pending with its original memory, or supply `some (.returned memory values)` or
 `some (.raised memory fault)` to continue. Pass the saved computation back to `resume`
