@@ -73,7 +73,8 @@ private theorem find_write (value : α) (fuel key index : Nat) (tree : Collectio
       cases index with
       | zero =>
         rcases Nat.mod_two_eq_zero_or_one key with parity | parity <;>
-          simp [write, parity, find_zero, parts]
+          simp only [write, parity, find_zero, parts, Nat.zero_ne_add_one, Nat.one_ne_zero,
+            eq_self, ite_true, ite_false]
       | succ index =>
         have same : index = key ↔ index % 2 = key % 2 ∧ index / 2 = key / 2 := by
           constructor
@@ -98,7 +99,8 @@ theorem find_insert (tree : CollectionIndex α) (key : Nat) (value : α) (index 
     (tree.insert key value).find? index =
       if index = key then some value else tree.find? index :=
   find_write value (key + 1) key index tree (Nat.lt_succ_self key)
-#print axioms find_insert
+/-- info: 'CIL.Safety.CollectionIndex.find_insert' depends on axioms: [propext] -/
+#guard_msgs in #print axioms find_insert
 
 end CollectionIndex
 
