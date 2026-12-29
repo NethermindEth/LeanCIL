@@ -47,6 +47,33 @@ indices. A fourfold increase in both counts may cost at most eight times the hea
 lake build Tests.ClassLayoutScaling
 ```
 
+### List operations
+
+The list fixture in `Tests/Lists.cs` counts runtime allocation heartbeats for 64, 256 and 1,024
+elements. It reads every element in reverse after appending. A separate run replaces every element
+and reads both the original and updated lists. Quadrupling the element count may cost up to eight
+times as many heartbeats. Reads can traverse a path without allocating, so the test also bounds
+the longest lookup path by the bit length of the element count.
+
+Overwriting one element while reading both live lists has a fivefold limit for four times
+the updates. For identities 0 and 1, the table retains two nodes. For identities 0 and
+65,536 it retains 17 nodes, including branches leading to the second list. The updated list
+retains one element in both cases.
+
+Lean 4.35.0 on the Ubuntu 26.04 CI runner used the following runtime heartbeats. The first
+two workloads vary the number of elements. The last two vary the number of replacements.
+
+| Workload | 64 | 256 | 1,024 |
+| --- | ---: | ---: | ---: |
+| Append and read | 3,629 | 11,298 | 51,240 |
+| Append, replace and read both snapshots | 5,625 | 23,360 | 105,548 |
+| Replace and read both lists, identities 0 and 1 | 3,198 | 10,046 | 39,998 |
+| Replace and read both lists, identities 0 and 65,536 | 6,036 | 21,656 | 86,168 |
+
+```sh
+lake build Tests.CollectionScaling
+```
+
 ### Package pin indexes
 
 The `core` suite measures the kernel cost of constructing both indexes for an ordered package.

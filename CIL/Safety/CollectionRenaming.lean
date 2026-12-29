@@ -25,7 +25,7 @@ theorem Memory.Renamed.setCollection {mapping : AllocationRenaming} {scopes : Na
   intro other otherBound
   have same : mapping.image other = mapping.image id ↔ other = id :=
     ⟨mapping.injective _ _ otherBound bound, congrArg mapping.image⟩
-  simp only [CIL.Safety.setCollection, same]
+  simp only [collections_setCollection, same]
   split
   · rfl
   · exact related.collections other otherBound

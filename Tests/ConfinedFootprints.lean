@@ -9,13 +9,15 @@ open CIL.Safety
 
 /-- A caller's list cannot change through an empty footprint or through a range at offset one. -/
 theorem list_change_requires_zero {memory : Memory} {id : AllocationId}
-    (old : id < memory.nextIdentity) (held : memory.collections id = some (.list .unsigned8 [])) :
-    ¬ Confined [] memory (setCollection memory id (.list .unsigned8 [1])) ∧
-    ¬ Confined [(⟨id, 1⟩, 1)] memory (setCollection memory id (.list .unsigned8 [1])) := by
+    (old : id < memory.nextIdentity)
+    (held : memory.collections id = some (.list .unsigned8 .empty)) :
+    let changed := setCollection memory id (.list .unsigned8 (ListContents.empty.push 1))
+    ¬ Confined [] memory changed ∧ ¬ Confined [(⟨id, 1⟩, 1)] memory changed := by
+  dsimp only
   constructor <;> intro framed
   all_goals
     have kept := framed.collections id old (by simp [Outside])
-    simp [setCollection, held] at kept
+    simp [collections_setCollection, held, ListContents.empty, ListContents.push] at kept
 #print axioms list_change_requires_zero
 
 /-- Covering the logical location of the list permits replacing its contents. -/
@@ -49,7 +51,7 @@ theorem narrow_list_elements :
 
 /-- A caller cannot obtain a wrapped Count from contents exceeding the runtime limit. -/
 theorem oversized_list_count (owner : CIL.Extraction.TypeExpr) {memory : Memory}
-    {receiver : ManagedReference} {identity : AllocationId} {items : List Nat}
+    {receiver : ManagedReference} {identity : AllocationId} {items : ListContents}
     (found : listItems memory .unsigned8 receiver = .ok (identity, items))
     (oversized : items.length > maxArrayLength) :
     listInstruction .count owner .unsigned8 [.object receiver] memory = .error .invalidState := by

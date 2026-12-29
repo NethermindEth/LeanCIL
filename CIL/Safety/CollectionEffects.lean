@@ -30,7 +30,7 @@ theorem setCollection_wellFormed {memory : Memory} (formed : memory.WellFormed)
   pools := formed.pools
   frameLabels := formed.frameLabels
   collections other held present := by
-    simp only [setCollection] at present
+    simp only [collections_setCollection] at present
     split at present
     · subst other
       exact issued
@@ -75,9 +75,9 @@ theorem createList_effect {owner : CIL.Extraction.TypeExpr} {element : CIL.Array
     {memory result : Memory} {object : Reference}
     (made : createList owner element memory = .ok (object, result)) :
     ∃ allocated, ObjectAllocationEffect memory ⟨owner, []⟩ object allocated ∧
-      result = setCollection allocated object.allocation (.list element []) ∧
-      formObject (setCollection allocated object.allocation (.list element [])) (.address object) =
-        .ok (.object (.address object)) := by
+      result = setCollection allocated object.allocation (.list element .empty) ∧
+      formObject (setCollection allocated object.allocation (.list element .empty))
+        (.address object) = .ok (.object (.address object)) := by
   unfold createList at made
   cases allocation : allocateObject memory ⟨owner, []⟩ 0 with
   | error fault =>
@@ -94,7 +94,7 @@ theorem createList_effect {owner : CIL.Extraction.TypeExpr} {element : CIL.Array
 
 /-- A list found through a receiver is held by the collection table under its identity. -/
 theorem listItems_held {memory : Memory} {element : CIL.ArrayElement}
-    {receiver : ManagedReference} {identity : AllocationId} {items : List Nat}
+    {receiver : ManagedReference} {identity : AllocationId} {items : ListContents}
     (found : listItems memory element receiver = .ok (identity, items)) :
     memory.collections identity = some (.list element items) := by
   unfold listItems at found
