@@ -2,6 +2,8 @@ import Extracted
 import CIL.MethodIdentity
 import CIL.Safety.SymbolicExecution
 import CIL.Safety.HeapObjectFacts
+import CIL.Safety.LiteralBindings
+import CIL.Safety.ObjectFraming
 import CIL.Safety.ObjectFields
 import CIL.Safety.ClassCatalog
 import CIL.Safety.LoopScaffold
@@ -406,8 +408,8 @@ abbrev exhaustedMessage : String := ldstrOperand Extracted.method0_instruction10
 
 /-- With an empty free list and every item the capacity allows alive, `Rent` constructs an
     `InvalidOperationException` through the CoreLib constructors and throws it at its `throw`,
-    pc 12, when the loader has bound its message literal and the heap has room for the
-    exception. -/
+    pc 12. The message must be bound and live. The modeled allocation requires an unlimited
+    heap or at least 112 bytes of remaining budget for the exception. -/
 theorem rent_exhausted_throws (memory : Memory) (pool : Reference)
     (wellFormed : memory.WellFormed)
     (free : ItemPool._free.Readable memory pool) (empty : ItemPool._free.of memory pool = .null)
@@ -505,6 +507,61 @@ theorem rent_exhausted_throws (memory : Memory) (pool : Reference)
 
 #print axioms rent_exhausted_throws
 
+/-- The first loader allocation holds the only literal loaded by the pool's entry method. -/
+private def messageReference : Reference := ⟨0, 0⟩
+
+/-- Startup binds the very package whose methods the pool proof invokes. -/
+private def rentEntry : CIL.Extraction.ProgramEntry :=
+  (Extracted.translation_valid.entry .net11WinX64).get (by cil_kernel_rfl)
+
+/-- The audited package loads the exhaustion message before charging the caller's heap budget.
+    Its reference names an existing allocation that forms a live object. -/
+private theorem load_exhausted_message :
+    (fun budget =>
+      match rentEntry.initialMemory budget with
+      | .error _ => none
+      | .ok initial => some (initial.literals.lookup exhaustedMessage,
+          formObject initial (.address messageReference),
+          decide (messageReference.allocation < initial.nextIdentity))) =
+      fun _ => some (some messageReference, .ok (.object (.address messageReference)), true) := by
+  cil_kernel_rfl
+#print axioms load_exhausted_message
+
+/-- The certified image supplies the startup memory. After a successful setup call,
+    renting from an exhausted pool in `Extracted.program` throws at pc 12. The exception
+    needs 112 bytes of remaining heap budget when allocations are bounded. -/
+theorem rent_exhausted_after_setup (heapBytes : Option Nat) :
+    ∃ image initial, Extracted.translation_valid.entry .net11WinX64 = some image ∧
+      image.methods = Extracted.program ∧ image.initialMemory heapBytes = .ok initial ∧
+      ∀ (setup : CIL.Program) (steps method : Nat) (args values : List Value)
+        (memory : Memory) (pool : Reference),
+        invoke setup steps method args initial = .ok (memory, values) →
+        memory.WellFormed → ItemPool._free.Readable memory pool →
+        ItemPool._free.of memory pool = .null → ItemPool._live.Readable memory pool →
+        ItemPool._capacity.Readable memory pool →
+        ItemPool._live.of memory pool = ItemPool._capacity.of memory pool →
+        exceptionSize ≤ memory.heapBudget.getD exceptionSize →
+        ∃ fuel, invoke Extracted.program fuel rent [.object (.address pool)] memory =
+          .error ⟨rent, 12, .thrown .invalidOperation⟩ := by
+  have observed := congrFun load_exhausted_message heapBytes
+  cases loaded : rentEntry.initialMemory heapBytes with
+  | error fault => simp [loaded] at observed
+  | ok initial =>
+    simp [loaded] at observed
+    obtain ⟨bound, formed, old⟩ := observed
+    refine ⟨rentEntry, initial, by simp only [rentEntry, Option.some_get],
+      by cil_kernel_rfl, loaded, ?_⟩
+    intro setup steps method args values memory pool called
+    intro valid free empty live capacity full room
+    have kept := invoke_preserves_caller_allocations _ _ _ _ _ _ _ called
+    apply rent_exhausted_throws memory pool valid free empty live capacity full messageReference
+    · rw [invoke_literals called]
+      exact bound
+    · rw [formObject_of_allocation (reference := messageReference) (kept.lookup _ old)]
+      exact formed
+    · exact room
+#print axioms rent_exhausted_after_setup
+
 /-- Renting from a null pool throws `NullReferenceException` at the first field load, pc 1. -/
 theorem rent_null_pool_throws (memory : Memory) (wellFormed : memory.WellFormed) :
     ∃ fuel, invoke Extracted.program fuel rent [.object .null] memory =
@@ -517,9 +574,10 @@ theorem rent_null_pool_throws (memory : Memory) (wellFormed : memory.WellFormed)
 /-- The reuse and creation paths, the live count a reuse keeps, the exhausted pool and the null
     pool, audited as one theorem. -/
 theorem correctness : type_of% @rent_reuses ∧ type_of% @rent_reuses_keeps_live ∧
-    type_of% @rent_creates ∧ type_of% @rent_exhausted_throws ∧ type_of% @rent_null_pool_throws :=
+    type_of% @rent_creates ∧ type_of% @rent_exhausted_throws ∧
+    type_of% @rent_exhausted_after_setup ∧ type_of% @rent_null_pool_throws :=
   ⟨rent_reuses, rent_reuses_keeps_live, rent_creates, rent_exhausted_throws,
-    rent_null_pool_throws⟩
+    rent_exhausted_after_setup, rent_null_pool_throws⟩
 
 #print axioms correctness
 

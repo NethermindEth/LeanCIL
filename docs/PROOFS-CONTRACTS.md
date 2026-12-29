@@ -1389,7 +1389,10 @@ caller states the facts the constructors need over its own memory: the message l
 in `memory.literals` and its `formObject`, and heap budget for the exception's size.
 [PoolRent](../Examples/Proofs/PoolRent.lean) proves that an exhausted `ItemPool.Rent` raises
 `InvalidOperationException` this way, deriving `Owned` facts for the fresh exception's message,
-`_xcode` and `_HResult` fields and its `runtimeTypeOf` for `throwFault`.
+`_xcode` and `_HResult` fields and its `runtimeTypeOf` for `throwFault`. The proof also
+establishes this result starting from the certified Windows x64 loader entry.
+Any successful pool setup invocation preserves the literal binding and its allocation.
+For a finite heap, the caller still needs 112 bytes left after setup to construct the exception.
 
 For a wide-integer `Divide` or `Mod` contract, select `some (.runtime .divideByZero)` in
 `raises` when its divisor is zero and prove `HoldsCLR`. Both an explicit throw and the mapped
