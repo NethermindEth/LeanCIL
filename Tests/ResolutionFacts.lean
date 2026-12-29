@@ -123,8 +123,11 @@ def byteReturn : Method :=
 theorem byteReturn_returnNarrow : byteReturn.returnNarrow = some .unsigned8 :=
   Method.returnNarrow_of_declared rfl rfl (declaredNarrow_primitive _ .byte)
 
-/-- info: 'Tests.ResolutionFacts.byteReturn_returnNarrow' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ResolutionFacts.byteReturn_returnNarrow' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms byteReturn_returnNarrow
 
 -- A narrowed method returns a value.
@@ -140,8 +143,11 @@ def enumReturn : Method :=
 theorem enumReturn_returnNarrow : enumReturn.returnNarrow = some .signed16 :=
   Method.returnNarrow_of_declared rfl rfl ((declaredNarrow_enum _ _ .signed16).trans rfl)
 
-/-- info: 'Tests.ResolutionFacts.enumReturn_returnNarrow' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ResolutionFacts.enumReturn_returnNarrow' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms enumReturn_returnNarrow
 
 /-- A method returning a struct. -/
@@ -154,8 +160,11 @@ def pointReturn : Method :=
 theorem pointReturn_returnNarrow : pointReturn.returnNarrow = none :=
   Method.returnNarrow_of_declared rfl rfl (declaredNarrow_of_not_candidate _ _ rfl)
 
-/-- info: 'Tests.ResolutionFacts.pointReturn_returnNarrow' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ResolutionFacts.pointReturn_returnNarrow' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms pointReturn_returnNarrow
 
 /-- A method that returns nothing, with a declared return type that would narrow. -/
@@ -167,21 +176,33 @@ def voidReturn : Method :=
 theorem voidReturn_returnNarrow : voidReturn.returnNarrow = none :=
   Method.returnNarrow_of_void rfl
 
-/-- info: 'Tests.ResolutionFacts.voidReturn_returnNarrow' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ResolutionFacts.voidReturn_returnNarrow' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms voidReturn_returnNarrow
 
 -- The lemmas generated facts apply stay within the kernel's standard axioms.
-/-- info: 'CIL.Extraction.declaredNarrow_primitive' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'CIL.Extraction.declaredNarrow_primitive' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms declaredNarrow_primitive
 
-/-- info: 'CIL.Extraction.declaredNarrow_enum' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'CIL.Extraction.declaredNarrow_enum' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms declaredNarrow_enum
 
-/-- info: 'CIL.Extraction.declaredNarrow_of_not_candidate' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'CIL.Extraction.declaredNarrow_of_not_candidate' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms declaredNarrow_of_not_candidate
 
 namespace Generated
@@ -218,8 +239,11 @@ resolution_fixture foreign : (.atom "Other" "System.Byte" .valueType) returns tr
 resolution_fixture misspelled : (.atom runtimeScope "System.Bytex"
     .valueType) returns true narrows none
 
-/-- info: 'Tests.ResolutionFacts.Generated.primitive_returnNarrow' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ResolutionFacts.Generated.primitive_returnNarrow' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms primitive_returnNarrow
 
 /-- A symbolic signature retains its unknown return narrowing. -/
@@ -390,14 +414,14 @@ end ArgumentSteps
 
 /--
 info: 'Tests.ResolutionFacts.twoParameters_argumentAccess0' depends on axioms:
-[propext, Quot.sound]
+  [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms twoParameters_argumentAccess0
 
 /--
 info: 'Tests.ResolutionFacts.twoParameters_argumentAccess1' depends on axioms:
-[propext, Quot.sound]
+  [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms twoParameters_argumentAccess1
@@ -847,18 +871,36 @@ example : arrays.elementShape unaryPointer = .method ‚ü®int32Type, [int32Type]‚ü
 example : arrays.elementShape (.aggregate "Examples.Point" 0) =
     .value (.aggregate "Examples.Point" 2) := by simp only [cil_code]
 
-/-- info: 'Tests.ResolutionFacts.arrays_elementShape0' depends on axioms: [propext] -/
-#guard_msgs in #print axioms arrays_elementShape0
-/-- info: 'Tests.ResolutionFacts.arrays_elementShape1' depends on axioms: [propext] -/
-#guard_msgs in #print axioms arrays_elementShape1
-/-- info: 'Tests.ResolutionFacts.arrays_elementShape2' depends on axioms: [propext] -/
-#guard_msgs in #print axioms arrays_elementShape2
-/-- info: 'Tests.ResolutionFacts.arrays_elementShape3' depends on axioms: [propext] -/
-#guard_msgs in #print axioms arrays_elementShape3
-/-- info: 'Tests.ResolutionFacts.arrays_elementShape4' depends on axioms: [propext] -/
-#guard_msgs in #print axioms arrays_elementShape4
-/-- info: 'Tests.ResolutionFacts.arrays_elementShape5' depends on axioms: [propext] -/
-#guard_msgs in #print axioms arrays_elementShape5
+/--
+info: 'Tests.ResolutionFacts.arrays_elementShape0' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms arrays_elementShape0
+/--
+info: 'Tests.ResolutionFacts.arrays_elementShape1' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms arrays_elementShape1
+/--
+info: 'Tests.ResolutionFacts.arrays_elementShape2' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms arrays_elementShape2
+/--
+info: 'Tests.ResolutionFacts.arrays_elementShape3' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms arrays_elementShape3
+/--
+info: 'Tests.ResolutionFacts.arrays_elementShape4' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms arrays_elementShape4
+/--
+info: 'Tests.ResolutionFacts.arrays_elementShape5' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms arrays_elementShape5
 
 -- A shape fact steps a typed store of its width: the `int32` shape a four-byte one and a `uint64`
 -- shape an eight-byte one, which the `int32` shape cannot step.

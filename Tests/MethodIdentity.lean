@@ -210,8 +210,8 @@ error: 2 imported methods have signature
 run_meta discard <| CIL.MethodIdentity.resolveIn ``duplicatedImports Extracted.method1Signature "imported method" "import"
 
 -- A docstring before a binding command documents the bound index.
-/-- info: [some "The root method. ", some "The left callee. ", some "The second two-argument callee. ",
-  some "The imported doubling method. "] -/
+/-- info: [some "The root method.", some "The left callee.", some "The second two-argument callee.",
+  some "The imported doubling method."] -/
 #guard_msgs (whitespace := lax) in
 open Lean in
 #eval show MetaM _ from do

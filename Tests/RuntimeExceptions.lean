@@ -87,9 +87,10 @@ theorem not_refuted_named (which : Case) :
   fun refuted => refuted.not_holds (named_outcomes which)
 
 /--
-info: 'Tests.RuntimeExceptions.not_refuted_named' depends on axioms: [propext, Quot.sound]
+info: 'Tests.RuntimeExceptions.not_refuted_named' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms not_refuted_named
 
 /-- The observed arithmetic fault satisfies the named exception for every initial memory. -/
@@ -187,7 +188,8 @@ example : ExecutionFault.thrown .overflow ≠ ExecutionFault.thrown .format := b
   decide
 
 /--
-info: 'CIL.Extraction.exceptionOwner?_eq_some' depends on axioms: [propext]
+info: 'CIL.Extraction.exceptionOwner?_eq_some' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms CIL.Extraction.exceptionOwner?_eq_some

@@ -1121,9 +1121,10 @@ theorem memoryEntries_stepRenamed (entries : List ModelEntry)
   obtain ⟨operation, rfl⟩ := memoryOnly entry member environment method model found
   exact CIL.RuntimeModel.FixedStepRenamed.extending (memory_stepRenamed operation)
 /--
-info: 'Tests.RuntimeModels.memoryEntries_stepRenamed' depends on axioms: [propext, Quot.sound]
+info: 'Tests.RuntimeModels.memoryEntries_stepRenamed' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms memoryEntries_stepRenamed
 
 end

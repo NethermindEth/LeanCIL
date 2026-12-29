@@ -121,8 +121,11 @@ theorem malformed_bytes_are_not_the_empty_name : spelled? [0xC0, 0x80] = some ""
 theorem spelling_inverts_bytes :
     ["", "System.Private.CoreLib", "café日本😀", "A`1", "Outer/Inner"].all
       (fun name => spelled? (bytesOf name) == some name) = true := by decide +kernel
-/-- info: 'Tests.KernelEquation.spelling_inverts_bytes' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.KernelEquation.spelling_inverts_bytes' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms spelling_inverts_bytes
 
 

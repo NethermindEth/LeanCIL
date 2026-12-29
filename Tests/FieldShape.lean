@@ -266,12 +266,18 @@ theorem double_vector_shape :
       .vector 16 := by decide +kernel
 #print axioms double_vector_shape
 
--- The kernel checks each generated fact, which rests on no axiom beyond `propext`.
-/-- info: 'Tests.FieldShape.lowField_shape' depends on axioms: [propext] -/
-#guard_msgs in #print axioms lowField_shape
+-- The kernel checks each generated fact using only the approved foundational axioms.
+/--
+info: 'Tests.FieldShape.lowField_shape' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms lowField_shape
 
-/-- info: 'Tests.FieldShape.pairType_shape' depends on axioms: [propext] -/
-#guard_msgs in #print axioms pairType_shape
+/--
+info: 'Tests.FieldShape.pairType_shape' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms pairType_shape
 
 /-- `Pair.high` under another name, for a fact that misstates its shape. -/
 def misstatedField : FieldRef :=

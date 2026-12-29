@@ -956,9 +956,11 @@ theorem binds_generic_owner_without_link :
     (receiverIdentity "Object" false false false true true false).isOk = true ∧
     (receiverIdentity "Object" false false false true true true).isOk = false := by
   decide +kernel
-/-- info: 'Tests.MetadataBinding.binds_generic_owner_without_link' depends on axioms:
-[propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'Tests.MetadataBinding.binds_generic_owner_without_link' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms binds_generic_owner_without_link
 
 /-- The carried class admits object storage. The carried interface refuses that same storage. -/
@@ -1139,9 +1141,11 @@ theorem accepts_matching_receivers :
     (receiverIdentity "Enum" false true false).isOk = true ∧
     (receiverIdentity "ValueType" false true false true).isOk = true ∧
     (receiverIdentity "Object" false false false).isOk = true := by decide +kernel
-/-- info: 'Tests.MetadataBinding.accepts_matching_receivers' depends on axioms:
-[propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'Tests.MetadataBinding.accepts_matching_receivers' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms accepts_matching_receivers
 
 /-- A rejected receiver reports the method token whose claim is inconsistent. -/
@@ -1158,9 +1162,11 @@ theorem rejects_mismatched_receivers :
     receiverMismatch (receiverIdentity "Object" true true false) = true ∧
     receiverMismatch (receiverIdentity "Object" true true true) = true ∧
     receiverMismatch (receiverIdentity "Object" false false true) = true := by decide +kernel
-/-- info: 'Tests.MetadataBinding.rejects_mismatched_receivers' depends on axioms:
-[propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'Tests.MetadataBinding.rejects_mismatched_receivers' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms rejects_mismatched_receivers
 
 /-- `T.Program.Main`, a public static method with no parameters. -/

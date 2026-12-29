@@ -177,7 +177,7 @@ theorem FeatureProfile.valid_iff_prerequisites (p : FeatureProfile) : p.Valid â†
   unfold FeatureProfile.Valid
   cases p
   simp only
-  constructor <;> intro h <;> grind
+  constructor <;> intro h <;> and_intros <;> grind
 
 #print axioms FeatureProfile.valid_iff_prerequisites
 

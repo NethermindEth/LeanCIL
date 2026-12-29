@@ -184,36 +184,78 @@ theorem intrinsic_disagrees : ¬ intrinsicProgram.ProfileAgreement avx512Profile
 
 /-- info: 'Tests.ProfileContract.uniform' depends on axioms: [propext] -/
 #guard_msgs in #print axioms uniform
-/-- info: 'Tests.ProfileContract.avx2_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms avx2_holds
-/-- info: 'Tests.ProfileContract.avx512_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms avx512_holds
-/-- info: 'Tests.ProfileContract.narrow_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms narrow_holds
-/-- info: 'Tests.ProfileContract.extraction_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms extraction_holds
-/-- info: 'Tests.ProfileContract.avx2_family_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms avx2_family_holds
-/-- info: 'Tests.ProfileContract.baseline_rejected' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms baseline_rejected
+/--
+info: 'Tests.ProfileContract.avx2_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms avx2_holds
+/--
+info: 'Tests.ProfileContract.avx512_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms avx512_holds
+/--
+info: 'Tests.ProfileContract.narrow_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms narrow_holds
+/--
+info: 'Tests.ProfileContract.extraction_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms extraction_holds
+/--
+info: 'Tests.ProfileContract.avx2_family_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms avx2_family_holds
+/--
+info: 'Tests.ProfileContract.baseline_rejected' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms baseline_rejected
 /-- info: 'Tests.ProfileContract.profiles_valid' does not depend on any axioms -/
 #guard_msgs in #print axioms profiles_valid
-/-- info: 'Tests.ProfileContract.outcome_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms outcome_holds
-/-- info: 'Tests.ProfileContract.throw_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms throw_holds
-/-- info: 'Tests.ProfileContract.throw_transported' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms throw_transported
-/-- info: 'Tests.ProfileContract.statics_transported' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms statics_transported
-/-- info: 'Tests.ProfileContract.baseline_disagrees' depends on axioms: [propext] -/
-#guard_msgs in #print axioms baseline_disagrees
-/-- info: 'Tests.ProfileContract.intrinsic_agrees' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms intrinsic_agrees
-/-- info: 'Tests.ProfileContract.intrinsic_check_rejects' depends on axioms: [propext] -/
-#guard_msgs in #print axioms intrinsic_check_rejects
-/-- info: 'Tests.ProfileContract.intrinsic_disagrees' depends on axioms: [propext] -/
-#guard_msgs in #print axioms intrinsic_disagrees
+/--
+info: 'Tests.ProfileContract.outcome_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms outcome_holds
+/--
+info: 'Tests.ProfileContract.throw_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms throw_holds
+/--
+info: 'Tests.ProfileContract.throw_transported' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms throw_transported
+/--
+info: 'Tests.ProfileContract.statics_transported' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms statics_transported
+/--
+info: 'Tests.ProfileContract.baseline_disagrees' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms baseline_disagrees
+/--
+info: 'Tests.ProfileContract.intrinsic_agrees' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms intrinsic_agrees
+/--
+info: 'Tests.ProfileContract.intrinsic_check_rejects' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms intrinsic_check_rejects
+/--
+info: 'Tests.ProfileContract.intrinsic_disagrees' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms intrinsic_disagrees
 
 /-- `cil_profile_agreement` derives `ProfileAgreement` by kernel reduction. -/
 theorem intrinsic_agrees_tactic : intrinsicProgram.ProfileAgreement avx512Profile

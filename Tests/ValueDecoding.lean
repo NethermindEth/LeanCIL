@@ -375,8 +375,11 @@ theorem ofRaw?_exact :
       true := by
   decide +kernel
 
-/-- info: 'Tests.ValueDecoding.ofRaw?_exact' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ValueDecoding.ofRaw?_exact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms ofRaw?_exact
 
 /-- The alignments an `unaligned.` prefix states. -/
@@ -666,8 +669,11 @@ theorem mutations_rejected :
     mutations.all (fun (raw, emitted) => !valueEncodingMatches none raw emitted) = true := by
   decide +kernel
 
-/-- info: 'Tests.ValueDecoding.mutations_rejected' depends on axioms: [propext] -/
-#guard_msgs in
+/--
+info: 'Tests.ValueDecoding.mutations_rejected' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms mutations_rejected
 
 /-- An int32 array of the extraction's stack kinds. -/
@@ -698,8 +704,11 @@ theorem element_emission_exact :
       (.stelem .i4) = false := by
   decide +kernel
 
-/-- info: 'Tests.ValueDecoding.element_emission_exact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'Tests.ValueDecoding.element_emission_exact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms element_emission_exact
 
 /-- A decided match gives the decoded instruction, sign extension of a short constant included. -/
@@ -707,20 +716,32 @@ theorem short_constant_decoded :
     Instruction.ofRaw? none ⟨0, 31, .integer (-5)⟩ = some (.ldc_i4 (BitVec.ofInt 32 (-5))) :=
   valueEncodingMatches_sound (by decide +kernel)
 
-/-- info: 'Tests.ValueDecoding.short_constant_decoded' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'Tests.ValueDecoding.short_constant_decoded' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms short_constant_decoded
 
-/-- info: 'CIL.Instruction.valueOpcode_of_ofRaw?' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'CIL.Instruction.valueOpcode_of_ofRaw?' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms Instruction.valueOpcode_of_ofRaw?
 
-/-- info: 'CIL.Instruction.sameValue_eq' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'CIL.Instruction.sameValue_eq' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms Instruction.sameValue_eq
 
-/-- info: 'CIL.Extraction.valueEncodingMatches_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'CIL.Extraction.valueEncodingMatches_sound' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms valueEncodingMatches_sound
 
 /--

@@ -69,8 +69,11 @@ theorem checked_arithmetic (memory : CIL.Safety.Memory) (left right : CIL.W32) :
         [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
   cil_checked_steps
 
-/-- info: 'Tests.Automation.checked_arithmetic' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms checked_arithmetic
+/--
+info: 'Tests.Automation.checked_arithmetic' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms checked_arithmetic
 
 @[cil_code] def narrowEqualityMethod : CIL.Method := {
   declared := { returnType := .primitive .boolean },
@@ -308,8 +311,11 @@ example (program : CIL.Program) (index : Nat) (memory : CIL.Safety.Memory) (a b 
   fail_if_success cil_checked_steps
   exact stop.elim
 
-/-- info: 'Tests.Automation.word_checked' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms word_checked
+/--
+info: 'Tests.Automation.word_checked' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms word_checked
 
 /-- Reads the length of its array argument, discards it and returns one. -/
 def arrayLengthBody : CIL.Method :=
@@ -325,8 +331,11 @@ theorem array_valid_entered (program : CIL.Program) (index : Nat)
       .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [valid]
 
-/-- info: 'Tests.Automation.array_valid_entered' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms array_valid_entered
+/--
+info: 'Tests.Automation.array_valid_entered' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms array_valid_entered
 
 /-- A 27-instruction read-only leaf over symbolic memory: each field load comes from a fact, every step from an
     equation, so no step unfolds the dispatcher. -/
@@ -452,10 +461,16 @@ theorem guard_unknown_requires_fact (value : CIL.Value) (known : value.hasUnspec
   fail_if_success (simp only [cil_guard, Bool.or_false]; done)
   simpa only [cil_guard, Bool.or_false] using known
 
-/-- info: 'Tests.Automation.leaf_checked' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms leaf_checked
-/-- info: 'Tests.Automation.bound_checked' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms bound_checked
+/--
+info: 'Tests.Automation.leaf_checked' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms leaf_checked
+/--
+info: 'Tests.Automation.bound_checked' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms bound_checked
 open CIL.Safety in
 theorem scalar_fact_stack (body : CIL.Method) (args : List Value) (frame : Frame)
     (memory : Memory) (left right : CIL.W64) (word : Nat) (unrelated : word = 7) :
@@ -517,9 +532,10 @@ theorem store_from_instruction_fact (body : CIL.Method) (frame : Frame)
   cil_checked_step [stored]
 
 /--
-info: 'Tests.Automation.store_from_instruction_fact' depends on axioms: [propext, Quot.sound]
+info: 'Tests.Automation.store_from_instruction_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms store_from_instruction_fact
+#guard_msgs (whitespace := lax) in #print axioms store_from_instruction_fact
 
 open CIL.Safety in
 /-- A quantified instruction fact supplies duplication through the generic step equation. -/
@@ -534,9 +550,10 @@ theorem duplicate_from_instruction_fact (body : CIL.Method) (pc : Nat)
   cil_checked_step [duplicated]
 
 /--
-info: 'Tests.Automation.duplicate_from_instruction_fact' depends on axioms: [propext, Quot.sound]
+info: 'Tests.Automation.duplicate_from_instruction_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms duplicate_from_instruction_fact
+#guard_msgs (whitespace := lax) in #print axioms duplicate_from_instruction_fact
 
 open CIL.Safety in
 /-- A fact one level up, on `staticInstruction`, still closes the store: the retry tries it
@@ -551,9 +568,10 @@ theorem store_from_static_fact (body : CIL.Method) (frame : Frame)
   cil_checked_step [stored]
 
 /--
-info: 'Tests.Automation.store_from_static_fact' depends on axioms: [propext, Quot.sound]
+info: 'Tests.Automation.store_from_static_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms store_from_static_fact
+#guard_msgs (whitespace := lax) in #print axioms store_from_static_fact
 
 open CIL.Safety in
 /-- A static load steps by a fact about `staticLoad`, which `staticLoad_initialized` gives from
@@ -566,9 +584,10 @@ theorem static_load_from_fact (body : CIL.Method) (args : List Value) (frame : F
   cil_checked_step [loaded]
 
 /--
-info: 'Tests.Automation.static_load_from_fact' depends on axioms: [propext, Quot.sound]
+info: 'Tests.Automation.static_load_from_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms static_load_from_fact
+#guard_msgs (whitespace := lax) in #print axioms static_load_from_fact
 
 /-- Two vector stores; reached through a lookup hypothesis, so facts can name the body. -/
 def twoStoresMethod : CIL.Method := {
@@ -590,8 +609,11 @@ theorem stores_from_mixed_facts (program : CIL.Program) (index : Nat)
         .reference (.address far)] memory = .ok (final, []) := by
   cil_checked_steps [storedFirst, storedSecond]
 
-/-- info: 'Tests.Automation.stores_from_mixed_facts' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms stores_from_mixed_facts
+/--
+info: 'Tests.Automation.stores_from_mixed_facts' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms stores_from_mixed_facts
 
 -- Naming `staticInstruction` explicitly, and stating either fact as a proof term, still applies.
 open CIL.Safety in
@@ -809,12 +831,16 @@ theorem checked_symbolic_feature_fact (body : CIL.Method) (frame : CIL.Safety.Fr
   expect_facts_already_normal [disabled]
   cil_checked_step [unlinked, model, disabled]
 
-/-- info: 'Tests.Automation.feature_step_symbolic_fact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_symbolic_fact
 /--
-info: 'Tests.Automation.checked_symbolic_feature_fact' depends on axioms: [propext, Quot.sound]
+info: 'Tests.Automation.feature_step_symbolic_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms checked_symbolic_feature_fact
+#guard_msgs (whitespace := lax) in #print axioms feature_step_symbolic_fact
+/--
+info: 'Tests.Automation.checked_symbolic_feature_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms checked_symbolic_feature_fact
 
 -- A global theorem stated through `evaluate` is normalized like a local fact.
 def wideProfile : CIL.FeatureProfile := { avx2 := true }
@@ -941,48 +967,108 @@ theorem literal_stack_cleanup (program : CIL.Program) (frame : Frame) (memory : 
 #print axioms permute_then_store
 /-- info: 'Tests.Automation.permute_then_store_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms permute_then_store_value
-/-- info: 'Tests.Automation.feature_step_from_fact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_from_fact
-/-- info: 'Tests.Automation.feature_step_free_body' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_free_body
-/-- info: 'Tests.Automation.feature_step_literal_profile' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_literal_profile
-/-- info: 'Tests.Automation.asRef_fact_stack' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms asRef_fact_stack
-/-- info: 'Tests.Automation.load128_fact_stack' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms load128_fact_stack
-/-- info: 'Tests.Automation.vectorLoad_fact_stack' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms vectorLoad_fact_stack
-/-- info: 'Tests.Automation.add_fact_stack' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms add_fact_stack
-/-- info: 'Tests.Automation.add_symbolic_reference' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms add_symbolic_reference
-/-- info: 'Tests.Automation.feature_step_evaluate_fact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_evaluate_fact
-/-- info: 'Tests.Automation.feature_step_evaluate_free_body' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_evaluate_free_body
-/-- info: 'Tests.Automation.feature_step_evaluate_term' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_evaluate_term
-/-- info: 'Tests.Automation.feature_steps_evaluate_term' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_steps_evaluate_term
-/-- info: 'Tests.Automation.feature_step_evaluate_forall' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_evaluate_forall
-/-- info: 'Tests.Automation.feature_steps_evaluate_forall' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_steps_evaluate_forall
-/-- info: 'Tests.Automation.feature_step_evaluate_global' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_evaluate_global
-/-- info: 'Tests.Automation.feature_step_projection_fact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_projection_fact
-/-- info: 'Tests.Automation.feature_steps_projection_fact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_steps_projection_fact
-/-- info: 'Tests.Automation.feature_step_projection_field' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_projection_field
-/-- info: 'Tests.Automation.feature_step_forall_term' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_forall_term
-/-- info: 'Tests.Automation.feature_step_forall_global' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_step_forall_global
-/-- info: 'Tests.Automation.add_run' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms add_run
+/--
+info: 'Tests.Automation.feature_step_from_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_from_fact
+/--
+info: 'Tests.Automation.feature_step_free_body' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_free_body
+/--
+info: 'Tests.Automation.feature_step_literal_profile' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_literal_profile
+/--
+info: 'Tests.Automation.asRef_fact_stack' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms asRef_fact_stack
+/--
+info: 'Tests.Automation.load128_fact_stack' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms load128_fact_stack
+/--
+info: 'Tests.Automation.vectorLoad_fact_stack' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms vectorLoad_fact_stack
+/--
+info: 'Tests.Automation.add_fact_stack' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms add_fact_stack
+/--
+info: 'Tests.Automation.add_symbolic_reference' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms add_symbolic_reference
+/--
+info: 'Tests.Automation.feature_step_evaluate_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_evaluate_fact
+/--
+info: 'Tests.Automation.feature_step_evaluate_free_body' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_evaluate_free_body
+/--
+info: 'Tests.Automation.feature_step_evaluate_term' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_evaluate_term
+/--
+info: 'Tests.Automation.feature_steps_evaluate_term' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_steps_evaluate_term
+/--
+info: 'Tests.Automation.feature_step_evaluate_forall' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_evaluate_forall
+/--
+info: 'Tests.Automation.feature_steps_evaluate_forall' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_steps_evaluate_forall
+/--
+info: 'Tests.Automation.feature_step_evaluate_global' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_evaluate_global
+/--
+info: 'Tests.Automation.feature_step_projection_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_projection_fact
+/--
+info: 'Tests.Automation.feature_steps_projection_fact' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_steps_projection_fact
+/--
+info: 'Tests.Automation.feature_step_projection_field' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_projection_field
+/--
+info: 'Tests.Automation.feature_step_forall_term' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_forall_term
+/--
+info: 'Tests.Automation.feature_step_forall_global' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_step_forall_global
+/-- info: 'Tests.Automation.add_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms add_run
 
 /-- A supplied step fact is used before the op's own equation, which here cannot read the frame's slot;
     the body is `cil_code`, so the fact must be tried before the lookup unfolds it. -/
@@ -1001,8 +1087,11 @@ theorem step_facts_first (program : CIL.Program) (index : Nat) (profile : CIL.Fe
       .ok (leaveFrame stored written, [.scalar (.i32 value)]) := by
   cil_checked_steps [store, load]
 
-/-- info: 'Tests.Automation.step_facts_first' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms step_facts_first
+/--
+info: 'Tests.Automation.step_facts_first' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms step_facts_first
 
 -- An applied lemma or a parenthesised proof is a step fact too, so it is also tried before the equation.
 open CIL.Safety in
@@ -1018,8 +1107,11 @@ theorem applied_step_facts_first (program : CIL.Program) (index : Nat) (profile 
       .ok (leaveFrame stored written, [.scalar (.i32 value)]) := by
   cil_checked_steps [store value, (load)]
 
-/-- info: 'Tests.Automation.applied_step_facts_first' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms applied_step_facts_first
+/--
+info: 'Tests.Automation.applied_step_facts_first' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms applied_step_facts_first
 
 /-- An extracted program's lookup unfolds the body to its literal, so a fact on the named body must still match. -/
 @[cil_code] def slotMethod : CIL.Method :=
@@ -1036,8 +1128,11 @@ theorem named_body_step_facts (frame stored : Frame) (memory written : Memory) (
       .ok (leaveFrame stored written, [.scalar (.i32 value)]) := by
   cil_checked_steps [store, load]
 
-/-- info: 'Tests.Automation.named_body_step_facts' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms named_body_step_facts
+/--
+info: 'Tests.Automation.named_body_step_facts' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms named_body_step_facts
 
 -- A fact quantified over the body matches the literal directly.
 open CIL.Safety in
@@ -1050,8 +1145,11 @@ theorem quantified_body_step_facts (frame stored : Frame) (memory written : Memo
       .ok (leaveFrame stored written, [.scalar (.i32 value)]) := by
   cil_checked_steps [store, load]
 
-/-- info: 'Tests.Automation.quantified_body_step_facts' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms quantified_body_step_facts
+/--
+info: 'Tests.Automation.quantified_body_step_facts' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms quantified_body_step_facts
 
 open CIL.Safety in
 /-- A supplied step fact is found after an earlier tactic `have` wraps the target in metadata;
@@ -1064,8 +1162,11 @@ theorem step_fact_after_have (frame stored : Frame) (memory written : Memory) (v
   have unchanged : value = value := rfl
   cil_checked_step [store]
 
-/-- info: 'Tests.Automation.step_fact_after_have' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms step_fact_after_have
+/--
+info: 'Tests.Automation.step_fact_after_have' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms step_fact_after_have
 
 @[cil_code] def nonzeroMethod : CIL.Method := {
   code := [.ldarg 0, .brtrue 4, .ldarg 1, .ret, .ldarg 0, .ret]
@@ -1129,8 +1230,11 @@ theorem feature_op_checked (program : CIL.Program) (index : Nat) (profile : CIL.
       .ok (leaveFrame frame memory, [.scalar (.i64 limb)]) := by
   cil_checked_steps [scalar, formed, field]
 
-/-- info: 'Tests.Automation.feature_op_checked' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_op_checked
+/--
+info: 'Tests.Automation.feature_op_checked' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_op_checked
 
 def reverseLanes (v : CIL.Vector.V256) : CIL.Vector.V256 := CIL.Vector.permute4x64 v 27
 

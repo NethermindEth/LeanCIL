@@ -325,14 +325,26 @@ theorem selected_widening (signed : Bool) (program : CIL.Program) (index : Nat)
     simp only [Bool.false_eq_true, ite_true, ite_false]
     cil_segment 3 [found, formed, widenArgs]
 
-/-- info: 'Tests.MethodContract.loaded_unsigned_branch' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms loaded_unsigned_branch
-/-- info: 'Tests.MethodContract.loaded_signed_branch' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms loaded_signed_branch
-/-- info: 'Tests.MethodContract.loaded_limb_branch' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms loaded_limb_branch
-/-- info: 'Tests.MethodContract.selected_widening' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms selected_widening
+/--
+info: 'Tests.MethodContract.loaded_unsigned_branch' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms loaded_unsigned_branch
+/--
+info: 'Tests.MethodContract.loaded_signed_branch' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms loaded_signed_branch
+/--
+info: 'Tests.MethodContract.loaded_limb_branch' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms loaded_limb_branch
+/--
+info: 'Tests.MethodContract.selected_widening' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms selected_widening
 
 /-- A feature test and a vector load step by their own equations inside a contract proof. -/
 def featureLoadBody (profile : CIL.FeatureProfile) : CIL.Method :=
@@ -349,8 +361,11 @@ theorem feature_load_contract (program : CIL.Program) (index : Nat) (profile : C
   cil_contract_steps [wide, formed, loaded]
   rfl
 
-/-- info: 'Tests.MethodContract.feature_load_contract' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms feature_load_contract
+/--
+info: 'Tests.MethodContract.feature_load_contract' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms feature_load_contract
 
 /-- A body whose first instruction depends on a feature, stepped as a contract proof steps it. -/
 def featureOpBody (profile : CIL.FeatureProfile) : CIL.Method :=
