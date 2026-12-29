@@ -344,6 +344,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         if (Carried(field))
         {
             var resolved = field.Resolve();
+            if (resolved is null || resolved.IsStatic != isStatic)
+                throw new InvalidDataException($"Field does not match {instruction.OpCode.Name}: {field.FullName}");
             index = layouts.Metadata.FieldIndex(field.DeclaringType, resolved, isStatic);
             if (!isStatic) fieldType = layouts.Metadata.Fields(field.DeclaringType)[index].Type;
             // A class field's index counts its bases' fields first, as its model slot does.

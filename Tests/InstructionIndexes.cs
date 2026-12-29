@@ -3,6 +3,7 @@
 #:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include PinnedMetadata.cs
+#:include ../scripts/CI/LeanSource.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
@@ -564,7 +565,7 @@ var sourceFiles = Directory.GetFiles(At("Extractor"), "*.cs")
             !path.Replace('\\', '/').Contains("/bin/", StringComparison.Ordinal) &&
             !path.Replace('\\', '/').Contains("/obj/", StringComparison.Ordinal)))
     .ToDictionary(path => Path.GetRelativePath(Root, path).Replace('\\', '/'), File.ReadAllText);
-var constructors = RenderedLeanReaders.Constructors(File.ReadLines(At("CIL/Instructions.lean")));
+var constructors = LeanSource.Operations(File.ReadAllText(At("CIL/Instructions.lean")))["Instruction"];
 foreach (var rendered in new[] { "ret", "ldloc", "switch", "br", "brtrue", "call", "callvirt" })
     if (!constructors.Contains(rendered)) throw new Exception("Missing CIL instruction ." + rendered);
 var readers = RenderedLeanReaders.Scan(sourceFiles, constructors);
@@ -615,9 +616,6 @@ static partial class RenderedLeanReaders
     /// <summary>Files that serialize method links.</summary>
     static readonly string[] Emitters = ["Extractor/LeanEmitter.cs", "Extractor/TemplateEmitter.cs"];
 
-    [GeneratedRegex(@"\| ([a-z][A-Za-z0-9_]*)")]
-    private static partial Regex RenderedConstructor { get; }
-
     const string SearchMethods =
         "Contains|StartsWith|EndsWith|IndexOf|Split|Matches|Replace|IsMatch|Match|GeneratedRegex|new Regex";
 
@@ -644,13 +642,6 @@ static partial class RenderedLeanReaders
     static bool NamesConstructor(string text, HashSet<string> constructors) =>
         DottedName.Matches(text).Any(match => constructors.Contains(match.Groups["name"].Value) &&
             text.LastIndexOf('"', match.Index) >= 0 && text.IndexOf('"', match.Index + match.Length) >= 0);
-
-    /// <summary>The constructors of the executable instruction type in Lean.</summary>
-    internal static string[] Constructors(IEnumerable<string> lines) =>
-        [.. lines.SkipWhile(line => line != "inductive Instruction where")
-            .TakeWhile(line => !line.StartsWith("  deriving ", StringComparison.Ordinal))
-            .Where(line => line.StartsWith("  | ", StringComparison.Ordinal))
-            .SelectMany(line => RenderedConstructor.Matches(line).Select(match => match.Groups[1].Value)).Distinct()];
 
     /// <summary>One finding per line that reads generated Lean or misuses a rendered operation.</summary>
     internal static List<Finding> Scan(IReadOnlyDictionary<string, string> files, string[] constructors)

@@ -15,6 +15,7 @@ using System.Reflection;
 using Mono.Cecil;
 
 using var verification = new Program();
+BuildLeanTestLibraries("List growth and repeated updates", "Tests.CollectionScaling");
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/Lists");
 Directory.CreateDirectory(root);

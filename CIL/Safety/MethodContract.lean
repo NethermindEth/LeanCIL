@@ -295,7 +295,7 @@ theorem Confined.setCollection {footprint : List (Reference × Nat)} {memory : M
     intro same
     subst other
     exact covered old outside
-  simp [CIL.Safety.setCollection, different]
+  simp [collections_setCollection, different]
 #print axioms Confined.setCollection
 
 /-- A checked write inside the footprint keeps every other byte and all write authority. -/

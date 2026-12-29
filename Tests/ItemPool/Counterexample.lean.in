@@ -1,0 +1,97 @@
+import Extracted
+import CIL.Extraction.KernelEquation
+import CIL.Safety.FixtureMemory
+import CIL.Safety.MethodContract
+import CIL.Safety.ReferenceSegments
+import CIL.Safety.Strings
+
+/-! Witness memory and a checked observation of a mutated ItemPool method. -/
+
+open CIL.Safety
+open Extracted.Classes
+namespace ExampleProof
+
+set_option maxRecDepth 4096
+
+-- CONTRACT
+
+/-- The pool and two issued items occupy five eight-byte fields each. -/
+private def objects : List Allocation :=
+  let item : Allocation := ⟨.object ⟨PooledItem.type, []⟩, ⟨40, 8, []⟩, true, [40]⟩
+  [⟨.object ⟨ItemPool.type, []⟩, ⟨40, 8, []⟩, true, [40]⟩, item, item,
+   ⟨.object stringType, ⟨0, 8, []⟩, true, [0]⟩]
+
+/-- The caller can read and write all five fields of each instance. -/
+private def grants : List View := [0, 1, 2].map fun id => ⟨id, 0, 40, true, true⟩
+
+/-- Allocation zero holds the pool. -/
+private def pool : Reference := ⟨0, 0⟩
+
+/-- The head of a populated free list. -/
+private def firstItem : Reference := ⟨1, 0⟩
+
+/-- A distinct successor makes a missing unlink observable. -/
+private def secondItem : Reference := ⟨2, 0⟩
+
+/-- Capacity is two. Two issued items set the live count and next id. Only idle items count
+    towards the free list. -/
+private def cells (issued idle : Bool) (id offset : Nat) : Cell :=
+  let liveOrNextId := issued && (offset == 24 || offset == 32)
+  let freeCount := issued && idle && offset == 16
+  ⟨if id == 0 && (offset == 0 || liveOrNextId || freeCount) then 2 else 0, true⟩
+
+/-- The exhaustion message is a live interned string, even on the erroneous throwing path. -/
+private def initial (issued : Bool) (idle : Bool := true) : Memory :=
+  { memoryOfAllocations objects grants (cells issued idle) with
+    literals := [("The pool is exhausted.", ⟨3, 0⟩)] }
+
+/-- Binding the literal keeps the issued objects and their access permissions. -/
+private theorem initial_formed (issued : Bool) (idle : Bool := true) :
+    (initial issued idle).WellFormed := by
+  have valid := memoryOfAllocations_wellFormed objects grants (cells issued idle)
+  exact ⟨valid.allocations, valid.slots, valid.views, valid.pools, valid.collections,
+    valid.frameLabels⟩
+#print axioms initial_formed
+
+/-- The two idle items form a null-terminated free list. -/
+private def populatedPool : Memory :=
+  let linked := setSlot (initial true) (PooledItem.NextFree.address firstItem) (.address secondItem)
+  setSlot linked (ItemPool._free.address pool) (.address firstItem)
+
+/-- The free list only points at issued identities. -/
+private theorem populated_formed : populatedPool.WellFormed := by
+  unfold populatedPool
+  apply setSlot_preserves_wellFormed
+  · apply setSlot_preserves_wellFormed (initial_formed true)
+    intro item same
+    cases same
+    decide
+  · intro item same
+    cases same
+    decide
+#print axioms populated_formed
+
+/-- One observed return value or field inconsistent with the postcondition refutes it. -/
+private theorem unexpected {Input Output Observation : Type}
+    {contract : MethodContract Input Output} {input : Input} {memory : Memory}
+    (allowed : contract.pre input memory) (observe : Memory × List Value → Observation)
+    (expected actual : Observation)
+    (required : ∀ final item, contract.post input memory final item →
+      observe (final, contract.results item) = expected)
+    (different : actual ≠ expected)
+    (observed : (invoke Extracted.program 256 0 (contract.args input) memory).map observe =
+      .ok actual) :
+    contract.Refuted Extracted.program 0 := by
+  cases ran : invoke Extracted.program 256 0 (contract.args input) memory with
+  | error fault => simp [ran, Except.map] at observed
+  | ok pair =>
+    obtain ⟨final, values⟩ := pair
+    apply MethodContract.Refuted.of_return (input := input) allowed ran
+    rintro ⟨_, item, rfl, post⟩
+    exact different ((invoke_ok_observation_unique observe observed ran).symm.trans
+      (required final item post))
+#print axioms unexpected
+
+-- WITNESS
+
+end ExampleProof

@@ -66,6 +66,7 @@ internal static class Reachability
         while (pending.TryDequeue(out Instruction? i))
         {
             queued.Remove(i);
+            if (i.OpCode.Code is Code.Volatile or Code.No) InstructionPrefixes.ValidatePrefix(method, i);
             if (i.OpCode.Code == Code.Tail) TailCalls.ValidateReachable(method, i, profile.Architecture);
             FeatureConstants state = incoming[i];
             var folded = typeTests.Results.TryGetValue(i, out bool same);

@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ExampleRejections.cs
 #:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
@@ -14,14 +15,13 @@ using Mono.Cecil.Cil;
 
 // An object pool with an intrusive free list: Rent reuses the free-list head, creates an item while
 // under capacity, throws when every item is rented out, and faults on a null pool. Each mutation breaks one stated
-// postcondition, so the unchanged proof must fail inside the theorem that states it.
+// postcondition. The kernel checks the counterexample against the corresponding positive statement.
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/ItemPool");
 Directory.CreateDirectory(root);
 const string Rent = "ItemPool::Rent()";
 var proof = At("Examples/Proofs/PoolRent.lean");
-var proofLines = File.ReadAllLines(proof);
 string? cleanExtractionKey = null;
 var checkedRent = verification.Verify(assembly, "Examples", Rent, proof, Path.Combine(root, "Rent"),
     onCleanExtractionCompiled: key => cleanExtractionKey = key);
@@ -43,16 +43,8 @@ var restored = Directory.CreateTempSubdirectory("leancil-pool-template-");
 try { CheckTemplateBindings(restored.FullName); }
 finally { restored.Delete(recursive: true); }
 
-// Both paths share the final IsRented store, and the capacity test decides between creating and throwing,
-// so those mutations break two theorems each.
-foreach (var (mutation, theorems) in new[]
-{
-    ("unmarked", new[] { "rent_reuses", "rent_creates" }),
-    ("stale-link", new[] { "rent_reuses" }),
-    ("double-count", new[] { "rent_reuses" }),
-    ("repeated-id", new[] { "rent_creates" }),
-    ("inverted-capacity", new[] { "rent_creates", "rent_exhausted_throws" })
-})
+var mutants = new List<Mutant>();
+foreach (var mutation in new[] { "unmarked", "stale-link", "double-count", "repeated-id", "inverted-capacity" })
 {
     var output = Path.Combine(root, "Mutated-" + mutation);
     Directory.CreateDirectory(output);
@@ -110,16 +102,7 @@ foreach (var (mutation, theorems) in new[]
         }
         module.Write(dll);
     }
-    var refusal = "";
-    try { verification.Verify(dll, "Examples", Rent, proof, output); }
-    catch (InvalidOperationException error) when (error.Message.Contains("error:"))
-    {
-        refusal = error.Message;
-    }
-    if (refusal.Length == 0 || File.Exists(Path.Combine(output, "verified.json")))
-        throw new InvalidOperationException($"Rent satisfied its proof after the {mutation} mutation");
-    RequireFailureIn(proofLines, theorems, mutation, refusal);
-    Console.WriteLine($"PASS {mutation} mutation fails {string.Join(" and ", theorems)}");
+    mutants.Add(new(mutation, dll, RentRefutation(mutation)));
 }
 
 // A null message could reach the exception's resource getter, so the site stays folded: the throw raises the
@@ -158,8 +141,6 @@ Console.WriteLine("PASS a null exception message keeps Rent's throw folded");
 // IsIdle walks the free list through an object local; answering false on a match must break its contract.
 const string IsIdle = "ItemPool::IsIdle(Examples.PooledItem)";
 var idleProof = At("Examples/Proofs/PoolIdle.lean");
-verification.Verify(assembly, "Examples", IsIdle, idleProof, Path.Combine(root, "IsIdle"));
-Console.WriteLine("PASS IsIdle answers whether the item is on the null-terminated free list");
 var unmatched = Path.Combine(root, "Mutated-unmatched");
 Directory.CreateDirectory(unmatched);
 var unmatchedDll = Path.Combine(unmatched, "Examples.dll");
@@ -170,17 +151,103 @@ using (var module = ModuleDefinition.ReadModule(assembly))
     method.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ldc_I4_1).OpCode = OpCodes.Ldc_I4_0;
     module.Write(unmatchedDll);
 }
-var idleRefusal = "";
-try { verification.Verify(unmatchedDll, "Examples", IsIdle, idleProof, unmatched); }
-catch (InvalidOperationException error) when (error.Message.Contains("error:"))
+CheckExampleRefutations(["dotnet", ExtractorPath], Path.Combine(root, "Refutations"),
+    new ContractCheck(Rent, assembly, proof, "ExampleProof.rent_holds", [.. mutants]),
+    new ContractCheck(IsIdle, assembly, idleProof, "ExampleProof.correctness",
+        [new("unmatched", unmatchedDll, IdleRefutation(idleProof))]));
+
+string Contract(string file, string firstDefinition, string nextTheorem)
 {
-    idleRefusal = error.Message;
+    var source = File.ReadAllText(file).ReplaceLineEndings("\n");
+    var definition = source.IndexOf("\ndef " + firstDefinition + " ", StringComparison.Ordinal);
+    var end = source.IndexOf("\ntheorem " + nextTheorem + " ", StringComparison.Ordinal);
+    if (definition < 0 || end <= definition) throw new InvalidDataException("Missing contract in " + file);
+    var start = source.LastIndexOf("\n\n", definition, StringComparison.Ordinal);
+    var stop = source.LastIndexOf("\n\n", end, StringComparison.Ordinal);
+    if (start < 0 || stop <= definition) throw new InvalidDataException("Cannot isolate the contract in " + file);
+    return source[start..stop].Trim();
 }
-if (idleRefusal.Length == 0 || File.Exists(Path.Combine(unmatched, "verified.json")))
-    throw new InvalidOperationException("IsIdle satisfied its proof after the unmatched mutation");
-RequireFailureIn(File.ReadAllLines(idleProof), ["idle_holds"], "unmatched", idleRefusal);
-Console.WriteLine("PASS unmatched mutation fails idle_holds");
-Console.WriteLine("PASS item pool: Rent and IsIdle proofs and the mutations each postcondition rejects");
+
+string PoolRefutation(string definitions, string witness) =>
+    File.ReadAllText(At("Tests/ItemPool/Counterexample.lean.in"))
+        .Replace("-- CONTRACT", definitions, StringComparison.Ordinal)
+        .Replace("-- WITNESS", witness, StringComparison.Ordinal);
+
+string RentRefutation(string mutation)
+{
+    var definitions = Contract(proof, "Links", "Links.formed");
+    var witness = mutation switch
+    {
+        "unmarked" => """
+            apply unexpected reuse_ready (fun result => PooledItem.IsRented.of result.1 firstItem) 1 0
+            · rintro final item ⟨_, _, _, _, ⟨_, rented⟩⟩
+              exact rented
+            · decide
+            · cil_kernel_rfl
+            """,
+        "stale-link" => """
+            apply unexpected reuse_ready (fun result => PooledItem.NextFree.of result.1 firstItem)
+              .null (.address secondItem)
+            · rintro final item ⟨_, _, ⟨_, link⟩, _⟩
+              exact link
+            · decide
+            · cil_kernel_rfl
+            """,
+        "double-count" => """
+            apply unexpected reuse_ready (fun result => ItemPool._freeCount.of result.1 pool) 1 0
+            · rintro final item ⟨_, _, _, ⟨_, count⟩, _⟩
+              exact count
+            · decide
+            · cil_kernel_rfl
+            """,
+        "repeated-id" => """
+            apply unexpected create_ready (fun result => ItemPool._nextId.of result.1 pool) 1 0
+            · rintro final item ⟨_, ⟨_, nextId⟩, _⟩
+              exact nextId
+            · decide
+            · cil_kernel_rfl
+            """,
+        "inverted-capacity" => """
+            exact MethodContract.Refuted.of_fault (observed := 256)
+              (fault := ⟨0, 12, .thrown .invalidOperation⟩) create_ready (by decide) (by cil_kernel_rfl)
+            """,
+        _ => throw new ArgumentOutOfRangeException(nameof(mutation))
+    };
+    // Two edits affect a second execution path in addition to the counterexample in the batch.
+    var otherPath = mutation switch
+    {
+        "unmarked" => """
+            /-- Creation also returns an item whose rented flag is still zero. -/
+            private theorem unmarked_creation : rentContract.Refuted Extracted.program 0 := by
+              apply unexpected create_ready (fun result => match result.2 with
+                | [.object (.address item)] => some (PooledItem.IsRented.of result.1 item)
+                | _ => none) (some 1) (some 0)
+              · rintro final item ⟨_, _, _, _, _, _, ⟨_, rented⟩⟩
+                exact congrArg some rented
+              · decide
+              · cil_kernel_rfl
+            #print axioms unmarked_creation
+            """,
+        "inverted-capacity" => """
+            /-- With both issued items rented out, the changed comparison permits another rental. -/
+            private theorem returns_when_full :
+                let full := initial true false
+                full.WellFormed ∧ ItemPool._free.of full pool = .null ∧
+                ItemPool._live.of full pool = ItemPool._capacity.of full pool ∧
+                (invoke Extracted.program 256 0 [.object (.address pool)] full).map
+                  (fun result => result.2 matches [.object (.address _)]) = .ok true := by
+              exact ⟨initial_formed true false, rfl, rfl, by cil_kernel_rfl⟩
+            #print axioms returns_when_full
+            """,
+        _ => ""
+    };
+    var example = File.ReadAllText(At("Tests/ItemPool/RefuteRent.lean.in"));
+    return PoolRefutation(definitions, example.Replace("-- MUTANT",
+        witness.ReplaceLineEndings("\n  "), StringComparison.Ordinal) + "\n" + otherPath);
+}
+
+string IdleRefutation(string file) =>
+    PoolRefutation(Contract(file, "listed", "idle_holds"), File.ReadAllText(At("Tests/ItemPool/RefuteIdle.lean.in")));
 
 void CheckTemplateBindings(string restoredDirectory)
 {
@@ -262,8 +329,7 @@ Instruction Require(Instruction instruction, OpCode expected) => instruction.OpC
     ? instruction
     : throw new InvalidOperationException($"Expected {expected} before the mutated store, found {instruction}");
 
-// A failure outside the stated theorems would mean the mutation broke the proof's scaffolding,
-// not the postconditions it targets; each stated theorem must fail.
+// The deliberately mismatched template must fail at its binding equation.
 void RequireFailureIn(string[] source, string[] theorems, string mutation, string refusal)
 {
     var ranges = theorems.Select(theorem => TheoremLines(source, theorem)).ToArray();

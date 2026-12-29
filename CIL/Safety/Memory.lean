@@ -13,8 +13,8 @@ reference is an allocation identity and an offset; it must first *form* (live al
 in-bounds or sentinel offset) and then pass an *access* check (bounds, alignment, authority, no
 GC slots) before bytes move. Every failure is a `Fault`, never undefined behaviour.
 
-This layer is independent of application types and of the extracted program. Its checked
-operations are not yet a production certificate.
+These primitives check individual memory operations. Whole-method certificates state properties
+of checked invocations defined in `CIL.Safety.Execution`.
 -/
 namespace CIL.Safety
 
@@ -115,7 +115,11 @@ structure Memory where
   /-- Pool outcomes are explicit runtime inputs; an empty supply grants no rentals. -/
   pools : PoolState := {}
   /-- The contents of each modelled collection instance, by its allocation identity. -/
-  collections : AllocationId → Option CollectionState := fun _ => none
+  collectionTable : CollectionIndex CollectionState := .empty
+
+/-- The observable contents of one collection, independent of the table's tree shape. -/
+def Memory.collections (memory : Memory) (id : AllocationId) : Option CollectionState :=
+  memory.collectionTable.find? id
 
 /-- Caller memory with no allocations, views or static bindings. It describes a caller that
     passes only scalars, so it grants no storage a method could read or write. -/
@@ -315,7 +319,15 @@ def setSlot (m : Memory) (field : Reference) (value : ManagedReference) : Memory
 /-- `m` with the collection instance `id` holding `state`; bytes, authority and allocations are
     unchanged. The runtime collection models check the instance before calling it. -/
 def setCollection (m : Memory) (id : AllocationId) (state : CollectionState) : Memory :=
-  { m with collections := fun other => if other = id then some state else m.collections other }
+  { m with collectionTable := m.collectionTable.insert id state }
+
+/-- Replacing an instance changes only the observation at its allocation identity. -/
+theorem collections_setCollection (memory : Memory) (id : AllocationId) (state : CollectionState)
+    (other : AllocationId) :
+    (setCollection memory id state).collections other =
+      if other = id then some state else memory.collections other :=
+  CollectionIndex.find_insert memory.collectionTable id state other
+#print axioms collections_setCollection
 
 /-- A checked byte write with constant-time lookup in its retained snapshot. -/
 def writeIndexed (memory : Memory) (reference : Reference) (bytes : List (BitVec 8))

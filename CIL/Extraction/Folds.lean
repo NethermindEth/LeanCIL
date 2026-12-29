@@ -338,6 +338,19 @@ def Instruction.ofRole? (role : FoldRole) (previous : Option RawInstruction)
   | .freshString => some .newString
   | .blocked => none
 
+/-- A successful fold decoder never emits an opcode-tagged hole. -/
+theorem Instruction.ofRole?_ne_unadmitted (role : FoldRole) (previous : Option RawInstruction)
+    (raw : RawInstruction) (opcode : Nat) :
+    Instruction.ofRole? role previous raw ≠ some (.unadmitted opcode) := by
+  intro decoded
+  cases role <;> simp only [Instruction.ofRole?] at decoded
+  all_goals repeat' first
+    | exact Instruction.ofRaw?_ne_unadmitted _ _ _ decoded
+    | split at decoded
+    | cases decoded
+
+#print axioms Instruction.ofRole?_ne_unadmitted
+
 /-- No fold role turns a call-family opcode into `.pop`. -/
 theorem Instruction.ofRole?_ne_pop_of_call {role : FoldRole} {previous : Option RawInstruction}
     {raw : RawInstruction}

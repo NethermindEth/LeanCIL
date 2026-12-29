@@ -693,8 +693,14 @@ The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory
 
 `System.Collections.Generic.List<T>` from `System.Collections` has runtime models when `T` is an
 integer, Boolean or Char primitive. Its members are not extracted from the runtime's bodies.
-Lean runs them over the memory's collection table (`Memory.collections`), keyed by allocation
-identity:
+Lean runs them over a binary tree keyed by allocation identity (`Memory.collectionTable`).
+`Memory.collections` observes the contents at an identity, independently of tree shape.
+`CollectionState.list` pairs the element type with `ListContents`, whose keys are exactly the
+indices below its length. A caller can start with `ListContents.empty` and use `ListContents.push`
+to supply elements. Contracts can use `ListContents.toList` to read them in order. The indexer and
+the append and replacement operations agree with list lookup, append and `List.set` on that sequence.
+Each descent halves the key. Append and replacement copy only the path to the element.
+Repeated writes to one instance replace the same table entry.
 
 - `new List<T>()` and `new List<T>(capacity)` allocate an object of the closed class with no field
   bytes and record empty contents. A negative capacity throws `ArgumentOutOfRangeException`, and a

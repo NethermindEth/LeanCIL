@@ -145,7 +145,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `instance` | struct instance calls, managed this and constructor calls |
 | `nested` | nested struct layout, snapshots, copies and metadata validation |
 | `enums` | integer enum storage, flags, runtime comparisons and metadata validation |
-| `cli` | CLI proof verification and incorrect implementation rejection |
+| `cli` | CLI proof verification, failure diagnostics and checked refutation of a recompiled subtracting Add |
 | `cli-binding` | CLI verification against physical metadata, pinned images and deep binding diagnostics |
 | `failures` | failure reports that classify and locate each failed obligation |
 | `integer` | integer opcode encodings, boundary cases and universal negation proofs |
@@ -174,7 +174,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `assemblies` | bodies, layouts and generic instantiations from pinned referenced assemblies, attribution and substitution rejection |
 | `assemblies-metadata` | metadata indexes and exact bytes, the strict binding fixture, deep sessions and consumer checks |
 | `assemblies-binding` | deep binding and audit of an extracted call into a pinned assembly |
-| `pool` | object pool reuse, creation, exhaustion, null-pool and free-list search proofs, the mutations they reject, a null exception message that keeps the throw folded, and shared templates binding Rent's CoreLib constructor rows in two profiles |
+| `pool` | object pool reuse, creation, exhaustion, null-pool and free-list search proofs, six checked refutations, a null exception message that keeps the throw folded, and shared templates binding Rent's CoreLib constructor rows in two profiles |
 | `arraypool` | exact primitive pool signatures, rejection of unsupported pool members, length limits, empty zero-length rentals, null-argument and receiver exceptions, excess capacity, fresh allocation contents, Boolean byte representations on reuse, conditional clearing, rental obligations and numbers, stale aliases, pools held in instance fields, starting proofs of pooled methods and compiled finally cleanup on normal, early and exceptional exits, with `FinallyReturns` proved for every prior buffer content |
 | `blockers` | admission reports with deduplicated blockers, call chains, profile-excluded branches, runtime-async refusal, self-admission, the admitted hole corpus and the methods extracted for the examples' admitted entries under each profile |
 | `audit` | theorem audits of replayed oleans, deep certificate reuse, and rejection of changed images, proofs, replay inputs and auditors |
@@ -225,6 +225,24 @@ refutation result. A failed proof on its own cannot satisfy a rejection.
 
 The separate plan fixtures exercise scheduling, filtering and result collection. Their synthetic
 rows do not assert contracts.
+
+### Proof failure checks
+
+The [pool and addition examples](EXAMPLES.md#checked-counterexamples-for-the-pool-and-addition)
+bind each negative result to a proved contract. The following checks also exercise failure
+paths. A failed elaboration by itself supplies no evidence of a contract violation.
+
+| Suites | Why the fixture inspects a failure |
+| --- | --- |
+| `loops` | Changes to measures, invariants, helper exceptions, local structs, span traversal, early exits and buffer stores must fail at the corresponding proof obligation. These checks locate the broken reasoning step. The separate countdown and call-counting counterexamples check the actual contract. |
+| `math` | Trying an unsigned high-word proof on signed BigMul checks the arithmetic interpretation selected by the proof. The signed and unsigned results have separate universal proofs and runtime comparisons. |
+| `outlines`, `outlines-components`, `loops` | Generated holes, a changed store or loop update, or a missing null or length premise must be caught when filling a proof outline. These fixtures test the generated obligations. |
+| `identity`, `labels`, `pool`, `core-packages` | Moving a method or numeric program counter, pointing a binding at the wrong constructor row or substituting a signature tests which declaration or instruction a proof addresses. |
+| `core-replay`, `core-packages`, `workspace`, `cli`, `failures` | A broken helper, changed import, stale extraction, tactic failure or incorrect batch entry tests diagnostics, cache invalidation and removal of previous success reports. The CLI also checks the subtracting assembly against the original contract. |
+| `core-replay`, `interfaces` | Incorrect helper footprints, missing preconditions, weak postconditions and incorrect method tokens must prevent call composition. |
+| `exports`, `exportsfull`, `exportstransitive`, `exportsfullstatics` | A changed postcondition, extra premise or altered static table must fail the publisher or import proof. These checks exercise the statement and evidence required to publish and consume a contract. |
+| `evidence`, `scaling` | An invalid proof checks diagnostic isolation. The scaling fixture checks that the elaborator refuses a monolithic certificate under the default settings. |
+| `gates`, `imports`, `divrem` | The suites distinguish failed checking, missing evidence and mismatched statements from a checked refutation. For quotient and remainder, a separate checked computation exhibits the wrong result. |
 
 ### Standalone scaling workloads
 

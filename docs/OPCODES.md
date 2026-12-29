@@ -224,13 +224,24 @@ local and parameter homes have four- and eight-byte alignment, so aligned block 
 succeed on a 64-bit scalar home; aggregate, vector and narrow homes have byte alignment. An
 immediately preceding `unaligned. 1`, `2` or `4` selects that requirement, and the decoder reads
 it from the raw instruction before the block opcode. A branch cannot enter between a prefix and
-its instruction, and prefix combinations with unsupported modifiers are rejected.
+its instruction. Reachable combinations with unsupported modifiers are rejected.
 
 `unaligned.` is also accepted before supported integer `ldind.*`/`stind.*`, `ldobj`/`stobj` and
 `ldfld`/`stfld`. These accesses already use byte alignment, so the prefix decodes to a no-op and
 bypasses no safety check: `ldfld` and `stfld` after it decode to the same field instruction as
-without it. `ldflda` after `unaligned.`, and any field instruction after `volatile.`, are
-rejected.
+without it. `ldflda` after `unaligned.` is malformed even in dead code. A reachable
+`volatile.` access is unsupported.
+
+In unreachable code, a legal `volatile.` access, an access with both `volatile.` and
+`unaligned.` in either order, an unmodeled floating-point or reference access with
+`unaligned.`, or a valid `no.` sequence leaves an opcode-tagged hole for each prefix
+and the instruction it modifies. Static field loads and stores take only
+`volatile.`. Each flag in a nonzero `no.` operand must apply to the next instruction
+([ECMA-335, III.2.2, III.2.5 and III.2.6](https://ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf#page=344)).
+Branch and switch targets may enter only at the first prefix. Exception regions cannot split
+the sequence. The operand's metadata must still be supported. A `volatile.` prefix on an
+ordinary field differs from a field signature with `modreq(IsVolatile)`, which is unsupported.
+General array signatures and calls to an array's special `Address` method remain unsupported.
 
 Calls to `Unsafe.InitBlock`, `InitBlockUnaligned`, `CopyBlock` and `CopyBlockUnaligned` retain
 their call instruction. The runtime model accepts two static overloads per name, one taking byte
@@ -266,7 +277,7 @@ examples of rejected opcodes and forms.
 
 | Area | Examples rejected by extraction |
 | --- | --- |
-| Debugger and prefixes | `break`, `volatile.`, and every `no.` flag combination. Every prefix requires a valid operand and an immediate taker, including in unreachable code. Repeated, combined and trailing prefixes are rejected. |
+| Debugger and prefixes | `break`, reachable `volatile.` and reachable `no.`. Even dead prefixes require legal operands and targets. Repetition, trailing prefixes and combinations other than `unaligned.` with `volatile.` are refused. |
 | Other conversions | Floating-point conversions |
 | Other indirect/block memory | `ldind.ref`, floating-point `ldind.*`, `stind.ref`, floating-point `stind.*` |
 | Objects, arrays and metadata | `ldstr` of text containing an unpaired UTF-16 surrogate, `box`, `unbox`, `unbox.any`, `castclass` and `isinst` of interfaces, `System.Object`, value types or classes that are not admitted, byref-like, floating-point and non-class reference `newarr`, floating-point `ldelem.*`/`stelem.*` and `ldelem.ref`/`stelem.ref` outside arrays of classes, arrays of interfaces, `object` or other classes outside the model, `ldtoken` of a method or of a type outside a decided type test |
