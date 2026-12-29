@@ -111,3 +111,19 @@ admitted entry calls is listed with it. A method still in the assembly that leav
 fails the scan; newly admitted or removed methods are logged without failing and can be recorded
 with `dotnet run --file Tests/ExampleAdmission.cs -- --update`. The runs only read the built
 extractor, and the check fails if its hash changes while they run.
+
+### Folded exception constructors
+
+For each admitted entry, [`leancil blockers`](CLI.md#report-extraction-blockers) lists live
+exception constructions that the extractor replaces with named faults in `foldedThrows`.
+Each row names the containing `method`, the `ilOffset` of its `newobj` and the full
+`constructor` signature. A caller and its helper can both list the same site. The report
+excludes dead sites and constructors that execute from a bound image. Entries with other
+statuses have an empty list.
+
+`alwaysReadsResource` identifies .NET 11 overloads that read a default message on every path.
+It is true for the admitted parameterless constructors except `System.Exception()` and for
+the single parameter-name overloads of `ArgumentNullException` and `ArgumentOutOfRangeException`.
+An overload that reads a default message only for a null argument has a false value.
+The [folded instruction patterns](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) describe
+which effects the proof covers.

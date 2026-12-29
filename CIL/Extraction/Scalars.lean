@@ -721,6 +721,19 @@ private def argumentKind (raw : RawMethod)
   if raw.hasThis && index == 0 then some (if raw.objectReceiver then .object else .reference)
   else dispatchScalar context <$> raw.parameters[index - (if raw.hasThis then 1 else 0)]?
 
+/-- Only a direct static getter may return a generic singleton as a typed object.
+    The static decoder checks the matching slot and the exact field operand. -/
+private def singletonGetter (raw : RawMethod) : Bool :=
+  if !raw.returnType.objectApplication then false else
+  match raw.code, raw.staticFields with
+  | [load, ret], [(0, site)] =>
+    !raw.hasThis && !raw.explicitThis && raw.parameters.isEmpty && raw.locals.isEmpty &&
+      raw.handlers.isEmpty && raw.ownerArgumentCount == 0 && load.opcode == 126 &&
+      ret.opcode == 42 && site.rvaSize.isNone && site.descriptor.opaqueValue &&
+      managedOwner site.descriptor.field.owner == some (raw.owner, []) &&
+      site.descriptor.field.type == raw.returnType
+  | _, _ => false
+
 /-- The kind an opcode with a fixed one-value push leaves on the stack, reading local slots
     through `locals`. -/
 private def pushedKind (raw : RawMethod)
@@ -760,6 +773,8 @@ private def pushedKind (raw : RawMethod)
     -- `ldfld` and `ldsfld`.
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
+      if instruction.opcode == 126 && type.objectApplication then
+        if static && type == raw.returnType && singletonGetter raw then return .object else none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
           opaqueFieldType type && !rootObjectType type && (arrayPoolElement type).isNone &&
           (listElement type).isNone then
@@ -972,7 +987,9 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     if raw.returnType == .void then
       if stack.isEmpty then return [] else none
     else match stack with
-      | [value] => if storageCompatible value (scalarType raw.returnType) then return [] else none
+      | [value] =>
+        let expected := if singletonGetter raw then ScalarKind.object else scalarType raw.returnType
+        if storageCompatible value expected then return [] else none
       | _ => none
   -- Everything else by its fixed stack effect.
   let (pops, pushes) ← rawStackEffect opcode

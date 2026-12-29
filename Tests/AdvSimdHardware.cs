@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 
 // The ARM64 runner needs only Lean and CIL.SIMD.Intrinsics for these host comparisons.
 using System.Diagnostics;

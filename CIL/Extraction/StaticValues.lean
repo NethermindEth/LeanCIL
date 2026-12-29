@@ -6,6 +6,7 @@ import CIL.Safety.Execution
 A `static readonly` integer, enum or struct field set once by its static constructor loads
 as a constant. A primitive array with fixed contents loads as a read-only view. A writable
 array loads from the caller's reference slot.
+A fieldless singleton loads from the caller's slot with its exact runtime class.
 The extractor records the literal, call or construction with constant arguments that produced
 the value, or the constructor code that built the array. `StaticValuesValid` checks literal
 storage or reruns the initializer in the interpreter from empty memory and requires exactly the
@@ -50,7 +51,8 @@ def staticStorageMatches (type : TypeExpr) (descriptor : StaticDescriptor) : Boo
       valueArrayFieldElement type == some element && descriptor.scalar.isNone &&
       (!descriptor.opaqueValue || descriptor.bytes.length == objectFieldSlot)
   | none =>
-    match objectFieldShape type with
+    if type.objectApplication then type == descriptor.field.type && Safety.singletonSlot descriptor
+    else match objectFieldShape type with
     | some (width, signed) => descriptor.bytes.length == width && descriptor.scalar == some signed
     | none => !(type matches .enum ..) && descriptor.scalar.isNone
 
@@ -106,10 +108,11 @@ def constructorYields (program : Program) (descriptor : StaticDescriptor)
     | _ => return false
   else return false
 
-/-- Opaque scalars and array slots have no initializer and only zero placeholder bytes.
+/-- Opaque scalars and reference slots have no initializer and only zero placeholder bytes.
     Computed arrays must reproduce their bytes from the recorded constructor code. -/
 private def initializerYieldsIn (stripped : Thunk Program) (descriptor : StaticDescriptor) : Bool :=
-  if descriptor.opaqueValue then
+  if descriptor.field.type.objectApplication then Safety.singletonSlot descriptor
+  else if descriptor.opaqueValue then
     descriptor.initializer.isNone && descriptor.arrayInitializer.isNone &&
       (descriptor.scalar.isSome != descriptor.array.isSome) && descriptor.bytes.all (· == 0)
   else if let some element := descriptor.array then staticArrayBytesValid element descriptor

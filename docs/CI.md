@@ -121,6 +121,12 @@ The `prepare` job provides one kernel-replayed library of `CIL` and `StrictBindi
 attempt and passes its artifact ID, the run that uploaded it, its archive digest and its manifest
 digest to the suite jobs as job outputs. A rerun of failed suite jobs keeps the producer's artifact ID.
 
+For a standalone proof, the `Selecting certified library scope` trace event records the extraction
+directory in `cwd`. Its `command` starts with `whole` or with `closure` followed by the import roots.
+The request can differ from the library used. A prepared whole library can satisfy a closure
+request. The certificate in `verified.json` records the actual build, key and module list in
+`libraryBuild`, `libraryKey` and `libraryModules`.
+
 ### Donors
 
 `scripts/FindCertifiedLibrary.cs` looks for a library that an earlier run certified, in this

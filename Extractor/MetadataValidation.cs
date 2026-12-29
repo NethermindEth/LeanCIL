@@ -451,6 +451,11 @@ internal static class MetadataValidation
         // A smaller declared size cannot truncate fields; empty value types occupy one byte.
         var size = type.ClassSize > 0 ? Math.Max(end, type.ClassSize) : (end + alignment - 1) / alignment * alignment;
         size = Math.Max(1, size);
+        // The span list would describe only the first copy, leaving the others as ordinary bytes.
+        if (inlineLength is > 1 && spans.Count != 0)
+        {
+            throw new InvalidDataException($"Unsupported inline array of spans: {reference.FullName}");
+        }
         // An inline array repeats its one field `length` times; Lean derives the same size from inlineLength.
         if (inlineLength is { } length) size = checked(size * length);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
@@ -822,7 +827,10 @@ internal static class MetadataValidation
                     { ContainsGenericParameter: true })
                     throw new InvalidDataException("Unsupported generic `ref readonly` return: " + method.FullName);
                 var returnType = MethodReturns.Runtime(method.ReturnType);
-                Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
+                if (!StaticValues.SingletonGetter(method))
+                {
+                    Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
+                }
                 Movable(returnType, module, profile.Architecture);
             }, named: true);
             foreach (ParameterDefinition parameter in method.Parameters)
@@ -834,7 +842,7 @@ internal static class MetadataValidation
                     else if (CallAssumptions.Opaque(type)) return;
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
-                    ByValue(type, module, profile.Architecture);
+                    Movable(type, module, profile.Architecture);
                 }, named: true);
             HashSet<VariableDefinition>? copiedLocals = null;
             foreach (VariableDefinition local in method.Body.Variables)
@@ -988,15 +996,27 @@ internal static class MetadataValidation
                 try
                 {
                     FieldDefinition field = StaticValues.Field(loaded, module, profile.Architecture);
-                    // Array escape and write checks cover only the selected module.
-                    bool local = field.Module == selected && module == selected;
+                    // The array escape and singleton alias checks cover only the selected module.
+                    var local = field.Module == selected && module == selected;
                     if (!local && StaticValues.ArrayElementOf(field) is not null)
+                    {
                         throw new InvalidDataException("Unsupported referenced static array: " + loaded.FullName);
-                    string initialization = InitializationNames.Qualified(
-                        field.DeclaringType.FullName, field.Module, selected);
-                    if (!initialized.Contains(field.DeclaringType))
+                    }
+                    if (ObjectTypes.GenericCandidate(field.FieldType))
+                    {
+                        // Caller flow has no kind for the returned object, so only the entry may be a getter.
+                        if (!local || method != entry || !StaticValues.SingletonGetter(method))
+                        {
+                            throw new InvalidDataException($"Unsupported singleton use: {loaded.FullName}");
+                        }
+                    }
+                    else if (!initialized.Contains(field.DeclaringType))
+                    {
+                        var initialization = InitializationNames.Qualified(
+                            field.DeclaringType.FullName, field.Module, selected);
                         throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  " +
                             $"Loading it requires --assume-initialized {InitializationArgument(initialization)}.");
+                    }
                     value = staticValues.Resolve(loaded, profile.Architecture);
                     if (value.Opaque && instruction.OpCode.Code == Code.Ldsflda)
                         throw new InvalidDataException($"Unsupported static field address: {loaded.FullName}\n  " +

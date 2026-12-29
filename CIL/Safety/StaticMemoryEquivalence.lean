@@ -79,6 +79,15 @@ theorem Memory.Equivalent.staticArrayLoad {m n : Memory} (same : m.Equivalent n)
 
 #print axioms Memory.Equivalent.staticArrayLoad
 
+/-- Static object checks observe only the registry, reference slots and allocation descriptors. -/
+private theorem Memory.Equivalent.singletonMatches {m n : Memory} (same : m.Equivalent n)
+    (descriptor : CIL.StaticDescriptor) (slot : Reference) :
+    CIL.Safety.singletonMatches descriptor m slot =
+      CIL.Safety.singletonMatches descriptor n slot := by
+  simp only [CIL.Safety.singletonMatches, same.slots, same.allocations, same.staticBindings]
+
+#print axioms Memory.Equivalent.singletonMatches
+
 /-- Equivalent memories give equivalent results for `ldsfld`. -/
 theorem Memory.Equivalent.staticLoad {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (pc : Nat) :
@@ -95,7 +104,9 @@ theorem Memory.Equivalent.staticLoad {m n : Memory} (same : m.Equivalent n)
        obtain ⟨memory, reference⟩ := left
        obtain ⟨otherMemory, otherReference⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
-       simp only [checkedAt, equivalent.read, equivalent.loadArraySlot]
+       change memory.Equivalent otherMemory at equivalent
+       simp only [checkedAt, equivalent.read, equivalent.loadArraySlot, equivalent.loadSlot,
+         equivalent.singletonMatches]
        repeat first
          | exact .ok ⟨equivalent, rfl⟩
          | exact .error _

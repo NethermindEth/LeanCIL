@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include Verification/FixtureFailures.cs
 #:include CI/Documentation.cs
 
 // Each stale or unshipped citation must fail the reference check with its reason, and the same

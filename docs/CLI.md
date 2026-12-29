@@ -149,7 +149,10 @@ unsupported placeholders, so artifacts of one profile are invalid for another.
 Methods on types with static constructors are rejected by default; the diagnostic names the type and the flag to pass.
 A static constructor that only stores fresh instances of field-less classes into the type's own static readonly fields, as `static T P { get; } = new();` compiles, is the exception.
 The created class must be in the same module and have no static constructor unless it is the exact type being initialized, including all generic arguments.
-Running such an initializer is unobservable, so its type needs no assumption ([module initializer](SOUNDNESS-SPEC.md)).
+The timing of such an initializer is unobservable, so its type needs no initialization flag ([module initializer](SOUNDNESS-SPEC.md)).
+A [closed generic singleton getter](OPCODES.md#closed-generic-singleton-getters) still requires a caller binding for the stored object.
+The field appears in both `staticValues` and `opaqueStaticValues`.
+Passing `--assume-initialized` retains this requirement and all constructor checks.
 If the caller guarantees successful initialization before invocation, record that precondition:
 
 ```sh

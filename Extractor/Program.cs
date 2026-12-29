@@ -471,7 +471,8 @@ internal static partial class Program
             stage = "metadata and CIL validation";
             LeanEmitter.Emission emitted = LeanEmitter.Emit(methods, profile, pinned, callSites, imports,
                 staticIdentities, collectOutlines: inspect is not null,
-                templateInputs: checkedTemplate is not null, compareOriginal: gateInput);
+                templateInputs: checkedTemplate is not null, compareOriginal: gateInput,
+                foldedThrows: admission?.FoldedThrows);
             string source = emitted.Source;
             var loadedValues = methods.SelectMany(m => Reachability.Analyze(m, profile)).Where(StaticValues.IsLoad)
                 .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();

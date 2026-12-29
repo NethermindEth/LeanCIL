@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 
 // Compares the host CPU's AES instructions with the Lean model on seeded random blocks. It needs
 // only Lean and CIL.SIMD.AES, so an AES-capable runner of either architecture can run it alone.

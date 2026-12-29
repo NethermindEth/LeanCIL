@@ -10,6 +10,7 @@
 #:include PreparedLeanFixtures.cs
 #:include GeneratedEvidence.cs
 #:include RejectedEvidence.cs
+#:include DispatchThrows.cs
 
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -53,6 +54,8 @@ using (var module = ModuleDefinition.ReadModule(At("Examples/Assembly/bin/Exampl
     selector = dispatch.FullName;
     module.Write(dll);
 }
+CheckDispatchThrow(dll, selector, "System.Int32 Examples.NativeManagedDispatch::Repeat(System.Int32,System.Int32," +
+    "System.Int64)", "InvalidOperationException");
 var output = Path.Combine(root, "extracted");
 Run(["dotnet", ExtractorPath, "extract", dll, selector, output]);
 var source = File.ReadAllText(Path.Combine(output, "Extracted.lean"));

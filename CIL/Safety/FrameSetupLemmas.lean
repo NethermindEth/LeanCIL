@@ -37,12 +37,12 @@ theorem allocateHome_fresh {alignment : Nat} {reserved : List (Nat × Nat)}
 
 /-- A holder store keeps every allocation. -/
 theorem storeHolder_extends_allocations {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder m home size field bytes view = .ok result) :
     AllocationExtension m result := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
-  exact (write_extends_allocations _ _ _ _ _ front).trans
-    ((write_extends_allocations _ _ _ _ _ back).trans (storeSpanField_extension assigned))
+  exact (writeSnapshot_extends_allocations _ _ _ _ _ front).trans
+    ((writeSnapshot_extends_allocations _ _ _ _ _ back).trans (storeSpanField_extension assigned))
 #print axioms storeHolder_extends_allocations
 
 theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSlot)
@@ -231,12 +231,12 @@ theorem writeSnapshot_staticBindings {m result : Memory} {r : Reference}
 
 /-- A holder store preserves the static registry. -/
 theorem storeHolder_staticBindings {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder m home size field bytes view = .ok result) :
     result.staticBindings = m.staticBindings := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  exact (write_staticBindings back).trans (write_staticBindings front)
+  exact (writeSnapshot_staticBindings back).trans (writeSnapshot_staticBindings front)
 #print axioms storeHolder_staticBindings
 
 theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {value : Value}
@@ -277,12 +277,12 @@ theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
 
 /-- A holder store preserves the stack quota. -/
 theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder m home size field bytes view = .ok result) :
     result.stackLimit = m.stackLimit := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  exact (write_stackLimit back).trans (write_stackLimit front)
+  exact (writeSnapshot_stackLimit back).trans (writeSnapshot_stackLimit front)
 #print axioms storeHolder_stackLimit
 
 /-- Storing a local leaves the stack allocation quota unchanged. -/
@@ -346,12 +346,12 @@ theorem writeSnapshot_heapBudget {m result : Memory} {r : Reference}
 
 /-- A holder store preserves the heap budget. -/
 theorem storeHolder_heapBudget {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder m home size field bytes view = .ok result) :
     result.heapBudget = m.heapBudget := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  exact (write_heapBudget back).trans (write_heapBudget front)
+  exact (writeSnapshot_heapBudget back).trans (writeSnapshot_heapBudget front)
 #print axioms storeHolder_heapBudget
 
 /-- Storing a local charges nothing to the object heap budget. -/
@@ -393,12 +393,12 @@ theorem writeSnapshot_literals {m result : Memory} {r : Reference}
 
 /-- A holder store preserves literal bindings. -/
 theorem storeHolder_literals {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder m home size field bytes view = .ok result) :
     result.literals = m.literals := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  exact (write_literals back).trans (write_literals front)
+  exact (writeSnapshot_literals back).trans (writeSnapshot_literals front)
 #print axioms storeHolder_literals
 
 /-- Storing a local never rebinds a string literal. -/
@@ -441,12 +441,13 @@ theorem writeSnapshot_objectsKept {m result : Memory} {r : Reference}
 
 /-- A holder store leaves the class instances unchanged. -/
 theorem storeHolder_objectsKept {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder m home size field bytes view = .ok result) :
     ObjectsKept m result := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  exact (write_objectsKept front).trans ((write_objectsKept back).trans (.of_allocations rfl))
+  exact (writeSnapshot_objectsKept front).trans
+    ((writeSnapshot_objectsKept back).trans (.of_allocations rfl))
 #print axioms storeHolder_objectsKept
 
 /-- Storing a local creates no class instance. -/
@@ -494,15 +495,15 @@ theorem storeLocal_above {m result : Memory} {slot final : LocalSlot} {value : V
 
 /-- A holder store affects only the allocation that owns the field. -/
 theorem storeHolder_memory_below {m result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     {watermark : Nat} (above : watermark ≤ home.allocation)
     (stored : storeHolder m home size field bytes view = .ok result) :
     MemoryBelow watermark m result := by
   obtain ⟨_, second, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  apply (write_preserves_memory_below _ _ _ _ _ _ above front).trans
+  apply (writeSnapshot_preserves_memory_below _ _ _ _ _ _ above front).trans
   let suffix := { home with offset := home.offset + (field.offset + spanFieldSize) }
-  apply (write_preserves_memory_below _ _ suffix _ _ _ above back).trans
+  apply (writeSnapshot_preserves_memory_below _ _ suffix _ _ _ above back).trans
   refine ⟨fun _ _ => rfl, ?_, ?_, ?_, fun _ _ => rfl⟩
   · intro id old offset
     have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)

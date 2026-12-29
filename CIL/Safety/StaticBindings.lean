@@ -1,4 +1,5 @@
 import CIL.Safety.StaticMemory
+import CIL.Safety.HeapObjects
 
 /-!
 # Caller memory that binds static values
@@ -9,6 +10,7 @@ own readable immutable static allocation, registered under the field's identity.
 every value such a field may take quantifies over the bytes it passes here.
 `Memory.boundStaticArrays` binds opaque array fields: each field's static slot holds a reference
 to its own readable and writable heap array of the listed bytes.
+`Memory.boundStaticSingletons` binds each listed field to a distinct fieldless object.
 -/
 
 namespace CIL.Safety
@@ -46,5 +48,19 @@ def Memory.boundStaticArrays (arrays : List (Nat × List (BitVec 8))) : Memory w
   staticBindings := arrays.zipIdx.map fun ((identity, _), index) => (identity, ⟨2 * index, 0⟩)
   slots := fun id offset =>
     if id % 2 = 0 ∧ id / 2 < arrays.length ∧ offset = 0 then .address ⟨id + 1, 0⟩ else .null
+
+/-- Each even allocation is a readable, immutable static slot.
+    The following odd allocation is its live singleton of the descriptor's closed class. -/
+def Memory.boundStaticSingletons (fields : List StaticDescriptor) : Memory where
+  allocations := fun id => fields[id / 2]?.map fun descriptor =>
+    if id % 2 = 0 then ⟨.immutableStatic, ⟨objectFieldSlot, 1, []⟩, true, [objectFieldSlot]⟩
+    else ⟨.object ⟨descriptor.field.type, []⟩, ⟨0, objectAlignment, []⟩, true, [0]⟩
+  cells := fun id offset =>
+    ⟨0, decide (id % 2 = 0 ∧ id / 2 < fields.length ∧ offset < objectFieldSlot)⟩
+  views := fields.zipIdx.map fun (_, index) => ⟨2 * index, 0, objectFieldSlot, true, false⟩
+  nextIdentity := 2 * fields.length
+  staticBindings := fields.zipIdx.map fun (field, index) => (field.identity, ⟨2 * index, 0⟩)
+  slots := fun id offset =>
+    if id % 2 = 0 ∧ id / 2 < fields.length ∧ offset = 0 then .address ⟨id + 1, 0⟩ else .null
 
 end CIL.Safety

@@ -135,6 +135,9 @@ after the homes through [`SpanView.validate_below`](../CIL/Safety/FrameMemoryBel
 assigned span parameter stores without restating its validity. A local that allocates a home
 needs a fitting initializer or `.unmodeled`, and a numeric parameter home is rejected.
 A struct local with span fields needs its default value or `.unmodeled`, and its slot is skipped by `WritableHomes` and `LocalSnapshots`.
+For a parameter with one span field, pass `.holder (prefix, suffix) view`.
+The prefix and suffix are lists of `(bits, initialized)` cells covering all ordinary bytes on each side, including padding.
+The `allocating` form does not generate a binding for this parameter home. Use `enterFrame` and discharge the `storeHolder` checks in `makeParameterHomes` directly.
 A parameter home that allocates nothing (a span, byref, array, method pointer, method table or
 object home) and precedes a byte-backed parameter home is reduced first by
 `makeParameterHomes_cons_unallocated`, so the later home's `madeN` equation still applies. Its

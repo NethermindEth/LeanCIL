@@ -390,9 +390,10 @@ supplies through external assembly probing is used at the host's address, which 
 descriptors in one memory; it neither merges memories nor infers disjointness from different keys.
 First-use absence and repeated-call world-validity are distinct caller premises.
 
-Constructor-initialized readonly values require named initialization assumptions and no later
-unmodeled mutation. Recognizing unconditional permitted initializer stores and faithfully decoding
-metadata are trusted. All sites of a static identity must agree on the descriptor.
+Constructor-initialized readonly values other than the singleton slots below require named initialization assumptions.
+Every readonly value requires that unmodeled code leave it unchanged.
+Recognizing unconditional permitted initializer stores and faithfully decoding metadata are trusted.
+All sites of a static identity must agree on the descriptor.
 `StaticValuesValid` checks literal bytes or executes the recorded initializer once per field
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
@@ -402,6 +403,21 @@ invariants are unchanged. A load reads the slot's reference through the array-fi
 proof holds for every array the caller binds, including one that aliases another binding.
 Direct element stores outside constructors require this binding. The caller supplies the
 current contents, which can differ from the constructor's values.
+
+A [closed generic singleton getter](OPCODES.md#closed-generic-singleton-getters) reads a caller-bound reference.
+The extractor checks that the nongeneric owner only constructs fresh fieldless instances and stores them in its own readonly fields.
+The loaded private field receives a single `newobj` of its exact closed class, with no other store or address taking.
+The module must declare no `UnsafeAccessor` method.
+Each instance constructor only invokes `System.Object::.ctor()`.
+The runtime must supply enough resources for initialization and preserve the stored identities.
+This makes the time of initialization unobservable, so no named initialization assumption is needed.
+The caller supplies the initialized slot, even when the flag is passed.
+
+Lean checks the field operand and the closed return type, and requires one opaque reference slot with zero placeholder bytes.
+The extractor remains trusted for the constructor pattern and field flags.
+`staticLoad` requires a live object at offset zero whose runtime type is exactly the declared class, with no modeled bases or field storage.
+Bindings for the same identity must agree on that object, and another static identity may not bind it.
+Each successful read returns the existing reference without allocating or changing the binding.
 
 A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
 when its static constructor stores a new array of constant length, zeroed, filled only from field
@@ -641,7 +657,7 @@ against a pinned catalog class that is no interface
 ([DogTest](../Examples/Proofs/DogTest.lean), [DogCast](../Examples/Proofs/DogCast.lean)).
 
 Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
-It rejects a generic class except as the [receiver](#closed-generic-class-receivers) of its instance methods.
+Generic classes are supported as [instance receivers](#closed-generic-class-receivers) and as results of [singleton getters](OPCODES.md#closed-generic-singleton-getters).
 It rejects `newobj` of an abstract class, byrefs to class instances, addresses of class fields other than [struct-typed fields](#struct-typed-class-fields), and element addresses and typed element accesses on arrays of class references.
 It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types except for those struct-typed fields.
 It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
@@ -667,9 +683,10 @@ The definition's raw method records it as the generic definition applied to the 
 Metadata binding checks that class against the declaring `TypeDef` and the count of its `GenericParam` rows, and instantiation closes it at the arguments (`instantiateMethod`).
 A call site must name that closed class (`calleeMatchesSite`), whose receiver takes the stack kind of an object reference (`receiverKind`), and an unprefixed `callvirt` checks it for null.
 
-Such an instance is only ever a reference its caller supplies, whose runtime type the model never inspects.
-The extractor rejects by name the construction of a generic class, access to its fields, its virtual methods, and parameters and results of its type.
-A field of its type holds an opaque reference, which no call takes as its receiver.
+Such a receiver is a caller-supplied reference whose runtime class the method does not inspect.
+The extractor rejects construction of a generic class in the extracted code, access to its fields, its virtual methods and parameters of its type.
+Only [direct singleton getters](OPCODES.md#closed-generic-singleton-getters) may return one.
+An instance field of its type holds an opaque reference, which no call takes as its receiver.
 The extractor rejects locals of that type.
 The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 ## Lists
@@ -955,6 +972,7 @@ layout audit reads the count for a supported scalar inline array from its defini
 It requires the runtime constructor with one `int` parameter, a prolog of 1, a positive
 little-endian signed length and zero named arguments. A second instance field, an explicit
 layout, a declared size or a duplicate inline attribute is rejected.
+An inline array of more than one span, or of a struct holding one, is rejected as well: a layout row describes the single field, so it cannot place the spans of later elements.
 
 Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate
@@ -980,16 +998,25 @@ The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed
 
 The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; their elements are primitives, enums or integer vectors, and a generic owner's must be primitive.
 Lean gives a span of structs no field type, so the extractor refuses such a field at admission.
-A struct with exactly one span field can also move by value through `ldloc`, `stloc`, `ldobj`, `newobj` and a method return.
-The value carries the ordinary bytes before and after the field separately from its view.
-A load checks that both byte ranges, including padding, are initialized and readable, and revalidates the view.
+A struct with exactly one span field can move by value through `ldloc`, `stloc`, `ldobj`, `newobj`, parameters and returns.
+The value carries snapshots of the ordinary bytes before and after the field separately from its view.
+A load checks read access to both ranges and revalidates the view.
+Each snapshot preserves the bits and initialization flag of every byte, including padding.
+The holder can move after a constructor assigns just its declared fields. Reading an uninitialized byte as data still faults.
 A store checks both byte counts, the field's width and access, and the permissions and lifetime required by `stfld`.
 Each copy has its own position and field while retaining the same backing buffer and view bounds.
+An entry or managed callee that takes the parameter's address or assigns to it receives a private home.
+Lean checks the home's size and its single reserved field's offset, element width and access against the computed layout.
+Entry stores the incoming `.holder` with the same checks as a local copy and rejects ordinary aggregate bytes.
+An argument only loaded by `ldarg` has no home. Its caller supplies the declared shape and the load revalidates the backing storage.
+Replacing the callee's field leaves the caller's field unchanged, while writes through a writable span affect the shared buffer.
 An `in` argument naming the field keeps its address across the call, so another argument that writes the field changes subsequent reads through the first.
 A `.holder` constructor link must match the checked size, field offset, element width and access. Its caller-owned temporary starts zeroed with an empty span and the same slot protection as a local.
 
+`ldfld` reads a field through the holder's address.
+The extractor refuses it on a holder value, as in `ldarg.0; ldfld` of a by-value parameter, because the model reads no field out of a `.holder` value.
 Multiple span fields still require address-only access.
-By-value parameters and `stobj`, `initobj`, `cpobj`, `Unsafe` and `MemoryMarshal` byte transfers of structs with span fields are refused.
+The extractor refuses `stobj`, `initobj`, `cpobj`, `Unsafe` and `MemoryMarshal` byte transfers of structs with span fields.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
 Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 

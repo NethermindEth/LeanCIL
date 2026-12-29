@@ -18,6 +18,9 @@ Multi-byte numbers are little-endian.
 
 namespace CIL.Safety
 
+/-- The cells before and after a reserved span field retain their initialization flags. -/
+abbrev HolderBytes := List (BitVec 8 × Bool) × List (BitVec 8 × Bool)
+
 /-- A value on the checked evaluation stack: a scalar, a managed reference, or a span (a
     reference and its element count). References are not integers, so code cannot turn a
     number into an address. -/
@@ -27,8 +30,8 @@ inductive Value where
   | span (reference : ManagedReference) (length : Nat)
   /-- A typed primitive buffer view, including whether writes through it are permitted. -/
   | bufferSpan (view : SpanView)
-  /-- The ordinary bytes before and after a single reserved field, and the view it holds. -/
-  | holder (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView)
+  /-- A single span travels separately from the snapshots of the surrounding bytes. -/
+  | holder (bytes : HolderBytes) (view : SpanView)
   /-- A supplied primitive array; its length is immutable and does not grant byte authority. -/
   | array (view : ArrayView)
   /-- A reference obtained through a readonly view. Loads and field reads go through it, field

@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include Verification/FixtureFailures.cs
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -25,11 +26,13 @@ try
         File.WriteAllLines(Path.Combine(scratch.FullName, name + ".cs"), source);
     }
 
+    File.Copy("scripts/Verification/FixtureFailures.cs", Path.Combine(scratch.FullName, "FixtureFailures.cs"));
     var entry = Path.Combine(scratch.FullName, "Maintenance.cs");
     File.WriteAllText(entry, """
         #!/usr/bin/env dotnet
         #:property PublishAot=false
         #:property StartupObject=MaintenanceTests
+        #:include FixtureFailures.cs
         #:include cache-cleanup.cs
         #:include proof-cost-status.cs
 

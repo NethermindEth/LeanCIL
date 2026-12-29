@@ -39,11 +39,25 @@ dotnet run --file scripts/Test.cs -- --suite outlines
 - A C# change requires analyzer validation, including changed file-based tests.
 - Any `sorryAx`, unexpected diagnostic or failed proof is a failure.
 
+When a fixture or the test runner terminates with an uncaught managed exception, the harness
+writes the exception and stack to standard error and exits with code 1. This keeps failed
+checks out of Windows crash reporting. The handler runs at process termination, so cleanup
+that must happen on failure belongs in a local handler. Explicit exit codes are preserved.
+
 The blockers suite checks dead instructions in methods admitted from the extractor assembly under
 the scalar profile. Its hole corpus baseline pins argument indices requiring homes only at dead
 instructions, dead prefix positions and opcodes other than `unaligned.`, and the count of refused
 methods skipped. The per-method lists are written to `artifacts/HoleCorpus/methods.json`; admission
 results are reused from the self-admission check.
+
+The same suite runs `dotnet run --file Tests/ExampleAdmission.cs` on the built examples.
+`artifacts/ExampleAdmission/folded-throws.tsv` lists the
+[folded exception constructors](COMPILER-COVERAGE.md#folded-exception-constructors) by resource
+use (`always` or `other`), profile, containing method, IL offset and constructor. Each site
+appears once per profile even if several entries reach it. The `dispatch` suite adds the
+tail prefixes required for its cyclic callers. Their inventories are the `foldedThrows`
+rows in `artifacts/ManagedDispatch/blockers.json` and
+`artifacts/NativeManagedDispatch/blockers.json`.
 
 `dotnet run --file Tests/SelfAdmission.cs -- --lean-check` also extracts each admitted method alone and
 elaborates it against the certified `CIL` library, printing each method Lean refuses and failing when
@@ -173,6 +187,34 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 
 The [export page](VALIDATION-EXPORTS.md#export-suite-selection) lists the cases of each `exports`
 partition.
+
+### Dispatch catalog checks
+
+The `cli` suite checks a complete virtual dispatch catalog against the pinned assemblies and
+requires the deep verification report to mark it as reconfirmed. It then checks that each
+omission causes a mismatch at the caller. The cases omit explicit overrides, a nested subclass
+that inherits an override, or a marker interface with no methods.
+
+The `core` suite checks virtual class chains and indirect call tables with 8, 32 and 128 entries.
+Each fourfold increase may use at most six times as many kernel heartbeats.
+
+### Counterexamples to production contracts
+
+A rejected variant must verify a counterexample to the production statement for that profile.
+The suites check the changed program, the kernel's comparison of the two statements and the
+refutation result. A failed proof on its own cannot satisfy a rejection.
+
+| Suite | Family | Rejected variant and profiles |
+| --- | --- | --- |
+| `core` | Equal, Different, And, Xor | `wrong-result` reverses equality or inequality, or substitutes bitwise OR, on scalar and x64-v3 |
+| `gates` | first | `wrong-xor` on scalar and x64-v3, `wrong-sub` on scalar |
+| `gates` | second | `wrong-add` on scalar, x64-v3 and the named profile plain |
+| `gates` | third-scalar, third-x64-v3 | `wrong-product` adds instead of multiplying on both profiles |
+| `gates` | percent, rent | `zero` changes the return and `null-returns` returns from a null pool, both on scalar |
+| `cli` | packed | `wrong-pack` moves the field without changing the read instructions on scalar |
+
+The separate plan fixtures exercise scheduling, filtering and result collection. Their synthetic
+rows do not assert contracts.
 
 ## Proof cost
 
