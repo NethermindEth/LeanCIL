@@ -60,6 +60,25 @@ if (throwOnly.Code == 0 || !throwOnly.Output.Contains("callee Bump returns Syste
     throw new InvalidOperationException("A narrow throw-only helper bypassed callee result selection:\n" +
         throwOnly.Output + throwOnly.Proof);
 Console.WriteLine("PASS narrow throw-only helper retains its callee selection diagnostic");
+
+// A caller that uses the result after a conditional store still needs a handwritten contract.
+var afterStore = Outline("AfterConditionalStore", "Gauge::Recorded(int)", module =>
+{
+    var caller = module.GetType("Examples.Gauge").Methods.Single(method => method.Name == "Recorded");
+    var il = caller.Body.GetILProcessor();
+    var ret = caller.Body.Instructions.Last();
+    il.InsertBefore(ret, il.Create(OpCodes.Ldc_I4_1));
+    il.InsertBefore(ret, il.Create(OpCodes.Add));
+});
+var guidance = afterStore.Proof.Replace("\n  -- ", " ", StringComparison.Ordinal);
+if (afterStore.Code != 0 || !afterStore.Proof.Contains("-- not outlined:", StringComparison.Ordinal) ||
+    !guidance.Contains("method 1", StringComparison.Ordinal) ||
+    !guidance.Contains("`MethodContract`", StringComparison.Ordinal) ||
+    !guidance.Contains("`Holds Extracted.program 1`", StringComparison.Ordinal))
+    throw new InvalidOperationException("Missing conditional helper contract guidance:\n" +
+        afterStore.Output + afterStore.Proof);
+Console.WriteLine("PASS work after a conditional store names the helper contract");
+
 foreach (var (owner, methodName, selector) in new[]
 {
     ("Arithmetic", "Larger", "Arithmetic::Larger(int,int)"),

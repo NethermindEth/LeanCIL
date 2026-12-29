@@ -118,6 +118,8 @@ var catalog = new (string Name, string Selector, string Group)[]
     // A helper that throws on one side of its test, and one that only computes, each from a caller over words.
     ("HelperThrows", "Gauge::Bounded(int,int)", "control"),
     ("HelperComputes", "Gauge::Twice(int)", "control"),
+    ("HelperBranchCall", "Gauge::Boosted(int)", "control"),
+    ("HelperBranchStore", "Gauge::Recorded(int)", "objects"),
     // Two helpers in turn from a caller over words: each `pre` is stated at the memory its call runs in.
     ("HelperWordsInTurn", "Gauge::DoubledSmaller(int,int)", "control"),
     // A helper's result kept in a numeric local, by a caller over an object and by one over words alone, whose
@@ -219,7 +221,7 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
     "Countdown", "WordByte", "FillWords", "CountUntil", "CountCalls", "SpanAllZero", "SpanSum",
     "Choose", "SizeOfBranch", "SizeOfEqual", "Narrow", "CheckedAdd", "PacketValue",
     "HelperThrows", "HelperObjectThrows", "HelperWordsInTurn", "LinkedValueAfterHelpers", "ElementAfterHelpers",
-    "ElementStampAfterHelper", "CopyAndRead",
+    "ElementStampAfterHelper", "CopyAndRead", "HelperBranchCall", "HelperBranchStore",
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
     "SpanFill", "TypedReadUInt32", "ArraySum", "SampleCount", "TileRelane", "PairLength"
 };
@@ -684,6 +686,48 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Postcondition (value result : W32) : Prop := sorry",
             "def Postcondition (value result : W32) : Prop := result = value + value"),
         ("    sorry -- `doubledContract.pre` at the call at OutlineHelpers.cs:40, from `assumed`", "    trivial"),
+        (helperHole, "  exact post1")]),
+    ("HelperBranchCall", [
+        ("  pre := fun value memory => sorry", "  pre := fun value memory => True"),
+        ("initial.enterActivation) ∧ sorry", "initial.enterActivation) ∧\n" +
+            "      result = if 0 < value.toInt then value + value else value"),
+        ("""
+            -- what `boostContract.post` states of the returned value where `branch1` holds, from
+            -- `permitted`, its `pre`
+            sorry
+        """, "    simp [branch1]"),
+        ("""
+            -- what `boostContract.post` states of the returned value where `branch1` fails, from
+            -- `permitted`, its `pre`
+            sorry
+        """, "    simp [branch1]"),
+        ("def Precondition (value : W32) : Prop := sorry", "def Precondition (value : W32) : Prop := True"),
+        ("def Postcondition (value result : W32) : Prop := sorry",
+            "def Postcondition (value result : W32) : Prop :=\n" +
+            "  result = if 0 < value.toInt then value + value else value"),
+        ("    sorry -- `boostContract.pre` at the call at OutlineHelpers.cs:129, from `assumed`", "    trivial"),
+        (helperHole, "  exact post1.2")]),
+    ("HelperBranchStore", [
+        ("Gauge.Level.Owned memory gauge ∧ sorry", "Gauge.Level.Owned memory gauge ∧ True"),
+        ("Gauge.Level.Holds final gauge value) ∧ sorry", "Gauge.Level.Holds final gauge value) ∧ result = value"),
+        ("""
+            -- what `recordContract.post` states of the returned value where `branch1` holds, from
+            -- `permitted`, its `pre`
+            sorry
+        """, "    rfl"),
+        ("""
+            -- what `recordContract.post` states of the returned value where `branch1` fails, from
+            -- `permitted`, its `pre`
+            sorry
+        """, "    rfl"),
+        ("def Precondition (gauge : Reference) (value : W32) (initial : Memory) : Prop := sorry",
+            "def Precondition (gauge : Reference) (value : W32) (initial : Memory) : Prop := True"),
+        ("    : Prop := sorry", """
+            : Prop :=
+          (if value.toInt ≤ 0 then final = initial.enterActivation.enterActivation
+            else Gauge.Level.Holds final gauge value) ∧ result = value
+        """),
+        ("    sorry -- `recordContract.pre` at the call at OutlineHelpers.cs:138, from `assumed`", "    trivial"),
         (helperHole, "  exact post1")]),
     // Each `pre` names the activation count of the memory its call runs in, which the caller proves from the
     // empty memory it enters and from the first helper's `post`.
@@ -2219,6 +2263,11 @@ foreach (var (helper, label, stated, wrong) in new[]
         "final = initial.enterActivation ∧ result.toInt = max value.toInt limit.toInt"),
     ("HelperResult", "a postcondition its helper's post does not give", $"  result.toInt = {smallerLevel}",
         "  result = Gauge.Level.of initial gauge"),
+    ("HelperBranchCall", "an inner contract that promises the wrong sum",
+        "∧ result = (value + value)", "∧ result = (value + value + 1)"),
+    ("HelperBranchStore", "a conditional store that promises the wrong field value",
+        "initial.enterActivation else Gauge.Level.Holds final gauge value)",
+        "initial.enterActivation else Gauge.Level.Holds final gauge (value + 1))"),
     ("HelperObject", "a post its object helper does not meet",
         "final = initial.enterActivation ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt",
         "final = initial.enterActivation ∧ result.toInt = max value.toInt (Gauge.Limit.of initial gauge).toInt")
