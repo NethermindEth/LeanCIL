@@ -128,7 +128,9 @@ suite checks this by narrowing `chooseContract` to empty memory.
   count unchanged; with an empty list and room under the capacity it creates an item owned by the
   pool, numbered with the next id and marked rented; an exhausted pool runs the CoreLib
   `InvalidOperationException(string)` constructor on its bound message literal, given heap room
-  for the exception, and throws it, and a null pool throws `NullReferenceException`. Its object
+  for the exception, and throws it. Startup loads the message, and a successful setup call
+  preserves it. A bounded heap needs 112 bytes left for the exception.
+  A null pool throws `NullReferenceException`. Its object
   sites agree with the catalog, so the premise stated at entry holds after any invocation of the
   program.
 - `ItemPool.IsIdle` walks the free list through an object local. `PoolIdle.lean` takes the list

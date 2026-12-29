@@ -397,6 +397,25 @@ rows, the published rows and each source's comparison as `proof-cost`. Run
 `dotnet run --file scripts/TestProofCost.cs` to test the comparison rules;
 [validation](VALIDATION.md#proof-cost) shows a local comparison.
 
+## Comparing example statements
+
+With the checkout's Lean library built, run
+`dotnet run --file scripts/CompareExampleStatements.cs -- origin/main HEAD` to review changes in
+`Examples/Proofs` from the merge base to the head commit. For a stacked PR, use its parent branch
+in place of `origin/main`. This is a manual review command.
+
+Lean parses each revision with the checkout's syntax. The report gives the old and new theorem
+signatures and lists possible added premises, including implicit and instance binders, section
+variables, local `include` commands, removed `omit` directives, bounded quantifiers and implications.
+It includes unused section variables and arrows nested in types. A renamed theorem appears as a
+deletion and an addition. Reformatting a premise can make it appear new. If parsing fails or
+several declarations have the same qualified name, inspect the source diff printed for that file.
+
+The comparison covers explicit `theorem` declarations. Review changes to other declarations,
+macro-generated statements, implicit arguments created during elaboration and definitions
+referenced by a statement separately. The `docs` suite checks the parser and comparison
+against sample statements and the pool example.
+
 ## Documentation checks
 
 The README, `docs/` and `skills/` are checked in two places: a static check that every PR runs,

@@ -7,6 +7,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ../scripts/CI/Documentation.cs
+#:include ../scripts/CI/ExampleStatements.cs
 
 using System.Diagnostics;
 
@@ -17,6 +18,81 @@ using var verification = new Program();
 var output = At("artifacts/DocSnippets");
 Directory.CreateDirectory(output);
 var leanPath = verification.CheckoutLeanPath();
+
+// Source comparison needs the library syntax, but never the generated imports or proof terms.
+const string original = """
+    import Extracted
+    namespace A
+    theorem rent (x : Nat) : True := trivial
+    theorem oldName : True := trivial
+    end A
+    namespace B
+    theorem rent : True := trivial
+    end B
+    namespace C.D
+    variable (h : True)
+    theorem scopedProof : True := trivial
+    include h in
+    omit h in
+    theorem restored : True := trivial
+    theorem untouched : True := trivial
+    end D
+    theorem limited : ∀ i, P i := p
+    end C
+    theorem rootProof : True := trivial
+    """;
+const string revised = """
+    import Extracted
+    /- /- Nested -/ theorem ignored : False := bad -/
+    namespace A
+    section
+    variable (live : Alive pool)
+    include live
+    @[simp] theorem rent {pool : Pool} [Ready pool] (x : Nat) (room : Fits (size x)) :
+        let msg := "-- :="
+        ∀ (token : Ref), Bound msg token → (match x with
+        | 0 => True
+        | _ => Formed token → True) := by trivial
+    end
+    theorem newName : True := trivial
+    end A
+    namespace B
+    theorem rent : True := True.intro
+    end B
+    namespace C.D
+    variable (h : True)
+    include h in
+    variable (extra : True) in
+    theorem scopedProof : True := trivial
+    include h in
+    theorem restored : True := trivial
+    theorem untouched : True := trivial
+    theorem _root_.rootProof (n : Nat) : True := trivial
+    end C.D
+    namespace C
+    theorem limited : ∀ i < n, P i := p
+    end C
+    """;
+var poolRent = File.ReadAllText(At("Examples/Proofs/PoolRent.lean"));
+var parsed = ExampleStatements.Parse([original, revised, "theorem bad (", poolRent], (query, folder) =>
+    Run([verification.LeanExecutable, query], leanPath: leanPath,
+        environment: new Dictionary<string, string> { [ExampleStatements.DirectoryVariable] = folder }));
+var differences = ExampleStatements.Compare(parsed[0], parsed[1]);
+string[] added = ["(live : Alive pool)", "include live", "{pool : Pool}", "[Ready pool]", "(room : Fits (size x))",
+    "(token : Ref)", "Bound msg token", "Formed token"];
+if (differences is not { Length: 7 } || differences.Single(change => change.name == "A.oldName").after != null ||
+    differences.Single(change => change.name == "A.newName").before != null ||
+    !differences.Single(change => change.name == "A.rent").addedPremises.SequenceEqual(added) ||
+    differences.Single(change => change.name == "C.D.scopedProof").addedPremises is not
+        ["include h", "(extra : True)"] ||
+    differences.Single(change => change.name == "C.D.restored").addedPremises is not ["removed 'omit h'"] ||
+    differences.Single(change => change.name == "C.limited").addedPremises is not ["i < n"] ||
+    differences.Single(change => change.name == "rootProof").addedPremises is not ["(h : True)", "(n : Nat)"] ||
+    ExampleStatements.Compare(parsed[0], parsed[2]) is not null ||
+    parsed[3]?.Any(decl => decl.name == "ExampleProof.rent_exhausted_throws") != true)
+    throw new InvalidOperationException("Example statement comparison failed. " +
+        System.Text.Json.JsonSerializer.Serialize(differences));
+Console.WriteLine("PASS example statements list added premises and distinguish namespaces and proof changes");
 
 // The diagnostics of the snippet and name batches for the documents under `root`, by document line.
 // Each import set is its own Lean process, so the batches run concurrently.
