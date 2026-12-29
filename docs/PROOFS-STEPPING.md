@@ -268,6 +268,11 @@ against the original lookup. For proofs, use the list equations `CIL.Safety.run_
 induction over bounded execution, induct on fuel and rewrite these ordinary equations at the
 program's method lookup, without unfolding the shared executor.
 
+Even without imports, reducing a closed `CIL.Safety.invoke` equation with `rfl` can exceed
+the elaborator's recursion limit. More execution fuel will not fix this. Use `by cil_kernel_rfl`
+to let the kernel check the equation directly. For a conjunction of closed equations, split
+the goals with `repeat' apply And.intro` and use `all_goals cil_kernel_rfl`.
+
 ```lean
 import CIL.Safety.Execution
 

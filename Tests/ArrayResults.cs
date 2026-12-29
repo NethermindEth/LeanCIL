@@ -171,7 +171,7 @@ foreach (var method in methods.Where(method => !refused.Contains(method.Name)))
           | _ => none
         /-- The returned arrays agree with the runtime's, and an unreadable source faults. -/
         """ + "\ntheorem correctness :\n" + string.Join(" ∧\n", claims) +
-        " := by\n  repeat' apply And.intro\n  all_goals rfl\n" +
+        " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n" +
         "#print axioms correctness\nend ExampleProof\n");
     // The generic entries only call their specializations, which hold the modeled calls.
     if (method.Body.Instructions.Any(instruction => instruction.Operand is MethodReference call &&
