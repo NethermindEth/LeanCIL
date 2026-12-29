@@ -1,0 +1,20 @@
+/-! Counterexamples on the two successful paths of ItemPool.Rent. -/
+
+/-- The head is live, writable and linked to a different live item. -/
+private theorem reuse_ready : rentContract.pre (pool, some firstItem) populatedPool := by
+  exact ⟨populated_formed, ⟨⟨rfl, by decide, rfl⟩, rfl⟩, rfl,
+    ⟨⟨rfl, by decide, ⟨_, rfl⟩⟩, rfl⟩, ⟨⟨rfl, by decide, rfl⟩, rfl⟩,
+    .inr ⟨secondItem, rfl, ⟨rfl, by decide⟩⟩, ⟨⟨rfl, by decide, ⟨_, rfl⟩⟩, rfl⟩⟩
+#print axioms reuse_ready
+
+/-- A fresh pool has room to create its first item and a writable id counter. -/
+private theorem create_ready : rentContract.pre (pool, none) (initial false) := by
+  exact ⟨initial_formed false, ⟨rfl, by decide, rfl⟩, rfl,
+    ⟨⟨rfl, by decide, ⟨_, rfl⟩⟩, rfl⟩, ⟨rfl, by decide, ⟨_, rfl⟩⟩, by decide,
+    ⟨⟨rfl, by decide, ⟨_, rfl⟩⟩, rfl⟩, Nat.le_refl _⟩
+#print axioms create_ready
+
+/-- The changed method violates the named return contract on a valid caller heap. -/
+theorem refuted : rentContract.Refuted Extracted.program 0 := by
+  -- MUTANT
+#print axioms refuted

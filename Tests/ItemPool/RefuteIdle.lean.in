@@ -1,0 +1,23 @@
+/-! Counterexample to the free-list membership test. -/
+
+/-- Both free-list cells are readable. Searching for the head should succeed immediately. -/
+private theorem ready :
+    idleContract.pre (pool, .address firstItem, [firstItem, secondItem]) populatedPool := by
+  refine ⟨populated_formed, ⟨rfl, by decide, rfl⟩, ?_, ?_⟩
+  · exact .cons (node := firstItem) ⟨rfl, by decide, rfl⟩
+      (.cons (node := secondItem) ⟨rfl, by decide, rfl⟩ (.nil .null))
+  · intro item same
+    cases same
+    exact ⟨rfl, by decide⟩
+#print axioms ready
+
+/-- The mutant returns false when the searched item is at the head. -/
+theorem refuted : idleContract.Refuted Extracted.program 0 := by
+  apply unexpected ready Prod.snd [.scalar (.i32 1)] [.scalar (.i32 0)]
+  · intro final answer held
+    change answer = listed (.address firstItem) [firstItem, secondItem] at held
+    rw [held]
+    rfl
+  · decide
+  · cil_kernel_rfl
+#print axioms refuted
