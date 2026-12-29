@@ -57,14 +57,55 @@ internal static class InstructionPrefixes
         }
     }
 
+    // ECMA-335 III.2.5 and III.2.6 allow either order, but only volatile. can modify a static field.
+    static bool MemoryAccess(Instruction? target) => target is not null &&
+        (MemoryPrefixes.SupportedTarget(target) || target is
+            { OpCode.Code: Code.Ldind_R4 or Code.Ldind_R8 or Code.Ldind_Ref or Code.Stind_R4 or Code.Stind_R8
+                or Code.Stind_Ref, Operand: null });
+
+    // ECMA-335 III.2.2 lets no. combine only checks applicable to the following opcode.
+    const byte TypeCheck = 1, RangeCheck = 2, NullCheck = 4;
+
+    static int SuppressibleChecks(Instruction? target) => target switch
+    {
+        { OpCode.Code: Code.Castclass or Code.Unbox, Operand: TypeReference } => TypeCheck,
+        { OpCode.Code: Code.Ldelema or Code.Stelem_Any, Operand: TypeReference } => TypeCheck | RangeCheck | NullCheck,
+        { OpCode.Code: Code.Stelem_Ref, Operand: null } => TypeCheck | RangeCheck | NullCheck,
+        { OpCode.Code: Code.Ldelem_Any, Operand: TypeReference } => RangeCheck | NullCheck,
+        { OpCode.Code: Code.Ldelem_I1 or Code.Ldelem_U1 or Code.Ldelem_I2 or Code.Ldelem_U2 or Code.Ldelem_I4
+            or Code.Ldelem_U4 or Code.Ldelem_I8 or Code.Ldelem_I or Code.Ldelem_R4 or Code.Ldelem_R8 or Code.Ldelem_Ref
+            or Code.Stelem_I or Code.Stelem_I1 or Code.Stelem_I2 or Code.Stelem_I4 or Code.Stelem_I8 or Code.Stelem_R4
+            or Code.Stelem_R8, Operand: null } => RangeCheck | NullCheck,
+        { OpCode.Code: Code.Ldfld or Code.Stfld, Operand: FieldReference } => NullCheck,
+        { OpCode.Code: Code.Callvirt or Code.Ldvirtftn, Operand: MethodReference { HasThis: true } } => NullCheck,
+        _ => 0
+    };
+
+    /// <summary>Legal sequences that can be represented only by holes in unreachable code.</summary>
+    static bool ValidOutsideModel(Instruction prefix) => prefix.OpCode.Code switch
+    {
+        Code.Volatile when prefix.Operand is null => prefix.Next switch
+        {
+            { OpCode.Code: Code.Unaligned } alignment => MemoryAccess(alignment.Next),
+            { OpCode.Code: Code.Ldsfld or Code.Stsfld, Operand: FieldReference } => true,
+            var target => MemoryAccess(target)
+        },
+        Code.Unaligned when prefix.Operand is byte alignment && alignment is 1 or 2 or 4 =>
+            prefix.Next is { OpCode.Code: Code.Volatile } modifier ? MemoryAccess(modifier.Next)
+                : MemoryAccess(prefix.Next) && !MemoryPrefixes.SupportedTarget(prefix.Next),
+        Code.No when prefix.Operand is byte flags && flags != 0 => (flags & ~SuppressibleChecks(prefix.Next)) == 0,
+        _ => false
+    };
+
     /// <summary>
-    /// Checks every prefix and rejects branch or switch entry into its taker, including in unreachable code.
+    /// Checks prefix structure and branch entry in the entire body. Reachable sites also need model support.
     /// </summary>
     internal static void Validate(MethodDefinition method)
     {
         foreach (var instruction in method.Body.Instructions)
         {
-            ValidatePrefix(method, instruction);
+            if (IsPrefix(instruction.OpCode.Code) && !ValidOutsideModel(instruction))
+                ValidatePrefix(method, instruction);
             Instruction?[] targets = instruction.Operand switch
             {
                 Instruction target => [target],

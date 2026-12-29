@@ -152,7 +152,7 @@ def MethodShapeValid (closed : RawMethod) (method : Method) : Prop :=
   method.profile.Valid ∧ method.returnsValue = (closed.returnType != .void) ∧
   method.locals = method.localKinds.map (LocalKind.initialValue closed.initLocals) ∧
   methodShapeInstructions closed method = true ∧
-  prefixSequenceValid closed.returnType closed.code = true
+  prefixSequenceValid closed.returnType closed.code (emitted := method.code) = true
 
 instance (closed : RawMethod) (method : Method) :
     Decidable (MethodShapeValid closed method) :=
@@ -169,7 +169,7 @@ theorem MethodShapeValid.of_closed {profile : FeatureProfile} {environment : Lay
     MethodShapeValid closed method := by
   obtain ⟨sameProfile, sameReturn, sameLocals, prefixes⟩ := Method.ofClosed?_shape decoded
   exact ⟨sameProfile ▸ validProfile, sameReturn, sameLocals, statics,
-    ((rawPrefixesValid_iff _ _).mp prefixes).1⟩
+    ((rawPrefixesValid_iff _ _ _).mp prefixes).1⟩
 
 #print axioms MethodShapeValid.of_closed
 

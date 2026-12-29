@@ -57,7 +57,7 @@ def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : Layout
       expectedHomes environment.layouts storage reachable with
   | some localKinds, some parameterHomes =>
     let homes := requiredHomeIndices storage reachable
-    if !rawPrefixesValid closed.returnType closed.code then .error .invalidPrefixes else
+    if !rawPrefixesValid closed.returnType closed.code code then .error .invalidPrefixes else
     if !argumentInstructionsValid storage homes reachable code then .error .invalidFrame else
     if !closed.objectStructFields.all (fun (_, type, size) =>
         environment.classSlot type == some (.aggregate size)) then .error .invalidFrame else
@@ -283,7 +283,7 @@ theorem _root_.CIL.Method.ofClosed?_shape {profile : FeatureProfile}
     method.profile = profile ∧
     method.returnsValue = (closed.returnType != .void) ∧
     method.locals = method.localKinds.map (LocalKind.initialValue closed.initLocals) ∧
-    rawPrefixesValid closed.returnType closed.code = true := by
+    rawPrefixesValid closed.returnType closed.code method.code = true := by
   unfold Method.ofClosed? at decoded
   cases failure : firstLiveHole 0 reachable
       (methodCode profile environment links reachable closed)

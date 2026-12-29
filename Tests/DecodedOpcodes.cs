@@ -452,10 +452,18 @@ static void CheckPrefixes()
     }
     catch (InvalidDataException error) when (error.Message.StartsWith("Unsupported tail prefix:",
         StringComparison.Ordinal)) { }
+    // Structural validation accepts exactly the checks applicable to the target.
     foreach (var flags in Enumerable.Range(0, 256))
-        Check(false, Raw(OpCodes.No, (byte)flags), Raw(OpCodes.Ldelem_I4));
+    {
+        Check(flags is 2 or 4 or 6, Raw(OpCodes.No, (byte)flags), Raw(OpCodes.Ldelem_I4));
+        Check(flags is 1, Raw(OpCodes.No, (byte)flags), Raw(OpCodes.Castclass, element));
+        Check(flags is 4, Raw(OpCodes.No, (byte)flags), Raw(OpCodes.Callvirt, instance));
+        Check(flags is >= 1 and <= 7, Raw(OpCodes.No, (byte)flags), Raw(OpCodes.Ldelema, element));
+    }
+    Check(false, Raw(OpCodes.No, (byte)4), Raw(OpCodes.Callvirt, method));
+    Check(false, Raw(OpCodes.No, (byte)4), Raw(OpCodes.Ldvirtftn, method));
     Check(false, Raw(OpCodes.Ret), Raw(OpCodes.No, (byte)255), Raw(OpCodes.Add));
-    Check(false, Raw(OpCodes.Volatile), Raw(OpCodes.Ldind_I4));
+    Check(true, Raw(OpCodes.Volatile), Raw(OpCodes.Ldind_I4));
     Check(false, Raw(OpCodes.Ret), Raw(OpCodes.Volatile), Raw(OpCodes.Ldsfld));
     Check(false, Raw(OpCodes.Unaligned, (byte)3), Raw(OpCodes.Ldfld));
     Check(false, Raw(OpCodes.Unaligned), Raw(OpCodes.Ldind_I4));
@@ -470,9 +478,12 @@ static void CheckPrefixes()
     Check(false, Raw(OpCodes.Tail, 1), Raw(OpCodes.Call, method), Raw(OpCodes.Ret));
     Check(false, Raw(OpCodes.Tail), Raw(OpCodes.Add));
     Check(false, Raw(OpCodes.Tail), Raw(OpCodes.Call, method));
-    foreach (var opcode in new[] { OpCodes.Unaligned, OpCodes.Tail, OpCodes.Constrained, OpCodes.Readonly })
+    foreach (var opcode in new[] { OpCodes.Unaligned, OpCodes.Tail, OpCodes.Constrained, OpCodes.Readonly,
+        OpCodes.Volatile, OpCodes.No })
         Check(false, Raw(opcode));
     Check(false, Raw(OpCodes.Readonly), Raw(OpCodes.Readonly), Raw(OpCodes.Ldelema, element));
-    Check(false, Raw(OpCodes.Unaligned, (byte)1), Raw(OpCodes.Volatile), Raw(OpCodes.Ldind_I4));
+    Check(true, Raw(OpCodes.Unaligned, (byte)1), Raw(OpCodes.Volatile), Raw(OpCodes.Ldind_I4));
+    Check(true, Raw(OpCodes.Volatile), Raw(OpCodes.Unaligned, (byte)1), Raw(OpCodes.Ldind_I4));
+    Check(false, Raw(OpCodes.No, (byte)4), Raw(OpCodes.No, (byte)4), Raw(OpCodes.Ldelem_I4));
     Console.WriteLine("PASS extractor prefix operands, takers and adjacency");
 }
