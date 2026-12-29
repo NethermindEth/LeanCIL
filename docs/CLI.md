@@ -841,9 +841,15 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   one, since the homes are allocated in it; its `Precondition` takes `initial` and its
   `Postcondition` both memories. A helper over words that keeps its own locals and only computes
   gets the contract read from its body, which names its result, instead of a stub.
-- Any other callee leaves a `not outlined:` hole, such as a helper that calls another method or
-  stores a field beside a test: the hole names the callee's method index and the `MethodContract`
-  to write and prove with `Holds Extracted.program` at that index.
+- A caller without local homes, prior effects or tests can immediately return a helper's word.
+  The helper can test its word arguments and store a single word field on one side, or call a
+  static method that computes a word from word arguments without locals, branches or calls.
+  Both sides must return without local homes. The outline proves the inner contract first
+  and states each side's memory effect, including the additional activation for a call.
+  A field written on one side needs ownership and belongs to the footprint on both paths.
+  Fill the remaining precondition, result and per-side proof holes.
+- Other callees leave a `not outlined:` hole naming the callee's method index and the
+  `MethodContract` to write and prove with `Holds Extracted.program` at that index.
 
 Where the outline cannot step a path, it leaves a hole whose comment starts with `not outlined:`
 and explains what that step needs. When the comment names the instruction, it gives the IL offset,

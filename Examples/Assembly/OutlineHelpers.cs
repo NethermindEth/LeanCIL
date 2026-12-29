@@ -122,4 +122,18 @@ public sealed class Gauge
 
     /// <summary>A doubled word saturated at the limit, through two helpers called in turn.</summary>
     public static int DoubledSmaller(int value, int limit) => Saturate(Doubled(value), limit);
+
+    static int Boost(int value) => value > 0 ? Doubled(value) : value;
+
+    /// <summary>Double a positive level, leaving other levels unchanged.</summary>
+    public static int Boosted(int value) => Boost(value);
+
+    static int Record(Gauge gauge, int value)
+    {
+        if (value > 0) gauge.Level = value;
+        return value;
+    }
+
+    /// <summary>Record only positive readings and return the submitted reading.</summary>
+    public int Recorded(int value) => Record(this, value);
 }

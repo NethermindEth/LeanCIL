@@ -177,15 +177,47 @@ internal static partial class ProofOutline
     /// objects, at most one field it writes, and its result in terms of its arguments, the objects it loads
     /// from reference fields and its initial memory.</summary>
     /// <remarks>An `Open` callee tests what it reads, so each side returns its own word: its contract asks the
-    /// facts its body needs and leaves the rest of `pre` and `post` to the author. It stores nothing, so it
-    /// only enters its activation unless it keeps locals.</remarks>
+    /// facts its body needs and leaves the rest of `pre` and `post` to the author. A conditional
+    /// effect records which side calls or stores.</remarks>
     sealed record Callee(int Index, string Name, Specification Spec, ObjectWalk Walk, ObjectPlan Plan,
-        bool Open = false)
+        bool Open = false, BranchEffect? Effect = null)
     {
-        internal Access? Store =>
+        internal Access? Store => Effect?.Write ??
             Walk.Steps.OfType<Access>().SingleOrDefault(access => access.Kind == AccessKind.Store);
 
         internal Reached[] Targets => [.. Walk.Objects.Where(reached => reached.Holder is not null)];
+    }
+
+    /// <summary>One returning side writes a word or calls a pure leaf. The other only enters the helper.</summary>
+    sealed record BranchEffect(Split Test, bool WhenTrue, string Evidence, Access? Write = null)
+    {
+        internal static BranchEffect? From(Split test)
+        {
+            if (test.Holds.Walk.Returned is null || test.Fails.Walk.Returned is null) return null;
+            var holds = test.Holds.Walk.Steps;
+            var fails = test.Fails.Walk.Steps;
+            if (holds.Count + fails.Count != 1) return null;
+            var whenTrue = holds.Count == 1;
+            return (whenTrue ? holds[0] : fails[0]) switch
+            {
+                CallStep call => new(test, whenTrue, $"post{call.Number}"),
+                Access { Kind: AccessKind.Store, Field.Kind: ClassViews.FieldKind.Word, Value: not null } store =>
+                    new(test, whenTrue, $"held{store.Stores + 1}", store),
+                _ => null
+            };
+        }
+
+        internal string Post
+        {
+            get
+            {
+                const string unchanged = "final = initial.enterActivation";
+                var changed = Write is null ? "final = initial.enterActivation.enterActivation"
+                    : $"{Write.Field.Lean}.Holds final {Write.Object.Name} {Write.Value}";
+                var (holds, fails) = WhenTrue ? (changed, unchanged) : (unchanged, changed);
+                return $"(if {Test.Condition} then {holds} else {fails}) ∧ sorry";
+            }
+        }
     }
 
     /// <summary>A body without loops as the facts that step it: field loads and stores of the objects it reaches,
@@ -670,10 +702,15 @@ internal static partial class ProofOutline
                         stack.Add(new Word($"output{calls}", stub.Result));
                         continue;
                     }
+                    bool NeedsContract(string reason) =>
+                        Stop($"a call to method {index} {reason}, which `cil_contract_steps` composes through a " +
+                            $"`MethodContract` you write and prove with `Holds Extracted.program {index}`");
                     if (callee is null)
-                        return Stop($"a call to method {index} whose contract the outline cannot state from its " +
-                            "body, which `cil_contract_steps` composes through a `MethodContract` you write and " +
-                            $"prove with `Holds Extracted.program {index}`");
+                        return NeedsContract("whose contract the outline cannot state from its body");
+                    if (callee.Effect is not null && (numericHomes || stores != 0 || splits != 0 ||
+                        spec.Method.Body.Instructions[pc].Next?.OpCode.Code != Code.Ret))
+                        return NeedsContract($"with a conditional effect of `{callee.Spec.Method.Name}` " +
+                            "outside a direct return from a caller without local homes, prior effects or tests");
                     var arguments = new Item?[callee.Spec.Parameters.Length];
                     for (var position = arguments.Length - 1; position >= 0; position--) arguments[position] = Pop();
                     if (arguments.Any(argument => argument is Word { Term: null }) && !linear)
@@ -1145,10 +1182,10 @@ internal static partial class ProofOutline
     [GeneratedRegex(@"\([^()]*\)")]
     private static partial Regex InnermostGroup { get; }
 
-    /// <summary>The contract of a callee whose body the walk steps with no call of its own and at most one store,
-    /// or reference field loads and no store: `pre` its facts, `post` its store and its result, and its proof.
-    /// With `splits`, also the open contract of a callee that tests named words and stores nothing.</summary>
-    static Callee? Summarize(Extraction extraction, int index, string name, FieldViews views, bool splits = false)
+    /// <summary>A contract read from a callee's body. An open contract may test named words and
+    /// call a pure leaf or write a word on one returning side.</summary>
+    static Callee? Summarize(Extraction extraction, int index, string name, FieldViews views, bool splits = false,
+        Func<int, Callee?>? inner = null)
     {
         var method = extraction.Methods[index];
         try
@@ -1161,12 +1198,12 @@ internal static partial class ProofOutline
                 return null;
             var spec = new Specification(method, parameters, DescribeResult(method, extraction.Architecture), true,
                 true);
-            var walk = new ObjectWalk(spec, extraction.Emitted[index], views, _ => null,
+            var walk = new ObjectWalk(spec, extraction.Emitted[index], views, inner ?? (_ => null),
                 extraction.Emitted[index].Frame.IndexParameterHomes(),
                 numericHomes: HasNumericObjectHomes(method), throws: splits, methodIndex: index);
             // A contract states reference stores only of objects the callee reaches, and its caller cannot give
             // it the premise that a reference outside the model forms; it states no array a field holds.
-            if (!walk.Run(pc => Location(method, pc)) || walk.Flattened.Any(step => step is CallStep) ||
+            if (!walk.Run(pc => Location(method, pc)) ||
                 walk.Arrays.Count > 0 ||
                 walk.Accesses.Any(access => access.Opaque || access.Kind == AccessKind.Store &&
                     access.Field.Kind == ClassViews.FieldKind.Reference && access.Target is null) ||
@@ -1174,10 +1211,17 @@ internal static partial class ProofOutline
                 return null;
             // Each side of a test returns its own word, so the contract names no one result.
             if (walk.Steps.Any(step => step is Split))
-                return splits && spec.Result is not null &&
-                    walk.Objects.All(reached => reached.Holder is null) &&
-                    walk.Accesses.All(access => access.Kind == AccessKind.Load)
-                    ? new Callee(index, name, spec, walk, walk.Plan(), Open: true) : null;
+            {
+                if (!splits || spec.Result is null || walk.Objects.Any(reached => reached.Holder is not null))
+                    return null;
+                if (!walk.Flattened.Any(step => step is CallStep) &&
+                    walk.Accesses.All(access => access.Kind == AccessKind.Load))
+                    return new Callee(index, name, spec, walk, walk.Plan(), Open: true);
+                if (walk.NumericHomes || walk.Steps is not [Split test] ||
+                    BranchEffect.From(test) is not { } effect) return null;
+                return new Callee(index, name, spec, walk, walk.Plan(), Open: true, Effect: effect);
+            }
+            if (walk.Flattened.Any(step => step is CallStep)) return null;
             if (walk.Accesses.Count(access => access.Kind == AccessKind.Store) >
                     (walk.Objects.Any(reached => reached.Holder is not null) ? 0 : 1) ||
                 (walk.Returned ?? "").Contains("stored", StringComparison.Ordinal) ||
@@ -1270,8 +1314,8 @@ internal static partial class ProofOutline
         if (callee.Open)
         {
             pre = pre.Length == 0 ? "sorry" : pre + " ∧ sorry";
-            // A helper without local homes consumes only its activation identity.
-            post = callee.Walk.NumericHomes ? "sorry" : "final = initial.enterActivation ∧ sorry";
+            post = callee.Effect?.Post ??
+                (callee.Walk.NumericHomes ? "sorry" : "final = initial.enterActivation ∧ sorry");
         }
         if (callee.Walk.NumericHomes) ObjectEntry(lean, spec, callee.Name + "Entry", method);
         if (callee.Open)
@@ -1280,7 +1324,8 @@ internal static partial class ProofOutline
             lean.Doc($"`{spec.Method.Name}`, method {method} of the extraction, as `{caller}` calls it: `pre` asks " +
                 "the facts its body needs; replace the `sorry` of `pre` with what else the caller " +
                 "must guarantee, or `True`, and the `sorry` of `post` with what the caller learns of `result`. " +
-                (callee.Walk.NumericHomes ? "The helper stores nothing, and its locals take homes in the memory."
+                (callee.Effect is not null ? "The test determines the effect on the caller's memory."
+                    : callee.Walk.NumericHomes ? "The helper stores nothing, and its locals take homes in the memory."
                     : "The helper reserves its activation identity and leaves caller storage unchanged."));
         }
         if (!callee.Open)
@@ -1324,7 +1369,7 @@ internal static partial class ProofOutline
         }
         foreach (var target in targets) lean.Line($"  have {target.Held}Caller := {target.Held}");
         ObjectBody(lean, spec, callee.Walk, "simp", new Returning(callee.Name + "Contract",
-            spec.Result is null, callee.Open ? "?_" : proof, callee.Open, !callee.Walk.NumericHomes),
+            spec.Result is null, callee.Open ? "?_" : proof, callee.Open, !callee.Walk.NumericHomes, callee.Effect),
             callee.Name + "Entry");
         if (callee.Walk.Returned is not null && targets.Length > 0)
         {
@@ -2000,7 +2045,8 @@ internal static partial class ProofOutline
                     {
                         var held = passed.Fields.First(candidate => candidate.Lean == field.Lean);
                         var fact = FieldFact(passed, held, call.Stores);
-                        given.Add(owns(passed, held) ? fact + ".toReadable" : fact);
+                        given.Add(owns(passed, held) && !call.Callee.Walk.Owns(reached, field)
+                            ? fact + ".toReadable" : fact);
                     }
                 }
                 if (given.Count != call.Callee.Plan.Premises.Count + (call.Callee.Walk.NumericHomes ? 1 : 0))
@@ -2020,7 +2066,8 @@ internal static partial class ProofOutline
             lean.Line($"{indent}  with {after} output{number} call{number}");
             if (frame is null) facts.Clear();
             Add(call.Callee.Name + "Contract");
-            if (call.Writes is { } writes)
+            // A conditional store gives the caller a postcondition with two cases, not a single field value.
+            if (call.Writes is { } writes && call.Callee.Effect is null)
             {
                 var index = writes.Stores + 1;
                 lean.Line($"{indent}have framed{index} := call{number}.framed");
@@ -2057,7 +2104,7 @@ internal static partial class ProofOutline
             }
             lean.Line($"{indent}have post{number} := call{number}.post");
             lean.Line($"{indent}dsimp only [{call.Callee.Name}Contract] at post{number}");
-            // The memory after the call is the caller's: keep the name the specification uses.
+            // Keep the callee's postcondition intact when its effects depend on a test.
             if (call.Callee.Walk.Returned is not null && call.Found.Length > 0)
             {
                 // The result is stated of whatever objects the fields hold: those the caller's facts name.
@@ -2069,8 +2116,8 @@ internal static partial class ProofOutline
             }
             else if (call.Callee.Walk.Returned is not null)
                 lean.Line($"{indent}obtain ⟨post{number}, rfl⟩ := post{number}");
-            // An open contract without locals identifies the activation and describes the result.
-            else if (call.Callee.Open) lean.Line($"{indent}obtain ⟨kept{number}, post{number}⟩ := post{number}");
+            else if (call.Callee is { Open: true, Effect: null })
+                lean.Line($"{indent}obtain ⟨kept{number}, post{number}⟩ := post{number}");
             KeepCall(call, call.Stores, number, call.Callee.Name);
         }
 
@@ -2292,7 +2339,14 @@ internal static partial class ProofOutline
                 if (!returns.Open) return;
                 // The open `post` is still a projection of the contract, so the hole shows what its author wrote.
                 lean.Line($"{indent}dsimp only");
-                if (returns.Kept) lean.Line($"{indent}refine ⟨rfl, ?_⟩");
+                if (returns.Effect is { } effect)
+                {
+                    var proof = stored.Count == 0 ? "rfl" : effect.Evidence;
+                    var equation = effect.WhenTrue == (stored.Count != 0) ? "ite_eq_left" : "ite_eq_right";
+                    lean.Line($"{indent}rw [{equation} {effect.Test.Fact}]");
+                    lean.Line($"{indent}refine ⟨{proof}, ?_⟩");
+                }
+                else if (returns.Kept) lean.Line($"{indent}refine ⟨rfl, ?_⟩");
                 lean.Noted(indent, "sorry", ContractEvidence.PostHole(returns.Contract, where));
                 return;
             }
@@ -2306,9 +2360,9 @@ internal static partial class ProofOutline
                 lean.Noted(indent, "case result => sorry", "the Bool the returned word encodes");
                 lean.Noted(indent, "case encoded => sorry", "the returned word is that Bool's encoding");
             }
-            // An allocation writes nothing the caller holds, so it leaves no `held` fact.
+            // An allocation and a conditional effect leave no unconditional `held` fact.
             var stores = Enumerable.Range(1, stored.Count)
-                .Where(index => stored[index - 1] is not Allocation && !Private(index))
+                .Where(index => stored[index - 1] is not (Allocation or CallStep) && !Private(index))
                 .ToArray();
             var held = string.Join(", ", stores.Select(index => $"`held{index}`"));
             var stubbed = walk.Stubbed.ToList();

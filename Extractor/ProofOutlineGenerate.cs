@@ -629,7 +629,7 @@ internal static partial class ProofOutline
     /// <summary>A straight-line body over object arguments: stepped when it loads fields and stores at most one
     /// before it returns, otherwise one hole naming where the walk stopped. With `stubsOnly`, for a body over
     /// words, null unless the walk steps it, each call through a stub contract or the contract of a helper that
-    /// keeps locals.</summary>
+    /// keeps locals or calls a leaf beside a test.</summary>
     static string? ObjectStraightLine(Extraction extraction, Specification spec, Body body, Writer lean,
         bool stubsOnly = false)
     {
@@ -645,15 +645,28 @@ internal static partial class ProofOutline
             return calleeNames[index] =
                 names.Claim(char.ToLowerInvariant(callee.Name[0]) + callee.Name[1..], "callee" + index);
         }
+        var leaves = new Dictionary<int, Callee?>();
+        Callee? Leaf(int index)
+        {
+            if (leaves.TryGetValue(index, out var leaf)) return leaf;
+            if ((uint)index >= (uint)extraction.Methods.Length) return null;
+            var method = extraction.Methods[index];
+            if (method.HasThis || method.Parameters.Count == 0 || ElementWidth(method.ReturnType) is null ||
+                method.Parameters.Any(parameter => ElementWidth(parameter.ParameterType) is null))
+                return leaves[index] = null;
+            leaf = Summarize(extraction, index, CalleeName(index), views);
+            return leaves[index] = leaf is { Walk.NumericHomes: false, Store: null } ? leaf : null;
+        }
         Callee? Summary(int index) => summaries.TryGetValue(index, out var known) ? known
-            : summaries[index] = Summarize(extraction, index, CalleeName(index), views, splits: true);
+            : summaries[index] = Summarize(extraction, index, CalleeName(index), views, splits: true, inner: Leaf);
         var stubs = new Dictionary<int, Stub?>();
         Stub? Stubbed(int index) => stubs.TryGetValue(index, out var known) ? known
             : stubs[index] = StubOf(extraction, index, CalleeName(index));
         // A body over words reads a callee's contract from its body only where no stub states it: a helper that
-        // keeps locals, whose homes change the memory a stub's `post` keeps.
+        // keeps locals or calls on one side of a test, changing the memory a stub's `post` keeps.
         Func<int, Callee?> summarized = !stubsOnly ? Summary
-            : index => Stubbed(index) is null && Summary(index) is { Walk.NumericHomes: true } read ? read : null;
+            : index => Stubbed(index) is null && Summary(index) is { } read &&
+                (read.Walk.NumericHomes || read.Effect is not null) ? read : null;
         var numericHomes = HasNumericObjectHomes(spec.Method) || Enumerable.Range(0, body.Method.InstructionCount)
             .Any(pc => body.Method.CallAt(pc) is { Kind: not CallKind.Tail } call &&
                 summarized(call.Method)?.Walk.NumericHomes == true);
@@ -679,9 +692,14 @@ internal static partial class ProofOutline
         if (stubbed.Length > 0 || thrown) imports = [.. imports, "CIL.Safety.LoopObligations"];
         Header(lean, spec, imports, stepped ? "`postcondition`" : null);
         if (stepped)
-            foreach (var callee in walk.Flattened.OfType<CallStep>().Select(call => call.Callee).Distinct())
+        {
+            // A helper can use the proved contract of a leaf. Bind that contract before its caller.
+            var callees = walk.Flattened.OfType<CallStep>().Select(call => call.Callee);
+            foreach (var callee in callees.SelectMany(outer => outer.Walk.Flattened.OfType<CallStep>()
+                .Select(call => call.Callee).Append(outer)).DistinctBy(callee => callee.Index))
                 CalleeContract(lean, callee, callee.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     spec.Method.Name);
+        }
         foreach (var stub in stubbed) StubContract(lean, extraction, stub, spec.Method.Name);
         if (fresh is not null)
         {
@@ -737,7 +755,8 @@ internal static partial class ProofOutline
     /// <summary>How a callee's contract proof closes each return of its body: whether its output is `Unit`, and
     /// the proof of `post`. The `post` of an `Open` contract is a hole of what its author states, after the
     /// memory it has `Kept`.</summary>
-    sealed record Returning(string Contract, bool Unit, string Post, bool Open = false, bool Kept = false);
+    sealed record Returning(string Contract, bool Unit, string Post, bool Open = false, bool Kept = false,
+        BranchEffect? Effect = null);
 
     /// <summary>The static helper at `index` as a stub named `name`, when its parameters and result are 32- or
     /// 64-bit words and its body, without locals, only computes, tests and throws, so every returning side of
