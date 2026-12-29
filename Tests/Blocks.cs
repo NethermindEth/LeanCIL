@@ -248,6 +248,100 @@ foreach (var store in new[] { false, true })
          $"(CIL.Safety.invoke Extracted.program 16 0 [.reference (.address ⟨0, {alignment}⟩)] memory).map (fun (m, _) => (List.range 16).map (fun i => (m.cells 0 i).bits.toNat)) = .ok [{string.Join(", ", bytes)}]"]);
 }
 
+// A dead prefix and its target must both survive as holes with the original opcode.
+void CheckPrefixes(string name, bool dead, string? rejection, params Instruction[] body) =>
+    CheckPrefixBody(name, dead, rejection, _ => body);
+
+void CheckPrefixBody(string name, bool dead, string? rejection, Func<MethodDefinition, Instruction[]> build)
+{
+    var output = Path.Combine(root, name);
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    string selector;
+    Instruction[] body;
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var method = module.GetType("Examples.Blocks").Methods.Single(m => m.Name == "Fill");
+        selector = method.FullName;
+        var code = method.Body.Instructions;
+        code.Clear();
+        body = build(method);
+        if (dead) code.Add(Instruction.Create(OpCodes.Ret));
+        foreach (var instruction in body) code.Add(instruction);
+        code.Add(Instruction.Create(OpCodes.Ret));
+        module.Write(dll);
+    }
+    if (rejection is null)
+    {
+        var holes = body.Select(instruction => $".unadmitted {(ushort)instruction.OpCode.Value}");
+        Prove(dll, selector, name, [$"Extracted.method0.code = [.ret, {string.Join(", ", holes)}, .unadmitted 42]"]);
+        return;
+    }
+    var result = Execute(Extract("extract", dll, "Examples", selector, output));
+    if (result.Code == 0 || !result.Output.Contains(rejection, StringComparison.Ordinal) ||
+        File.Exists(Path.Combine(output, "Extracted.lean")))
+        throw new InvalidOperationException($"Expected {name} to fail at {rejection}: {result.Output}");
+}
+
+static Instruction[] Access(params Instruction[] prefixes) =>
+    [Instruction.Create(OpCodes.Ldarg_0), .. prefixes, Instruction.Create(OpCodes.Ldind_U1),
+        Instruction.Create(OpCodes.Pop)];
+static Instruction[] ArrayAccess(byte flags) =>
+    [Instruction.Create(OpCodes.Ldnull), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.No, flags),
+        Instruction.Create(OpCodes.Ldelem_I4), Instruction.Create(OpCodes.Pop)];
+static Instruction VolatilePrefix() => Instruction.Create(OpCodes.Volatile);
+static Instruction Unaligned(byte alignment = 1) => Instruction.Create(OpCodes.Unaligned, alignment);
+static Instruction[] FloatLoad() =>
+    [Instruction.Create(OpCodes.Ldarg_0), Unaligned(), Instruction.Create(OpCodes.Ldind_R4),
+        Instruction.Create(OpCodes.Pop)];
+CheckPrefixes("DeadPrefixes", true, null,
+    [.. Access(VolatilePrefix()), .. Access(VolatilePrefix(), Unaligned()),
+        .. Access(Unaligned(), VolatilePrefix()), .. ArrayAccess(6), .. FloatLoad()]);
+CheckPrefixes("LiveUnalignedFloat", false, "Unsupported or malformed unaligned prefix", FloatLoad());
+CheckPrefixes("LiveVolatile", false, "volatile.", Access(VolatilePrefix()));
+CheckPrefixes("LiveVolatileFirst", false, "volatile.", Access(VolatilePrefix(), Unaligned()));
+CheckPrefixes("LiveUnalignedFirst", false, "volatile.", Access(Unaligned(), VolatilePrefix()));
+CheckPrefixes("LiveNo", false, "no.", ArrayAccess(6));
+foreach (var dead in new[] { true, false })
+{
+    CheckPrefixes("BadAlignment" + dead, dead, "malformed unaligned", Access(VolatilePrefix(), Unaligned(3)));
+    CheckPrefixes("TwiceVolatile" + dead, dead, "volatile.", Access(VolatilePrefix(), VolatilePrefix()));
+    CheckPrefixes("WrongVolatileTarget" + dead, dead, "volatile.", VolatilePrefix(), Instruction.Create(OpCodes.Nop));
+    foreach (byte flags in new byte[] { 0, 1, 8, 255 })
+        CheckPrefixes($"BadFlags{flags}{dead}", dead, "no.", ArrayAccess(flags));
+}
+var interior = Unaligned();
+CheckPrefixes("DeadPairEntry", true, "Branch enters the instruction after a prefix",
+    [Instruction.Create(OpCodes.Br, interior), .. Access(VolatilePrefix(), interior)]);
+static Instruction[] VolatileField(MethodDefinition method, bool isStatic)
+{
+    var types = method.Module.TypeSystem;
+    var field = new FieldDefinition("Counter", isStatic ? Mono.Cecil.FieldAttributes.Static : 0, types.Int32);
+    method.DeclaringType.Fields.Add(field);
+    return [VolatilePrefix(), Instruction.Create(OpCodes.Ldsfld, field), Instruction.Create(OpCodes.Pop)];
+}
+static Instruction[] VirtualMethod(MethodDefinition method)
+{
+    var types = method.Module.TypeSystem;
+    var slot = new MethodReference("ToString", types.String, types.Object) { HasThis = true };
+    return [Instruction.Create(OpCodes.Ldnull), Instruction.Create(OpCodes.No, (byte)4),
+        Instruction.Create(OpCodes.Ldvirtftn, slot), Instruction.Create(OpCodes.Pop)];
+}
+CheckPrefixBody("DeadPrefixMembers", true, null, method => [.. VolatileField(method, true), .. VirtualMethod(method)]);
+CheckPrefixBody("LiveVolatileField", false, "volatile.", method => VolatileField(method, true));
+CheckPrefixBody("LiveVirtualMethod", false, "no.", VirtualMethod);
+CheckPrefixBody("WrongVolatileField", true, "Field does not match ldsfld", method => VolatileField(method, false));
+CheckPrefixBody("PrefixHandlerEntry", true, "a boundary after a prefix", method =>
+{
+    var access = Access(VolatilePrefix());
+    var resume = Instruction.Create(OpCodes.Endfinally);
+    method.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally)
+    {
+        TryStart = access[0], TryEnd = access[2], HandlerStart = access[2], HandlerEnd = null
+    });
+    return [.. access, resume];
+});
+
 // Prefixes are attached to instructions; control flow cannot bypass them.
 foreach (var mutation in new[] { "zero", "three", "eight", "target", "duplicate", "branch", "switch", "count64", "native-count", "value64" })
 {

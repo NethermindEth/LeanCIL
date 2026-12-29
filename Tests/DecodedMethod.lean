@@ -409,7 +409,7 @@ theorem dead_call_evidence_refused (item : MethodEvidence) (emitted : Method)
   intro valid
   have prefixes := valid.2.2.2.2.2.2.1.2.2.2.2
   rcases body with invalid | invalid | invalid <;> rw [invalid] at prefixes <;>
-    exact absurd prefixes (by decide +kernel)
+    exact Bool.false_ne_true prefixes
 #print axioms dead_call_evidence_refused
 
 /-- Bytes that decode to either invalid body cannot construct a method. -/
@@ -439,7 +439,51 @@ theorem raw_switch_prefix_entry :
   decide +kernel
 #print axioms raw_switch_prefix_entry
 
-/-- A malformed prefix anywhere in a method precludes both decoding and shape evidence. -/
+/-- The opcode carried by every unreachable instruction, including its modifiers. -/
+private def prefixHolesFor (code : List RawInstruction) : List Instruction :=
+  code.map fun raw => .unadmitted raw.opcode
+
+/-- A prefix without a model needs matching holes for the entire access, in either order. -/
+theorem dead_memory_prefixes :
+    let modifier := instr 1 0xFE13
+    let aligned := instr 3 0xFE12 (.integer 1)
+    let access := instr 6 71
+    let pair := [modifier, aligned, access]
+    let field : RawOperand := .field (.object "T" "Account") 0 (.primitive .int32) name!"n" true
+    let legal := [[modifier, access], pair, [aligned, modifier, access],
+      [modifier, instr 3 126 field], [aligned, instr 6 78]]
+    legal.all (fun code => rawPrefixesValid .void code (prefixHolesFor code)) &&
+      !rawPrefixesValid .void pair [.nop, .unadmitted 0xFE12, .unadmitted 71] &&
+      !rawPrefixesValid .void pair [.unadmitted 0xFE13, .nop, .unadmitted 71] &&
+      !rawPrefixesValid .void pair [.unadmitted 0xFE13, .unadmitted 0xFE12, .ldind .u1] &&
+      !rawPrefixesValid .void pair [.unadmitted 0xFE13, .unadmitted 0xFE12, .unadmitted 70] &&
+      [[modifier, modifier, access], [aligned, modifier, aligned, access],
+        [aligned, modifier, instr 6 126 field], [modifier, instr 3 0xFE12 (.integer 8), access],
+        [instr 1 0xFE13 (.integer 1), access], [modifier, instr 3 71 (.integer 2)],
+        [instr 0 43 (.target 2), modifier, aligned, access]].all
+          (fun code => !rawPrefixesValid .void code (prefixHolesFor code)) = true := by
+  decide +kernel
+
+#print axioms dead_memory_prefixes
+
+/-- Every suppressed check must apply to the array, field, method or cast after the prefix. -/
+theorem dead_check_suppression :
+    let accepts := fun flags target =>
+      let code := [instr 0 0xFE19 (.integer flags), target]
+      rawPrefixesValid .void code (prefixHolesFor code)
+    let load := instr 3 148
+    let field := instr 3 123 (.field (.object "T" "Account") 0 (.primitive .int32) name!"n" false)
+    let slot := { getSite with method.hasThis := true }
+    accepts 1 (instr 3 116 (.type int32)) && accepts 4 field && !accepts 2 field &&
+      accepts 4 (instr 3 0xFE07 (.call slot)) && !accepts 4 (instr 3 0xFE07 (.call getSite)) &&
+      accepts 7 (instr 3 143 (.type int32)) && accepts 6 load &&
+      [(-1 : Int), 0, 1, 3, 7, 8, 255].all (fun flags => !accepts flags load) &&
+      !accepts 6 (instr 3 148 (.integer 0)) && !accepts 4 (instr 3 0x58) = true := by
+  decide +kernel
+
+#print axioms dead_check_suppression
+
+/-- A malformed prefix or a live unsupported prefix precludes decoding and shape evidence. -/
 theorem invalid_prefix_sequences_refused :
     let modifier := instr 0 0xFE12 (.integer 1)
     let load := instr 3 0x4A

@@ -1387,7 +1387,7 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
     {features : FeatureCertificate} {reachable : List Bool} {body : Method}
     {scalars : ScalarCertificate} {types : List DispatchType} {methods : List SpecializedMethod}
     {imports : List ImportSlot} {modelled : CallOpcode × MethodRef → Bool}
-    (prefixes : rawPrefixesValid raw.returnType raw.code = true)
+    (prefixes : rawPrefixesValid raw.returnType raw.code body.code = true)
     (featureFlow : FeatureFlowValid layouts constants linkAt raw profile features reachable
       body.code)
     (scalarFlow : ScalarFlowValid raw features scalars body.code)
@@ -1439,7 +1439,12 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
       simp only [rawBefore, Nat.add_one_sub_one, beq_iff_eq, Nat.succ_ne_zero, if_false]
       cases before : raw.code[index]? with
       | none => rfl
-      | some modifier => exact rawPrefixesValid_predecessor prefixes before rawAt
+      | some modifier =>
+        apply rawPrefixesValid_predecessor prefixes before rawAt
+        intro hole
+        have wrong := Option.some.inj (codeAt.symm.trans hole)
+        rw [wrong] at bound
+        exact Instruction.ofRole?_ne_unadmitted _ _ _ _ bound
   · intro decoded found
     cases Option.some.inj (bound.symm.trans found)
     exact ⟨feature, scalar⟩

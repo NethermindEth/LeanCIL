@@ -101,17 +101,86 @@ private def tailResultValid (result : TypeExpr) (rest : List RawInstruction) : B
     | _ => false
   | _ => false
 
-/-- Each modifier takes the next instruction, and a tail transfer returns the enclosing result.
-    Raw construction also checks each instruction's branch operands during this walk. -/
+/-- All ECMA-335 III.2.5 memory targets, including unmodeled floating and reference accesses. -/
+private def memoryTarget (raw : RawInstruction) : Bool :=
+  unalignedTaker raw || (raw.operand == .none &&
+    ((78 ≤ raw.opcode && raw.opcode ≤ 81) || raw.opcode == 86 || raw.opcode == 87))
+
+/-- The type, range and null checks that `no.` can suppress (ECMA-335 III.2.2). -/
+private def suppressibleChecks (raw : RawInstruction) : Nat :=
+  let typeCheck := 1
+  let rangeCheck := 2
+  let nullCheck := 4
+  match raw.opcode, raw.operand with
+  | 116, .type _ | 121, .type _ => typeCheck
+  | 143, .type _ | 164, .type _ | 162, .none => typeCheck + rangeCheck + nullCheck
+  | 163, .type _ => rangeCheck + nullCheck
+  | opcode, .none => if 144 ≤ opcode && opcode ≤ 161 then rangeCheck + nullCheck else 0
+  | 123, .field _ _ _ _ false | 125, .field _ _ _ _ false => nullCheck
+  | 111, .call site | 0xFE07, .call site => if site.hasThis then nullCheck else 0
+  | _, _ => 0
+
+/-- Only a hole carrying the original opcode can stand for a dead instruction. -/
+private def holeFor (emitted : Option Instruction) (opcode : Nat) : Bool :=
+  match emitted with
+  | some (.unadmitted actual) => actual == opcode
+  | _ => false
+
+/-- An admitted instruction or a hole with a different tag cannot justify a dead prefix. -/
+private theorem holeFor_eq_false {emitted : Option Instruction} {opcode : Nat}
+    (present : emitted ≠ some (.unadmitted opcode)) : holeFor emitted opcode = false := by
+  cases emitted with
+  | none => rfl
+  | some instruction =>
+    cases instruction with
+    | unadmitted actual =>
+      show (actual == opcode) = false
+      exact beq_eq_false_iff_ne.mpr fun same => present (by rw [same])
+    | _ => rfl
+#print axioms holeFor_eq_false
+
+/-- Both memory prefixes must modify the same legal access, itself an opcode-tagged hole. -/
+private def deadAccess (after : List RawInstruction) (code : List Instruction) : Bool :=
+  after.head?.any fun access =>
+    memoryTarget access && holeFor code.head? access.opcode
+
+/-- Unmodeled prefixes still require a valid operand and target. Each prefix in a pair is
+    checked in turn. A static field can take only `volatile.` (ECMA-335 III.2.6). -/
+private def deadPrefixTakes (modifier next : RawInstruction) (after : List RawInstruction)
+    (code : List Instruction) : Bool :=
+  match modifier.opcode, modifier.operand with
+  | 0xFE13, .none => match next.opcode, next.operand with
+    | 0xFE12, _ => deadAccess after code
+    | 126, .field _ _ _ _ true | 128, .field _ _ _ _ true => true
+    | _, _ => memoryTarget next
+  | 0xFE12, operand => (prefixAlignment operand).isSome &&
+      (if next.opcode == 0xFE13 then deadAccess after code else memoryTarget next)
+  | 0xFE19, .integer flags =>
+    flags > 0 && (flags.toNat &&& suppressibleChecks next) == flags.toNat
+  | _, _ => false
+
+/-- An unsupported prefix and its immediate follower must both be holes of their own opcodes. -/
+private def deadPrefixWindow (modifier : RawInstruction) (rest : List RawInstruction)
+    (emitted : List Instruction) : Bool :=
+  match rest with
+  | [] => false
+  | next :: after =>
+    deadPrefixTakes modifier next after emitted.tail.tail &&
+      holeFor emitted.head? modifier.opcode && holeFor emitted.tail.head? next.opcode
+
+/-- Each prefix has a legal taker. Unmodeled sequences require matching holes throughout,
+    and tail transfers must return the enclosing result. -/
 def prefixSequenceValid (result : TypeExpr) (code : List RawInstruction)
-    (entriesValid : RawInstruction → Bool := fun _ => true) : Bool :=
+    (entriesValid : RawInstruction → Bool := fun _ => true)
+    (emitted : List Instruction := []) : Bool :=
   match code with
   | [] => true
   | instruction :: rest =>
     entriesValid instruction && (!isPrefixOpcode instruction.opcode ||
       (rest.head?.any (prefixTakes instruction) &&
-        (instruction.opcode != 0xFE14 || tailResultValid result rest))) &&
-      prefixSequenceValid result rest entriesValid
+        (instruction.opcode != 0xFE14 || tailResultValid result rest)) ||
+      deadPrefixWindow instruction rest emitted) &&
+      prefixSequenceValid result rest entriesValid emitted.tail
 
 /-- No branch or switch of the code enters the instruction after a prefix; a branch to the
     prefix itself stays allowed. -/
@@ -133,10 +202,11 @@ private def branchEntriesValid (allowed : Nat → Bool) (instruction : RawInstru
 
 /-- The combined walk checks prefix structure and all branch and switch operands. -/
 theorem prefixSequenceValid_eq (result : TypeExpr) (code : List RawInstruction)
-    (allowed : Nat → Bool) :
-    prefixSequenceValid result code (branchEntriesValid allowed) =
-      (prefixSequenceValid result code && (branchTargets code).all allowed) := by
-  induction code with
+    (allowed : Nat → Bool) (emitted : List Instruction) :
+    prefixSequenceValid result code (branchEntriesValid allowed) emitted =
+      (prefixSequenceValid result code (emitted := emitted) &&
+        (branchTargets code).all allowed) := by
+  induction code generalizing emitted with
   | nil => rfl
   | cons first rest ih =>
     have entries : (branchTargets (first :: rest)).all allowed =
@@ -178,14 +248,15 @@ instance (code : List RawInstruction) : Decidable (PrefixEntryFree code) :=
 
 /-- Without prefixes every instruction satisfies its prefix window and every entry is free. -/
 private theorem noPrefixes {code : List RawInstruction} (result : TypeExpr)
+    (emitted : List Instruction)
     (absent : code.any (fun raw => isPrefixOpcode raw.opcode) = false) :
-    prefixSequenceValid result code = true ∧ PrefixEntryFree code := by
+    prefixSequenceValid result code (emitted := emitted) = true ∧ PrefixEntryFree code := by
   constructor
-  · induction code with
+  · induction code generalizing emitted with
     | nil => rfl
     | cons raw rest ih =>
       simp only [List.any_cons, Bool.or_eq_false_iff] at absent
-      simp [prefixSequenceValid, absent.1, ih absent.2]
+      simp [prefixSequenceValid, absent.1, ih emitted.tail absent.2]
   · intro pc raw found prefixAt
     have present : code.any (fun instruction => isPrefixOpcode instruction.opcode) = true :=
       List.any_eq_true.mpr ⟨raw, List.mem_of_getElem? found, prefixAt⟩
@@ -193,42 +264,47 @@ private theorem noPrefixes {code : List RawInstruction} (result : TypeExpr)
 #print axioms noPrefixes
 
 /-- Only bodies with a prefix need to read predecessors at branch and switch destinations. -/
-def rawPrefixesValid (result : TypeExpr) (code : List RawInstruction) : Bool :=
+def rawPrefixesValid (result : TypeExpr) (code : List RawInstruction)
+    (emitted : List Instruction := []) : Bool :=
   if code.any (fun raw => isPrefixOpcode raw.opcode) then
-    prefixSequenceValid result code (branchEntriesValid (entryAllowed code.toArray))
+    prefixSequenceValid result code (branchEntriesValid (entryAllowed code.toArray)) emitted
   else true
 
 /-- Raw method validation checks prefix structure and every branch into a prefix's follower. -/
-theorem rawPrefixesValid_iff (result : TypeExpr) (code : List RawInstruction) :
-    rawPrefixesValid result code = true ↔
-      prefixSequenceValid result code = true ∧ PrefixEntryFree code := by
+theorem rawPrefixesValid_iff (result : TypeExpr) (code : List RawInstruction)
+    (emitted : List Instruction) :
+    rawPrefixesValid result code emitted = true ↔
+      prefixSequenceValid result code (emitted := emitted) = true ∧ PrefixEntryFree code := by
   unfold rawPrefixesValid
   split
   · rw [prefixSequenceValid_eq, Bool.and_eq_true, prefixEntryFree_iff]
   · rename_i absent
-    simp [noPrefixes result (Bool.eq_false_iff.mpr absent)]
+    simp [noPrefixes result emitted (Bool.eq_false_iff.mpr absent)]
 #print axioms rawPrefixesValid_iff
 
 /-- Every suffix of prefix-valid code still pairs each prefix with its legal follower. -/
 private theorem prefixSequenceValid_drop {result : TypeExpr} {code : List RawInstruction}
-    (valid : prefixSequenceValid result code = true) (count : Nat) :
-    prefixSequenceValid result (code.drop count) = true := by
-  induction count generalizing code with
+    {emitted : List Instruction}
+    (valid : prefixSequenceValid result code (emitted := emitted) = true) (count : Nat) :
+    prefixSequenceValid result (code.drop count) (emitted := emitted.drop count) = true := by
+  induction count generalizing code emitted with
   | zero => simpa using valid
   | succ count ih =>
     cases code with
     | nil => rfl
     | cons first rest =>
+      rw [List.drop_succ_cons, ← List.drop_tail]
       exact ih (Bool.and_eq_true_iff.mp valid).2
 #print axioms prefixSequenceValid_drop
 
-/-- An instruction in a prefix-valid body can take the modifier at the preceding pc. -/
+/-- A non-hole instruction in a prefix-valid body supports its preceding modifier. -/
 theorem rawPrefixesValid_predecessor {result : TypeExpr} {code : List RawInstruction}
-    {pc : Nat} {modifier instruction : RawInstruction}
-    (valid : rawPrefixesValid result code = true)
-    (before : code[pc]? = some modifier) (here : code[pc+1]? = some instruction) :
+    {emitted : List Instruction} {pc : Nat} {modifier instruction : RawInstruction}
+    (valid : rawPrefixesValid result code emitted = true)
+    (before : code[pc]? = some modifier) (here : code[pc+1]? = some instruction)
+    (present : emitted[pc+1]? ≠ some (.unadmitted instruction.opcode)) :
     invalidPredecessor (some modifier) instruction = false := by
-  have suffix := prefixSequenceValid_drop ((rawPrefixesValid_iff _ _).mp valid).1 pc
+  have suffix := prefixSequenceValid_drop ((rawPrefixesValid_iff _ _ _).mp valid).1 pc
   have first := List.drop_eq_getElem_cons (List.getElem?_eq_some_iff.mp before).choose
   have second := List.drop_eq_getElem_cons (List.getElem?_eq_some_iff.mp here).choose
   rw [first, second] at suffix
@@ -240,8 +316,9 @@ theorem rawPrefixesValid_predecessor {result : TypeExpr} {code : List RawInstruc
   cases prefixed : isPrefixOpcode _ with
   | false => rfl
   | true =>
-    simp only [prefixed, Bool.not_true, Bool.false_or, List.head?_cons,
-      Option.any_some, Bool.and_eq_true] at window
+    simp only [prefixed, Bool.not_true, Bool.false_or, List.head?_cons, Option.any_some,
+      deadPrefixWindow, List.tail_drop, List.head?_drop, holeFor_eq_false present, Bool.and_false,
+      Bool.or_false, Bool.and_eq_true] at window
     simp only [window.1, Bool.not_true, Bool.and_false]
 #print axioms rawPrefixesValid_predecessor
 

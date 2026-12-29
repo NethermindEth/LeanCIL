@@ -105,9 +105,9 @@ raw body and proves that it covers every distinct operand.
 The scalar validator binds each literal opcode and type to its site. Only a proved decoding
 can skip that comparison. A span load requires a direct source of the same span type. A span
 reset uses the checked local fold. Block copies and initializations retain the alignment of
-their prefix, with an alignment of eight for an unprefixed operation. `volatile.`, an
-`unaligned.` alignment other than 1, 2 or 4, and `unaligned.` before an instruction that does
-not take it are rejected.
+their prefix, with an alignment of eight for an unprefixed operation. A reachable `volatile.`
+prefix is refused. Every `unaligned.` requires an alignment of 1, 2 or 4 and a legal memory
+instruction, even at an unreachable site.
 
 Each `ldfld`, `ldflda` and `stfld` of an instance field of a struct, or of a class that is not
 a generic instance, must emit the field instruction of the same opcode over the operand's field
@@ -164,6 +164,10 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
   "Branch enters the instruction after a prefix".
 - Direct raw method construction enforces the same branch-entry rule. Both raw construction
   and method shape evidence check each prefix and its taker, including unreachable sites.
+  A legal but unsupported memory access or `no.` sequence requires a hole carrying the
+  original opcode at every instruction in the sequence. The feature certificate and the
+  live-hole check exclude execution of those sites. This gives no volatile memory semantics
+  and disables no runtime check. The [opcode guide](OPCODES.md) lists the combinations.
   A constrained static call requires a static virtual method on an interface. Lean binds that
   claim to the declaring type and method flags in the carried metadata. A tail transfer
   requires matching return types and an adjacent return.
