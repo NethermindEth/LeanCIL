@@ -174,6 +174,9 @@ Test("test entry points", () =>
     Equal(Select(["Tests/PublicProofSurface.lean"]), ["core", "docs"]);
     Equal(Select(["Tests/Loops.cs"]), ["loops"]);
     Equal(Select(["Tests/LoopVariants/CountCallsDiscarded.lean.in"]), ["loops"]);
+    foreach (var source in new[] { "Counterexample", "RefuteIdle", "RefuteRent" })
+        Equal(Select([$"Tests/ItemPool/{source}.lean.in"]), ["pool"]);
+    Equal(Select(["Tests/ExampleRejections.cs"]), ["cli", "cli-binding", "pool"]);
     foreach (var path in new[] { "Tests/ProofCostFrontend.cs", "Tests/ProofCostDiscovery.lean" })
         Equal(Select([path]), ["core-packages"]);
     Equal(Select(["Tests/SteppingScaling.cs"]), []);

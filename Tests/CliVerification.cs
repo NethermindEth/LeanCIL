@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ExampleRejections.cs
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
@@ -238,6 +239,10 @@ Console.WriteLine("PASS CLI verify names the method and the part of a false body
 // The unchanged addition contract must fail after changing + to - and rebuilding.
 var methodsPath = Path.Combine(fixture, "Methods.cs");
 var methods = File.ReadAllText(methodsPath);
+// Retain the exact original assembly before changing the fixture in place.
+var counterexamples = Directory.CreateDirectory(At("artifacts/CliAddCounterexample")).FullName;
+var originalAssembly = Path.Combine(counterexamples, "Examples.dll");
+File.Copy(demoAssembly, originalAssembly, overwrite: true);
 File.WriteAllText(methodsPath, methods.Replace(addition, subtraction));
 Run(["dotnet", "build", fixture, "-c", "Release"]);
 var stale = Execute([.. cli, "check", output]);
@@ -272,7 +277,11 @@ if (!rejected.Stderr.ReplaceLineEndings("\n").Contains(GoalsHint) || rejectedGoa
 RequireReport(Execute([.. cli, "verify", output, "--format", "json"]), 1, "WrongAdd.json", (output, "<output>"),
     (proof, "<proof>"));
 
-Console.WriteLine("PASS CLI incorrect implementation rejected without a successful report");
+Console.WriteLine("PASS CLI proof failure leaves no successful report and identifies its goals");
+
+CheckExampleRefutations(cli, Path.Combine(counterexamples, "Refutations"),
+    new ContractCheck("Arithmetic::Add(ulong,ulong)", originalAssembly, proof, "ExampleProof.holds",
+        [new("subtraction", demoAssembly, File.ReadAllText(At("Examples/Proofs/WrongAdd.lean")))]));
 
 // Fixing the implementation needs no repeated proof arguments or previous success report.
 File.WriteAllText(methodsPath, methods);

@@ -3,6 +3,7 @@ import CIL.MethodIdentity
 import CIL.Safety.SymbolicExecution
 import CIL.Safety.HeapObjectFacts
 import CIL.Safety.LiteralBindings
+import CIL.Safety.MethodContract
 import CIL.Safety.ObjectFraming
 import CIL.Safety.ObjectFields
 import CIL.Safety.ClassCatalog
@@ -32,6 +33,49 @@ def Links (memory : Memory) (item : Reference) : Prop :=
   PooledItem.NextFree.of memory item = .null ∨
     ∃ next, PooledItem.NextFree.of memory item = .address next ∧ LiveObject memory next
 
+/-- The fields `Rent` may write when it reuses `head`: the free list, the idle count, and the
+    head's link and rented flag. -/
+def reuseFootprint (pool head : Reference) : List (Reference × Nat) :=
+  [ItemPool._free.entry pool, PooledItem.NextFree.entry head, ItemPool._freeCount.entry pool,
+    PooledItem.IsRented.entry head]
+
+/-- The model size of a `PooledItem`: one 8-byte slot for each of its five fields. -/
+abbrev itemSize : Nat := 40
+
+/-- The pool fields `Rent` may write when it creates an item: the id counter and the live count. -/
+def createFootprint (pool : Reference) : List (Reference × Nat) :=
+  [ItemPool._nextId.entry pool, ItemPool._live.entry pool]
+
+/-- Both successful Rent paths, with each path's ownership requirements, writes and results.
+    A supplied head selects reuse. An empty list with room for one more item selects creation. -/
+def rentContract : MethodContract (Reference × Option Reference) Reference where
+  args input := [.object (.address input.1)]
+  results item := [.object (.address item)]
+  pre := fun (pool, head) memory => memory.WellFormed ∧ match head with
+    | some item => ItemPool._free.Owned memory pool ∧
+      ItemPool._free.of memory pool = .address item ∧ ItemPool._freeCount.Owned memory pool ∧
+      PooledItem.NextFree.Owned memory item ∧ Links memory item ∧
+      PooledItem.IsRented.Owned memory item
+    | none => ItemPool._free.Readable memory pool ∧ ItemPool._free.of memory pool = .null ∧
+      ItemPool._live.Owned memory pool ∧ ItemPool._capacity.Readable memory pool ∧
+      ItemPool._live.of memory pool ≠ ItemPool._capacity.of memory pool ∧
+      ItemPool._nextId.Owned memory pool ∧ itemSize ≤ memory.heapBudget.getD itemSize
+  footprint := fun (pool, head) => match head with
+    | some item => reuseFootprint pool item
+    | none => createFootprint pool
+  post := fun (pool, head) initial final item => match head with
+    | some first => item = first ∧
+      ItemPool._free.Holds final pool (PooledItem.NextFree.of initial first) ∧
+      PooledItem.NextFree.Holds final first .null ∧
+      ItemPool._freeCount.Holds final pool (ItemPool._freeCount.of initial pool - 1) ∧
+      PooledItem.IsRented.Holds final first 1
+    | none => initial.nextIdentity ≤ item.allocation ∧
+      ItemPool._nextId.Holds final pool (ItemPool._nextId.of initial pool + 1) ∧
+      ItemPool._live.Holds final pool (ItemPool._live.of initial pool + 1) ∧
+      PooledItem.Owner.Holds final item (.address pool) ∧
+      PooledItem.Id.Holds final item (ItemPool._nextId.of initial pool) ∧
+      PooledItem.NextFree.Holds final item .null ∧ PooledItem.IsRented.Holds final item 1
+
 /-- The reference an item links to still forms in memory that keeps every older allocation. -/
 theorem Links.formed {memory after : Memory} {item : Reference} (links : Links memory item)
     (preserved : MemoryBelow memory.nextIdentity memory after)
@@ -43,12 +87,6 @@ theorem Links.formed {memory after : Memory} {item : Reference} (links : Links m
   · rw [held]; exact (live.after_below preserved live.old grows).formed
 
 #print axioms Links.formed
-
-/-- The fields `Rent` may write when it reuses `head`: the free list, the idle count, and the
-    head's link and rented flag. -/
-def reuseFootprint (pool head : Reference) : List (Reference × Nat) :=
-  [ItemPool._free.entry pool, PooledItem.NextFree.entry head, ItemPool._freeCount.entry pool,
-    PooledItem.IsRented.entry head]
 
 /-- With a nonempty free list, `Rent` returns its head, advances the free list to what the head
     linked to, unlinks the head, counts one fewer idle item and marks the head rented, and writes
@@ -191,12 +229,6 @@ theorem rent_reuses_keeps_live (memory : Memory) (pool head : Reference)
 
 /-- The runtime type of a `PooledItem`, which derives from `System.Object` directly. -/
 abbrev itemType : RuntimeType := ⟨PooledItem.type, []⟩
-
-/-- The model size of a `PooledItem`: one 8-byte slot for each of its five fields. -/
-abbrev itemSize : Nat := 40
-/-- The pool fields `Rent` may write when it creates an item: the id counter and the live count. -/
-def createFootprint (pool : Reference) : List (Reference × Nat) :=
-  [ItemPool._nextId.entry pool, ItemPool._live.entry pool]
 
 /-- The fields of a new item that its constructor and `Rent` write. -/
 def itemFootprint (item : Reference) : List (Reference × Nat) :=
@@ -367,6 +399,20 @@ theorem rent_creates (memory : Memory) (pool : Reference) (wellFormed : memory.W
   · exact markHeld.after_kept itemLeft exited
 
 #print axioms rent_creates
+
+/-- Each successful path establishes the named contract used to check counterexamples. -/
+theorem rent_holds : rentContract.Holds Extracted.program rent := by
+  rintro ⟨pool, _ | head⟩ memory allowed
+  · rcases allowed with ⟨formed, free, empty, live, capacity, room, nextId, budget⟩
+    obtain ⟨fuel, final, item, ran, fresh, framed, fields⟩ :=
+      rent_creates memory pool formed free empty live capacity room nextId budget
+    exact MethodContract.Holds.intro final item ⟨fuel, ran⟩ framed ⟨fresh, fields⟩
+  · rcases allowed with ⟨formed, free, held, idle, link, links, rented⟩
+    obtain ⟨fuel, final, ran, framed, fields⟩ :=
+      rent_reuses memory pool head formed free held idle link links rented
+    exact MethodContract.Holds.intro final head ⟨fuel, ran⟩ framed ⟨rfl, fields⟩
+
+#print axioms rent_holds
 
 /-- The defining assembly of the CoreLib constructors `Rent` runs, as its decoded code names it. -/
 abbrev coreLibrary : String :=

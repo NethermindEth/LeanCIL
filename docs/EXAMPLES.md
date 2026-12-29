@@ -31,6 +31,27 @@ kernel accepts it at the counterexample predicate of the example's `holds` state
 changed in the example therefore rejects a refutation of the contract it replaced; the `contracts`
 suite checks this by narrowing `chooseContract` to empty memory.
 
+### Checked counterexamples for the pool and addition
+
+The `pool` and `cli` suites submit the original contract and each changed implementation together
+to `verify-batch`. A request with `expect: rejected` must prove `Refuted` and name the positive
+request in `refutes`. A proof error fails the batch. Each row below gives a concrete observation
+the positive contract rules out.
+
+| Positive statement | Caller state or arguments | Observation on the changed implementation |
+| --- | --- | --- |
+| `rent_holds` | Two idle items, head linked to the second | The head's rented flag remains zero, its link still names the second item, or the idle count falls to zero. Each change runs separately. |
+| `rent_holds` | Empty pool with capacity two | The next id stays zero after creation, or the call throws `InvalidOperationException` despite the available space. |
+| `PoolIdle.lean`'s `correctness`, proved by `idle_holds` | Search for the first of two idle items | The method returns false. |
+| Addition's `holds` | Unsigned words zero and one | The recompiled `Add` subtracts, returning the largest unsigned word. |
+
+`rentContract` combines the full return and footprint guarantees for reuse and creation.
+Two changes affect another path. The kernel also checks that a newly created item can be
+unmarked and that the inverted capacity test returns an item when both issued items are rented.
+The throwing and loader-entry theorems use their own preconditions.
+The [validation guide](VALIDATION.md#proof-failure-checks) lists checks that inspect a proof
+failure and what each one establishes.
+
 ## Independent examples
 
 - `Add`: universal modular arithmetic correctness in the specified empty initial memory, and
