@@ -566,8 +566,10 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
 
 ## Standalone scaling workloads
 
-The `core` suite builds these modules through `lake build Tests`. Each name below is relative
-to the `Tests` namespace.
+The `core` suite builds `Tests.RegionScaling` and `Tests.CallIndexScaling` one at a time so their
+reference computations run separately. It then runs `lake build Tests` in the same checkout
+package, reusing both modules. Each build fails if its output reports `sorryAx`. Each name
+below is relative to the `Tests` namespace.
 
 | Modules | Checks |
 | --- | --- |
