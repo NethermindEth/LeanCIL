@@ -45,8 +45,7 @@ theorem step_runtimeTypeComparison {body : CIL.Method} {member : CIL.Extraction.
   rw [step_call_model (link := link) (found := model) (direct := rfl)]
   change (do
     let answer ← runtimeTypeEqual left right
-    pure (FrameAction.next (pc + 1)
-      (Value.scalar (.i32 (if answer == equal then 1 else 0)) :: stack)
+    pure (FrameAction.next (pc + 1) (.scalar (.i32 (if answer == equal then 1 else 0)) :: stack)
       frame memory)) = _
   simp only [runtimeTypeEqual, identity, Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_runtimeTypeComparison

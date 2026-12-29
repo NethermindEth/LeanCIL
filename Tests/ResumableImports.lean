@@ -68,6 +68,55 @@ theorem wrong_slot :
     | _ => false) = true := by decide +kernel
 #print axioms wrong_slot
 
+/-- An int caller cannot hide a missing narrowing at the import boundary. -/
+private def narrowResult (kind : PrimitiveType) (bits : W32) : Option W32 := do
+  let method := { increment with returnType := .primitive kind }
+  let target := { slot with
+    signature := some ⟨method.owner, "Increment", [], method.returnType, method.parameters⟩ }
+  let body : Method :=
+    { locals := [], returnsValue := true, links := [(1, .direct 1)],
+      declared := { returnType := .primitive .int32 },
+      code := [.ldc_i4 1, .call method {}, .ret] }
+  let run := Resumable.invoke [body] [target] 6 0 [] .empty
+  let .done (.ok (_, [.scalar (.i32 value)])) ←
+    advance? run (fun call => some (.returned call.memory [.scalar (.i32 bits)])) | none
+  return value
+
+/-- Imported byte and signed byte results truncate and extend like managed returns. -/
+theorem narrow_returns :
+    (narrowResult .byte 256, narrowResult .sbyte 255) = (some 0, some (-1)) := by
+  decide +kernel
+#print axioms narrow_returns
+
+/-- An int32 import never receives a 64-bit argument from the child. -/
+theorem wrong_argument_width :
+    (Resumable.invoke program [slot] 8 1 [.scalar (.i64 1)] .empty matches
+      .done (.error ⟨⟨1, 1, .invalidState⟩, _, _, _⟩)) = true := by decide +kernel
+#print axioms wrong_argument_width
+
+/-- A constrained call cannot suspend at a static import slot. -/
+theorem constrained_import :
+    (let flags : CallPrefixes := { constrained := some (.primitive .int32) }
+     let body : Method :=
+       { locals := [], returnsValue := true, links := [(1, .direct 1)],
+         code := [.ldc_i4 1, .call increment flags, .ret] }
+     Resumable.invoke [body] [slot] 6 0 [] .empty matches
+       .done (.error ⟨⟨0, 1, .invalidState⟩, _, _, _⟩)) = true := by decide +kernel
+#print axioms constrained_import
+
+/-- Even an exact class match cannot enter a typed catch without an exception object. -/
+theorem raised_without_object :
+    (let caught : Extraction.TypeExpr := .atom "Lib" "Failure" .classType
+     let body : Method :=
+       { locals := [], returnsValue := true, links := [(1, .direct 1)],
+         code := [.ldc_i4 1, .call increment {}, .pop, .leave 6,
+           .pop, .leave 6, .ldc_i4 7, .ret],
+         handlers := [⟨0, 4, 4, 6, .catch caught⟩] }
+     let run := Resumable.invoke [body] [slot] 12 0 [] .empty
+     advance? run (fun call => some (.raised call.memory (.thrownClass caught))) matches
+       some (.done (.error ⟨⟨0, 1, .unsupported _⟩, _, _, _⟩))) = true := by decide +kernel
+#print axioms raised_without_object
+
 /-- `Acquire(7); try { return Read(7); } finally { Release(7); }` -/
 private def client : Execution :=
   let acquire := { increment with name := name!"Acquire", returnType := .void }
@@ -93,16 +142,24 @@ private def expect (name : String) (answer : Safety.Memory → Response) (call :
   let [.scalar (.i32 7)] := call.arguments | none
   return answer call.memory
 
-/-- Both answers to the very same read must reach release before returning or propagating. -/
+/-- Both answers carry the read's memory update through release to the final outcome. -/
 theorem cleanup_on_both_paths :
     (do
       let reading ← advance? client (expect "Acquire" (fun memory => .returned memory []))
+      let .request call _ := reading | none
+      let marker := call.memory.nextIdentity + 1
       let release := expect "Release" (fun memory => .returned memory [])
-      let normal ← advance? reading (expect "Read" (fun m => .returned m [.scalar (.i32 42)]))
-      let failed ← advance? reading (expect "Read" (fun m => .raised m (.thrown .invalidOperation)))
-      let .done (.ok (_, [.scalar (.i32 42)])) ← advance? normal release | none
+      let normal ← advance? reading (expect "Read" (fun memory =>
+        .returned { memory with nextIdentity := marker } [.scalar (.i32 42)]))
+      let failed ← advance? reading (expect "Read" (fun memory =>
+        .raised { memory with nextIdentity := marker } (.thrown .invalidOperation)))
+      let .request first _ := normal | none
+      let .request second _ := failed | none
+      let .done (.ok (finalMemory, [.scalar (.i32 42)])) ← advance? normal release | none
       let .done (.error fault) ← advance? failed release | none
-      return fault.location == ⟨0, 3, .thrown .invalidOperation⟩) = some true := by decide +kernel
+      return first.memory.nextIdentity == marker && second.memory.nextIdentity == marker &&
+        finalMemory.nextIdentity == marker && fault.memory.nextIdentity == marker &&
+        fault.location == ⟨0, 3, .thrown .invalidOperation⟩) = some true := by decide +kernel
 #print axioms cleanup_on_both_paths
 
 /-- A script cannot skip acquisition or supply an extra answer after a fault. -/

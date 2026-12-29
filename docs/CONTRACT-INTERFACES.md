@@ -260,8 +260,10 @@ rejected; run `leancil extract` again.
 For a checked extraction, use `CIL.Safety.Resumable.invoke` with `Extracted.program` and
 its own `Extracted.imports`, followed by fuel, entry index, arguments and memory. The result
 is either `.done` with the ordinary return or fault state, or `.request` with a checked call
-and its continuation. Slot zero starts at `program.length`. Only direct, non-tail static
-calls to external import slots suspend. Managed bodies and builtin models still run normally.
+and its continuation. Slot zero starts at `program.length`. Only direct static calls to
+external import slots without `tail.` or `constrained.` suspend. Primitive arguments and
+results must have the declared stack width. Narrow results use the same conversion as a
+managed `ret`. Managed bodies and builtin models still run normally.
 
 For deterministic tests, `CIL.Safety.Resumable.advance? execution answer` handles **one**
 request. Inspect the slot, site and arguments in `answer`. Return `none` for an unexpected
@@ -280,6 +282,9 @@ The handler receives the request and world. Return `(nextWorld, none)` to keep t
 pending with its original memory, or supply `some (.returned memory values)` or
 `some (.raised memory fault)` to continue. Pass the saved computation back to `resume`
 to retry just that request. A retry does not restart the caller or replenish its fuel.
+
+A raised response carries no exception object. It can run a `finally` handler, but reaching
+a typed `catch` produces `unsupported` even when the exception class matches exactly.
 
 The handler supplies a model, not evidence that the imported implementation satisfies its
 contract. The program and slot table must come from the same validated translation: the

@@ -712,6 +712,10 @@ Canonical predicates and scoped identity/profile pins bind assumptions to select
 Deployment must supply the exact implementation bytes and an implementation satisfying those
 contracts. A false or unsatisfiable imported contract can make a caller theorem vacuous.
 
+[Resuming an imported call](CONTRACT-INTERFACES.md#resuming-an-imported-call) checks a
+scenario under supplied responses, not whether the implementation satisfies the contract.
+The handler chooses the returned memory and cannot supply an exception object for a typed catch.
+
 Every supplied interface module is kernel-replayed. The canonical contract-closure audit includes
 definition values, theorem/inductive types, constructors and computational recursor rules. It
 rejects custom axioms, sorry, unsafe/partial declarations, free variables and missing opaque

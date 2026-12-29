@@ -42,12 +42,17 @@ instance : Monad Computation where
   pure := .done
   bind := Computation.bind
 
-/-- Only the declared integer stack width or an empty void result may enter the caller. -/
+/-- Primitive arguments and results use the declared integer stack width. -/
+private def primitiveFits : PrimitiveType → Value → Bool
+  | kind, .scalar (.i32 _) =>
+    (kind matches .boolean | .char | .sbyte | .byte | .int16 | .uint16 | .int32 | .uint32)
+  | kind, .scalar (.i64 _) => (kind matches .int64 | .uint64 | .intPtr | .uintPtr)
+  | _, _ => false
+
+/-- A response supplies exactly one primitive result or no value for void. -/
 private def resultFits : TypeExpr → List Value → Bool
   | .void, [] => true
-  | .primitive kind, [.scalar (.i32 _)] =>
-    (kind matches .boolean | .char | .sbyte | .byte | .int16 | .uint16 | .int32 | .uint32)
-  | .primitive kind, [.scalar (.i64 _)] => (kind matches .int64 | .uint64 | .intPtr | .uintPtr)
+  | .primitive kind, [value] => primitiveFits kind value
   | _, _ => false
 
 /-- Responses continue the original frame; faults follow its normal exception path. -/
@@ -56,7 +61,11 @@ private def respond (call : Request) (frame : Frame) (rest : List Value) :
   | .raised memory fault => .ok (.raise ⟨call.caller, call.pc, fault⟩ none frame memory)
   | .returned memory values =>
     if resultFits call.method.returnType values then
-      .ok (.next (call.pc + 1) (values ++ rest) frame memory)
+      match returnFrom (declaredNarrow [] call.method.returnType) call.slot.returnsValue
+          values memory with
+      | .ok (.returned checked updated) =>
+        .ok (.next (call.pc + 1) (checked ++ rest) frame updated)
+      | _ => .error .invalidState
     else .error .invalidState
 
 /-- Check the emitted static operand against an existing import, never a managed index.
@@ -65,7 +74,7 @@ private def request? (count : Nat) (imports : List ImportSlot) (caller pc : Nat)
     (operation : Instruction) (target : Nat) (arguments : List Value) (memory : Memory) :
     Option Request := do
   let .call method prefixes := operation | none
-  guard (!prefixes.tail && !method.hasThis && count ≤ target)
+  guard (!prefixes.tail && prefixes.constrained.isNone && !method.hasThis && count ≤ target)
   let index := target - count
   let slot ← imports[index]?
   let name ← method.name.text?
@@ -74,6 +83,10 @@ private def request? (count : Nat) (imports : List ImportSlot) (caller pc : Nat)
     typeArguments := method.methodArguments, parameterCount := method.parameters.length,
     returnsValue := method.returnType != .void }
   guard (validateImportCallWith count (imports[·]?) 40 site slot.identity target arguments.length)
+  guard (method.parameters.zip arguments |>.all fun (type, value) =>
+    match type with
+    | .primitive kind => primitiveFits kind value
+    | _ => true)
   return ⟨caller, pc, index, slot, method, arguments, memory⟩
 
 /-- Only a successful call action to an import can suspend. Other steps are unchanged. -/
