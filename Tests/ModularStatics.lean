@@ -152,7 +152,7 @@ example (memory : Safety.Memory) (permitted : readTableRepeat.pre () memory) :
 example : readTableRepeat.pre () afterApp := ⟨app_formed, lib_world⟩
 
 theorem linked_readTable_holds : readTable.Holds linked 1 :=
-  readTable_holds.relocate (Closed.of_check (by decide))
+  readTable_holds.relocate (f := linkSlot [appBody] [library] 0) (Closed.of_check (by decide))
     (link_relocates [appBody] [library] (j := 0) (by decide))
 
 example : readTable.pre () afterApp := ⟨app_formed, app_world.2.2.1, library_absent⟩

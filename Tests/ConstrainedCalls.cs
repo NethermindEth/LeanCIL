@@ -90,7 +90,7 @@ foreach (var (name, type, expected) in new[]
           nextIdentity := 1 }
         theorem constrained_result :
             (CIL.Safety.invoke Extracted.program 32 0 [.reference (.address ⟨0, 0⟩)]
-              inputMemory).map Prod.snd = .ok [.scalar (.i32 {{expected}})] := by rfl
+              inputMemory).map Prod.snd = .ok [.scalar (.i32 {{expected}})] := by cil_kernel_rfl
         #print axioms constrained_result
         """);
 
@@ -180,12 +180,12 @@ foreach (var (name, selector, claim) in new[]
     ("InConstrainedSum", "InParameters::ConstrainedSum(Examples.InWord&,System.ReadOnlySpan<ulong>)", """
         theorem in_result : (CIL.Safety.invoke Extracted.program 32 0
             [.reference (.address ⟨0, 0⟩), .bufferSpan ⟨.address ⟨0, 8⟩, 2, 8, false⟩]
-            inMemory).map Prod.snd = .ok [.scalar (.i64 42)] := rfl
+            inMemory).map Prod.snd = .ok [.scalar (.i64 42)] := by cil_kernel_rfl
         """),
     ("InConstrained", "InParameters::Constrained(Examples.InWord&,Examples.InWord&)", """
         theorem in_result : (CIL.Safety.invoke Extracted.program 32 0
             [.reference (.address ⟨0, 0⟩), .reference (.address ⟨0, 8⟩)]
-            inMemory).map Prod.snd = .ok [.scalar (.i64 41)] := rfl
+            inMemory).map Prod.snd = .ok [.scalar (.i64 41)] := by cil_kernel_rfl
         """)
 })
 {
@@ -262,7 +262,7 @@ foreach (var name in new[] { "TraceOff", "CountOn" })
             $"CIL.Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i64 {pair.result})]").ToArray();
     var proof = Path.Combine(root, "Flags-" + name + ".lean");
     File.WriteAllText(proof, source + "\ntheorem flag_result :\n    " + string.Join(" ∧\n    ", claims) +
-        " :=\n  ⟨" + string.Join(", ", claims.Select(_ => "rfl")) + "⟩\n#print axioms flag_result\n");
+        " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n#print axioms flag_result\n");
     CheckPruning(proof, true);
     evidence.Add(proof, "PASS constant flag pruning: " + name);
 }
@@ -298,7 +298,7 @@ foreach (var (type, name, pruned, assume) in new (string, string, bool?, bool)[]
             $"CIL.Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i64 {pair.result})]").ToArray();
     var proof = Path.Combine(root, type + "-" + name + ".lean");
     File.WriteAllText(proof, source + "\ntheorem flag_result :\n    " + string.Join(" ∧\n    ", claims) +
-        " :=\n  ⟨" + string.Join(", ", claims.Select(_ => "rfl")) + "⟩\n#print axioms flag_result\n");
+        " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n#print axioms flag_result\n");
     if (pruned is bool expected) CheckPruning(proof, expected);
     evidence.Add(proof, $"PASS {type}: {name}");
 }

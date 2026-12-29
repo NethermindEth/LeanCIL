@@ -57,7 +57,9 @@ theorem relocated_suffix (frame : Safety.Frame) (memory : Safety.Memory) (value 
     cil_contract_steps [placed]
     exact ⟨rfl, rfl⟩
   have embedded : Embeds body inserted [0, 1, 2, 3, 6, 7] := by constructor <;> rfl
-  exact canonical.of_embedded_run rfl embedded
+  have shifted := canonical.of_embedded_run (program := [inserted]) (target := inserted)
+    (index := 0) (pc := 4) rfl embedded
+  exact shifted
 
 #print axioms relocated_suffix
 

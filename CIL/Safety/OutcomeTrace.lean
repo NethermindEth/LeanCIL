@@ -330,12 +330,12 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
   | succ fuel ih =>
     cases found : program[method]? with
     | none =>
-      simp only [runFaulting, found]
+      simp only [runFaulting_zero, runFaulting_succ, found]
       exact .missing fun _ present => by rw [found] at present; cases present
     | some body =>
       cases fetched : body.code[pc]? with
       | none =>
-        simp only [runFaulting, found, fetched]
+        simp only [runFaulting_zero, runFaulting_succ, found, fetched]
         exact .missing fun _ present => by
           rw [found] at present
           cases present
@@ -343,7 +343,8 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
       | some op =>
         cases stepped : step body op pc args frame stack memory with
         | error fault =>
-          simp only [runFaulting, found, fetched, stepped, Bind.bind, Except.bind]
+          simp only [runFaulting_zero, runFaulting_succ,
+            found, fetched, stepped, Bind.bind, Except.bind]
           split
           · rename_i state recovered
             exact .faulted found fetched stepped recovered
@@ -354,10 +355,11 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
         | ok action =>
           cases action with
           | next target values nextFrame updated =>
-            simp only [runFaulting, found, fetched, stepped]
+            simp only [runFaulting_zero, runFaulting_succ, found, fetched, stepped]
             exact .next found fetched stepped (ih ..)
           | raise location object raisedFrame updated =>
-            simp only [runFaulting, found, fetched, stepped, Bind.bind, Except.bind]
+            simp only [runFaulting_zero, runFaulting_succ,
+              found, fetched, stepped, Bind.bind, Except.bind]
             split
             · rename_i state recovered
               exact .raised found fetched stepped recovered
@@ -368,12 +370,13 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
           | call callee arguments rest updated =>
             cases lookup : program[callee]? with
             | none =>
-              simp only [runFaulting, found, fetched, stepped, lookup]
+              simp only [runFaulting_zero, runFaulting_succ, found, fetched, stepped, lookup]
               exact .callMissing found fetched stepped lookup
             | some child =>
               cases enter : enterFrame child arguments updated with
               | error fault =>
-                simp only [runFaulting, found, fetched, stepped, lookup, enter, Except.mapError,
+                simp only [runFaulting_zero, runFaulting_succ,
+                  found, fetched, stepped, lookup, enter, Except.mapError,
                   Bind.bind, Except.bind]
                 exact .callUnentered found fetched stepped lookup enter
               | ok entered =>
@@ -384,12 +387,14 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
                 | ok result =>
                   obtain ⟨returned, values⟩ := result
                   rw [childRun] at childTrace
-                  simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
+                  simp only [runFaulting_zero, runFaulting_succ,
+                    found, fetched, stepped, lookup, enter, childRun,
                     Except.mapError, Bind.bind, Except.bind]
                   exact .called found fetched stepped lookup enter childTrace (ih ..)
                 | error childState =>
                   rw [childRun] at childTrace
-                  simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
+                  simp only [runFaulting_zero, runFaulting_succ,
+                    found, fetched, stepped, lookup, enter, childRun,
                     Except.mapError, Bind.bind, Except.bind]
                   split
                   · rename_i state recovered
@@ -402,41 +407,46 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
           | tailCall callee arguments updated =>
             cases lookup : program[callee]? with
             | none =>
-              simp only [runFaulting, found, fetched, stepped, lookup]
+              simp only [runFaulting_zero, runFaulting_succ, found, fetched, stepped, lookup]
               exact .tailMissing found fetched stepped lookup
             | some child =>
               cases returns : child.returnsValue != body.returnsValue with
               | true =>
-                simp only [runFaulting, found, fetched, stepped, lookup, returns, ite_true]
+                simp only [runFaulting_zero, runFaulting_succ,
+                  found, fetched, stepped, lookup, returns, ite_true]
                 exact .tailMismatched found fetched stepped lookup returns
               | false =>
                 cases check : arguments.mapM (checkedValue (leaveFrame frame updated)) with
                 | error fault =>
-                  simp only [runFaulting, found, fetched, stepped, lookup, returns, check,
+                  simp only [runFaulting_zero, runFaulting_succ,
+                    found, fetched, stepped, lookup, returns, check,
                     Bool.false_eq_true, ite_false, Except.mapError, Bind.bind, Except.bind]
                   exact .tailUnchecked found fetched stepped lookup returns check
                 | ok checked =>
                   cases enter : enterFrame child checked (leaveFrame frame updated) with
                   | error fault =>
-                    simp only [runFaulting, found, fetched, stepped, lookup, returns, check,
+                    simp only [runFaulting_zero, runFaulting_succ,
+                      found, fetched, stepped, lookup, returns, check,
                       enter, Bool.false_eq_true, ite_false, Except.mapError, Bind.bind,
                       Except.bind]
                     exact .tailUnentered found fetched stepped lookup returns check enter
                   | ok entered =>
                     obtain ⟨childFrame, childMemory⟩ := entered
-                    simp only [runFaulting, found, fetched, stepped, lookup, returns, check,
+                    simp only [runFaulting_zero, runFaulting_succ,
+                      found, fetched, stepped, lookup, returns, check,
                       enter, Bool.false_eq_true, ite_false, Except.mapError, Bind.bind,
                       Except.bind]
                     exact .tailed found fetched stepped lookup returns check enter (ih ..)
           | construct callee arguments rest nextFrame temporary kind updated =>
             cases lookup : program[callee]? with
             | none =>
-              simp only [runFaulting, found, fetched, stepped, lookup]
+              simp only [runFaulting_zero, runFaulting_succ, found, fetched, stepped, lookup]
               exact .constructMissing found fetched stepped lookup
             | some child =>
               cases enter : enterFrame child arguments updated with
               | error fault =>
-                simp only [runFaulting, found, fetched, stepped, lookup, enter, Except.mapError,
+                simp only [runFaulting_zero, runFaulting_succ,
+                  found, fetched, stepped, lookup, enter, Except.mapError,
                   Bind.bind, Except.bind]
                 exact .constructUnentered found fetched stepped lookup enter
               | ok entered =>
@@ -446,7 +456,8 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
                     childMemory with
                 | error childState =>
                   rw [childRun] at childTrace
-                  simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
+                  simp only [runFaulting_zero, runFaulting_succ,
+                    found, fetched, stepped, lookup, enter, childRun,
                     Except.mapError, Bind.bind, Except.bind]
                   split
                   · rename_i state recovered
@@ -461,30 +472,35 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
                   rw [childRun] at childTrace
                   cases values with
                   | cons value more =>
-                    simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
+                    simp only [runFaulting_zero, runFaulting_succ,
+                      found, fetched, stepped, lookup, enter, childRun,
                       Except.mapError, Bind.bind, Except.bind, List.isEmpty_cons,
                       Bool.not_false, ite_true]
                     exact .constructValued found fetched stepped lookup enter childTrace rfl
                   | nil =>
                     cases load : loadLocal returned (constructorSlot kind temporary) with
                     | error fault =>
-                      simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
+                      simp only [runFaulting_zero, runFaulting_succ,
+                        found, fetched, stepped, lookup, enter, childRun,
                         load, Except.mapError, Bind.bind, Except.bind, List.isEmpty_nil,
                         Bool.not_true, Bool.false_eq_true, ite_false]
                       exact .constructUnloaded found fetched stepped lookup enter childTrace load
                     | ok value =>
-                      simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
+                      simp only [runFaulting_zero, runFaulting_succ,
+                        found, fetched, stepped, lookup, enter, childRun,
                         load, Except.mapError, Bind.bind, Except.bind, List.isEmpty_nil,
                         Bool.not_true, Bool.false_eq_true, ite_false]
                       exact .constructed found fetched stepped lookup enter childTrace load (ih ..)
           | returned raw updated =>
             cases checked : raw.mapM (checkedValue (leaveFrame frame updated)) with
             | error fault =>
-              simp only [runFaulting, found, fetched, stepped, checked, Except.mapError,
+              simp only [runFaulting_zero, runFaulting_succ,
+                found, fetched, stepped, checked, Except.mapError,
                 Bind.bind, Except.bind]
               exact .returnUnchecked found fetched stepped checked
             | ok values =>
-              simp only [runFaulting, found, fetched, stepped, checked, Except.mapError,
+              simp only [runFaulting_zero, runFaulting_succ,
+                found, fetched, stepped, checked, Except.mapError,
                 Bind.bind, Except.bind, Pure.pure, Except.pure]
               exact .returned found fetched stepped checked
 #print axioms runFaulting_trace

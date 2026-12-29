@@ -91,15 +91,16 @@ theorem runFaulting_reprofile_eq (program : CIL.Program) (p q : CIL.FeatureProfi
   | zero => rfl
   | succ fuel ih =>
     cases hb : program[method]? with
-    | none => simp only [runFaulting, missing p hb, missing q hb]
+    | none => simp only [runFaulting_zero, runFaulting_succ, missing p hb, missing q hb]
     | some body =>
       cases ho : body.code[pc]? with
-      | none => simp only [runFaulting, lookup p hb, lookup q hb, ho]
+      | none => simp only [runFaulting_zero, runFaulting_succ, lookup p hb, lookup q hb, ho]
       | some op =>
         have same := step_profile_eq body op p q
           (agreement body (List.mem_of_getElem? hb) op (List.mem_of_getElem? ho))
           pc args frame stack memory
-        simp only [runFaulting, lookup p hb, lookup q hb, ho, same, recover_profile]
+        simp only [runFaulting_zero, runFaulting_succ,
+          lookup p hb, lookup q hb, ho, same, recover_profile]
         cases haction : step { body with profile := q } op pc args frame stack memory with
         | error fault => simp only [ih]
         | ok action =>

@@ -41,7 +41,7 @@ theorem run_call_of_invoke {program : CIL.Program} {fuel method pc callee : Nat}
         simp only [invoke_eq, hb, ha, he, Except.mapError, Bind.bind, Except.bind] at child
         have childRun := runFaulting_of_run_ok child
         unfold run runWith at continuation ⊢
-        rw [runFaulting]
+        simp only [runFaulting_zero, runFaulting_succ]
         simp only [methodFound, instructionFound, stepped, hb, he, childRun,
           Except.mapError, Bind.bind, Except.bind]
         exact continuation

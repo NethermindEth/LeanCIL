@@ -1581,7 +1581,8 @@ theorem run_next {program : CIL.Program} {fuel method pc target : Nat}
       .ok (.next target values nextFrame updated)) :
     run program (fuel + 1) method pc args frame stack memory =
       run program fuel method target args nextFrame values updated := by
-  simp only [run, runWith, runFaulting, methodFound, instructionFound, stepped]
+  simp only [run, runWith, runFaulting_zero, runFaulting_succ,
+    methodFound, instructionFound, stepped]
 #print axioms run_next
 
 /-- Return through frame expiration and the checked result validation. -/
@@ -1594,7 +1595,8 @@ theorem run_return {program : CIL.Program} {fuel method pc : Nat}
     (checked : values.mapM (checkedValue (leaveFrame frame updated)) = .ok values) :
     run program (fuel + 1) method pc args frame stack memory =
       .ok (leaveFrame frame updated, values) := by
-  simp only [run, runWith, runFaulting, methodFound, instructionFound, stepped, checked,
+  simp only [run, runWith, runFaulting_zero, runFaulting_succ,
+    methodFound, instructionFound, stepped, checked,
     Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
 
 #print axioms run_return

@@ -202,6 +202,9 @@ theorem doubles_through_projection (held : HeldContract addTwoContract 1) (memor
       bv_omega
 #print axioms doubles_through_projection
 
+-- Diagnose mismatched states and programs without unfolding the underlying execution loop.
+attribute [local irreducible] runFaulting invokeFaulting
+
 -- Loop values that are not the reached head state's are refused, showing the reached state.
 /-- error: cil_loop_recurse: the reached state is not the head of recurse at -/
 #guard_msgs (whitespace := lax, substring := true) in

@@ -172,7 +172,7 @@ foreach (var (name, arguments, results, extra) in cases)
     File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" + memory +
         "\n/-- A readonly span reference reads and writes exactly as the referenced view. -/\n" +
         $"theorem correctness : (CIL.Safety.invoke Extracted.program 200 0 [{arguments}] memory).map " +
-        $"Prod.snd = {outcome} := by rfl\n#print axioms correctness\n" + extra + "\nend ExampleProof\n");
+        $"Prod.snd = {outcome} := by cil_kernel_rfl\n#print axioms correctness\n" + extra + "\nend ExampleProof\n");
     queue.Add(new(method.FullName, proof, output),
         () => Console.WriteLine("PASS readonly span reference: " + name));
 }
