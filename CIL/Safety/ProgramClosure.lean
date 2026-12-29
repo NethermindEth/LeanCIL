@@ -114,7 +114,7 @@ theorem Method.ofBody?_relocate (f : Nat → Nat) (profile : FeatureProfile)
         reachable body original arguments =
       (Method.ofBody? profile environment links reachable body original arguments).map
         (Method.relocate f) := by
-  simp only [Method.ofBody?, bind]
+  simp only [Method.ofBody?, bind, List.isEmpty_nil, Bool.not_true]
   cases (checkBody body original arguments).toOption with
   | none => rfl
   | some decoded =>
@@ -580,7 +580,7 @@ theorem DecodedSummary.relocate {Input Output : Type} {contract : MethodContract
     DecodedSummary target targetEvidence profile environment (f index) pin token arguments
       models contract := by
   have inside : index < lib.length := by
-    obtain ⟨_, _, _, _, _, _, _, _, present, _⟩ := summary.bound
+    obtain ⟨_, _, _, _, _, _, _, present, _⟩ := summary.bound
     exact (List.getElem?_eq_some_iff.mp present).1
   obtain ⟨item, recorded, assembly, sameToken, sameArguments, instantiated, -⟩ := summary.bound
   obtain ⟨moved, placed, movedAssembly, movedOriginal, movedArguments, movedClosed, movedBody⟩ :=

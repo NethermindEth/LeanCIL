@@ -65,7 +65,7 @@ private def elsewhere : AssemblyName := Tests.unsignedAssembly name!"Elsewhere"
 theorem rejects_substituted_assembly :
     ¬ DecodedAt [addMethod] [{ addItem with assembly := ⟨elsewhere⟩ }]
       testProfile testEnvironment 0 ⟨elsewhere⟩ tokens.main [] := by
-  rintro ⟨record, found, _, _, _, _, ⟨_, body⟩, _⟩
+  rintro ⟨record, found, _, _, _, _, _, _, ⟨_, body⟩, _⟩
   cases found
   exact (by decide +kernel : addBody.identities.head? ≠ some elsewhere) body.2.2.1
 #print axioms rejects_substituted_assembly
@@ -114,7 +114,7 @@ theorem hidden_add_rejected :
     decodedProgram? testProfile testEnvironment [hiddenAdd] = none ∧
     ¬ DecodedAt [hiddenMethod] [hiddenAdd] testProfile testEnvironment 0 pin tokens.main [] := by
   refine ⟨by cil_kernel_rfl, by decide +kernel, ?_⟩
-  rintro ⟨record, found, _, _, _, _, _, method, present, _, valid⟩
+  rintro ⟨record, found, _, _, _, _, method, present, _, _, valid⟩
   simp only [List.getElem?_cons_zero, Option.some.injEq] at found
   subst record
   cases present
@@ -131,7 +131,7 @@ theorem missing_method_rejected :
       emptyBody.original emptyBody.arguments = none ∧
     ¬ DecodedAt [] [emptyBody] testProfile testEnvironment 0 pin tokens.main [] := by
   refine ⟨by cil_kernel_rfl, by cil_kernel_rfl, ?_⟩
-  rintro ⟨_, _, _, _, _, _, _, _, present, _⟩
+  rintro ⟨_, _, _, _, _, _, _, present, _⟩
   cases present
 #print axioms missing_method_rejected
 
@@ -163,8 +163,9 @@ theorem add_holds_alone : addContract.Holds [addMethod] 0 := by
 /-- The adder's contract, bound to its record at index 1. -/
 theorem addSummary : DecodedSummary program evidence testProfile testEnvironment 1 pin
     tokens.main [] [] addContract :=
-  ⟨fun _ => add_holds, ⟨addItem, rfl, rfl, rfl, rfl, by cil_kernel_rfl, add_body_bound, addMethod,
-    rfl, add_body_decodes, by decide +kernel⟩, .of_sites [1] (by decide) (by decide) rfl⟩
+  ⟨fun _ => add_holds, ⟨addItem, rfl, rfl, rfl, rfl, by cil_kernel_rfl, addMethod, rfl,
+    add_body_bound, add_body_decodes, by decide +kernel⟩,
+    .of_sites [1] (by decide) (by decide) rfl⟩
 #print axioms addSummary
 
 /-- A summary of the decoded one-record program is bound to the adder's identity. -/

@@ -155,6 +155,8 @@ Layout environments and builtin model resolution are unchanged.
 admission. Validated methods derive their external-operand capability from the same explicit
 effect declarations for scalar transfer, field-address checks and local decoding. The native
 extractor derives its matching capability from reached bindings, not a process-wide effect switch.
+`DecodedAt` ties both its `BodyBound` witness and its body decoder to that method's
+declaration-derived capability; ordinary `BodyBound` evidence defaults to disabled admission.
 The optional driver never turns a symbolic field into a byte pointer.
 
 `FrameAction` parameterizes its operand stack, defaulting to the original `List Value`.

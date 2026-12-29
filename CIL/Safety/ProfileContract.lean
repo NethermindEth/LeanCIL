@@ -53,8 +53,14 @@ theorem DecodedAt.reprofile {program : CIL.Program} {evidence : List MethodEvide
       some (CIL.reprofile program target)) :
     DecodedAt (CIL.reprofile program target) evidence target environment index pin token
       arguments := by
-  obtain ⟨item, found, rfl, rfl, rfl, instantiated, body, _⟩ := bound
-  exact .of_decoded decoded found body instantiated
+  obtain ⟨item, found, rfl, rfl, rfl, instantiated, method, present, body, _⟩ := bound
+  have ordinary : Method.ofBody? target environment item.links item.reachable item.body
+      item.original item.arguments = some { method with profile := target } := by
+    simpa only [CIL.reprofile, List.getElem?_map, present, Option.map_some] using
+      decodedProgram?_getElem decoded found
+  have declarations : method.externalCalls = [] :=
+    Method.ofBody?_externalCalls (method := { method with profile := target }) ordinary
+  exact .of_decoded decoded found (by simpa [declarations] using body) instantiated
 
 #print axioms DecodedAt.reprofile
 

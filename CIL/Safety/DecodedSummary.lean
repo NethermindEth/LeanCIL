@@ -108,10 +108,11 @@ theorem decodedProgram?_maskValid {profile : FeatureProfile} {environment : Layo
 
 #print axioms decodedProgram?_maskValid
 
-/-- The body's metadata and bytes certify this record's assembly, raw method and signature. -/
-def _root_.CIL.Extraction.MethodEvidence.BodyBound (item : MethodEvidence) : Prop :=
+/-- The body's metadata and bytes certify this record under the selected operand admission. -/
+def _root_.CIL.Extraction.MethodEvidence.BodyBound (item : MethodEvidence)
+    (externalOperands := false) : Prop :=
   ∃ pins, BodyDecodes pins item.body.platform item.assembly item.body item.original item.arguments
-    item.signature item.body.imports
+    item.signature item.body.imports externalOperands
 
 /-- Record `index` of `evidence` is the method with metadata token `token` of assembly `pin`
     at type arguments `arguments`, its closed body instantiates that definition, and its pinned
@@ -122,7 +123,8 @@ def DecodedAt (program : CIL.Program) (evidence : List MethodEvidence)
   ∃ item, evidence[index]? = some item ∧ item.assembly = pin ∧ item.original.token = token ∧
     item.arguments = arguments ∧
     instantiateMethod environment.rawLayouts item.original arguments = some item.closed ∧
-    item.BodyBound ∧ ∃ method, program[index]? = some method ∧
+    ∃ method, program[index]? = some method ∧
+      item.BodyBound (!method.externalCalls.isEmpty) ∧
       Method.ofBody? profile environment item.links item.reachable item.body item.original
         item.arguments method.externalCalls = some method ∧ item.MaskValid evidence method
 
@@ -139,7 +141,8 @@ theorem DecodedAt.of_decoded {program : CIL.Program} {evidence : List MethodEvid
   obtain ⟨method, present, decodes⟩ :=
     bodyMap_getElem (Option.filter_eq_some_iff.mp decoded).1 found
   have declarations := Method.ofBody?_externalCalls decodes
-  exact ⟨item, found, rfl, rfl, rfl, instantiated, body, method, present,
+  exact ⟨item, found, rfl, rfl, rfl, instantiated, method, present,
+    by simpa [declarations] using body,
     by simpa only [declarations] using decodes,
     decodedProgram?_maskValid decoded found present⟩
 
@@ -154,12 +157,12 @@ theorem DecodedAt.of_translation {program : CIL.Program} {evidence : List Method
       evidence[index].original.token evidence[index].arguments := by
   have checked := translation_method_checked valid index method present
   have mask := checked.maskValid
-  have body : evidence[index].BodyBound := by
+  have body : evidence[index].BodyBound (!method.externalCalls.isEmpty) := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, certified, _⟩ := checked
     obtain ⟨assemblies, tables, identity, pinned, _, binding⟩ := certified
     exact ⟨pins, assemblies, tables, identity, pinned, rfl, binding⟩
-  exact ⟨evidence[index], List.getElem?_eq_getElem index.isLt, rfl, rfl, rfl, mask.2.1, body,
-    method, present, checked.ofBody?, mask⟩
+  exact ⟨evidence[index], List.getElem?_eq_getElem index.isLt, rfl, rfl, rfl, mask.2.1,
+    method, present, body, checked.ofBody?, mask⟩
 
 #print axioms DecodedAt.of_translation
 
@@ -347,7 +350,7 @@ theorem _root_.CIL.Extraction.TranslationValid.direct_definition
   obtain ⟨pinEq, tokenEq, _⟩ := bound.direct_site calls called live rawAt closedOperand
     closedTarget linked closedScope
   have callerBound := DecodedAt.of_translation valid caller present
-  obtain ⟨item, entry, _, _, _, _, ⟨_, decodes⟩, _⟩ := callerBound
+  obtain ⟨item, entry, _, _, _, _, _, _, ⟨_, decodes⟩, _⟩ := callerBound
   have itemEq := Option.some.inj ((List.getElem?_eq_getElem caller.isLt).symm.trans entry)
   subst item
   obtain ⟨operandToken, env, site, position, index, row, listed, built, resolved, definition,
