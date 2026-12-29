@@ -2342,8 +2342,8 @@ internal static partial class ProofOutline
                 if (returns.Effect is { } effect)
                 {
                     var proof = stored.Count == 0 ? "rfl" : effect.Evidence;
-                    var positive = effect.WhenTrue == (stored.Count != 0);
-                    lean.Line($"{indent}rw [if_{(positive ? "pos" : "neg")} {effect.Test.Fact}]");
+                    var equation = effect.WhenTrue == (stored.Count != 0) ? "ite_eq_left" : "ite_eq_right";
+                    lean.Line($"{indent}rw [{equation} {effect.Test.Fact}]");
                     lean.Line($"{indent}refine ⟨{proof}, ?_⟩");
                 }
                 else if (returns.Kept) lean.Line($"{indent}refine ⟨rfl, ?_⟩");
