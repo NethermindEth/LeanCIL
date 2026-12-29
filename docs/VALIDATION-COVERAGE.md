@@ -582,6 +582,11 @@ below is relative to the `Tests` namespace.
 | `RegionScaling`, `StreamingValidationScaling` | Sequential region closure, constrained sites and opaque locals |
 | `SnapshotWriteScaling` | Kernel and stepped readback with mixed initialization flags, and compiled cell reads |
 
+The region test measures both checkers in the kernel at 128 and 512 instructions. At 2,048
+instructions the kernel reduces the indexed checker and verifies the reference result by
+equivalence. A separate `#guard` runs the full reference scan. Use only the smaller cases for
+paired kernel cost comparisons.
+
 The snapshot test compares 16-byte and 1,024-byte stores over equal numbers of cell reads.
 At least two of three pairs must keep the larger store within twice the time per byte.
 The copy timings are informational. The 256-byte kernel readback has a separate limit of
