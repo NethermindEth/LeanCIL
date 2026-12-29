@@ -41,7 +41,13 @@ if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LEANCIL_CERTIF
     Environment.SetEnvironmentVariable("LEANCIL_CERTIFIED_LIBRARY", preparedLibrary);
 }
 
-Run(["dotnet", "run", "--file", At("Tests/DeepCli.cs"), "--", .. args], progress: "Deep verification CLI");
+if (args is not ["--basic"])
+{
+    string[] forwarded = args is ["--binding"] ? [] : args;
+    Run(["dotnet", "run", "--file", At("Tests/DeepCli.cs"), "--", .. forwarded], progress: "Deep verification CLI");
+    if (args is ["--binding"]) return;
+}
+else args = [];
 
 void Verified(params string[] options)
 {

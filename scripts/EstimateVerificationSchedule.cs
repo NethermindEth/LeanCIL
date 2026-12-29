@@ -31,12 +31,23 @@ double Elapsed(IEnumerable<string> order, int workers)
 
 if (args.Contains("--jobs"))
 {
-    // Measured across one run: checkout, toolchain, library and tool restores, and uploads of a job.
-    var setupSeconds = measured.SetupSeconds;
+    // Keep the grouping fixed when comparing timings from different hosted runs.
+    var sample = args switch
+    {
+        ["--jobs"] => measured,
+        ["--jobs", "--timings", var path] => VerificationSelection.ReadTimings(path),
+        _ => throw new ArgumentException("Usage: EstimateVerificationSchedule.cs --jobs [--timings <file>]")
+    };
+    var names = sample.Suites.Keys.Except(manual).Order(StringComparer.Ordinal);
+    if (!names.SequenceEqual(alphabetical))
+        throw new InvalidDataException("Sample timings must cover exactly the current automatic suites");
+    if (args.Length > 1)
+        Console.WriteLine($"Current groups with timings from run {sample.WorkflowRun}");
+    var setupSeconds = sample.SetupSeconds;
     const int runners = VerificationSelection.Runners;
     var jobs = VerificationSelection.Groups(alphabetical).Select(group =>
-        (group.Suite, group.Suites, Seconds: group.Suites.Sum(suite => durations[suite]) + setupSeconds +
-            (group.Libraries ? measured.LibrarySeconds : 0))).ToArray();
+        (group.Suite, group.Suites, Seconds: group.Suites.Sum(suite => sample.Suites[suite]) + setupSeconds +
+            (group.Libraries ? sample.LibrarySeconds : 0))).ToArray();
     string Minutes(double seconds) => (seconds / 60).ToString("F1", CultureInfo.InvariantCulture);
     Console.WriteLine("| Job | Suites | Estimated minutes |\n| --- | --- | ---: |");
     foreach (var job in jobs)

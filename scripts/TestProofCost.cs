@@ -334,19 +334,25 @@ Require(MeasurerKey(workflow) == MeasurerKey() &&
 Require(VerificationSuites.ProofOutputs.Keys.Order().SequenceEqual(VerificationSuites.ProofSuites.Order()),
     "every proof suite declares its output directories");
 Require(Owner("ProofOutlines/core/Outlines/Choose") == "outlines" &&
-    Owner("ConsumerSupportUnion-7c43a93156a9/Extraction0") == "core" && Owner("AddModel") == "core" &&
-    Owner("AddContract") == "core" && Owner("ConsumerBatchContract-7c43a93156a9") == "core" &&
+    Owner("ConsumerSupportUnion-7c43a93156a9/Extraction0") == VerificationSuites.Packages &&
+    Owner("AddModel") == "core" &&
+    Owner("AddContract") == "core" && Owner("ConsumerBatchContract-7c43a93156a9") == VerificationSuites.Packages &&
     Owner("StructOutlines/Narrow") == "outlines-components" && Owner("CheckedConversions/conv_ovf_i1-32") is null &&
     Owner("Additional") is null, "an output belongs to the one suite that declares its directory");
 var noon = new DateTime(2026, 11, 10, 12, 0, 0, DateTimeKind.Utc);
-Require(Owner("CertificateReuse-56769cb9/OtherExtraction") == "core" &&
-    Misattributed([new("core", noon, 0)],
+Require(Owner("CertificateReuse-56769cb9/OtherExtraction") == VerificationSuites.Packages &&
+    Misattributed([new(VerificationSuites.Packages, noon, 0)],
         [("CertificateReuse-56769cb9/OtherExtraction", noon.AddSeconds(30))]).Count == 0,
-    "certificate reuse outputs remain owned by core so its proof cost is measured");
-Require(Owner("ProofBindingFamilies/Equal32_scalar") == "core" &&
-    Misattributed([new("core", noon, 0)],
+    "certificate reuse outputs remain owned by the package suite so its proof cost is measured");
+Require(Owner("ProofBindingFamilies/Equal32_scalar") == VerificationSuites.Packages &&
+    Misattributed([new(VerificationSuites.Packages, noon, 0)],
         [("ProofBindingFamilies/Equal32_scalar", noon.AddSeconds(30))]).Count == 0,
-    "certified binding families are included in core proof measurements");
+    "certified binding families are included in package proof measurements");
+Require(Owner("SummaryCalls-56769cb9") == VerificationSuites.Replay &&
+    Owner("VerificationReuse") == VerificationSuites.Replay &&
+    Owner("InitializedTypes") == VerificationSuites.Replay &&
+    Owner("SupportExtractionCache-56769cb9") == VerificationSuites.Replay,
+    "replay fixtures measure only their own proof outputs");
 VerificationGroupRunner.SuiteRun[] members =
 [
     new("conversions", noon, 0), new("outlines-components", noon.AddMinutes(1), 0),
