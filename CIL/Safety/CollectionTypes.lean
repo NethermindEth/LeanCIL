@@ -62,25 +62,31 @@ private theorem find_write (value : α) (fuel key index : Nat) (tree : Collectio
     (write value fuel key tree).find? index =
       if index = key then some value else tree.find? index := by
   induction fuel generalizing key index tree with
-  | zero => omega
+  | zero => exact False.elim (Nat.not_lt_zero key bound)
   | succ fuel ih =>
     cases key with
     | zero => cases index <;> simp [write, find_zero, find_succ, parts]
     | succ key =>
-      have next := fun index tree => ih (key / 2) index tree (by omega)
+      have smaller : key / 2 < fuel :=
+        Nat.lt_of_le_of_lt (Nat.div_le_self key 2) (Nat.lt_of_succ_lt_succ bound)
+      have next := fun index tree => ih (key / 2) index tree smaller
       cases index with
       | zero =>
-        by_cases odd : key % 2 = 0 <;> simp [write, odd, find_zero, parts]
+        rcases Nat.mod_two_eq_zero_or_one key with parity | parity <;>
+          simp [write, parity, find_zero, parts]
       | succ index =>
-        by_cases first : key % 2 = 0 <;> by_cases second : index % 2 = 0
-        · have same : index / 2 = key / 2 ↔ index = key := by omega
-          simp [write, first, second, find_succ, parts, next, same]
-        · have different : index ≠ key := by omega
-          simp [write, first, second, find_succ, parts, different]
-        · have different : index ≠ key := by omega
-          simp [write, first, second, find_succ, parts, different]
-        · have same : index / 2 = key / 2 ↔ index = key := by omega
-          simp [write, first, second, find_succ, parts, next, same]
+        have same : index = key ↔ index % 2 = key % 2 ∧ index / 2 = key / 2 := by
+          constructor
+          · rintro rfl
+            exact ⟨rfl, rfl⟩
+          · rintro ⟨parity, half⟩
+            calc
+              index = index % 2 + 2 * (index / 2) := (Nat.mod_add_div index 2).symm
+              _ = key % 2 + 2 * (key / 2) := by rw [parity, half]
+              _ = key := Nat.mod_add_div key 2
+        rcases Nat.mod_two_eq_zero_or_one key with first | first <;>
+          rcases Nat.mod_two_eq_zero_or_one index with second | second <;>
+            simp [write, first, second, find_succ, parts, next, same]
 #print axioms find_write
 
 /-- Store the value under its key, replacing any prior contents. -/
@@ -112,9 +118,10 @@ def ListContents.push (items : ListContents) (number : Nat) : ListContents :=
     intro index
     rw [CollectionIndex.find_insert]
     split
-    · simp_all
-    · rw [items.dense]
-      omega⟩
+    next same =>
+      subst index
+      exact ⟨fun _ => Nat.lt_succ_self _, fun _ => rfl⟩
+    next different => rw [items.dense, Nat.lt_add_one_iff_lt_or_eq, or_iff_left different]⟩
 
 /-- Replacing an in-range element preserves the set of valid positions. -/
 def ListContents.set (items : ListContents) (index number : Nat) : ListContents :=
@@ -123,8 +130,10 @@ def ListContents.set (items : ListContents) (index number : Nat) : ListContents 
       intro position
       rw [CollectionIndex.find_insert]
       split
-      · simp_all
-      · exact items.dense position⟩
+      next same =>
+        subst position
+        exact ⟨fun _ => bound, fun _ => rfl⟩
+      next => exact items.dense position⟩
   else items
 
 /-- The new element is at the old count, and every other lookup is unchanged. -/
@@ -173,7 +182,8 @@ theorem ListContents.toList_push (items : ListContents) (number : Nat) :
   by_cases inside : index < items.toList.length
   · rw [List.getElem?_append_left inside, ite_eq_right (Nat.ne_of_lt inside)]
   · have reached := Nat.le_of_not_lt inside
-    have last : index - items.toList.length = 0 ↔ index = items.toList.length := by omega
+    have last : index - items.toList.length = 0 ↔ index = items.toList.length := by
+      rw [Nat.sub_eq_zero_iff_le, Nat.le_antisymm_iff, and_iff_left reached]
     rw [List.getElem?_append_right reached, List.getElem?_singleton,
       List.getElem?_eq_none reached]
     simp only [last]
