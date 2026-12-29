@@ -452,6 +452,8 @@ def scalarEmissionMatches (role : Option FoldRole)
   else if role matches some (.interpolation _) then emitted matches .nop
   else if role matches some .freshString then emitted matches .newString
   else if role matches some .consumed then emitted matches .pop
+  -- A site its fold owns decodes to the `nop` the fold fixes, which has no encoding.
+  else if (role matches some .head | some .interior) && emitted matches .nop then true
   else if (emitted matches .ldobj _ | .stobj _ | .initobj _ | .cpobj _ | .sizeof _) ||
       objectOpcode instruction.opcode then
     skipEncoding || valueEncodingMatches previous instruction emitted
@@ -658,9 +660,10 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       | none => .other
     | _ => .other
 
-/-- The kind a call pushes. -/
+/-- The kind a call pushes. `String.Create` pushes the string it creates. -/
 private def callResult (site : CallSite) : ScalarKind :=
   if pointerDisplacementSite site || spanReferenceResult site then .reference
+  else if (stringCreateCallback? site.method).isSome then .object
   else match site.target with
     | .managed _ => scalarType site.returnType
     | .external identity => externalResult site identity
@@ -823,12 +826,31 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
   if opcode == 114 && role == none then
     let .text _ := instruction.operand | none
     return .object :: stack
+  -- The two loads in a checked delegate fold are erased before execution.
+  -- They retain their raw stack kinds and never read a bound singleton slot.
+  if opcode == 126 && (role matches some .head | some .interior) then
+    let .field _ _ type _ true := instruction.operand | none
+    return scalarType type :: stack
+  -- Only a cached delegate's fold takes an instance target's address.
+  -- Its signature omits the receiver, and no indirect call enters such a target.
   if opcode == 65030 then
     let .call site := instruction.operand | none
     let signature : ManagedSignature :=
       ⟨callableType site.returnType, site.parameterTypes.map callableType⟩
-    if site.hasThis || managedSignature signature.typeExpr != some signature then none else
+    if site.hasThis then
+      if role == some .argument then return .methodPointer signature :: stack else none
+    else if managedSignature signature.typeExpr != some signature then none else
       return .methodPointer signature :: stack
+  -- A cached delegate's test pops the delegate it loaded; only that fold has an interior branch.
+  if (opcode == 45 || opcode == 58) && role == some .interior then
+    let .other :: tail := stack | none
+    return tail
+  -- A cached delegate's construction takes its receiver and the address the fold keeps.
+  if opcode == 115 && role == some .interior then
+    if let .call site := instruction.operand then
+      if site.method == delegateConstructor site.declaringType then
+        let .methodPointer _ :: _ :: tail := stack | none
+        return scalarType site.declaringType :: tail
   if opcode == 41 then
     let .indirectCall result parameters false false 0 := instruction.operand | none
     let signature : ManagedSignature := ⟨callableType result, parameters.map callableType⟩
@@ -976,7 +998,8 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
       if stack.isEmpty then return [] else none
     else match stack with
       | [value] =>
-        let expected := if singletonGetter raw then ScalarKind.object else scalarType raw.returnType
+        let expected :=
+          if singletonGetter raw then ScalarKind.object else scalarType raw.returnType
         if storageCompatible value expected then return [] else none
       | _ => none
   -- Everything else by its fixed stack effect.

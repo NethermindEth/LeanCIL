@@ -180,7 +180,9 @@ private def callPrefixes : Option RawInstruction → CallPrefixes
 def ManagedSignature.ofTypes (result : TypeExpr) (parameters : List TypeExpr) : ManagedSignature :=
   ⟨callableType result, parameters.map callableType⟩
 
-/-- A method-token instruction names its raw site and carries its supported prefix. -/
+/-- A method-token instruction names its raw site and carries its supported prefix.
+    An instance method's address omits the receiver from its signature.
+    The scalar flow admits it only inside a cached delegate's fold (`scalarTransfer`). -/
 def Instruction.ofCallSite? (previous : Option RawInstruction) (opcode : Nat)
     (site : CallSite) : Option Instruction :=
   if opcode == 40 then some (.call site.method (callPrefixes previous))
@@ -190,7 +192,6 @@ def Instruction.ofCallSite? (previous : Option RawInstruction) (opcode : Nat)
   else if opcode == 111 && site.hasThis && !(previous.any (isPrefixOpcode ·.opcode)) then
     some (.callvirt site.method)
   else if opcode == 65030 then
-    if site.hasThis then none else
     match site.target, managedOwner site.declaringType with
     | .managed token, some (owner, _) =>
       some (.ldftn ⟨owner, token, site.typeArguments.map callableType⟩

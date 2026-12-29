@@ -39,11 +39,10 @@ This body is handwritten. A proof about an assembly must bind its body to the ge
 (see [Bind bodies to the extraction](PROOFS-BINDING.md#bind-bodies-to-the-extraction)) and pass
 verification.
 
-`cil_checked_steps` composes `invoke_of_run`, `run_next`, `run_return` and `run_call_of_invoke`. It
-checks method and instruction lookups, frame setup and the returned values, and infers
-intermediate states. Apply the lemmas by hand from
-[StepComposition](../CIL/Safety/StepComposition.lean) and
-[CallComposition](../CIL/Safety/CallComposition.lean).
+`cil_checked_steps` composes `invoke_of_run`, `run_next`, `run_return` and `run_call_of_invoke`.
+It checks method and instruction lookups, frame setup and the returned values, and infers intermediate states.
+A call that enters no callee, such as `string.Create` of a zero length, continues through `run_next`.
+Apply the lemmas by hand from [StepComposition](../CIL/Safety/StepComposition.lean) and [CallComposition](../CIL/Safety/CallComposition.lean).
 
 ### Choose a stepping tactic
 

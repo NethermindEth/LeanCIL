@@ -10,6 +10,7 @@ The entry stands for exactly that constructor of System.Runtime's `System.String
 `emptyStringLoad` recognizes the raw load.
 Code that names either may observe the interned empty string.
 The literal image therefore interns it for them (`yieldsEmptyString`).
+`String.Create` gives the interned empty string for a length of zero (`stringCreateCallback?`).
 -/
 
 namespace CIL.Extraction
@@ -29,10 +30,12 @@ def emptyStringLoad (instruction : RawInstruction) : Bool :=
     emptyStringField.index emptyStringField.type emptyStringField.name true
 
 /-- Whether a raw site may push the interned empty string.
-    A load of `String.Empty` does, and so does a filling string constructor for a zero count. -/
+    A load of `String.Empty` does, and so does a filling string constructor for a zero count.
+    So does `String.Create` for a zero length. -/
 def yieldsEmptyString (instruction : RawInstruction) : Bool :=
-  emptyStringLoad instruction || instruction.opcode == 115 && match instruction.operand with
-    | .call site => site.method == stringFillMethod
-    | _ => false
+  emptyStringLoad instruction || match instruction.opcode, instruction.operand with
+    | 115, .call site => site.method == stringFillMethod
+    | 40, .call site => (stringCreateCallback? site.method).isSome
+    | _, _ => false
 
 end CIL.Extraction

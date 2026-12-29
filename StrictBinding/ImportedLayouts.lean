@@ -16,11 +16,11 @@ open CIL.Extraction
 def importedLayoutRows (imports : List CIL.ImportSlot) : List (CIL.ImportSlot × RawLayout) :=
   imports.flatMap fun slot => slot.layouts.actual.map (slot, ·)
 
-/-- A selected layout agrees with its image in every field; a form the image reader does not
-    reconstruct, such as a nested struct, leaves coverage partial. -/
+/-- The selected layout agrees with its image, with field indices local to this slot. -/
 private def checkImportedLayout (images : List PreparedImage)
     (row : CIL.ImportSlot × RawLayout) : Except AuditError Bool := do
-  let some actual ← physicalLayout images row.2.identity row.2.declaration | return false
+  let some actual ← physicalLayout images row.1.layouts.actual row.2.identity row.2.declaration
+    | return false
   if actual = row.2 then return true
   throw (.importedLayoutMismatch row.1.identity row.2.identity)
 
@@ -48,7 +48,8 @@ theorem ImportedLayoutsChecked.physical {images : List PinnedImage}
     {imports : List CIL.ImportSlot} (checked : ImportedLayoutsChecked images imports true) :
     ∃ prepared, prepare images = .ok prepared ∧
       ∀ slot ∈ imports, ∀ layout ∈ slot.layouts.actual,
-        physicalLayout prepared layout.identity layout.declaration = .ok (some layout) := by
+        physicalLayout prepared slot.layouts.actual layout.identity layout.declaration =
+          .ok (some layout) := by
   have done : checkImportedLayouts images imports = .ok true := by
     cases result : checkImportedLayouts images imports with
     | error err => simp [ImportedLayoutsChecked, result, Except.toOption] at checked

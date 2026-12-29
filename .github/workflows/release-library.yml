@@ -19,8 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-library-${{ github.ref }}
-  cancel-in-progress: false
+  # Branch dispatches only validate. A tag push and a dispatch on the same tag can both publish.
+  group: release-library-${{ github.ref }}${{ github.ref_type == 'branch' && github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && github.run_attempt == '1' }}
 
 jobs:
   plan:

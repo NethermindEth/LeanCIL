@@ -1104,6 +1104,9 @@ fact crosses the call like any other object's
 [StringDefault](../Examples/Proofs/StringDefault.lean)).
 A load of `string.Empty` is an `ldstr ""` and steps the same way ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
 `new string(c, count)` steps through `stringFillInstruction`: `stringFillInstruction_zero` makes a zero count that `ldstr`, `stringFillInstruction_negative` gives the throw of a negative count, and `stringFillInstruction_fresh` gives the fresh string of any other count that fits the heap ([StringFill](../Examples/Proofs/StringFill.lean)).
+`string.Create(length, state, action)` steps through `callbackCall` once its callback is known.
+`stringCreateTarget` names the body the call enters for the address its `ldftn` takes, and `callOperand`, `catalogOperand` and `ldftnOperand` read the site's operands from the extracted instruction and link equations, so `cil_kernel_rfl` decides it.
+Given that fact, `callbackCall_negative` gives the throw of a negative length, `callbackCall_zero` makes a zero length that `ldstr ""`, and `callbackCall_fresh` enters the callback over a fresh string of any other length that fits the heap ([StringCreate](../Examples/Proofs/StringCreate.lean)).
 
 A framework argument guard steps to its named exception or past itself. `ThrowIfNull` steps on
 the argument's null test directly. An integer guard reduces through `zeroGuardOutcome` or

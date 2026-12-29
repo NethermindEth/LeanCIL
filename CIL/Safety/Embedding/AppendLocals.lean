@@ -354,6 +354,7 @@ local macro "padded_natural" : tactic => `(tactic| (
   | exact initializeSpanHome_appendLocals _ _ _ _ _
   | exact spanInPlaceCall_appendLocals _ _ _ _ _ _
   | (apply PaddedAgrees.bind (callArguments_appendLocals _ _ _ _); intro)
+  | (apply PaddedAgrees.bind (callArgument_appendLocals _ _ _ _); intro)
   | (apply PaddedAgrees.bind (viewOperands_appendLocals _ _ _ _ _); intro)
   | (apply PaddedAgrees.bind_same; intro)
   | split))
@@ -1337,7 +1338,7 @@ theorem step_appendLocals_call (method : CIL.Extraction.MethodRef) (prefixes : C
   subst stepped
   refine PaddedAgrees.kept ?_ kept
   unfold step modelStep observedCall runModel intrinsicCall referenceCompareCall
-    referenceSubtractCall featureCall typedTransferCall skipInitCall
+    referenceSubtractCall featureCall typedTransferCall skipInitCall callbackCall stringCreateStep
   padded_natural
 
 #print axioms step_appendLocals_call

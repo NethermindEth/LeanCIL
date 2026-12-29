@@ -203,6 +203,7 @@ theorem continues_of_invocation {body : CIL.Method} {op : CIL.Instruction} {pc :
         | contradiction
         | exact resumes.elim
         | cases h
+        | (unfold callbackCall at h; simp only [tail, ite_true] at h)
         | split at h
         | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   case calli signature tail =>
