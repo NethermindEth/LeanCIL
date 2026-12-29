@@ -13,8 +13,8 @@ reference is an allocation identity and an offset; it must first *form* (live al
 in-bounds or sentinel offset) and then pass an *access* check (bounds, alignment, authority, no
 GC slots) before bytes move. Every failure is a `Fault`, never undefined behaviour.
 
-This layer is independent of application types and of the extracted program. Its checked
-operations are not yet a production certificate.
+These primitives check individual memory operations. Whole-method certificates state properties
+of checked invocations defined in `CIL.Safety.Execution`.
 -/
 namespace CIL.Safety
 

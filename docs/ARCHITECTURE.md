@@ -18,6 +18,8 @@ or which page to open for a task.
 `CIL.Safety.invoke` is the sole whole-method execution model. Functional results and
 memory-safety claims use its checked frames, allocation-aware memory and located faults. Shared
 value evaluation lives in `CIL.Semantics`; it does not provide a separate method runner.
+The [verification guarantees](SOUNDNESS-BOUNDARIES.md) link each check to its definition,
+the assumptions it uses and the evidence it supplies.
 
 ## Writing compact checked proofs
 

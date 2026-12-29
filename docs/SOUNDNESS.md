@@ -5,6 +5,9 @@ exactly the theorem's hypotheses. It does not prove that those hypotheses hold i
 that the specification expresses the intended requirement, or that the CLR implements the model.
 A concrete-input theorem is not a universal method contract.
 
+Use the [guarantee and operation tables](SOUNDNESS-BOUNDARIES.md) to find the responsible
+definitions, the checks they perform and the assumptions that remain.
+
 ## Trusted components and deployment assumptions
 
 | Component or assumption | Trusted claim | Evidence and limits |
