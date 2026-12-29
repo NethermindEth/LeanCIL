@@ -120,10 +120,29 @@ private def suppressibleChecks (raw : RawInstruction) : Nat :=
   | 111, .call site | 0xFE07, .call site => if site.hasThis then nullCheck else 0
   | _, _ => 0
 
+/-- Only a hole carrying the original opcode can stand for a dead instruction. -/
+private def holeFor (emitted : Option Instruction) (opcode : Nat) : Bool :=
+  match emitted with
+  | some (.unadmitted actual) => actual == opcode
+  | _ => false
+
+/-- An admitted instruction or a hole with a different tag cannot justify a dead prefix. -/
+private theorem holeFor_eq_false {emitted : Option Instruction} {opcode : Nat}
+    (present : emitted ≠ some (.unadmitted opcode)) : holeFor emitted opcode = false := by
+  cases emitted with
+  | none => rfl
+  | some instruction =>
+    cases instruction with
+    | unadmitted actual =>
+      show (actual == opcode) = false
+      exact beq_eq_false_iff_ne.mpr fun same => present (by rw [same])
+    | _ => rfl
+#print axioms holeFor_eq_false
+
 /-- Both memory prefixes must modify the same legal access, itself an opcode-tagged hole. -/
 private def deadAccess (after : List RawInstruction) (code : List Instruction) : Bool :=
   after.head?.any fun access =>
-    memoryTarget access && decide (code.head? = some (.unadmitted access.opcode))
+    memoryTarget access && holeFor code.head? access.opcode
 
 /-- Unmodeled prefixes still require a valid operand and target. Each prefix in a pair is
     checked in turn. A static field can take only `volatile.` (ECMA-335 III.2.6). -/
@@ -147,8 +166,7 @@ private def deadPrefixWindow (modifier : RawInstruction) (rest : List RawInstruc
   | [] => false
   | next :: after =>
     deadPrefixTakes modifier next after emitted.tail.tail &&
-      decide (emitted.head? = some (.unadmitted modifier.opcode)) &&
-      decide (emitted.tail.head? = some (.unadmitted next.opcode))
+      holeFor emitted.head? modifier.opcode && holeFor emitted.tail.head? next.opcode
 
 /-- Each prefix has a legal taker. Unmodeled sequences require matching holes throughout,
     and tail transfers must return the enclosing result. -/
@@ -299,7 +317,7 @@ theorem rawPrefixesValid_predecessor {result : TypeExpr} {code : List RawInstruc
   | false => rfl
   | true =>
     simp only [prefixed, Bool.not_true, Bool.false_or, List.head?_cons, Option.any_some,
-      deadPrefixWindow, List.tail_drop, List.head?_drop, decide_eq_false present, Bool.and_false,
+      deadPrefixWindow, List.tail_drop, List.head?_drop, holeFor_eq_false present, Bool.and_false,
       Bool.or_false, Bool.and_eq_true] at window
     simp only [window.1, Bool.not_true, Bool.and_false]
 #print axioms rawPrefixesValid_predecessor
