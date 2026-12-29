@@ -258,8 +258,9 @@ theorem spin_exhausts (m : Memory) (frame : Frame) (fuel : Nat) :
 
 example (m : Memory) : ¬ Raises [spin] 0 [] m (.runtime .baseException) := by
   rintro ⟨fuel, fault, ran, thrown⟩
-  change run [spin] fuel 0 0 [] _ [] m.enterActivation = _ at ran
-  rw [spin_exhausts] at ran
+  have exhausted : invoke [spin] fuel 0 [] m = .error ⟨0, 0, .fuelExhausted⟩ :=
+    invoke_of_run_fault (body := spin) rfl rfl rfl (spin_exhausts m.enterActivation _ fuel)
+  rw [exhausted] at ran
   cases ran
   simp at thrown
 

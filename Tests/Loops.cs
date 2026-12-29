@@ -329,7 +329,8 @@ var untilClaims = untilInputs.Select(input => (input, Outcome(assembly, "CountUn
 if (untilClaims.Count(claim => claim.EndsWith(".thrown .invalidOperation", StringComparison.Ordinal)) != 2)
     throw new InvalidOperationException("CountUntil fixture did not raise for exactly the two inputs above their limit");
 Prove(assembly, CountUntil, "CountUntilRuntime",
-    "theorem correctness :\n" + string.Join(" ∧\n", untilClaims) + " := by\n  exact ⟨" + string.Join(", ", untilClaims.Select(_ => "rfl")) + "⟩");
+    "theorem correctness :\n" + string.Join(" ∧\n", untilClaims) +
+    " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl");
 Console.WriteLine($"PASS CountUntil: {untilClaims.Length} runtime comparisons, including raises after earlier calls");
 
 string UntilVariant(string name, Action<ModuleDefinition, MethodDefinition> mutate)
@@ -490,7 +491,7 @@ foreach (var name in new[] { "Countdown", "WrongCountdown" })
         $"(CIL.Safety.invoke Extracted.program {16 + 8 * value} 0 [.scalar (.i32 {value})] CIL.Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i32 {method.Invoke(null, [value])})]");
     Prove(assembly, $"Loops::{name}(uint)", name + "Runtime",
         "theorem correctness :\n" + string.Join(" ∧\n", claims) +
-        " := by\n  exact ⟨" + string.Join(", ", inputs.Select(_ => "rfl")) + "⟩");
+        " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl");
     Console.WriteLine($"PASS {name}: {inputs.Length} runtime comparisons");
 }
 
@@ -733,7 +734,7 @@ if ((uint)nativeRuntime.Invoke(null, [0u])! != 3u)
     throw new InvalidOperationException("Explicitly widened native loop changed its runtime result");
 Prove(native, "Loops::Countdown(uint)", "NativeLoopProof", """
 theorem correctness : (CIL.Safety.invoke Extracted.program 32 0 [.scalar (.i32 0)] CIL.Safety.Memory.empty).map Prod.snd =
-    .ok [.scalar (.i32 3)] := rfl
+    .ok [.scalar (.i32 3)] := by cil_kernel_rfl
 """);
 Console.WriteLine("PASS native stack typing through backward-reachable body");
 

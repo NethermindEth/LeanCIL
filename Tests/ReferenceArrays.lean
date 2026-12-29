@@ -53,7 +53,9 @@ theorem cumulative_array_budget :
     invoke [twoArrays] 16 0 [] budgeted = .error ⟨0, 3, .allocationFailure 24 8⟩ ∧
     (invoke [twoArrays] 16 0 [] { Memory.empty with heapBudget := some 48 }).map
       (fun (memory, values) => (memory.heapBudget, values)) =
-      .ok (some 0, [.object (.address ⟨1, 0⟩)]) := ⟨rfl, rfl, rfl⟩
+      .ok (some 0, [.object (.address ⟨1, 0⟩)]) := by
+  repeat' apply And.intro
+  all_goals cil_kernel_rfl
 #print axioms cumulative_array_budget
 
 /-- Array extents are checked in ordinary execution even when global memory is available. -/

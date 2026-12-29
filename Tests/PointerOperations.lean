@@ -124,7 +124,7 @@ theorem unsigned_comparisons :
     [CIL.Instruction.clt_un, .cgt_un].map (fun operation =>
       (invoke [comparison operation] 8 0
         [.reference (.address ⟨0, 2⟩), .readOnlyReference (.address ⟨0, 5⟩)] memory).map
-        Prod.snd) = [.ok [.scalar (.i32 1)], .ok [.scalar (.i32 0)]] := rfl
+        Prod.snd) = [.ok [.scalar (.i32 1)], .ok [.scalar (.i32 0)]] := by cil_kernel_rfl
 #print axioms unsigned_comparisons
 
 /-- All four unsigned branches select the proper successor for the same pair of pointers. -/
@@ -133,7 +133,7 @@ theorem unsigned_branches :
       (invoke [branch operation] 10 0
         [.reference (.address ⟨0, 2⟩), .reference (.address ⟨0, 5⟩)] memory).map Prod.snd) =
       [.ok [.scalar (.i32 1)], .ok [.scalar (.i32 1)],
-        .ok [.scalar (.i32 0)], .ok [.scalar (.i32 0)]] := rfl
+        .ok [.scalar (.i32 0)], .ok [.scalar (.i32 0)]] := by cil_kernel_rfl
 #print axioms unsigned_branches
 
 /-- The ordering operations reject cross-allocation comparisons even for equal offsets. -/
@@ -184,6 +184,6 @@ theorem equal_position_branches :
       (invoke [branch operation] 10 0
         [.reference (.address ⟨0, 2⟩), .reference (.address ⟨0, 2⟩)] memory).map Prod.snd) =
       [.ok [.scalar (.i32 0)], .ok [.scalar (.i32 1)],
-        .ok [.scalar (.i32 0)], .ok [.scalar (.i32 1)]] := rfl
+        .ok [.scalar (.i32 0)], .ok [.scalar (.i32 1)]] := by cil_kernel_rfl
 #print axioms equal_position_branches
 end Tests.PointerOperations

@@ -1,4 +1,5 @@
 import CIL.ExceptionType
+import CIL.Extraction.KernelEquation
 import CIL.Extraction.Folds
 import CIL.Safety.RuntimeExceptions
 
@@ -64,7 +65,10 @@ def empty : Memory := {
 theorem invoked (which : Case) (memory : Memory) :
     invoke [method which] 4 0 (arguments which) memory =
       .error ⟨0, instruction which, .arithmetic (arithmeticFault which)⟩ := by
-  cases which <;> rfl
+  have runs : (fun m => invoke [method which] 4 0 (arguments which) m) =
+      (fun _ => .error ⟨0, instruction which, .arithmetic (arithmeticFault which)⟩) := by
+    cases which <;> cil_kernel_rfl
+  exact congrFun runs memory
 
 theorem named_outcomes (which : Case) : (contract which (exceptionName which)).HoldsCLR [method which] 0 := by
   intro _ memory _
@@ -101,7 +105,8 @@ theorem no_violation_named (which : Case) (memory : Memory) :
 /-- The same fault refutes a contract that promises the other arithmetic exception. -/
 theorem refuted_wrong (which : Case) :
     (contract which (wrongName which)).RefutedCLR [method which] 0 := by
-  apply OutcomeContract.RefutedCLR.of_fault (input := ()) trivial (by simp) (invoked which empty)
+  refine OutcomeContract.RefutedCLR.of_fault (input := ()) (observed := 4)
+    (initial := empty) trivial (by simp) (invoked which empty) ?_
   change Not ((ExecutionFault.arithmetic (arithmeticFault which)).clrException =
     some (.runtime (wrongName which)))
   cases which <;> decide
