@@ -1,6 +1,6 @@
 import CIL.Extraction.LayoutProjection
 
-/-! Standalone paired projection validation workloads; not part of the normal library build. -/
+/-! Paired projection validation workloads in the standalone test library. -/
 namespace Tests.LayoutProjectionScaling
 open CIL CIL.Extraction
 

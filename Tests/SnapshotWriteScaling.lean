@@ -47,34 +47,34 @@ private def timeCopies (width : Nat) : IO Unit := do
     sum := sum + (stored.cells target.allocation (target.offset + index)).bits.toNat
   return sum
 
-/-- Measure complete sweeps of a successful store for at least 20 ms, in nanoseconds per byte. -/
-private def nanosPerByte (width : Nat) : IO Nat := do
+/-- Use the same number of cell reads at each width. -/
+private def cellReads : Nat := 1 <<< 19
+
+/-- Time complete sweeps of a successful snapshot store in nanoseconds. -/
+private def timeCellReads (width : Nat) : IO Nat := do
   let bytes := payload width
   let .ok stored := writeSnapshot (memory width) target bytes 1
     | throw (IO.userError s!"snapshot write failed at width {width}")
   let expected := bytes.foldl (fun sum cell => sum + cell.1.toNat) 0
+  let sweeps := cellReads / width
+  unless sweeps * width == cellReads do
+    throw (IO.userError s!"incomplete cell sweep at width {width}")
   let mut sum := 0
-  let mut sweeps := 0
   let start <- IO.monoNanosNow
-  repeat
-    for _ in [:1024 / width] do
-      sum := sumCells stored width sum
-      sweeps := sweeps + 1
-    let elapsed := (<- IO.monoNanosNow) - start
-    if elapsed >= 20_000_000 then
-      unless sum == sweeps * expected do
-        throw (IO.userError s!"cell sum failed at width {width}")
-      let count := sweeps * width
-      let cost := elapsed / count
-      IO.println s!"{width}-byte store: {elapsed} ns / {count} cell reads = {cost} ns/byte"
-      return cost
+  for _ in [:sweeps] do
+    sum := sumCells stored width sum
+  let elapsed := (<- IO.monoNanosNow) - start
+  unless sum == sweeps * expected do
+    throw (IO.userError s!"cell sum failed at width {width}")
+  IO.println s!"{width}-byte store: {elapsed} ns / {cellReads} cell reads"
+  return elapsed
 
 /-- At least two of three paired samples must stay within twice the small store's cost per byte. -/
 private def checkCompiledCost : IO Unit := do
   let mut slow := 0
   for _ in [:3] do
-    let small <- nanosPerByte 16
-    let large <- nanosPerByte 1024
+    let small <- timeCellReads 16
+    let large <- timeCellReads 1024
     if large > 2 * small then slow := slow + 1
   if slow >= 2 then
     throw (IO.userError s!"compiled cell reads exceeded 2x the 16-byte cost in {slow}/3 samples")
@@ -83,10 +83,12 @@ private def checkCompiledCost : IO Unit := do
 private def Stepped (width : Nat) : Prop :=
   let type := CIL.Extraction.TypeExpr.aggregate "Fixture::Bytes" 0
   let raw : CIL.Extraction.RawLayout :=
-    { identity := "Fixture::Bytes", explicit := true, packing := 1, declaredSize := width, fields := [] }
+    { identity := "Fixture::Bytes", explicit := true, packing := 1, declaredSize := width,
+      fields := [] }
   let body : CIL.Method :=
     { code := [.stobj type, .ldobj type], locals := [], returnsValue := false
-      environment := { rawLayouts := [raw], layouts := #[⟨{ size := width, fields := [] }, 1⟩] } }
+      environment :=
+        { rawLayouts := [raw], layouts := #[⟨{ size := width, fields := [] }, 1, []⟩] } }
   let frame : Frame := Frame.mk 0 [] [] 0 []
   let address := Value.reference (.address target)
   let value := Value.scalar (.snapshot (.aggregate width) (payload width))

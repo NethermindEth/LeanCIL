@@ -240,6 +240,15 @@ private theorem substituteType_headScope {arguments : List TypeExpr} {owner clos
 
 #print axioms substituteType_headScope
 
+/-- Resolving layout indices inside a call owner preserves its declaring assembly. -/
+private theorem closeOwnerArguments_headScope (layouts : List RawLayout) (owner : TypeExpr) :
+    (closeOwnerArguments layouts owner).headScope = owner.headScope := by
+  induction owner with
+  | apply _ _ head _ => exact head
+  | _ => rfl
+
+#print axioms closeOwnerArguments_headScope
+
 /-- A direct managed call retains its definition token and declaring assembly when instantiated. -/
 theorem instantiateMethod_managedSite {layouts : List RawLayout} {original closed : RawMethod}
     {arguments : List TypeExpr} {pc token : Nat} {scope : String}
@@ -265,7 +274,10 @@ theorem instantiateMethod_managedSite {layouts : List RawLayout} {original close
     split at rest <;> simp [managed, substituteTarget, Option.bind_eq_some_iff] at rest
     all_goals
       obtain ⟨_, _, rfl⟩ := rest
-      exact ⟨_, rfl, rfl, substituteType_headScope replaced named⟩
+      refine ⟨_, rfl, rfl, ?_⟩
+      change (closeOwnerArguments layouts owner).headScope = some scope
+      rw [closeOwnerArguments_headScope]
+      exact substituteType_headScope replaced named
 
 #print axioms instantiateMethod_managedSite
 

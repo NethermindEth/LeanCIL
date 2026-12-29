@@ -242,14 +242,16 @@ theorem step_ldarga_value_eq (index : Nat) (stack : List Value) (narrow : Option
 
 end InstructionEquations
 
-/-- What a call taking `count` arguments does under the link `link` of its pc: enter a `.direct`
-    link's method, under `tail.` with the whole stack and retiring the frame; without a link run
-    `unlinked`, the call's runtime model, unless under `tail.`; any other link faults. A regular
-    definition, so the kernel checks a rewrite of its arguments by comparing them, where a `match`
-    on the link would make it evaluate the table's read. -/
+/-- What a call taking `count` arguments does under the link `link` of its pc.
+    A `.direct` link enters its method, under `tail.` with the whole stack and retiring the frame.
+    Without a link the call runs `unlinked`, its runtime model, unless under `tail.`.
+    An `.indirect` link runs `indirect` on its catalog, and any other link faults.
+    It is a regular definition, so the kernel checks a rewrite of its arguments by comparing them.
+    A `match` on the link would make the kernel evaluate the table's read. -/
 def callStep (link : Option CIL.Link) (count : Nat) (tail : Bool)
-    (unlinked : Unit → ExecutionResult FrameAction) (frame : Frame) (stack : List Value)
-    (memory : Memory) : ExecutionResult FrameAction :=
+    (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (frame : Frame)
+    (stack : List Value) (memory : Memory) : ExecutionResult FrameAction :=
   match link with
   | some (.direct callee) =>
     if tail then
@@ -262,6 +264,7 @@ def callStep (link : Option CIL.Link) (count : Nat) (tail : Bool)
       let arguments ← (stack.take count).reverse.mapM (callArgument frame memory)
       return FrameAction.call callee arguments (stack.drop count) memory
   | none => if tail then .error unlinkedCall else unlinked ()
+  | some (.indirect catalog) => indirect catalog
   | some _ => .error unlinkedCall
 
 section InstructionEquations
@@ -278,7 +281,9 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
         .error (.unsupported "Instruction observes unspecified vector bits")
       else callStep (body.linkAt pc) method.argumentCount prefixes.tail
         (fun _ => modelStep (Extraction.runtimeModel body.environment .call method) body pc frame
-          stack memory) frame stack memory := by
+          stack memory)
+        (fun catalog => callbackCall method catalog prefixes.tail pc frame stack memory)
+        frame stack memory := by
   simp only [step, observerCount, guard_operands_zero, Bool.false_eq_true, ite_false, callStep]
   cases body.linkAt pc with
   | none => rfl
@@ -294,7 +299,9 @@ theorem step_call_linked {method : Extraction.MethodRef} {prefixes : CallPrefixe
       if unspecifiedOperands method.argumentCount stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else callStep (some link) method.argumentCount prefixes.tail
-        (fun _ => .error unlinkedCall) frame stack memory := by
+        (fun _ => .error unlinkedCall)
+        (fun catalog => callbackCall method catalog prefixes.tail pc frame stack memory)
+        frame stack memory := by
   rw [step_call_eq, linked]
   cases link <;> rfl
 
@@ -303,8 +310,9 @@ theorem step_call_linked {method : Extraction.MethodRef} {prefixes : CallPrefixe
 /-- A plain call checks its arguments, deepest first, and leaves the rest of the stack for the
     caller's continuation. -/
 @[cil_step] theorem callStep_call (callee count : Nat)
-    (unlinked : Unit → ExecutionResult FrameAction) (stack : List Value) :
-    callStep (some (.direct callee)) count false unlinked frame stack memory =
+    (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (stack : List Value) :
+    callStep (some (.direct callee)) count false unlinked indirect frame stack memory =
       if stack.length < count then .error .invalidState
       else do
         let arguments ← (stack.take count).reverse.mapM (callArgument frame memory)
@@ -314,8 +322,9 @@ theorem step_call_linked {method : Extraction.MethodRef} {prefixes : CallPrefixe
 
 /-- A call under `tail.` takes the whole stack as its arguments and retires the frame. -/
 @[cil_step] theorem callStep_tailCall (callee count : Nat)
-    (unlinked : Unit → ExecutionResult FrameAction) (stack : List Value) :
-    callStep (some (.direct callee)) count true unlinked frame stack memory =
+    (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (stack : List Value) :
+    callStep (some (.direct callee)) count true unlinked indirect frame stack memory =
       if stack.length != count then .error .invalidState
       else do
         return FrameAction.tailCall callee
@@ -324,30 +333,45 @@ theorem step_call_linked {method : Extraction.MethodRef} {prefixes : CallPrefixe
 
 #print axioms callStep_tailCall
 
-/-- A call whose pc has a link other than a `.direct` one faults. -/
+/-- A call whose pc has a link other than a `.direct` or `.indirect` one faults. -/
 @[cil_step] theorem callStep_unlinked (link : CIL.Link) (count : Nat) (tail : Bool)
-    (unlinked : Unit → ExecutionResult FrameAction) (stack : List Value)
-    (undirected : ∀ callee, link ≠ .direct callee) :
-    callStep (some link) count tail unlinked frame stack memory = .error unlinkedCall := by
+    (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (stack : List Value)
+    (undirected : ∀ callee, link ≠ .direct callee)
+    (uncatalogued : ∀ catalog, link ≠ .indirect catalog) :
+    callStep (some link) count tail unlinked indirect frame stack memory =
+      .error unlinkedCall := by
   unfold callStep
   split
   · exact absurd (Option.some.inj ‹_›) (undirected _)
   · contradiction
+  · exact absurd (Option.some.inj ‹_›) (uncatalogued _)
   · rfl
 
 #print axioms callStep_unlinked
 
+/-- A call whose pc links a catalog runs `indirect` on it. -/
+@[cil_step] theorem callStep_indirect (catalog : List CIL.ManagedTarget) (count : Nat)
+    (tail : Bool) (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (stack : List Value) :
+    callStep (some (.indirect catalog)) count tail unlinked indirect frame stack memory =
+      indirect catalog := rfl
+
+#print axioms callStep_indirect
+
 /-- A call whose pc states no link runs its runtime model. -/
 @[cil_step] theorem callStep_none (count : Nat)
-    (unlinked : Unit → ExecutionResult FrameAction) (stack : List Value) :
-    callStep none count false unlinked frame stack memory = unlinked () := rfl
+    (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (stack : List Value) :
+    callStep none count false unlinked indirect frame stack memory = unlinked () := rfl
 
 #print axioms callStep_none
 
 /-- A `tail.` call whose pc states no link faults, since a model retires no frame. -/
 @[cil_step] theorem callStep_none_tail (count : Nat)
-    (unlinked : Unit → ExecutionResult FrameAction) (stack : List Value) :
-    callStep none count true unlinked frame stack memory = .error unlinkedCall := rfl
+    (unlinked : Unit → ExecutionResult FrameAction)
+    (indirect : List CIL.ManagedTarget → ExecutionResult FrameAction) (stack : List Value) :
+    callStep none count true unlinked indirect frame stack memory = .error unlinkedCall := rfl
 
 #print axioms callStep_none_tail
 
@@ -592,7 +616,9 @@ theorem step_call_direct {method : Extraction.MethodRef} {prefixes : CallPrefixe
       if unspecifiedOperands method.argumentCount stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else callStep (some (.direct callee)) method.argumentCount prefixes.tail
-        (fun _ => .error unlinkedCall) frame stack memory := by
+        (fun _ => .error unlinkedCall)
+        (fun catalog => callbackCall method catalog prefixes.tail pc frame stack memory)
+        frame stack memory := by
   rw [step_call_eq, link]
   rfl
 

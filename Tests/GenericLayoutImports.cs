@@ -42,9 +42,13 @@ using System.Runtime.Intrinsics.X86;
 namespace TypedFixture;
 internal struct A_Private { public uint Tag; public A_Private(uint tag) { Tag = tag; } }
 public interface IMarker { }
-// Artifact layouts record these interfaces; their published entries carry none.
-public struct Leaf : IMarker { public ulong Value; }
-public struct Pair : IEquatable<Pair> { public Leaf Head; public bool Equals(Pair other) => Head.Value == other.Head.Value; }
+public struct Leaf { public ulong Value; }
+// The artifact records both interfaces on Pair. Published layouts carry neither.
+public struct Pair : IMarker, IEquatable<Pair>
+{
+    public Leaf Head;
+    public bool Equals(Pair other) => Head.Value == other.Head.Value;
+}
 public struct Hidden { public ulong Value; }
 public static class Library
 {
@@ -320,6 +324,71 @@ Reject("WrongScope", "exact scoped", wrongScope, "TypedFixture.Application::Iden
 if (InterfaceDigest(original) != interfaceDigest)
     throw new InvalidOperationException("Typed sidecar differs from its canonical interface digest.");
 
+// The extractor already refuses altered sidecars. Give each physical check one incorrect input
+// after extraction and require its own rejection before the verifier can publish a certificate.
+void CheckDeepRefusals(string artifact, string proof, string theorem, string pins)
+{
+    using Program verifier = new() { freshProofs = true };
+    var inputs = DeepCheckInputs.Read(pins);
+
+    void Refuse(string id, string module, string reason, string argument, string replacement)
+    {
+        var run = new DeepCheckRun(inputs);
+        var stage = "";
+        void ChangeInput(string next)
+        {
+            stage = next;
+            if (stage != "deep-check sources") return;
+            var session = Directory.EnumerateDirectories(artifact, "proof-*").Single();
+            var path = ModuleSource(session, module);
+            var source = File.ReadAllText(path);
+            var changed = source.Replace(argument + " with", replacement + " with", StringComparison.Ordinal);
+            if (source == changed) throw new InvalidOperationException("Missing check input for " + id);
+            File.WriteAllText(path, changed);
+        }
+
+        try
+        {
+            verifier.Verify(app, "", "", proof, artifact, theorem: theorem, existingArtifacts: true,
+                deepChecks: inputs, deepRun: run, stage: ChangeInput);
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains(CheckRejection, StringComparison.Ordinal))
+        {
+            var failure = run.Attempt!.Failure(stage, error.Message);
+            var rejected = failure.facts.Where(fact => fact.status == FailureReports.BindingFailureStatus.Failed);
+            if (rejected.ToArray() is not [var fact] || fact.id != id ||
+                !fact.reason.Contains(reason, StringComparison.Ordinal) ||
+                File.Exists(Path.Combine(artifact, "verified.json")))
+                throw new InvalidOperationException("Incorrect deep refusal for " + id, error);
+            Console.WriteLine("PASS deep verification rejected " + id + " without a certificate");
+            return;
+        }
+        throw new InvalidOperationException("Deep verification accepted the incorrect " + id);
+    }
+
+    // The runtime AssemblyRef's token has an eight-byte payload after its length byte.
+    Refuse("public-key-tokens", PublicKeysModule, "referenceKeyMismatch", "Extracted.methodEvidence", """
+        (Extracted.methodEvidence.map fun item => Id.run do
+            let own := item.body.metadata.own
+            let .ok index := own.index | return item
+            let token := StrictBinding.tokenOf CIL.Extraction.Table.assemblyRef own.corlib
+            let .ok row := index.assemblyRef token | return item
+            let blobs := own.blobs.map fun (key, bytes) =>
+              if key == row.publicKeyOrToken && bytes.head? == some 8 && bytes.length == 9 then
+                (key, bytes.modify 1 (· ^^^ 1))
+              else (key, bytes)
+            return { item with body.metadata.own.blobs := blobs })
+        """);
+
+    // Leaf precedes Pair. Both catalog copies claim a signed field of the same width.
+    Refuse("imported-layouts", ImportedLayoutsModule, "importedLayoutMismatch", "Extracted.imports", """
+        (Extracted.imports.map fun slot =>
+            let rows := slot.layouts.actual.modify 0 fun leaf =>
+              { leaf with fields := [⟨.signed64, none⟩] }
+            { slot with layouts := { slot.layouts with actual := rows, published := rows } })
+        """);
+}
+
 foreach ((string name, string selector, string proof) in new[]
 {
     ("Forward", "TypedFixture.Application::Forward(TypedFixture.Pair&,TypedFixture.Pair&)", "TypedCopyCaller"),
@@ -352,11 +421,11 @@ foreach ((string name, string selector, string proof) in new[]
     {
         if (name == "Forward")
         {
-            // Pair nests Leaf, so the selected layouts stay uncovered even with the implementation pinned.
+            // Pair has interfaces, so only Leaf has physical coverage with the implementation pinned.
             string pins = Path.Combine(root, "imported-layouts.sha256");
             foreach (var (images, reason) in new[]
             {
-                (new[] { app }, "the implementation digest"), (new[] { app, lib }, "a nested struct field")
+                (new[] { app }, "the implementation digest"), (new[] { app, lib }, "has interfaces")
             })
             {
                 File.WriteAllLines(pins, images.Select(image => Sha(image) + "  " + image));
@@ -365,14 +434,29 @@ foreach ((string name, string selector, string proof) in new[]
                 var fact = certificate.RootElement.GetProperty("binding").GetProperty("facts").EnumerateArray()
                     .Single(entry => entry.GetProperty("id").GetString() == "imported-layouts");
                 if (fact.GetProperty("status").GetString() != "not covered" ||
+                    fact.GetProperty("theorem").ValueKind != JsonValueKind.Null ||
                     fact.GetProperty("reason").GetString()?.Contains(reason, StringComparison.Ordinal) != true)
                     throw new InvalidOperationException("Incorrect imported layout coverage: " + fact);
+                if (images.Length == 2) CheckDeepRefusals(artifact, author, proof + ".correctness", pins);
             }
         }
         Run(verify);
         Run([.. verify, "--force-full-verify"]);
     }
     JsonElement report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(artifact, "verified.json")));
+    if (name == "Forward")
+    {
+        var binding = report.GetProperty("binding");
+        foreach (var id in new[] { "public-key-tokens", "imported-layouts" })
+        {
+            var fact = binding.GetProperty("facts").EnumerateArray().Single(item =>
+                item.GetProperty("id").GetString() == id);
+            if (binding.GetProperty("mode").GetString() != "default" ||
+                fact.GetProperty("status").GetString() != "trusted" ||
+                fact.GetProperty("theorem").ValueKind != JsonValueKind.Null)
+                throw new InvalidOperationException("Default verification claimed deep evidence: " + fact);
+        }
+    }
     JsonElement imported = report.GetProperty("imports")[0];
     if (imported.GetProperty("acceptedVia").GetString() != "independently-verified" ||
         imported.GetProperty("implementationSha256").GetString() != Sha(lib) || !imported.TryGetProperty("typedSignature", out _))

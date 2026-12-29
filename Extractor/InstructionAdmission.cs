@@ -44,6 +44,14 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             return;
         }
         if (typeTests.Results.ContainsKey(site) || typeTests.Operands.Contains(site)) return;
+        var delegates = DelegateCaches.Analyze(method);
+        if (delegates.Owned.Contains(site)) return;
+        if (delegates.Calls.TryGetValue(site, out var fold))
+        {
+            // The callback was resolved and validated with the cache by the dependency walk.
+            InstructionOperands.AddressTarget((MethodReference)fold.Address.Operand, methods);
+            return;
+        }
         var throws = Throws.Analyze(method, boundConstructors);
         if (throws.Protected.Contains(site)) throw Throws.ProtectedRefusal(site);
         if (code == Code.Constrained)

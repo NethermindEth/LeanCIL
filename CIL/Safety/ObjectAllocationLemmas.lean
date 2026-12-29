@@ -17,7 +17,8 @@ namespace CIL.Safety
 
 /-- Object creation adds one live object allocation with zeroed bytes and authority over them.
     It charges its size to the heap budget and changes no frame.
-    The fresh bytes may then be initialized, or new storage allocated for struct fields. -/
+    The fresh bytes may then be initialized, or new storage allocated for struct fields.
+    Authority over the instance may also narrow to a range of its bytes. -/
 inductive ObjectAllocationEffect (memory : Memory) (type : RuntimeType) :
     Reference → Memory → Prop where
   | fresh {size identity allocated result}
@@ -40,6 +41,12 @@ inductive ObjectAllocationEffect (memory : Memory) (type : RuntimeType) :
           { arrayMemory allocated identity size with
             heapBudget := middle.heapBudget.map (· - size) }
           ⟨object.allocation, offset⟩ (.address ⟨identity, 0⟩))
+  | limited {object : Reference} {middle : Memory} {start length : Nat}
+      (created : ObjectAllocationEffect memory type object middle)
+      (within : ∃ allocation, middle.allocations object.allocation = some allocation ∧
+        start + length ≤ allocation.layout.size) :
+      ObjectAllocationEffect memory type object
+        (limitAuthority middle object.allocation start length)
 
 /-- A successful allocation retains its checked allocation evidence and budget. -/
 theorem allocateObject_effect {memory result : Memory} {type : RuntimeType} {size : Nat}
@@ -173,6 +180,7 @@ theorem ObjectAllocationEffect.allocations {memory result : Memory} {type : Runt
   | field _ _ allocation ih =>
     have extension := allocate_extends_allocations _ _ _ _ allocation
     exact ih.trans ⟨extension.next, extension.lookup⟩
+  | limited _ _ ih => exact ⟨ih.next, ih.lookup⟩
 
 #print axioms ObjectAllocationEffect.allocations
 
@@ -183,6 +191,7 @@ theorem ObjectAllocationEffect.start {memory result : Memory} {type : RuntimeTyp
   induction effect with
   | fresh _ allocation _ => rw [(allocation_identity_fresh _ _ _ _ allocation).1]
   | field _ _ _ ih => exact ih
+  | limited _ _ ih => exact ih
 
 #print axioms ObjectAllocationEffect.start
 
@@ -228,6 +237,7 @@ theorem ObjectAllocationEffect.objects {memory result : Memory} {type : RuntimeT
       cases kind
     · simp only [setSlot, arrayMemory, fresh, ite_false] at present
       exact ih present
+  | limited _ _ ih => exact ih present
 
 #print axioms ObjectAllocationEffect.objects
 
@@ -278,6 +288,18 @@ theorem ObjectAllocationEffect.wellFormed {memory result : Memory} {type : Runti
       show identity < allocated.nextIdentity
       rw [next, same]
       exact Nat.lt_succ_self _
+  | limited _ within ih =>
+    refine {
+      allocations := ih.allocations
+      views := ?_
+      slots := ih.slots
+      pools := ih.pools
+      collections := ih.collections
+      frameLabels := ih.frameLabels }
+    intro permission member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact within
+    · exact ih.views permission (List.mem_filter.mp member).1
 
 #print axioms ObjectAllocationEffect.wellFormed
 
@@ -305,6 +327,7 @@ theorem ObjectAllocationEffect.object_valid {memory result : Memory} {type : Run
       | some held => exact ⟨held, rfl⟩
     simp only [formObject, liveAllocation, setSlot, arrayMemory, allocate_keeps allocation found,
       found]
+  | limited _ _ ih => exact ih
 
 #print axioms ObjectAllocationEffect.object_valid
 
@@ -346,6 +369,13 @@ theorem ObjectAllocationEffect.memoryBelow {memory result : Memory} {type : Runt
       Nat.le_of_eq (congrArg Reference.allocation created.start).symm
     exact ih.trans ((charged.weaken created.allocations.next).trans
       (setSlot_memory_below (field := ⟨object.allocation, offset⟩) _ above _))
+  | @limited object middle start length created _ ih =>
+    refine ih.trans ⟨fun _ _ => rfl, fun _ _ _ => rfl, ?_, fun _ _ _ => rfl, fun _ _ => rfl⟩
+    intro identity old offset writing
+    have other : identity ≠ object.allocation := by
+      rw [created.start]
+      exact Nat.ne_of_lt old
+    rw [limitAuthority_permitted, if_neg other]
 
 #print axioms ObjectAllocationEffect.memoryBelow
 
@@ -372,6 +402,7 @@ theorem ObjectAllocationEffect.registry {memory result : Memory} {type : Runtime
     split at allocation <;> try cases allocation
     split at allocation <;> cases allocation
     exact ih
+  | limited _ _ ih => exact ih
 
 #print axioms ObjectAllocationEffect.registry
 

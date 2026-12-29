@@ -128,7 +128,9 @@ suite checks this by narrowing `chooseContract` to empty memory.
   count unchanged; with an empty list and room under the capacity it creates an item owned by the
   pool, numbered with the next id and marked rented; an exhausted pool runs the CoreLib
   `InvalidOperationException(string)` constructor on its bound message literal, given heap room
-  for the exception, and throws it, and a null pool throws `NullReferenceException`. Its object
+  for the exception, and throws it. Startup loads the message, and a successful setup call
+  preserves it. A bounded heap needs 112 bytes left for the exception.
+  A null pool throws `NullReferenceException`. Its object
   sites agree with the catalog, so the premise stated at entry holds after any invocation of the
   program.
 - `ItemPool.IsIdle` walks the free list through an object local. `PoolIdle.lean` takes the list
@@ -151,6 +153,7 @@ suite checks this by narrowing `chooseContract` to empty memory.
   `StringDefault.lean` proves `label ?? "none"` returns the label or the bound `"none"` object;
   both show an unbound literal stops as unsupported rather than loading null.
   `StringEmpty.lean` proves `string.Empty` is the bound `""` object, and `StringFill.lean` proves `new string('*', 0)` returns that object and a negative count throws `ArgumentOutOfRangeException`.
+  `StringCreate.lean` proves the same of `string.Create(count, fill, static (characters, value) => characters.Fill(value))`, and that two copies of `A` fill a fresh string through the lambda.
 - `Guards` calls the framework argument guards. `GuardCount.lean` proves `ThrowIfNegative` raises
   `ArgumentOutOfRangeException` exactly for a negative count, `GuardIndex.lean` proves the unsigned
   `ThrowIfGreaterThanOrEqual` compares as unsigned, and `GuardRequired.lean` proves `ThrowIfNull`

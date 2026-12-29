@@ -134,6 +134,8 @@ theorem step_ne_raise {body : CIL.Method} {operation : CIL.Instruction} {pc : Na
     | (rw [leaveStep_of_handlers_nil empty] at h; cases h; done)
     | (rw [endFinallyStep_of_handlers_nil empty] at h; cases h; done)
     | unfold calliStep at h
+    | unfold callbackCall at h
+    | unfold stringCreateStep at h
     | unfold returnFrom at h
     | unfold localAllocation at h
     | unfold initializeSpanHome at h

@@ -1104,6 +1104,9 @@ fact crosses the call like any other object's
 [StringDefault](../Examples/Proofs/StringDefault.lean)).
 A load of `string.Empty` is an `ldstr ""` and steps the same way ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
 `new string(c, count)` steps through `stringFillInstruction`: `stringFillInstruction_zero` makes a zero count that `ldstr`, `stringFillInstruction_negative` gives the throw of a negative count, and `stringFillInstruction_fresh` gives the fresh string of any other count that fits the heap ([StringFill](../Examples/Proofs/StringFill.lean)).
+`string.Create(length, state, action)` steps through `callbackCall` once its callback is known.
+`stringCreateTarget` names the body the call enters for the address its `ldftn` takes, and `callOperand`, `catalogOperand` and `ldftnOperand` read the site's operands from the extracted instruction and link equations, so `cil_kernel_rfl` decides it.
+Given that fact, `callbackCall_negative` gives the throw of a negative length, `callbackCall_zero` makes a zero length that `ldstr ""`, and `callbackCall_fresh` enters the callback over a fresh string of any other length that fits the heap ([StringCreate](../Examples/Proofs/StringCreate.lean)).
 
 A framework argument guard steps to its named exception or past itself. `ThrowIfNull` steps on
 the argument's null test directly. An integer guard reduces through `zeroGuardOutcome` or
@@ -1386,7 +1389,10 @@ caller states the facts the constructors need over its own memory: the message l
 in `memory.literals` and its `formObject`, and heap budget for the exception's size.
 [PoolRent](../Examples/Proofs/PoolRent.lean) proves that an exhausted `ItemPool.Rent` raises
 `InvalidOperationException` this way, deriving `Owned` facts for the fresh exception's message,
-`_xcode` and `_HResult` fields and its `runtimeTypeOf` for `throwFault`.
+`_xcode` and `_HResult` fields and its `runtimeTypeOf` for `throwFault`. The proof also
+establishes this result starting from the certified Windows x64 loader entry.
+Any successful pool setup invocation preserves the literal binding and its allocation.
+For a finite heap, the caller still needs 112 bytes left after setup to construct the exception.
 
 For a wide-integer `Divide` or `Mod` contract, select `some (.runtime .divideByZero)` in
 `raises` when its divisor is zero and prove `HoldsCLR`. Both an explicit throw and the mapped

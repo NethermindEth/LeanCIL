@@ -41,8 +41,8 @@ the Lean modules those import.
 | Other Markdown, `LICENSE` | none |
 | A workflow file other than `verification.yml` or `consumer.yml` | none; that workflow runs its own jobs |
 | Opt-in `CIL/` modules not reachable from `CIL.lean`, extracted imports, the auditor or observation hooks (such as `CIL/Embedding/`, `CIL/Safety/Embedding/`, `CIL/Safety/AllocationRefinement.lean` and its renaming helpers, and `CIL/Safety/LoopScaffold.lean`) | suites that transitively import them, plus `docs` (falls back to all if unowned) |
-| Pure ISA-model SIMD leaf modules (`CIL/SIMD/{AES,AVX,AVX2,AVX512,AVX512DQ,AdvSimd,ArmBase,BMI1,BMI2,SSE,Sha3,X86Base}.lean`) | `core`, `dispatch`, `divrem`, `docs`, `evidence`, `exportsprofiles`, `gates`, `intrinsics`, `templates`, `unsafe` |
-| `StrictBinding.lean`, `StrictBinding/` | `assemblies`, `audit`, `cli`, `core`, `docs`, `imports`, `workspace`, every `exports*` partition and any direct owners |
+| Pure ISA-model SIMD leaf modules (`CIL/SIMD/{AES,AVX,AVX2,AVX512,AVX512DQ,AdvSimd,ArmBase,BMI1,BMI2,SSE,Sha3,X86Base}.lean`) | `core*`, `dispatch`, `divrem`, `docs`, `evidence*`, `exportsprofiles`, `gates`, `intrinsics*`, `templates`, `unsafe*` |
+| `StrictBinding.lean`, `StrictBinding/` | `assemblies*`, `audit`, `cli*`, `core*`, `docs`, `imports`, `workspace`, every `exports*` partition and any direct owners |
 | Isolated `Extractor/` subsystems (`ProofOutline*.cs`/`OutlineInstructions.cs`, `ExceptionLint.cs`, `Blockers.cs`, `Template*.cs`, `ProofGates.cs`/`ProofBindingCatalog.cs`, contract-export bundle/manifest/metadata helpers) | their subsystem suites plus `blockers` and `docs` |
 | Other `CIL/`, `CIL.lean`, `Extractor/`, `Examples/Assembly/`, `Examples/FSharp/`, `Tests/Support.lean`, `scripts/CI/ExportVerificationSuites.cs`, a script compiled into the extractor | all |
 | A file some suite owns | its owners |
@@ -88,9 +88,13 @@ Small selections use fewer runners. Jobs start longest first, with up to eight r
   suite it uses the median of the elapsed times from its log group plus the time to measure
   its verified outputs in that run. The library estimate is the median of the library
   measurements. Setup is the median job time left after subtracting suite and library work.
-  A suite without a measured time runs alone.
+  Where a suite has been split, fixture times in the listed runs apportion its estimate across
+  the parts. A suite without an estimate runs alone.
 - `dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs` prints the jobs of a full
-  run with their estimated minutes, including the library measurement.
+  run with their estimated minutes, including the library measurement. Append
+  `--timings <file>` to estimate the same groups using another run's times. The file has the
+  same format as the duration table and must include exactly the current automatic suites.
+  Only the repository table determines the groups that run in CI.
 - A job's time limit is the largest of its members' (90 minutes for `imports`, 120 for each
   `exports` partition and 30 for any other suite) and at least twice the job's measured time,
   rounded up to ten minutes.
@@ -240,7 +244,9 @@ executable permissions and links, so they download no release.
 reference figures for its size and restore time.
 
 The `tools` job builds the extractor and example assembly, the shared test runner, group runner,
-archive helper, proof-cost tool and contract-export fixtures once per workflow. It also publishes
+archive helper, proof-cost tool and shared fixtures once per workflow. The multi-assembly,
+intrinsic and CLI partitions use the same prepared executables with distinct arguments.
+The job also publishes
 a framework-dependent ReadyToRun extractor for the runners and checks that both builds emit
 byte-identical Lean sources for a sample method. Jobs containing `blockers` or `outlines` keep
 the ordinary IL-only build because they extract methods from the extractor itself. Other jobs
@@ -299,7 +305,7 @@ A source is measured on each tree by the run that verifies it:
 - `libraries` is every test library of `lakefile.toml`, with the checkout modules it imports. It
   is compared when the PR changes `CIL/`, `CIL.lean`, `StrictBinding/`, `StrictBinding.lean`, the
   lakefile, the toolchain pin or the Lake manifest.
-- A proof suite (`core`, `loops`, `outlines`, `outlines-components`) is compared when
+- A proof suite (`core`, `core-replay`, `core-packages`, `loops`, `outlines`, `outlines-components`) is compared when
   selection chose that suite and the PR changes `CIL/`, `StrictBinding/`, `Extractor/`, `Examples/`
   or a `.lean` file. Its rows are every output directory the suite verified: its
   `Extracted.lean`, its `Symbols.lean` when present, keyed re-export modules imported by the
@@ -390,6 +396,25 @@ than the ones above are reported in their own table and never fail. The job uplo
 rows, the published rows and each source's comparison as `proof-cost`. Run
 `dotnet run --file scripts/TestProofCost.cs` to test the comparison rules;
 [validation](VALIDATION.md#proof-cost) shows a local comparison.
+
+## Comparing example statements
+
+With the checkout's Lean library built, run
+`dotnet run --file scripts/CompareExampleStatements.cs -- origin/main HEAD` to review changes in
+`Examples/Proofs` from the merge base to the head commit. For a stacked PR, use its parent branch
+in place of `origin/main`. This is a manual review command.
+
+Lean parses each revision with the checkout's syntax. The report gives the old and new theorem
+signatures and lists possible added premises, including implicit and instance binders, section
+variables, local `include` commands, removed `omit` directives, bounded quantifiers and implications.
+It includes unused section variables and arrows nested in types. A renamed theorem appears as a
+deletion and an addition. Reformatting a premise can make it appear new. If parsing fails or
+several declarations have the same qualified name, inspect the source diff printed for that file.
+
+The comparison covers explicit `theorem` declarations. Review changes to other declarations,
+macro-generated statements, implicit arguments created during elaboration and definitions
+referenced by a statement separately. The `docs` suite checks the parser and comparison
+against sample statements and the pool example.
 
 ## Documentation checks
 
@@ -558,7 +583,11 @@ Microsoft's .NET download hosts.
   verification run and attempt to post the [neutral check](#proof-cost) on the PR head.
 
 The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushes to
-`main`, `v*` tags and manual dispatch. A main push skips the build if all three platform descriptors
+`main`, `v*` tags and manual dispatch. Each new push to `main` cancels an older release run on
+that branch. Reruns cannot cancel an active build. Manual branch checks run separately, and
+pushes and manual runs on the same version tag share a queue.
+
+A main push skips the build if all three platform descriptors
 are already uploaded for its [source key](performance/LibraryDistribution.md). Otherwise each
 platform installs the pinned Lean toolchain, certifies `CIL` and `StrictBinding`, packages the library
 and verifies the roundtrip with `Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each

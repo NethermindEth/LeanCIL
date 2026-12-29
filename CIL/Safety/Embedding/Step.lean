@@ -73,6 +73,54 @@ theorem modelStep_move_error {model : Option CIL.RuntimeModel} {moved body : CIL
 
 #print axioms modelStep_move_error
 
+/-- `String.Create` reads its pc only to continue at the next one. -/
+theorem callbackCall_at (method : CIL.Extraction.MethodRef) (catalog : List CIL.ManagedTarget)
+    (tail : Bool) (pc : Nat) (frame : Frame) (stack : List Value) (memory : Memory) :
+    callbackCall method catalog tail pc frame stack memory =
+      FrameAction.relabel (fun _ => pc + 1) <$>
+        callbackCall method catalog tail 0 frame stack memory := by
+  unfold callbackCall stringCreateStep
+  repeat' first
+    | rfl
+    | (simp only [map_bind, map_pure, FrameAction.relabel]; done)
+    | (apply bind_congr; intro)
+    | split
+    | simp only [map_bind]
+
+#print axioms callbackCall_at
+
+/-- `String.Create` that continues at one pc continues alike at another.
+    Otherwise it enters the same callback at both. -/
+theorem callbackCall_move {method : CIL.Extraction.MethodRef} {catalog : List CIL.ManagedTarget}
+    {tail : Bool} {pc q : Nat} {frame : Frame} {stack : List Value} {memory : Memory}
+    {action : FrameAction} (r : Nat → Nat) (next : r (pc + 1) = q + 1)
+    (executed : callbackCall method catalog tail pc frame stack memory = .ok action) :
+    callbackCall method catalog tail q frame stack memory = .ok (action.relabel r) := by
+  rw [callbackCall_at (pc := q)]
+  rw [callbackCall_at (pc := pc)] at executed
+  cases zero : callbackCall method catalog tail 0 frame stack memory with
+  | error fault => simp [zero, Functor.map, Except.map] at executed
+  | ok first =>
+    simp only [zero, Functor.map, Except.map, Except.ok.injEq] at executed ⊢
+    subst executed
+    cases first <;> simp_all [FrameAction.relabel]
+
+#print axioms callbackCall_move
+
+/-- `String.Create` that faults at one pc faults alike at another. -/
+theorem callbackCall_move_error {method : CIL.Extraction.MethodRef}
+    {catalog : List CIL.ManagedTarget} {tail : Bool} {pc q : Nat} {frame : Frame}
+    {stack : List Value} {memory : Memory} {fault : ExecutionFault}
+    (executed : callbackCall method catalog tail pc frame stack memory = .error fault) :
+    callbackCall method catalog tail q frame stack memory = .error fault := by
+  rw [callbackCall_at (pc := q)]
+  rw [callbackCall_at (pc := pc)] at executed
+  cases zero : callbackCall method catalog tail 0 frame stack memory with
+  | error other => simp_all [Functor.map, Except.map]
+  | ok action => simp [zero, Functor.map, Except.map] at executed
+
+#print axioms callbackCall_move_error
+
 /-- What one expected step at `pc` and its actual counterpart at `q` must share. -/
 structure StepContext (expected actual : CIL.Method) (r : Nat → Nat) (op : CIL.Instruction)
     (pc q : Nat) :
@@ -398,6 +446,9 @@ theorem step_relabel_call (method : CIL.Extraction.MethodRef) (prefixes : CallPr
     obtain ⟨observed, h⟩ := observer_ok h
     simp only [observed, Bool.false_eq_true, ↓reduceIte]
     cases link <;> try cases h
+    case indirect catalog =>
+      have untailed := (callbackCall_action h).1
+      exact callbackCall_move r (context.next (by simp [CIL.Instruction.continues, untailed])) h
     by_cases tail : prefixes.tail = true
     · by_cases short : (stack.length != method.argumentCount) = true
       · simp only [tail, short, ↓reduceIte] at h; cases h
@@ -1033,6 +1084,7 @@ theorem step_raise_call (method : CIL.Extraction.MethodRef) (prefixes : CallPref
     obtain ⟨observed, h⟩ := observer_thrown h
     simp only [observed, Bool.false_eq_true, ↓reduceIte]
     cases link <;> try (simp [unlinkedCall] at h; done)
+    case indirect catalog => exact callbackCall_move_error h
     by_cases tail : prefixes.tail = true
     · simp only [tail, ↓reduceIte] at h ⊢
       exact h

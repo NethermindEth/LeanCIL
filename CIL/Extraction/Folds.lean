@@ -3,15 +3,17 @@ import CIL.StringLimits
 import CIL.Extraction.ValueDecoding
 import CIL.Extraction.SpanCalls
 import CIL.Extraction.RuntimeTypeModels
+import CIL.Extraction.StringModels
 
 /-!
 # Folded instruction sequences
 
-A closed `typeof(A) == typeof(B)` comparison yields its decided Boolean. An allowlisted
-exception construction binds the raised type to the `throw`. Its `ldnull` operands push the
-same null object reference as in ordinary code.
-`foldRoles` finds these sequences from the raw body alone and gives each instruction its
-role, which the feature and scalar checks then enforce.
+A closed `typeof(A) == typeof(B)` comparison yields its decided Boolean.
+An allowlisted exception construction binds the raised type to the `throw`.
+Its `ldnull` operands push the same null object reference as in ordinary code.
+A lazily cached delegate passed straight to `String.Create` pushes its target's address.
+`foldRoles` finds these sequences from the raw body alone and gives each instruction its role.
+The feature and scalar checks then enforce those roles.
 -/
 
 namespace CIL.Extraction
@@ -434,9 +436,42 @@ def interpolationFold : List RawInstruction → Option (List FoldRole)
       .interpolation false :: roles
   | _ => none
 
+/-- `D::.ctor(object, native int)`, the constructor of the delegate type `D`. -/
+def delegateConstructor (delegate : TypeExpr) : MethodRef :=
+  { owner := delegate, name := name!".ctor", hasThis := true, genericArity := 0,
+    returnType := .void, parameters := [actualParameter, .primitive .intPtr] }
+
+/-- Whether the compiler's lazily cached delegate passed to `String.Create` starts at `pc`.
+    The window is `ldsfld cache; dup; brtrue call; pop; ldsfld receiver; ldftn target`.
+    It goes on with `newobj D::.ctor(object, native int); dup; stsfld cache`.
+    The `call` at `pc + 9` is the branch's target.
+    The cache and the receiver are static fields of the target's class.
+    The cache holds the delegate type that `String.Create` takes. -/
+def delegateCacheFold (pc : Nat) : List RawInstruction → Bool
+  | ⟨_, 126, cache⟩ :: ⟨_, 37, .none⟩ :: ⟨_, branch, .target merge⟩ :: ⟨_, 38, .none⟩ ::
+      ⟨_, 126, .field owner _ receiver _ true⟩ :: ⟨_, 65030, .call target⟩ ::
+      ⟨_, 115, .call constructor⟩ :: ⟨_, 37, .none⟩ :: ⟨_, 128, stored⟩ ::
+      ⟨_, 40, .call consumer⟩ :: _ =>
+    match cache with
+    | .field cacheOwner _ delegate _ true =>
+      (branch == 45 || branch == 58) && merge == pc + 9 && stored == cache &&
+        cacheOwner == owner && receiver == owner && target.hasThis &&
+        target.method.genericArity == 0 &&
+        target.declaringType == owner && constructor.method == delegateConstructor delegate &&
+        (stringCreateCallback? consumer.method).isSome &&
+        consumer.method.parameters.getLast? == some delegate
+    | _ => false
+  | _ => false
+
+/-- The roles of a cached delegate fold: its loads, test and store are `nop`.
+    Only the `ldftn` remains, so the call receives the target's address. -/
+def delegateCacheRoles : List (Option FoldRole) :=
+  [some .head, some .interior, some .interior, some .interior, some .interior, some .argument,
+    some .interior, some .interior, some .interior]
+
 /-- The raw head determines which bounded instruction window can form a fold. -/
 private inductive FoldHead where
-  | exception | nameArgument | tailPrefix | typeHandle | handler
+  | exception | nameArgument | tailPrefix | typeHandle | handler | delegateCache
 
 /-- Only these instructions can start a folded sequence. -/
 private def foldHead? : Nat → Option FoldHead
@@ -444,6 +479,7 @@ private def foldHead? : Nat → Option FoldHead
   | 18 | 65037 => some .handler
   | 65044 => some .tailPrefix
   | 208 => some .typeHandle
+  | 126 => some .delegateCache
   | 14 | 65033 => some .nameArgument
   | opcode => if 2 ≤ opcode && opcode ≤ 5 then some .nameArgument else none
 
@@ -463,8 +499,8 @@ private def namedThrow (first : RawInstruction) (tail : List RawInstruction) :
   guard (argumentOperation name matches some (.load _))
   return [some firstRole, some secondRole, some .interior, some (.raise raised)]
 
-/-- The roles of a fold starting at `a`. -/
-private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
+/-- The roles of a fold starting at `a`, at `pc`. -/
+private def foldAt (pc : Nat) (a : RawInstruction) (tail : List RawInstruction) :
     Option (List (Option FoldRole)) :=
   match foldHead? a.opcode with
   | some .exception =>
@@ -487,6 +523,8 @@ private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
         some (if e.opcode == 40 || e.opcode == 65025 then .result value else .typeBranch value)]
     | _ => none
   | some .handler => (interpolationFold (a :: tail)).map (·.map some)
+  | some .delegateCache =>
+    if delegateCacheFold pc (a :: tail) then some delegateCacheRoles else none
   | _ => none
 
 /-- A non-fallthrough edge may enter ordinary code or the head of a fold. -/
@@ -501,7 +539,7 @@ private def foldRolesFrom (targeted : Nat → Bool) :
   | _, _, [] => []
   | pc, role :: pending, _ :: tail => role :: foldRolesFrom targeted (pc + 1) pending tail
   | pc, [], first :: tail =>
-    match foldAt first tail with
+    match foldAt pc first tail with
     | some (head :: rest) =>
       if (rest.zipIdx (pc + 1)).all (fun (role, atPc) => !targeted atPc || foldEntry (some role))
       then head :: foldRolesFrom targeted (pc + 1) rest tail
@@ -515,31 +553,36 @@ def foldRoles (code : List RawInstruction) : List (Option FoldRole) :=
   foldRolesFrom targets.contains 0 [] code
 
 /-- An instruction that starts no fold, including an ordinary local address load. -/
-private def plainHead (first : RawInstruction) (rest : List RawInstruction) : Bool :=
+private def plainHead (pc : Nat) (first : RawInstruction) (rest : List RawInstruction) : Bool :=
   match foldHead? first.opcode with
   | none => true
-  | some .handler | some .nameArgument => (foldAt first rest).isNone
+  | some .handler | some .nameArgument | some .delegateCache => (foldAt pc first rest).isNone
   | some _ => false
 
 /-- A plain head starts no fold. -/
-private theorem foldAt_none_of_plainHead {first : RawInstruction} {rest : List RawInstruction}
-    (plain : plainHead first rest = true) : foldAt first rest = none := by
+private theorem foldAt_none_of_plainHead {pc : Nat} {first : RawInstruction}
+    {rest : List RawInstruction} (plain : plainHead pc first rest = true) :
+    foldAt pc first rest = none := by
   unfold plainHead at plain
   split at plain
   · rename_i head
     simp only [foldAt, head]
   · exact Option.isNone_iff_eq_none.mp plain
   · exact Option.isNone_iff_eq_none.mp plain
+  · exact Option.isNone_iff_eq_none.mp plain
   · cases plain
 
 #print axioms foldAt_none_of_plainHead
 
-/-- Every raw instruction is live and independent of call claims and folded sequences. -/
-def plainBody : List RawInstruction → List Bool → Bool
+/-- Whether the suffix is plain at its original position, which fixes delegate branch targets. -/
+private def plainBodyFrom (pc : Nat) : List RawInstruction → List Bool → Bool
   | [], _ => true
   | first :: rest, true :: live =>
-    !boundSite first && plainHead first rest && plainBody rest live
+    !boundSite first && plainHead pc first rest && plainBodyFrom (pc + 1) rest live
   | _, _ => false
+
+/-- Every raw instruction is live and independent of call claims and folded sequences. -/
+def plainBody : List RawInstruction → List Bool → Bool := plainBodyFrom 0
 
 /-- At each plain site the mask is live, the role is absent, and no call claim applies. -/
 theorem plainBody_at {closed : RawMethod} {reachable : List Bool}
@@ -549,7 +592,7 @@ theorem plainBody_at {closed : RawMethod} {reachable : List Bool}
       (foldRoles closed.code)[pc]? = some none := by
   let targeted := (Std.TreeSet.ofList (branchTargets closed.code) compare).contains
   suffices walk : ∀ (code : List RawInstruction) (mask : List Bool) (start index : Nat),
-      plainBody code mask = true → code[index]? = some raw →
+      plainBodyFrom start code mask = true → code[index]? = some raw →
         mask[index]? = some true ∧ boundSite raw = false ∧
           (foldRolesFrom targeted start [] code)[index]? = some none by
     exact walk closed.code reachable 0 pc plain found
@@ -564,7 +607,7 @@ theorem plainBody_at {closed : RawMethod} {reachable : List Bool}
       cases head with
       | false => cases checked
       | true =>
-        simp only [plainBody, Bool.and_eq_true, Bool.not_eq_true'] at checked
+        simp only [plainBodyFrom, Bool.and_eq_true, Bool.not_eq_true'] at checked
         simp only [foldRolesFrom, foldAt_none_of_plainHead checked.1.2]
         cases index with
         | zero =>

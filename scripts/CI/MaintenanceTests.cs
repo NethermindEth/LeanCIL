@@ -87,7 +87,8 @@ internal static class MaintenanceTests
                 var names = pages == 1 ? Enumerable.Repeat("proof-cost-1-uncompared-core", 100) :
                     new[] { "proof-cost-2-uncompared-core\n", "proof-cost-2-uncompared-libraries,unknown",
                         "proof-cost-2-uncompared-", "proof-cost-2-uncompared-core,loops,core,loops,core,loops",
-                        missing ? "proof-cost-2-uncompared-core,outlines-components" : "proof-cost-2" };
+                        missing ? "proof-cost-2-uncompared-core,core-replay,core-packages,outlines-components" :
+                            "proof-cost-2" };
                 return Data(new { artifacts = names.Select(name => new { name }) });
             }
             Require(request.Method == HttpMethod.Post && path == "check-runs", "Unexpected write");
@@ -96,7 +97,7 @@ internal static class MaintenanceTests
                 payload.GetProperty("details_url").GetString() == Repository + "/actions/runs/85/attempts/2" &&
                 payload.GetProperty("conclusion").GetString() == "neutral" &&
                 payload.GetProperty("output").GetProperty("title").GetString() ==
-                    "Not compared: core, outlines-components",
+                    "Not compared: core, core-replay, core-packages, outlines-components",
                 "Misattributed proof cost check");
             posts++;
             return new HttpResponseMessage(HttpStatusCode.Created);

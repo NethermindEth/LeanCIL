@@ -881,6 +881,36 @@ theorem StepContract.stringFill {body : CIL.Method} {site pc : Nat}
 
 #print axioms StepContract.stringFill
 
+/-- `String.Create` loads the interned empty literal for a zero length.
+    Otherwise it creates a string and leaves it for the caller.
+    The callback gets the checked state and a valid writable view of the string's code units. -/
+theorem callbackCall_contract {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
+    {method : CIL.Extraction.MethodRef} {catalog : List CIL.ManagedTarget} {tail : Bool}
+    {pc : Nat} {frame : Frame} {stack : List Value} {memory : Memory} {action : FrameAction}
+    (executed : callbackCall method catalog tail pc frame stack memory = .ok action) :
+    StepContract body site operation frame stack memory action := by
+  unfold callbackCall stringCreateStep at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first | (cases executed; done) | split at executed
+  all_goals cases executed
+  all_goals first
+    | (have contract := stringLiteralInstruction_contract _ _ _ _ _ (by assumption)
+       exact ⟨.memory (.ordinary contract.effect),
+         fun formed valid => contract.values formed valid.tail.tail.tail⟩)
+    | (have effect := allocateString_effect (by assumption)
+       have short := ‹¬ _ > maxStringLength›
+       have characters := allocateString_characters (by assumption) (by
+         simp only [List.length_replicate, maxStringLength, gt_iff_lt, Nat.not_lt] at short ⊢
+         omega)
+       simp only [List.length_replicate] at characters
+       apply StepContract.of_effect (.objectAllocation effect (.inr rfl))
+       intro formed extended retained
+       exact ⟨ValuesValid.cons trivial (ValuesValid.cons characters
+         (ValuesValid.cons (callArgument_checked ‹_›).1 (fun _ member => nomatch member))),
+         ValuesValid.cons effect.object_valid retained.tail.tail.tail⟩)
+
+#print axioms callbackCall_contract
+
 /-- A runtime model preserves the caller's frame and has the checked effect of its operation. -/
 theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     {pc : Nat} {frame : Frame} {stack : List Value} {memory : Memory} {action : FrameAction}
@@ -967,6 +997,7 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
           | exact objectSiteType_call (by assumption)
           | exact objectSiteType_callvirt (by assumption)
     | solve | apply calliStep_contract; assumption
+    | solve | exact callbackCall_contract h
     | solve | exact StepContract.resumes (leaveStep_resumes h)
     | solve | exact StepContract.resumes (endFinallyStep_resumes h)
     | solve | exact StepContract.storeArgument (by assumption)
@@ -1131,6 +1162,28 @@ theorem calliStep_homeFree {signature : CIL.ManagedSignature} {tail : Bool} {lin
 
 #print axioms calliStep_homeFree
 
+/-- `String.Create` hands its callback checked values, none of them a home. -/
+theorem callbackCall_homeFree {method : CIL.Extraction.MethodRef}
+    {catalog : List CIL.ManagedTarget} {tail : Bool} {pc : Nat} {frame : Frame}
+    {stack : List Value} {memory : Memory} {action : FrameAction}
+    (executed : callbackCall method catalog tail pc frame stack memory = .ok action) :
+    action.HomeFree := by
+  unfold callbackCall stringCreateStep at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first | (cases executed; done) | split at executed
+  all_goals cases executed
+  all_goals dsimp only [FrameAction.HomeFree]
+  all_goals first
+    | trivial
+    | (intro value member
+       simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+       rcases member with rfl | rfl | rfl
+       · rfl
+       · rfl
+       · exact (callArgument_checked ‹_›).2)
+
+#print axioms callbackCall_homeFree
+
 /-- No successful step hands a home to another frame, so a home never leaves the frame whose
     slot it names. -/
 theorem step_homeFree {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
@@ -1144,6 +1197,7 @@ theorem step_homeFree {body : CIL.Method} {operation : CIL.Instruction} {pc : Na
     | (cases h; home_free_close; done)
     | (cases h; done)
     | exact calliStep_homeFree h
+    | exact callbackCall_homeFree h
     | exact (leaveStep_resumes h).homeFree
     | exact (endFinallyStep_resumes h).homeFree
     | unfold returnFrom at h

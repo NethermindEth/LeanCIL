@@ -798,11 +798,13 @@ Examples:System.Span`1<System.IntPtr> Examples.MemorySpans::ArrayAsSpanStart(Sys
 Examples:System.Span`1<System.Runtime.Intrinsics.Vector128`1<System.UInt64>> Examples.AggregateArrays::VectorView(System.Runtime.Intrinsics.Vector128`1<System.UInt64>[])	A	A	A	A	A	A	A	A
 Examples:System.Span`1<System.UInt32> Examples.ReinterpretedSpans::Words(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Span`1<System.UIntPtr> Examples.MemorySpans::ArrayAsSpanRange(System.UIntPtr[],System.Int32,System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.String Examples.GenericStrings`1::Repeat(System.Int32,System.Char)	B	B	B	B	B	B	B	B
 Examples:System.String Examples.Guards::Required(System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Empty()	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::OrNone(System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Pick(System.Boolean,System.String,System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Relabel(Examples.Labelled,System.String)	A	A	A	A	A	A	A	A
+Examples:System.String Examples.Strings::Repeat(System.Int32,System.Char)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Stars(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.String[] Examples.ArrayPooling::ReferenceElements(System.Int32)	B	B	B	B	B	B	B	B
 Examples:System.String[] Examples.ArrayResults::EmptyStrings()	B	B	B	B	B	B	B	B
@@ -1257,6 +1259,9 @@ Examples:System.Void Examples.GenericMethods::Swap32(System.Int32&,System.Int32&
 Examples:System.Void Examples.GenericMethods::SwapRecord(Examples.PackedLeaf&,Examples.PackedLeaf&)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.GenericPair`1::.ctor(T,T)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.GenericPair`1::SetSecond(T)	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.GenericStrings`1/<>c::.cctor()	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.GenericStrings`1/<>c::.ctor()	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.GenericStrings`1/<>c::<Repeat>b__1_0(System.Span`1<System.Char>,Examples.GenericStrings`1/State<T>)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.ICounterValue::Increment()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.IInWord`1::Add(T& modreq(System.Runtime.InteropServices.InAttribute),T&)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.InParameters::Add(T&,Examples.InWord&,Examples.InWord&)	B	B	B	B	B	B	B	B
@@ -1357,6 +1362,9 @@ Examples:System.Void Examples.StaticScalars::.cctor()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.StaticSpans::Write()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.StaticValues::Overwrite()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.StaticValues::Select(System.Boolean,Examples.Word256&)	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.Strings/<>c::.cctor()	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.Strings/<>c::.ctor()	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.Strings/<>c::<Repeat>b__6_0(System.Span`1<System.Char>,System.Char)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.StructMethods::ChangeCopy(Examples.Counter)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.TagArrays::Put(System.String[],System.Int32,Examples.Tagged)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.TagArrays::Stamp(System.String[],Examples.Tagged,System.UInt64)	A	A	A	A	A	A	A	A

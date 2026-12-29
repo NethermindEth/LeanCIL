@@ -57,14 +57,14 @@ example : stringFillInstruction [.scalar (.i32 0x3FFFFFE0), .scalar (.i32 42)] i
 example : (stringFillInstruction [.scalar (.i32 3), .scalar (.i32 42)] interned).toOption.map
     (fun (_, values) => values) = some [.object (.address ⟨1, 0⟩)] := by decide +kernel
 
-/-- The fresh string holds the length three and three copies of `*` after four bytes of padding. -/
+/-- The fresh string holds the length three, three copies of `*`, a terminator and padding. -/
 example : (stringFillInstruction [.scalar (.i32 3), .scalar (.i32 42)] interned).toOption.bind
-    (fun (memory, _) => (read memory ⟨1, 0⟩ 16 1).toOption) =
-      some [3, 0, 0, 0, 0, 0, 0, 0, 42, 0, 42, 0, 42, 0, 0, 0] := by decide +kernel
+    (fun (memory, _) => some ((List.range 16).map fun offset => (memory.cells 1 offset).bits)) =
+      some [3, 0, 0, 0, 42, 0, 42, 0, 42, 0, 0, 0, 0, 0, 0, 0] := by decide +kernel
 
 /-- Only the high bits of the character are dropped: `char` is 16 bits wide. -/
 example : (stringFillInstruction [.scalar (.i32 1), .scalar (.i32 0x10041)] interned).toOption.bind
-    (fun (memory, _) => (read memory ⟨1, 8⟩ 2 1).toOption) = some [0x41, 0] := by decide +kernel
+    (fun (memory, _) => (read memory ⟨1, 4⟩ 2 1).toOption) = some [0x41, 0] := by decide +kernel
 
 /-- A string's bytes exceeding the heap budget are an allocation failure, not a CLR exception. -/
 example : stringFillInstruction [.scalar (.i32 3), .scalar (.i32 42)]

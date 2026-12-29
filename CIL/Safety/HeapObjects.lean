@@ -216,6 +216,47 @@ def allocateObject (memory : Memory) (type : RuntimeType) (size : Nat) :
   return (⟨identity, 0⟩,
     { arrayMemory allocated identity size with heapBudget := memory.heapBudget.map (· - size) })
 
+/-- `memory` where code may access only `length` bytes from `start` of the allocation `identity`.
+    That allocation's other bytes keep their contents but can be neither read nor written.
+    Authority over every other allocation is unchanged. -/
+def limitAuthority (memory : Memory) (identity : AllocationId) (start length : Nat) : Memory :=
+  { memory with views := ⟨identity, start, length, true, true⟩ ::
+      memory.views.filter (·.allocation != identity) }
+
+/-- The range alone decides access to the limited allocation. Other permissions are unchanged. -/
+theorem limitAuthority_permitted (memory : Memory) (identity : AllocationId)
+    (start length : Nat) (writing : Bool) (reference : Reference) :
+    permitted (limitAuthority memory identity start length) writing reference =
+      if reference.allocation = identity then
+        decide (start ≤ reference.offset ∧ reference.offset < start + length)
+      else permitted memory writing reference := by
+  unfold permitted limitAuthority
+  simp only [List.any_cons, List.any_filter]
+  by_cases same : reference.allocation = identity
+  · subst same
+    have removed : (memory.views.any fun view => (view.allocation != reference.allocation) &&
+        (viewContains view reference && if writing then view.writable else view.readable)) =
+          false := by
+      rw [List.any_eq_false]
+      intro view _
+      by_cases held : view.allocation = reference.allocation <;> simp [viewContains, held]
+    rw [removed]
+    simp [viewContains]
+  · have kept : (fun view : View => (view.allocation != identity) &&
+        (viewContains view reference && if writing then view.writable else view.readable)) =
+          fun view => viewContains view reference &&
+            if writing then view.writable else view.readable := by
+      funext view
+      by_cases held : view.allocation = identity
+      · have other : ¬ view.allocation = reference.allocation := fun equal =>
+          same (equal.symm.trans held)
+        simp [viewContains, other]
+      · simp [held]
+    rw [kept]
+    simp [viewContains, same, Ne.symm same]
+
+#print axioms limitAuthority_permitted
+
 /-- A fresh `size`-byte heap allocation for a struct-typed class field: live, zeroed, fully
     readable and writable, and charged to the heap budget like the instance that holds it. -/
 def allocateFieldStorage (memory : Memory) (size : Nat) :

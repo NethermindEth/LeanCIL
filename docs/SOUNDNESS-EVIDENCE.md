@@ -346,7 +346,10 @@ What `MetadataResolution` and `MetadataBinding` check:
   carried slices, and any other member of the tuple, fails with `unboundInstanceField`.
   A static field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's definition in a carried slice and otherwise fails with `unboundStaticField`.
   The two exceptions are admitted only as an `ldsfld` (`platformConstantKind?`): System.Runtime's `BitConverter.IsLittleEndian`, whose owner's platform definition must state the byte order and which the feature check reads as the profile's endianness constant, and System.Runtime's `string.Empty`, whose owner's platform definition must be a class and which decodes to `ldstr ""`.
-  A static field named through a generic instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation has its own storage.
+  Each closed generic instantiation has its own static storage.
+  A static field named through such an owner fails with `instantiatedStaticField` except inside a [cached delegate](SOUNDNESS-RUNTIME.md#cached-delegates).
+  The decoder must bind the field to its definition and find every use of its token in a complete cache sequence.
+  An unused token, an access outside the sequence or a branch or handler into its interior fails the check.
   The descriptor of the static site at an access must name the instruction's field operand as its `field`.
   For ordinary statics, `Method.ofClosed?` reads the descriptor from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
   It checks a literal against its bytes. An initializer call needs the complete program, where
@@ -485,15 +488,24 @@ static. For each selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2
 audit follows its own scoped TypeRef and forwarding chain. It checks the defining TypeDef's
 generic parameters and the names and signatures of its instance fields in physical declaration
 order.
-For explicit and sequential scalar structs without interfaces, the audit
+For `public-key-tokens`, Lean compares each carried AssemblyRef token with the physical row and
+checks the referenced assembly's name, version, culture and token against its Assembly row.
+Lean derives a signed assembly's token from its full public key. A missing source or target
+image leaves the fact `not covered`.
+For supported explicit and sequential structs without interfaces, the audit
 compares the entire raw layout with the defining TypeDef, ClassLayout, Field and FieldLayout
 rows. It checks instance field signatures and order, packing, declared size and explicit offsets.
+For an enum field, it reads the integer storage from the physical enum definition. For a
+nongeneric struct field, it follows the signature token to its definition and requires exactly
+one layout with that assembly and those enclosing namespace and name columns. The selected
+layout index must match the field. Every row of the same catalog is checked in turn.
 The only supported type attribute is a single `InlineArrayAttribute`. Lean follows its
 CustomAttribute row through MemberRef and TypeRef to the exact System.Runtime AssemblyRef,
 checks the instance constructor signature and compares the positive Int32 in the attribute
 blob with the emitted repeat count. Other type attributes leave the layout uncovered.
-The audit compares each layout an import slot selected with the same rows of the image pinned
-under the recorded implementation digest; a nested struct field leaves those layouts uncovered.
+The audit compares each supported layout an import slot selected with the same rows of the
+image pinned under the recorded implementation digest. Each slot numbers its own selected
+layouts. A missing implementation pin leaves `imported-layouts` marked `not covered`.
 For a supported generic selection, Lean reads the GenericParam and GenericParamConstraint
 rows of each MethodDef and its declaring TypeDef. It resolves the constraint identities,
 including the primitive arguments of a closed local interface, and compares the InterfaceImpl
@@ -570,6 +582,7 @@ output can lose admission without invalidating a theorem over an already admitte
 | Closed `typeof` equality/inequality calls, reference `ceq` and comparison branches | Exact type handles, runtime helper identities, substituted types, result and selected target; all encoded targets validated and no branch into the interior | Forwarding/scoped identity ambiguities, decorated names and arbitrary runtime `System.Type` use remain unsupported. Reference comparison relies on [CoreCLR runtime type equality](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Type.cs) and [GetTypeFromHandle](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/System.Private.CoreLib/src/System/Type.CoreCLR.cs). |
 | `throw new E(...)` | An allowlisted constructor takes literal or null arguments. The [two-string argument exception patterns](OPCODES.md#throws) also admit a literal message and a live parameter name load. Scalar flow checks the declared string type and excludes the receiver. `ArgumentException(string)` also takes the immediate result of the compiled interpolation below. The constructor must immediately precede `throw`. No branch may enter after the first instruction of the combined sequence. | The fold preserves the exception type and throw site. It models no exception object, constructor effects or exhaustion from constructing the exception. An interpolated message still allocates its string. A protected throw is refused. A construction bound to its CoreLib constructor runs that constructor. |
 | Compiled interpolated string `$"...{v}..."` | The sequence starts with `ldloca h`, two `ldc.i4` instructions and a call to System.Runtime's `DefaultInterpolatedStringHandler..ctor(int, int)`. The counts must match the UTF-16 literal length and number of holes. Each `ldloca h` that follows begins a literal segment (`ldstr` and `AppendLiteral(string)`), a hole (`AppendFormatted<T>(T)` on a constant, argument or different local) or the final `ToStringAndClear()` call. `T` must be `char` or a signed or unsigned 8-, 16-, 32- or 64-bit integer. Scalar flow checks that each load supplies the stack width of `T`. The decoder requires at least one hole, binds every call token and rejects branches into the interior. | Handler instructions emit `nop`. Each formatted value is pushed as itself and popped at the next handler address, so argument and local checks still see its load. `ToStringAndClear` emits `newString`, a fresh `System.String` object without characters, which is refused under an explicit heap budget. The handler's code is not run, so the message text is not modelled. Formatting a negative signed value reads the current culture, which [the runtime premises](SOUNDNESS-RUNTIME.md) assume runs no user code. The handler local holds an object slot, and no live instruction outside a fold may load, store or address it. |
+| Cached lambda delegate before `string.Create` | The cache load, `dup`, `brtrue` to the call, `pop`, singleton load, `ldftn`, delegate constructor, `dup` and store to the same cache precede `string.Create` over that delegate type. Both fields belong to the lambda's class. The non-virtual instance target never reads its receiver. No branch or handler enters the interior. | Lean checks the window and the receiver rule. Lean trusts the extractor to check that every cache access in the module uses this window with the same lambda and singleton, and that only the class's unobservable static constructor stores the singleton ([cached delegates](SOUNDNESS-RUNTIME.md#cached-delegates)). Other delegate creation and invocation remain unsupported. |
 | `throw` | Operand-free opcode and the top object reference. Null raises `System.NullReferenceException`. A live object raises its named exception or, for another class whose lineage includes `System.Exception`, its exact runtime class. | A lineage outside `System.Exception` or an unresolved catch identity is inconclusive. [Typed catch and finally handlers](OPCODES.md#throws) run. The `rethrow` opcode is unsupported. |
 
 For a recognized exception constructor, the contract identifies the exception type on the throwing

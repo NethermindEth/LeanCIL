@@ -520,16 +520,26 @@ def MetadataEnv.expectedField (env : MetadataEnv) (token : Nat) (site : FieldSit
     else if isStatic then throw (.unboundStaticField token)
     else throw (.unboundInstanceField token)
 
-/-- Check a `.field` operand: the owner, the field's model index, the type it holds and the
-    name, which must spell the name of the row the token names. -/
+/-- A compiler cache and its receiver can name a generic class in a delegate fold.
+    No static storage descriptor may be derived from these operands. -/
+def cacheFieldCandidate : RawOperand → Bool
+  | .field (.apply ..) _ _ _ true => true
+  | _ => false
+
+/-- Check the field's owner, position, type, static flag and metadata name.
+    The body decoder may defer the ban on generic statics until it checks every use. -/
 def checkFieldOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (owner : TypeExpr)
-    (index : Nat) (fieldType : TypeExpr) (name : MetadataName) (isStatic : Bool) :
+    (index : Nat) (fieldType : TypeExpr) (name : MetadataName) (isStatic : Bool)
+    (deferCache : Bool := false) :
     Except MetadataError TokenFacts := do
   if metadataTableOf token != Table.field && metadataTableOf token != Table.memberRef then
     throw (.unsupportedTable token)
   let site ← env.fieldSite token
   if !name.spells site.name then throw (.operandMismatch token)
-  if isStatic && site.owner.arguments.isSome then throw (.instantiatedStaticField token)
+  if isStatic && site.owner.arguments.isSome &&
+      !(deferCache && site.definition.isSome &&
+        cacheFieldCandidate (.field owner index fieldType name isStatic)) then
+    throw (.instantiatedStaticField token)
   let classOwner := match owner with
     | .object .. => true
     | _ => false

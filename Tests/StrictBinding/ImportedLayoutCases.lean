@@ -34,6 +34,22 @@ theorem extracted : ImportedLayoutsChecked images [slot Extracted.rawLayouts] tr
   decide +kernel
 #print axioms extracted
 
+/-- The unused Stamp field and the layout flags must match the same physical rows as Value. -/
+theorem rawOverlay :
+    let row := Extracted.rawLayout0
+    let rejects := fun layout => Tests.StrictBinding.failsWith
+      (checkLayoutContent images [layout] []) (.layoutMismatch row.identity)
+    LayoutContentChecked images [row] [] true ∧
+    rejects { row with fields := row.fields.take 2 } ∧
+    rejects { row with fields := row.fields.reverse } ∧
+    rejects { row with fields := row.fields.modify 2 fun field =>
+      { field with offset := some 12 } } ∧
+    rejects { row with packing := 8 } ∧
+    rejects { row with declaredSize := 32 } ∧
+    rejects { row with explicit := false } := by
+  decide +kernel
+#print axioms rawOverlay
+
 /-- A forged offset, size, packing or layout kind is refused for its slot; a row of an unpinned
     scope or a slot without rows leaves coverage partial. -/
 theorem forged :
@@ -110,7 +126,8 @@ theorem exactConstructor : lookalikes = some true := by decide +kernel
 /-- Reject malformed attributes before comparing the physical count with any emitted claim. -/
 private def mismatch (bytes : ImageBytes) : Option Bool := do
   let image ← (prepareOne { pinned with image := bytes }).toOption
-  return Tests.StrictBinding.failsWith (physicalLayout [image] buffer.identity buffer.declaration)
+  return Tests.StrictBinding.failsWith
+    (physicalLayout [image] [buffer] buffer.identity buffer.declaration)
     (.layoutMismatch buffer.identity)
 
 /-- Give the second real InlineArray row the same parent as the first. -/

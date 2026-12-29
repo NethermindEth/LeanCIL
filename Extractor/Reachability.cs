@@ -51,10 +51,12 @@ internal static class Reachability
         var typeTests = TypeTests.Analyze(method);
         var throws = Throws.Analyze(method, boundConstructors);
         var interpolations = Interpolations.Analyze(method);
+        var delegates = DelegateCaches.Analyze(method);
         foreach (var handler in method.Body.ExceptionHandlers)
         {
             if (typeTests.Interior.Contains(handler.HandlerStart) || throws.Interior.Contains(handler.HandlerStart) ||
-                interpolations.Interior.Contains(handler.HandlerStart) || TailCalls.IsInterior(handler.HandlerStart))
+                interpolations.Interior.Contains(handler.HandlerStart) ||
+                delegates.Interior.Contains(handler.HandlerStart) || TailCalls.IsInterior(handler.HandlerStart))
             {
                 throw new InvalidDataException(
                     $"Exception handler starts inside a folded sequence: {handler.HandlerStart}");
@@ -106,6 +108,10 @@ internal static class Reachability
                 if (interpolations.Interior.Contains(target))
                 {
                     throw new InvalidDataException($"Branch into a folded interpolated string: {i}");
+                }
+                if (delegates.Interior.Contains(target))
+                {
+                    throw new InvalidDataException($"Branch into a folded delegate cache: {i}");
                 }
             }
 

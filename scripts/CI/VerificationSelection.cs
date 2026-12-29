@@ -14,9 +14,13 @@ internal static class VerificationSelection
     internal sealed record RunDurations(string WorkflowRun, Dictionary<string, double> Suites,
         int SetupSeconds, int LibrarySeconds);
 
-    internal static RunDurations ReadDurations(string? root = null)
+    internal static RunDurations ReadDurations(string? root = null) =>
+        ReadTimings(Path.Combine(root ?? Root, "scripts/CI/verification-durations.json"));
+
+    /// <summary>Per-suite and shared costs from one timing table.</summary>
+    internal static RunDurations ReadTimings(string path)
     {
-        using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(root ?? Root, "scripts/CI/verification-durations.json")));
+        using var data = JsonDocument.Parse(File.ReadAllText(path));
         var durations = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var property in data.RootElement.GetProperty("seconds").EnumerateObject())
         {
@@ -147,66 +151,28 @@ internal static class VerificationSelection
                 throw new InvalidDataException("Missing registered export fixture: " + child);
             inputs.Add(entry.Name, new(entry.Inputs.Append(entry.Script), StringComparer.Ordinal));
         }
+        inputs[VerificationSuites.Replay] =
+            new(VerificationSuites.ReplayChecks.Select(check => check.Script), StringComparer.Ordinal);
+        inputs[VerificationSuites.Packages] =
+            new(VerificationSuites.PackageChecks.Select(check => check.Script), StringComparer.Ordinal)
+            {
+                "Tests/BindingFamilies/Support.lean", "Tests/BindingFamilies/Binding.lean.in",
+                "Tests/BindingFamilies/Bindings.json", "Tests/BindingFamilies/Negative.json"
+            };
         inputs["core"] = new(StringComparer.Ordinal)
         {
             "Examples/Verify.cs", "Examples/Hardware/Hardware.cs", "scripts/Verify.cs",
-            "Tests/LibraryCache.cs", "Tests/InitializedTypes.cs", "Tests/ConsumerVerification.cs",
-            "Tests/ProofBindingCatalog.cs", "Tests/ProofBindingFamilies.cs", "Tests/BindingFamilies/Support.lean",
-            "Tests/BindingFamilies/Binding.lean.in", "Tests/BindingFamilies/Bindings.json",
-            "Tests/BindingFamilies/Negative.json", "Tests/GatePlans.cs", "Tests/PublicProofSurface.lean",
-            "Tests/ProofCostFrontend.cs", "Tests/ConsumerSupportCandidates.cs",
-            "Tests/MethodSelectors.cs", "Tests/MetadataMutator.cs", "Tests/Semantics.lean",
-            "Tests/Automation.lean", "Tests/MethodBinding.lean", "Tests/MethodIdentity.lean",
-            "Tests/StructuralLabels.lean", "Tests/DebugNames.lean", "Tests/MethodContract.lean",
-            "Tests/ConstructContract.lean", "Tests/OutcomeContract.lean", "Tests/Imports.lean",
-            "Tests/LoopOutcome.lean", "Tests/OutcomeEmbedding.lean", "Tests/MethodEmbedding.lean",
-            "Tests/ConfinedFootprints.lean", "Tests/LocalSnapshots.lean", "Tests/ContractConsequence.lean",
-            "Tests/InvocationCertificates.lean", "Tests/ValidCallTransport.lean",
-            "Tests/BufferContents.lean", "Tests/Linking.lean", "Tests/StepFlow.lean", "Tests/RegionRun.lean",
-            "Tests/StoreFacts.lean", "Tests/BatchVerification.cs", "Tests/VerificationCache.cs",
-            "Tests/VerificationReuse.cs", "Tests/SupportExtractionCache.cs", "Tests/SummaryCalls.cs",
-            "Tests/AllocationImports.cs", "Tests/JointReplay.cs", "Tests/BuildReuse.cs",
-            "Tests/EnvironmentLimit.cs", "Tests/ExtractionBatch.cs", "Tests/InstructionIndexes.cs",
-            "Tests/TemplateIndexes.cs", "Tests/OutlineStops.cs", "Tests/ImportIndexes.cs",
-            "Tests/StaticValueIndexes.cs", "Tests/AddressOnlyLocalScaling.cs", "Tests/DecodedOpcodes.cs",
-            "Tests/RuntimeExceptions.lean", "Tests/ProfileContract.lean",
-            "Tests/InstructionEquations.lean", "Tests/CodeAt.lean", "Tests/SimdLanes.lean",
-            "Tests/SegmentContract.lean",
-            "Tests/OperationFacts.lean", "Tests/VectorLocalCalls.lean", "Tests/SimdCarryCalls.lean",
-            "Tests/OperationFactAdapters.lean", "Tests/AggregateMemorySteps.lean", "Tests/BodyDecoding.lean",
-            "Tests/Identity.lean", "Tests/MetadataDecoding.lean",
-            "Tests/MetadataBinding.lean", "Tests/MetadataBuilder.lean", "Tests/ResolutionFacts.lean",
-            "Tests/ValueDecoding.lean", "Tests/DecodedMethod.lean", "Tests/DecodedSummary.lean",
-            "Tests/DecodedSegment.lean", "Tests/LoopSummary.lean",
-            "Tests/ReplayDiagnostics.lean", "Tests/BodyLiteral.lean", "Tests/ReturnOpcode.lean",
-            "Tests/ReturnMetadataBinding.lean", "Tests/ReferenceArrays.lean", "Tests/ArrayFields.lean",
-            "Tests/RetainedNumericLocals.lean", "Tests/ProfileEmbedding.lean", "Tests/FullTransfer.lean",
-            "Tests/Crypto.lean", "Tests/MetadataAssemblies.lean", "Tests/PinnedIndexScaling.lean",
-            "Tests/PinnedIndexScaling/Construction.lean",
-            "Tests/FieldRef.lean", "Tests/FieldShape.lean", "Tests/RuntimeModels.lean",
-            "Tests/PlatformDefinitions.lean", "Tests/BitModels.lean", "Tests/SpanHomes.lean",
-            "Tests/TruncatingConversions.lean"
+            "Tests/MethodSelectors.cs", "Tests/MetadataMutator.cs"
         };
         inputs["core"].UnionWith(new[] { "Add", "AddModel", "DecodedAdd", "Choose", "Calls", "CallsSummary",
             "CountCallsSummary", "IdentitySummary", "RepeatedSummary", "VectorSummary", "Alias", "Struct",
             "StructCopy", "LargeStruct", "PastEnd", "WrongAdd", "Escape", "Hardware", "StaticData" }
             .Select(name => $"Examples/Proofs/{name}.lean"));
-        inputs["core"].Add("Tests/ModularStatics.lean");
         // Core builds the Tests library, so every module Tests.lean imports is one of its inputs.
         inputs["core"].Add("Tests.lean");
         inputs["docs"].UnionWith(WalkthroughInputs(root));
-        inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
-            "Throws", "SpanTables", "StaticValues", "StaticArrays", "StaticScalarValues", "TranslationAudit",
-            "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement",
-            "Lists", "ClassStructFields", "ReadOnlyMemories", "ExceptionClasses" }
-            .Select(name => $"Tests/{name}.cs"));
-        inputs["evidence"].Add("Examples/Proofs/Percent.lean");
-        inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",
-            "ThrowEvidence", "SpanEvidence", "StaticValueEvidence", "LayoutCoverage", "ImportEvidence", "ImportedLayouts", "AssemblyPins",
-            "BodyEncoding", "CallDecoding", "PercentRuntime", "PercentRuntime/Source",
-            "PercentRuntime/Startup", "PercentRuntime/Program", "CompiledPercent/Proof", "ExceptionConstructor/Proof",
-            "ExceptionLineage" }
-            .Select(name => $"Tests/{name}.lean"));
+        inputs["evidence-calls"].UnionWith(["Examples/Proofs/Percent.lean",
+            "Tests/CompiledPercent/Proof.lean", "Tests/ExceptionConstructor/Proof.lean"]);
         inputs["imports"].UnionWith(["Tests/ContractClosure.lean", "Tests/ContractImports/Lib.leancil.contracts", "Tests/ContractImports/ImportFixture.lean", "Tests/ContractImports/Caller.lean",
             "Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs", "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);
         inputs["interfaces"].UnionWith(["Tests/InterfaceContracts/Contracts.lean", "Tests/InterfaceContracts/SizeLimit.lean",
@@ -376,13 +342,21 @@ internal static class VerificationSelection
         return reachable;
     }
 
+    // Hardware and extractor changes affect whole families. A fixture edit follows its own input edges.
+    static string[] FamilySuites(IEnumerable<string> roots)
+    {
+        var suites = VerificationSuites.Names();
+        return roots.SelectMany(root => suites.Where(name =>
+            name == root || name.StartsWith(root + "-", StringComparison.Ordinal))).ToArray();
+    }
+
     static bool TrySelectScopedSubsystem(string root, string path,
         IReadOnlyDictionary<string, HashSet<string>> inputs, HashSet<string> manual,
         Lazy<HashSet<string>> ambientCil, Lazy<string[]> exportSuites, out string[] scoped)
     {
         if (SimdIsaLeafModules.Contains(path))
         {
-            scoped = SimdIsaSuites;
+            scoped = FamilySuites(SimdIsaSuites);
             return true;
         }
         if (path.StartsWith("CIL/", StringComparison.Ordinal) && path.EndsWith(".lean", StringComparison.Ordinal) &&
@@ -402,17 +376,17 @@ internal static class VerificationSelection
         {
             var owners = inputs.Where(pair => !manual.Contains(pair.Key) && pair.Value.Contains(path))
                 .Select(pair => pair.Key);
-            scoped = [.. StrictBindingBaseSuites, .. exportSuites.Value, .. owners];
+            scoped = [.. FamilySuites(StrictBindingBaseSuites), .. exportSuites.Value, .. owners];
             return true;
         }
         if (IsolatedExtractorSuites.TryGetValue(path, out var extractorSuites))
         {
-            scoped = extractorSuites;
+            scoped = FamilySuites(extractorSuites);
             return true;
         }
         if (IsolatedContractExportFiles.Contains(path))
         {
-            scoped = ["blockers", "cli", "core", "docs", "evidence", "imports", .. exportSuites.Value];
+            scoped = FamilySuites(["blockers", "cli", "core", "docs", "evidence", "imports", .. exportSuites.Value]);
             return true;
         }
         scoped = [];
