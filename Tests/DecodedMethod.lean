@@ -419,7 +419,7 @@ theorem dead_call_bytes_refused {pins : List AssemblyPin} {platform : PlatformTa
     (decodes : BodyDecodes pins platform assembly body raw [] signature imports)
     (invalid : raw = ordinaryStaticRaw ∨ raw = wrongTailRaw) :
     Method.ofBody? .scalar {} [] (raw.code.mapIdx fun pc _ => pc == 0) body raw [] = none := by
-  rw [Method.ofBody?_of_decodes decodes]
+  rw [Method.ofBody?_of_decodes (externalCalls := []) decodes]
   rcases invalid with rfl | rfl <;> decide +kernel
 #print axioms dead_call_bytes_refused
 

@@ -74,9 +74,6 @@ internal sealed class CallAssumptions
 
     internal EffectInput? Effects { get; private set; }
 
-    /// <summary>Whether this scope explicitly enables effect-only operand forms.</summary>
-    internal static bool HasEffects => active?.requested.Values.Any(item => item.Effect) == true;
-
     /// <summary>Bind the selections to this extraction's exact assembly references.</summary>
     internal IDisposable Activate(PinnedAssemblies pins)
     {
@@ -102,7 +99,9 @@ internal sealed class CallAssumptions
     /// <summary>Opaque interface receivers preserve the existing parameter-only admission.</summary>
     internal static bool Opaque(TypeReference type) => active?.Receives(type) == true;
 
-    /// <summary>Only the explicitly selected runtime Object root gains ordinary value admission.</summary>
+    /// <summary>
+    /// An explicitly selected exact runtime Object root; value admission also requires reached effects.
+    /// </summary>
     internal static bool OpaqueRoot(TypeReference type) =>
         type.MetadataType == MetadataType.Object && type is not TypeSpecification &&
         active?.opaqueRoots.Contains(type.FullName) == true &&

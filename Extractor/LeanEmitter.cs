@@ -357,7 +357,8 @@ internal static class LeanEmitter
             var featureCertificate = Reachability.Certify(m, profile, boundSites);
             var reachable = featureCertificate.Keys.ToHashSet();
             if (foldedThrows is not null) Throws.CollectFoldedSites(m, reachable, boundSites, foldedThrows);
-            var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites);
+            var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites,
+                externalOperands: importResolution?.HasEffects == true);
             var parameterIndices = ParameterStorage.Analyze(m, reachable);
             var dispatch = scalarCertificate.Dispatch;
             LocalKind KindOf(TypeReference type, int? local = null) => dispatch.Kind(type, local) ??

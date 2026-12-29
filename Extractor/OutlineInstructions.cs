@@ -18,7 +18,8 @@ internal static class OutlineInstructions
         layouts ??= new(m.Module, profile.Architecture);
         layouts.Require(m.Module, profile.Architecture);
         var reachable = nativeOperands is null || parameterHomes is null ? Reachability.Analyze(m, profile) : null;
-        nativeOperands ??= NativeOperands.Certify(m, reachable!, profile);
+        nativeOperands ??= NativeOperands.Certify(m, reachable!, profile,
+            externalOperands: imports?.HasEffects == true);
         if (i.OpCode.Code is Code.Calli or Code.Ldftn) return;
         // Handler tables carry method pointers and cannot supply numeric array outline steps.
         if (i.OpCode.Code == Code.Ldelem_Any && InstructionOperands.MethodTableLoad(i, nativeOperands))

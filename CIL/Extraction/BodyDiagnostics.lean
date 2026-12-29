@@ -37,9 +37,9 @@ def bodyDifference (decoded : DecodedBody) (body : BodyEvidence) (method : RawMe
 
 /-- The decoding error, mismatching field or kernel reduction failure for the named method. -/
 def describeBodyFailure (signature : String) (body : BodyEvidence) (method : RawMethod)
-    (arguments : List TypeExpr) : String :=
+    (arguments : List TypeExpr) (externalOperands := false) : String :=
   let lead := s!"Method {signature}: the decoded method does not match its body bytes or metadata"
-  match checkBody body method arguments with
+  match checkBody body method arguments externalOperands with
   | .error error => s!"{lead}: {repr error}"
   | .ok decoded =>
     match bodyDifference decoded body method with
@@ -60,11 +60,13 @@ elab "cil_body_decodes" : tactic => do
       | throw kernelFailure
     let some typeArguments := arguments[2]?
       | throw kernelFailure
+    let some externalOperands := arguments[3]?
+      | throw kernelFailure
     let stem := bodyName.getString!
     let signatureName := Name.mkStr bodyName.getPrefix ((stem.dropEnd 4).toString ++ "Signature")
     let message ← unsafe evalExpr String (mkConst ``String)
       (mkAppN (mkConst ``describeBodyFailure)
-        #[mkConst signatureName, arguments[0]!, arguments[1]!, typeArguments])
+        #[mkConst signatureName, arguments[0]!, arguments[1]!, typeArguments, externalOperands])
     throwError message
 
 end CIL.Extraction

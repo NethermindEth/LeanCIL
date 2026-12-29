@@ -1285,10 +1285,11 @@ private def namedIn (scope name : String) (kind : Extraction.TypeKind) (pinned :
 theorem local_reference_admission :
     let receiverType := ResolvedType.named
       { namedIn "L" "I" .interfaceType with parts := [[], bytesOf "I"] }
-    pairFrame.admitsLocal (.primitive 0x1C) (.object "C" "System.Object") &&
-      !pairFrame.admitsLocal (.primitive 0x1C) (.object "Other" "System.Object") &&
+    !pairFrame.admitsLocal (.primitive 0x1C) (.object "C" "System.Object") &&
+      pairFrame.admitsLocal (.primitive 0x1C) (.object "C" "System.Object") true &&
+      !pairFrame.admitsLocal (.primitive 0x1C) (.object "Other" "System.Object") true &&
       pairFrame.admitsParameter receiverType (.object "L" "I") &&
-      !pairFrame.admitsLocal receiverType (.object "L" "I") := by decide +kernel
+      !pairFrame.admitsLocal receiverType (.object "L" "I") true := by decide +kernel
 #print axioms local_reference_admission
 
 /-- A modified open parameter binds the modifier and the variable inside the reference. -/

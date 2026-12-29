@@ -406,13 +406,13 @@ private def storedReferences (type : TypeExpr) : List ScalarKind :=
     bytes, `word64` or `native` for 8), so `classFieldStore` never meets a word of the other
     width; the step resolves the slot and faults on a field type without one. -/
 private def classFieldMatches (previous : Option RawInstruction) (instruction : RawInstruction)
-    (stack : List ScalarKind) (emitted : Instruction) (skipEncoding symbolicFields : Bool) :
+    (stack : List ScalarKind) (emitted : Instruction) (skipEncoding externalOperands : Bool) :
     Bool :=
   (skipEncoding || valueEncodingMatches previous instruction emitted) && match emitted, stack with
   | .ldfld _, receiver :: _ => receiver ∈ [.object, .nullObject]
   | .ldflda field, receiver :: _ =>
     ((field.type matches .aggregate ..) ||
-      (symbolicFields && (objectFieldShape field.type).isSome)) &&
+      (externalOperands && (objectFieldShape field.type).isSome)) &&
       receiver ∈ [.object, .nullObject]
   | .stfld field, value :: receiver :: _ =>
     receiver ∈ [.object, .nullObject] &&
@@ -459,7 +459,7 @@ def readOnlyDecodedMatches (previous : Option RawInstruction) (instruction : Raw
 def scalarEmissionMatches (role : Option FoldRole)
     (previous : Option RawInstruction) (instruction : RawInstruction)
     (stack : List ScalarKind) (emitted : Instruction) (skipEncoding := false)
-    (symbolicFields := false) : Bool :=
+    (externalOperands := false) : Bool :=
   if instruction.opcode == 0xFE19 || invalidPredecessor previous instruction then false
   else if role matches some (.interpolation _) then emitted matches .nop
   else if role matches some .freshString then emitted matches .newString
@@ -496,7 +496,7 @@ def scalarEmissionMatches (role : Option FoldRole)
     stringLiteralMatches role instruction emitted
   else if instanceFieldSite instruction emitted then
     if classOwned instruction then
-      classFieldMatches previous instruction stack emitted skipEncoding symbolicFields
+      classFieldMatches previous instruction stack emitted skipEncoding externalOperands
     else structFieldMatches previous instruction stack emitted skipEncoding
   else if scalarCovered instruction.opcode then
     scalarOpMatches previous instruction stack emitted skipEncoding
@@ -741,7 +741,7 @@ private def singletonGetter (raw : RawMethod) : Bool :=
     through `locals`. -/
 private def pushedKind (raw : RawMethod)
     (context : NativeDispatchContext) (locals : ScalarLocals)
-    (instruction : RawInstruction) : Option ScalarKind := do
+    (instruction : RawInstruction) (externalOperands : Bool) : Option ScalarKind := do
   match argumentOperation instruction with
   | some (.load index) => argumentKind raw context index
   | _ =>
@@ -779,7 +779,8 @@ private def pushedKind (raw : RawMethod)
       if instruction.opcode == 126 && type.objectApplication then
         if static && type == raw.returnType && singletonGetter raw then return .object else none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
-          opaqueFieldType type && !rootObjectType type && (arrayPoolElement type).isNone &&
+          opaqueFieldType type && !(externalOperands && rootObjectType type) &&
+          (arrayPoolElement type).isNone &&
           (listElement type).isNone then
         return .opaque
       return scalarType type
@@ -797,7 +798,8 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (role : Option FoldRole := none)
     (context : NativeDispatchContext := {})
     (locals : ScalarLocals := .ofLists raw context)
-    (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
+    (previous : Option RawInstruction := none)
+    (externalOperands := false) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
   -- The handler follows its emitted stack effects. A following newobj still checks its input.
   if opcode != 115 && (role matches some (.interpolation _)) then
@@ -1019,7 +1021,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
   if pops > stack.length then none else
     if pushes == 0 then return stack.drop pops
     else if pushes == 1 then
-      return (← pushedKind raw context locals instruction) :: stack.drop pops
+      return (← pushedKind raw context locals instruction externalOperands) :: stack.drop pops
     else none
 
 /-- A `stloc` of a 64-bit or native value into a 32-bit local, emitted as a store to that
@@ -1077,7 +1079,7 @@ def scalarClauseFits (raw : RawMethod) (pc : Nat) (stack : List ScalarKind) : Bo
     `decodedValueSite` skips the raw value comparison, which the decoded code equation implies. -/
 private def checkScalarSite (raw : RawMethod)
     (context : NativeDispatchContext) (locals : ScalarLocals) (rawAt : Nat → Option RawInstruction)
-    (symbolicFields : Bool)
+    (externalOperands : Bool)
     (successor : List ScalarKind → Nat → Bool) :
     (RawInstruction × Option FoldRole) × Nat → Option FeatureState → Option (List ScalarKind) →
       Instruction → Bool
@@ -1089,9 +1091,10 @@ private def checkScalarSite (raw : RawMethod)
       indirectSiteWindow rawAt pc instruction emitted skipEncoding &&
       readOnlyPrefixMatches (rawAt (pc + 1)) instruction &&
       scalarEmissionMatches role (rawBefore rawAt pc) instruction stack emitted
-        skipEncoding symbolicFields &&
+        skipEncoding externalOperands &&
       (scalarStoreFault raw instruction stack emitted locals ||
-      match scalarTransfer raw instruction stack role context locals (rawBefore rawAt pc),
+      match scalarTransfer raw instruction stack role context locals
+          (rawBefore rawAt pc) externalOperands,
           featureSuccessors role pc instruction feature.stack with
       | some after, some successors =>
         successors.all (successor after)
@@ -1101,7 +1104,8 @@ private def checkScalarSite (raw : RawMethod)
 /-- The scalar certificate covers exactly the feature-reachable pcs, starts with an empty
     stack, and passes every site check. -/
 def ScalarFlowValid (raw : RawMethod) (features : FeatureCertificate)
-    (certificate : ScalarCertificate) (code : List Instruction) (symbolicFields := false) : Prop :=
+    (certificate : ScalarCertificate) (code : List Instruction)
+    (externalOperands := false) : Prop :=
   let context := nativeDispatchContext raw (features.map Option.isSome)
   let locals := ScalarLocals.indexed raw context
   let rawAt := (FlowIndex.ofList raw.code).get?
@@ -1109,7 +1113,7 @@ def ScalarFlowValid (raw : RawMethod) (features : FeatureCertificate)
     raw.code.length = code.length ∧
   certificate[0]? = some (some []) ∧
   all3Flow (fun lookup instruction (feature, stack) emitted =>
-      checkScalarSite raw context locals rawAt symbolicFields
+      checkScalarSite raw context locals rawAt externalOperands
         (fun after target => match lookup target with
           | some (some _, incoming) => incoming == some after
           | _ => false) instruction feature stack emitted)
@@ -1118,8 +1122,8 @@ def ScalarFlowValid (raw : RawMethod) (features : FeatureCertificate)
 
 instance (raw : RawMethod) (features : FeatureCertificate)
     (certificate : ScalarCertificate)
-    (code : List Instruction) (symbolicFields : Bool) :
-    Decidable (ScalarFlowValid raw features certificate code symbolicFields) :=
+    (code : List Instruction) (externalOperands : Bool) :
+    Decidable (ScalarFlowValid raw features certificate code externalOperands) :=
   inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _ ∧ _))
 
 /-- Pairing feature and scalar states preserves both the reachability and exact stack
@@ -1147,14 +1151,14 @@ theorem scalarSuccessor_zip (features : FeatureCertificate)
     slots read from the metadata lists at each site. -/
 theorem ScalarFlowValid_iff_list (raw : RawMethod)
     (features : FeatureCertificate)
-    (certificate : ScalarCertificate) (code : List Instruction) (symbolicFields := false) :
-    ScalarFlowValid raw features certificate code symbolicFields ↔
+    (certificate : ScalarCertificate) (code : List Instruction) (externalOperands := false) :
+    ScalarFlowValid raw features certificate code externalOperands ↔
       raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
       raw.code.length = code.length ∧ certificate[0]? = some (some []) ∧
       all3 (fun (instruction, feature) stack emitted =>
           checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
             (ScalarLocals.ofLists raw (nativeDispatchContext raw (features.map Option.isSome)))
-            (fun target => raw.code[target]?) symbolicFields
+            (fun target => raw.code[target]?) externalOperands
             (fun after target => match features[target]? with
             | some (some _) => certificate[target]? == some (some after)
             | _ => false)
@@ -1196,12 +1200,12 @@ private theorem decodedValue_redundant {previous : Option RawInstruction}
     value comparison would succeed, so the scalar check equals the one that compares it. -/
 private theorem decodedEmission_eq (role : Option FoldRole) (previous : Option RawInstruction)
     (instruction : RawInstruction) (stack : List ScalarKind) (emitted : Instruction)
-    (symbolicFields : Bool)
+    (externalOperands : Bool)
     (same : decodedValueSite instruction role emitted = true →
       Instruction.ofRaw? previous instruction = some emitted) :
     scalarEmissionMatches role previous instruction stack emitted
-        (decodedValueSite instruction role emitted) symbolicFields =
-      scalarEmissionMatches role previous instruction stack emitted false symbolicFields := by
+        (decodedValueSite instruction role emitted) externalOperands =
+      scalarEmissionMatches role previous instruction stack emitted false externalOperands := by
   have redundant := decodedValue_redundant same
   delta scalarEmissionMatches scalarOpMatches arrayMatches classFieldMatches structFieldMatches
     readOnlyDecodedMatches
@@ -1273,8 +1277,8 @@ private theorem decodedSite_same {raw : RawMethod} {code : List Instruction}
 /-- Every reachable pc passes its scalar site check. -/
 private theorem ScalarFlowValid.site_at {raw : RawMethod} {features : FeatureCertificate}
     {certificate : ScalarCertificate} {code : List Instruction}
-    {symbolicFields : Bool}
-    (valid : ScalarFlowValid raw features certificate code symbolicFields)
+    {externalOperands : Bool}
+    (valid : ScalarFlowValid raw features certificate code externalOperands)
     {pc : Nat} {instruction : RawInstruction} {role : Option FoldRole} {feature : FeatureState}
     {stack : List ScalarKind} {emitted : Instruction}
     (rawAt : raw.code[pc]? = some instruction)
@@ -1283,7 +1287,7 @@ private theorem ScalarFlowValid.site_at {raw : RawMethod} {features : FeatureCer
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
     checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
       (ScalarLocals.indexed raw (nativeDispatchContext raw (features.map Option.isSome)))
-      (FlowIndex.ofList raw.code).get? symbolicFields
+      (FlowIndex.ofList raw.code).get? externalOperands
       (fun after target => match (features.zip certificate)[target]? with
         | some (some _, incoming) => incoming == some after
         | _ => false)
@@ -1305,8 +1309,8 @@ private theorem ScalarFlowValid.site_at {raw : RawMethod} {features : FeatureCer
 theorem ScalarFlowValid.instruction_checked {raw : RawMethod}
     {features : FeatureCertificate}
     {certificate : ScalarCertificate} {code : List Instruction}
-    {symbolicFields : Bool}
-    (valid : ScalarFlowValid raw features certificate code symbolicFields)
+    {externalOperands : Bool}
+    (valid : ScalarFlowValid raw features certificate code externalOperands)
     {live : Nat → Bool} {decodeSite : SiteDecoder}
     (codeDecodes : code = Instruction.ofRawCode none raw.code
       (Instruction.withSiteDecoder (foldRoles raw.code).toArray live decodeSite))
@@ -1317,9 +1321,9 @@ theorem ScalarFlowValid.instruction_checked {raw : RawMethod}
     (featureAt : features[pc]? = some (some feature))
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
     scalarEmissionMatches role (rawBefore (raw.code[·]?) pc) instruction stack emitted
-      false symbolicFields =
+      false externalOperands =
       true := by
-  rw [← decodedEmission_eq _ _ _ _ _ symbolicFields
+  rw [← decodedEmission_eq _ _ _ _ _ externalOperands
     (decodedSite_same codeDecodes rawAt roleAt emittedAt)]
   have checked := valid.site_at rawAt roleAt featureAt stackAt emittedAt
   simp only [checkScalarSite, Bool.and_eq_true] at checked
@@ -1332,8 +1336,8 @@ theorem ScalarFlowValid.instruction_checked {raw : RawMethod}
 theorem ScalarFlowValid.indirect_checked {raw : RawMethod}
     {features : FeatureCertificate}
     {certificate : ScalarCertificate} {code : List Instruction}
-    {symbolicFields : Bool}
-    (valid : ScalarFlowValid raw features certificate code symbolicFields)
+    {externalOperands : Bool}
+    (valid : ScalarFlowValid raw features certificate code externalOperands)
     {live : Nat → Bool} {decodeSite : SiteDecoder}
     (codeDecodes : code = Instruction.ofRawCode none raw.code
       (Instruction.withSiteDecoder (foldRoles raw.code).toArray live decodeSite))
@@ -1361,8 +1365,8 @@ theorem ScalarFlowValid.indirect_checked {raw : RawMethod}
     entry is exactly the transferred stack. -/
 theorem ScalarFlowValid.transfer_at {raw : RawMethod} {features : FeatureCertificate}
     {certificate : ScalarCertificate} {code : List Instruction}
-    {symbolicFields : Bool}
-    (valid : ScalarFlowValid raw features certificate code symbolicFields)
+    {externalOperands : Bool}
+    (valid : ScalarFlowValid raw features certificate code externalOperands)
     {pc : Nat} {instruction : RawInstruction} {role : Option FoldRole}
     {feature : Option FeatureState} {stack : List ScalarKind} {emitted : Instruction}
     (rawAt : raw.code[pc]? = some instruction)
@@ -1372,10 +1376,11 @@ theorem ScalarFlowValid.transfer_at {raw : RawMethod} {features : FeatureCertifi
     ∃ state, feature = some state ∧ (scalarStoreFault raw instruction stack emitted = true ∨
       ∃ after successors, scalarTransfer raw instruction stack role
           (nativeDispatchContext raw (features.map Option.isSome))
-          (previous := rawBefore (raw.code[·]?) pc) = some after ∧
+          (previous := rawBefore (raw.code[·]?) pc)
+          (externalOperands := externalOperands) = some after ∧
         featureSuccessors role pc instruction state.stack = some successors ∧
         ∀ target ∈ successors, certificate[target]? = some (some after)) := by
-  have sites := ((ScalarFlowValid_iff_list raw features certificate code symbolicFields).mp
+  have sites := ((ScalarFlowValid_iff_list raw features certificate code externalOperands).mp
     valid).2.2.2.2
   have pairAt : ((raw.code.zip (foldRoles raw.code)).zipIdx.zip features)[pc]? =
       some (((instruction, role), pc), feature) := by
@@ -1408,11 +1413,11 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
     {features : FeatureCertificate} {reachable : List Bool} {body : Method}
     {scalars : ScalarCertificate} {types : List DispatchType} {methods : List SpecializedMethod}
     {imports : List ImportSlot} {modelled : CallOpcode × MethodRef → Bool}
-    {symbolicFields : Bool}
+    {externalOperands : Bool}
     (prefixes : rawPrefixesValid raw.returnType raw.code = true)
     (featureFlow : FeatureFlowValid layouts constants linkAt raw profile features reachable
       body.code)
-    (scalarFlow : ScalarFlowValid raw features scalars body.code symbolicFields)
+    (scalarFlow : ScalarFlowValid raw features scalars body.code externalOperands)
     (calls : ManagedCallsValid methods imports modelled (lowerConstrainedRaw types raw)
       reachable body)
     (constrained : ConstrainedCallsValid types methods raw reachable body)
@@ -1438,7 +1443,7 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
       ∀ decoded, Instruction.ofRole? role previous instruction = some decoded →
         featureOpMatchesAt layouts raw (some role) instruction decoded previous = true ∧
         scalarEmissionMatches (some role) previous instruction stack decoded
-          false symbolicFields = true := by
+          false externalOperands = true := by
   have feature := featureFlow.instruction_checked codeDecodes rawAt roleAt featureAt codeAt
   have scalar := scalarFlow.instruction_checked codeDecodes rawAt roleAt featureAt stackAt codeAt
   have bound : Instruction.ofRole? role (rawBefore (raw.code[·]?) pc) instruction =

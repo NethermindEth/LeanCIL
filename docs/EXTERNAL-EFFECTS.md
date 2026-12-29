@@ -65,8 +65,10 @@ and rejects drift. The decoded method records its explicit external-call declara
 Identity schema 5 records resolved `assumedCalls` and replayable `callAssumptions`, alongside
 the selection-file pin. The Lean decoder checks the original call shape and metadata; it does
 not erase a call, substitute an arbitrary implementation, or grant a runtime guarantee from a digest.
-Root `System.Object` field loads now retain the object-reference scalar kind needed by
-object locals. Unnamed generic class fields remain opaque.
+Only reached, checked effect bindings enable external operand admission. Within that extraction,
+exact root `System.Object` field loads can retain the object-reference kind needed by object locals.
+Without that capability, field classification and local metadata admission retain ordinary behavior.
+An unused manifest selection does not enable these extensions. Unnamed generic class fields remain opaque.
 
 Call admission is separate from runtime semantics. Managed links, builtin models and external
 declarations have distinct claims in `CIL.Extraction.CallAdmission`. A declaration never makes
@@ -149,10 +151,11 @@ provide the boundary needed for a consumer-owned Wait/Pulse model.
 optional imported target. The target must lie in the declared import range, never among
 extracted managed bodies. Closed/raw/body decoding carries the same bindings explicitly.
 Layout environments and builtin model resolution are unchanged.
-`ScalarFlowValid` and `scalarEmissionMatches` retain their default refusal of scalar class-field
-addresses; validated methods opt into symbolic field operands only when they carry external
-declarations. Scalar encoding facts expose that same flag rather than silently weakening
-the ordinary guarantee. The optional driver never turns a symbolic field into a byte pointer.
+`ScalarFlowValid`, `scalarEmissionMatches` and local metadata checks default to ordinary operand
+admission. Validated methods derive their external-operand capability from the same explicit
+effect declarations for scalar transfer, field-address checks and local decoding. The native
+extractor derives its matching capability from reached bindings, not a process-wide effect switch.
+The optional driver never turns a symbolic field into a byte pointer.
 
 `FrameAction` parameterizes its operand stack, defaulting to the original `List Value`.
 The shared loop accepts an instruction/operand backend; ordinary `runFaulting` and

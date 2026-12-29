@@ -19,7 +19,7 @@ internal static class ScalarEvidence
     };
 
     internal static void Emit(StringBuilder lean, MethodDefinition method, int number,
-        NativeOperands.Certificate certificate, string? objectProof, bool symbolicFields)
+        NativeOperands.Certificate certificate, string? objectProof, bool externalOperands)
     {
         IEnumerable<string> states = method.Body.Instructions.Select(instruction =>
             certificate.Incoming.TryGetValue(instruction, out NativeOperands.StackType[]? stack)
@@ -28,16 +28,16 @@ internal static class ScalarEvidence
             "Option (List Extraction.ScalarKind)", states);
         var calls = method.Body.Instructions.Count(instruction =>
             instruction.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj or Code.Calli);
-        EmitInstructionChecks(lean, number, method.Body.Instructions.Count, calls, objectProof, symbolicFields);
+        EmitInstructionChecks(lean, number, method.Body.Instructions.Count, calls, objectProof, externalOperands);
     }
 
     // The checks share the closed operands in one decision when object shapes are not supplied as named facts.
     static void EmitInstructionChecks(StringBuilder lean, int number, int instructions, int calls,
-        string? objectProof, bool symbolicFields)
+        string? objectProof, bool externalOperands)
     {
         var method = $"method{number}";
         var flow = $"{method}Closed {method}FeatureStates {method}ScalarStates {method}.code";
-        var scalar = $"Extraction.ScalarFlowValid {flow}{(symbolicFields ? " true" : "")}";
+        var scalar = $"Extraction.ScalarFlowValid {flow}{(externalOperands ? " true" : "")}";
         var objects = $"Extraction.ObjectOperandsValid {method}Closed {method}Reachable {method}";
         var heartbeats = LeanEmitter.InstructionCheckHeartbeats(instructions, calls);
         if (heartbeats > LeanEmitter.InstructionCheckHeartbeats(0, 0))

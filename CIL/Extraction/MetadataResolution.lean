@@ -1638,11 +1638,16 @@ def Frame.admitsParameter (frame : Frame) (type : ResolvedType) (expr : TypeExpr
         declarationMatches name.levels named.parts && !named.fixedStorage
   | _, _ => frame.admits type expr
 
-/-- Locals can hold the exact root Object, but opaque interface admission stays parameter-only. -/
-def Frame.admitsLocal (frame : Frame) (type : ResolvedType) (expr : TypeExpr) : Bool :=
-  match type with
-  | .primitive 0x1C => frame.admitsParameter type expr
-  | _ => frame.admits type expr
+/-- Selected external operands can hold the exact root Object in locals, never opaque interfaces. -/
+def Frame.admitsLocal (frame : Frame) (type : ResolvedType) (expr : TypeExpr)
+    (externalOperands := false) : Bool :=
+  if externalOperands && (type matches .primitive 0x1C) then frame.admitsParameter type expr
+  else frame.admits type expr
+
+/-- Without external operands, local metadata uses exactly ordinary type admission. -/
+theorem Frame.admitsLocal_ordinary (frame : Frame) (type : ResolvedType) (expr : TypeExpr) :
+    frame.admitsLocal type expr false = frame.admits type expr := rfl
+#print axioms Frame.admitsLocal_ordinary
 
 /-- Whether the extractor's type names the type a class instance field holds: as `admits` does,
     or as an object for any class or interface, since the slot keeps a reference never read

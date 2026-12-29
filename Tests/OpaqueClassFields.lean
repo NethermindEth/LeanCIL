@@ -171,21 +171,28 @@ private def fieldRef (index : Nat) (type : TypeExpr) (name : MetadataName) : Fie
 
 /-- `this.F = other.F` for the field `F`, retaining its object or opaque reference kind. -/
 private def copies (index : Nat) (type : TypeExpr) (name : MetadataName)
-    (kind : ScalarKind := .opaque) : Bool :=
+    (kind : ScalarKind := .opaque) (externalOperands := false) : Bool :=
   let operand := field index type name
   let raw := method [i 2, i 3, i 123 operand, i 125 operand, i 42]
   let reference := fieldRef index type name
   decide (ScalarFlowValid raw [unknown 0, unknown 1, unknown 2, unknown 2, unknown 0]
     [some [], some [.object], some [.object, .object], some [kind, .object], some []]
-    [.ldarg 0, .ldarg 1, .ldfld reference, .stfld reference, .ret])
+    [.ldarg 0, .ldarg 1, .ldfld reference, .stfld reference, .ret] externalOperands)
 
-/-- Root-object fields retain object identity; unnamed generic fields retain opaque references. -/
+/-- Ordinary root-object and unnamed generic fields retain opaque references. -/
 theorem opaque_fields_copied :
-    copies 0 systemObject name!"O" .object = true ∧
+    copies 0 systemObject name!"O" = true ∧
     copies 1 (classOf listName [int32]) name!"L" = true ∧
     copies 2 (classOf "System.Collections.Generic.IList`1" [int32]) name!"I" = true ∧
     copies 3 (classOf "System.Func`1" [int32]) name!"F" = true := by decide +kernel
 #print axioms opaque_fields_copied
+
+/-- Root-object field loads change kind only when external operands are explicitly admitted. -/
+theorem root_object_kind_is_opt_in :
+    copies 0 systemObject name!"O" .object = false ∧
+    copies 0 systemObject name!"O" .object true = true ∧
+    copies 0 systemObject name!"O" .opaque true = false := by decide +kernel
+#print axioms root_object_kind_is_opt_in
 
 /-- Whether `stfld` of the field at `index` holding `type` takes `value` on an object. -/
 private def stores (index : Nat) (type : TypeExpr) (name : MetadataName) (value : ScalarKind) :

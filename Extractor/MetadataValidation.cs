@@ -1186,6 +1186,17 @@ internal static class MetadataValidation
         var boundConstructors = ManagedConstructorPackage.Bound(methods, profile, imports?.SlotCount ?? 0);
         foreach (var method in methods)
         {
+            if (imports is { Assumptions.Effects: not null, HasEffects: false })
+            {
+                var types = method.Parameters.Select(parameter => parameter.ParameterType)
+                    .Concat(method.Body.Variables.Select(local => local.VariableType))
+                    .Prepend(MethodReturns.Runtime(method.ReturnType));
+                foreach (var type in types)
+                    if (CallAssumptions.OpaqueRoot(type.GetElementType()))
+                        Check(method, null, () => throw new InvalidDataException(
+                            "An opaque runtime Object value requires a reached effect binding: " + type.FullName),
+                            named: true);
+            }
             var constructorSites = boundConstructors(method);
             NativeOperands.Certificate? nativeOperands = null;
             Dictionary<int, int>? parameterHomes = null;
@@ -1193,7 +1204,8 @@ internal static class MetadataValidation
             if (!Check(method, null, Hiding("this method's instruction translations", () =>
                 {
                     reachable = Reachability.Analyze(method, profile, constructorSites);
-                    nativeOperands = NativeOperands.Certify(method, reachable, profile, constructorSites);
+                    nativeOperands = NativeOperands.Certify(method, reachable, profile, constructorSites,
+                        externalOperands: imports?.HasEffects == true);
                     parameterHomes = ParameterStorage.IndexHomes(ParameterStorage.Analyze(method, reachable), method.Body.Variables.Count);
                 }), named: true))
                 continue;

@@ -162,7 +162,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         if (ObjectTypes.Candidate(operand.DeclaringType))
         {
             var operation = ObjectTypes.FieldOperation(operand, field, code == Code.Stfld,
-                code == Code.Ldflda, layouts);
+                code == Code.Ldflda, layouts, externalOperands: imports?.HasEffects == true);
             if (code == Code.Ldflda && operation.Kind != ClassViews.FieldKind.Aggregate &&
                 (operation.Kind != ClassViews.FieldKind.Word || imports?.HasEffects != true))
                 throw new InvalidDataException("A symbolic class-field address requires a scalar field " +

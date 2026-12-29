@@ -608,7 +608,8 @@ theorem ConstructorImage.rowMethod?_of_validated {image : ConstructorImage}
     subst row
     simp only [picked, Option.map_some, Option.some.injEq] at selected
     subst method
-    rw [Method.ofBody?_of_decodes bodyBinds] at decoded
+    simp only [Method.ofBody?_externalCalls decoded] at bodyBinds
+    rw [Method.ofBody?_of_decodes (externalCalls := []) bodyBinds] at decoded
     simpa [ConstructorImage.rowMethod?, atSource, Method.ofRaw?, instantiated, stored, Option.bind]
       using decoded
 #print axioms ConstructorImage.rowMethod?_of_validated

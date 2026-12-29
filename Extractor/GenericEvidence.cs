@@ -634,6 +634,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             }
         var hasImports = imports?.SlotCount > 0;
         var bodyImports = hasImports ? $""" method{number}BodyImports""" : "";
+        var externalOperands = imports?.HasEffects == true ? " (externalOperands := true)" : "";
         if (hasImports)
             lean.AppendLine($"""
                 /-- The imported calls selected by this method's direct links. -/
@@ -680,7 +681,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         lean.AppendLine(string.Join(" ",
             $"""theorem method{number}_body_validated : Extraction.BodyDecodes {pinTable} platformDefinitions""",
             $"""{assembly} method{number}Body method{number}Original method{number}TypeArgumentsRaw""",
-            $"""method{number}Signature{bodyImports} :=""",
+            $"""method{number}Signature{bodyImports}{externalOperands} :=""",
             binding is null ? $"\u27e8{proofs}\u27e9" : "by decide +kernel"));
     }
 

@@ -1133,7 +1133,7 @@ def checkSite (opcode : Nat) (facts : TokenFacts) : RawOperand → Bool
 /-- Check the local variable types against the standalone signature the header names, for a
     method with `arity` generic parameters whose owner has `ownerArity`. -/
 def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeExpr)
-    (ownerArity : Nat := 0) : Except MetadataError Unit := do
+    (ownerArity : Nat := 0) (externalOperands := false) : Except MetadataError Unit := do
   if signature == 0 then
     if locals.isEmpty then return () else throw (.localMismatch 0)
   if metadataTableOf signature != Table.standAloneSig then throw (.unsupportedTable signature)
@@ -1145,7 +1145,7 @@ def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeE
   let rec compare : Nat → List ResolvedType → List TypeExpr → Except MetadataError Unit
     | _, [], _ | _, _, [] => .ok ()
     | position, type :: types, claimed :: locals =>
-      if !hasModifier resolveFuel type && frame.admitsLocal type claimed then
+      if !hasModifier resolveFuel type && frame.admitsLocal type claimed externalOperands then
         compare (position + 1) types locals
       else .error (.localMismatch position)
   compare 0 types locals

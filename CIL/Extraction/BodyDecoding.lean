@@ -884,7 +884,8 @@ def BodyEvidence.constructorTokenAt? (body : BodyEvidence) (arity ownerArity pc 
 /-- The method's definition, its locals and its body, each checked against the metadata the
     body carries: the decoded body, when everything agrees with the method instantiated at
     `arguments`. -/
-def checkBody (body : BodyEvidence) (method : RawMethod) (arguments : List TypeExpr) :
+def checkBody (body : BodyEvidence) (method : RawMethod) (arguments : List TypeExpr)
+    (externalOperands := false) :
     Except BodyError DecodedBody := do
   let env ← body.environment.mapError BodyError.metadata
   let names ← (methodIdentityValid env method body.instantiation arguments).mapError
@@ -894,7 +895,7 @@ def checkBody (body : BodyEvidence) (method : RawMethod) (arguments : List TypeE
   let arity := method.genericParameters.length
   let ownerArity := method.ownerParameters.length
   let decoded ← decodeBody env arity ownerArity body
-  (checkLocals env arity decoded.localSignature method.locals ownerArity).mapError
+  (checkLocals env arity decoded.localSignature method.locals ownerArity externalOperands).mapError
     BodyError.metadata
   .ok decoded
 
@@ -904,8 +905,8 @@ def checkBody (body : BodyEvidence) (method : RawMethod) (arguments : List TypeE
     the metadata slices and every token's resolution without sharing, so the definition is
     irreducible and `decide` fails at once; `decide +kernel` evaluates it. -/
 @[irreducible] def bodyMatches (body : BodyEvidence) (method : RawMethod)
-    (arguments : List TypeExpr) : Bool :=
-  match checkBody body method arguments with
+    (arguments : List TypeExpr) (externalOperands := false) : Bool :=
+  match checkBody body method arguments externalOperands with
   | .ok decoded => decoded.maxStack == method.maxStack &&
       decoded.initLocals == method.initLocals && decoded.code == method.code &&
       decoded.statics == body.statics && decoded.handlers == method.handlers
@@ -923,14 +924,14 @@ def checkBody (body : BodyEvidence) (method : RawMethod) (arguments : List TypeE
     `arguments`. -/
 abbrev BodyDecodes (pins : List AssemblyPin) (platform : PlatformTable) (pin : AssemblyPin)
     (body : BodyEvidence) (method : RawMethod) (arguments : List TypeExpr) (signature : String)
-    (imports : BodyImports := {}) : Prop :=
+    (imports : BodyImports := {}) (externalOperands := false) : Prop :=
   AssembliesIdentified body.metadata body.identities ∧
     tablesMatch body.metadata body.tables = true ∧
     body.identities.head? = some pin.identity ∧
     body.pinned.identities = pins.map (·.identity) ∧
     (body.platform, body.imports) = (platform, imports) /\
     body.names.Spell method ∧ body.names.Selects signature ∧
-    bodyMatches body method arguments = true
+    bodyMatches body method arguments externalOperands = true
 
 /-- Whether the instruction before `index` of `code` is a prefix; the first never is. -/
 private def followsPrefix (code : List RawInstruction) : Nat → Bool
@@ -1088,8 +1089,9 @@ theorem decodeBody_prefixEntryFree {env : MetadataEnv} {arity ownerArity : Nat}
 
 /-- No branch of a body the check accepts enters the instruction after a prefix. -/
 theorem checkBody_prefixEntryFree {body : BodyEvidence} {method : RawMethod}
-    {arguments : List TypeExpr} {decoded : DecodedBody}
-    (ok : checkBody body method arguments = .ok decoded) : PrefixEntryFree decoded.code := by
+    {arguments : List TypeExpr} {decoded : DecodedBody} {externalOperands : Bool}
+    (ok : checkBody body method arguments externalOperands = .ok decoded) :
+    PrefixEntryFree decoded.code := by
   unfold checkBody at ok
   simp only [bind, Except.bind] at ok
   repeat' split at ok
@@ -1118,8 +1120,11 @@ private theorem decodeBody_checkedTable {env : MetadataEnv} {arity ownerArity : 
 #print axioms decodeBody_checkedTable
 
 /-- A bound body validates every call reference listed in its token table in its own type frame. -/
-private theorem BodyDecodes.checkedCall {pins platform pin body method arguments signature imports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature imports) {token : Nat} {call : CallSite}
+private theorem BodyDecodes.checkedCall
+    {pins platform pin body method arguments signature imports externalOperands}
+    (decodes : BodyDecodes pins platform pin body method arguments signature imports
+      externalOperands)
+    {token : Nat} {call : CallSite}
     (listed : (token, RawOperand.call call) ∈ body.tokens.operands) :
     ∃ env frame facts,
       body.environment = .ok env ∧
@@ -1146,9 +1151,11 @@ private theorem BodyDecodes.checkedCall {pins platform pin body method arguments
 
 /-- A bound body checks each token's call reference and external identity against one member. -/
 theorem BodyDecodes.externalTarget {pins : List AssemblyPin} {pin : AssemblyPin}
-    {platform : PlatformTable} {imports : BodyImports}
+    {platform : PlatformTable} {imports : BodyImports} {externalOperands : Bool}
     {body : BodyEvidence} {method : RawMethod} {arguments : List TypeExpr} {signature : String}
-    (decodes : BodyDecodes pins platform pin body method arguments signature imports) {token : Nat}
+    (decodes : BodyDecodes pins platform pin body method arguments signature imports
+      externalOperands)
+    {token : Nat}
     {call : CallSite} {identity : String} (listed : (token, .call call) ∈ body.tokens.operands)
     (externalTarget : call.target = .external identity) :
     ∃ env frame site,
@@ -1268,8 +1275,10 @@ private theorem decodeBody_call {env arity ownerArity body decoded}
 #print axioms decodeBody_call
 
 /-- Each call instruction of the decoded method reads an operand from this body's token table. -/
-private theorem BodyDecodes.callOperand {pins platform pin body method arguments signature imports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature imports)
+private theorem BodyDecodes.callOperand
+    {pins platform pin body method arguments signature imports externalOperands}
+    (decodes : BodyDecodes pins platform pin body method arguments signature imports
+      externalOperands)
     {pc : Nat} {instruction : RawInstruction} {call : CallSite}
     (fetched : method.code[pc]? = some instruction) (called : instruction.operand = .call call) :
     ∃ token, (token, RawOperand.call call) ∈ body.tokens.operands := by
@@ -1291,8 +1300,10 @@ private theorem BodyDecodes.callOperand {pins platform pin body method arguments
 #print axioms BodyDecodes.callOperand
 
 /-- Every decoded external call names the metadata member of its own reference. -/
-theorem BodyDecodes.callExternalTarget {pins platform pin body method arguments signature imports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature imports)
+theorem BodyDecodes.callExternalTarget
+    {pins platform pin body method arguments signature imports externalOperands}
+    (decodes : BodyDecodes pins platform pin body method arguments signature imports
+      externalOperands)
     {pc : Nat} {instruction : RawInstruction} {call : CallSite} {identity : String}
     (fetched : method.code[pc]? = some instruction) (called : instruction.operand = .call call)
     (externalTarget : call.target = .external identity) :
@@ -1311,8 +1322,10 @@ theorem BodyDecodes.callExternalTarget {pins platform pin body method arguments 
 
 /-- Each managed call in the decoded body resolves its operand to a MethodDef in a particular
     metadata slice. A MemberRef in the caller may have a different token from that definition. -/
-theorem BodyDecodes.callManagedTarget {pins platform pin body method arguments signature imports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature imports)
+theorem BodyDecodes.callManagedTarget
+    {pins platform pin body method arguments signature imports externalOperands}
+    (decodes : BodyDecodes pins platform pin body method arguments signature imports
+      externalOperands)
     {pc target : Nat} {instruction : RawInstruction} {call : CallSite}
     (fetched : method.code[pc]? = some instruction) (called : instruction.operand = .call call)
     (managed : call.target = .managed target) :
@@ -1333,8 +1346,9 @@ theorem BodyDecodes.callManagedTarget {pins platform pin body method arguments s
 /-- A managed operand identifies a MethodDef row in the assembly of its scoped declaring type.
 The operand token belongs to the caller and may differ from the MethodDef token in that slice. -/
 theorem BodyDecodes.callManagedDefinition
-    {pins platform pin body method arguments signature imports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature imports)
+    {pins platform pin body method arguments signature imports externalOperands}
+    (decodes : BodyDecodes pins platform pin body method arguments signature imports
+      externalOperands)
     {pc target : Nat} {instruction : RawInstruction} {call : CallSite}
     (fetched : method.code[pc]? = some instruction) (called : instruction.operand = .call call)
     (managed : call.target = .managed target) :

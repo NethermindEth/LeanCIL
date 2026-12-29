@@ -474,7 +474,8 @@ def MethodEvidenceValid (rawLayouts : List RawLayout) (layouts : Array ComputedL
   ConstrainedCallsValid item.dispatchTypes (specializationTable all) item.closed item.reachable
     method ∧
   BodyDecodes pins platform item.assembly item.body item.original item.arguments item.signature
-    ((ImportSlotIndex.ofList imports).forLinks all.length method.links) /\
+    ((ImportSlotIndex.ofList imports).forLinks all.length method.links)
+    (!method.externalCalls.isEmpty) /\
   MethodEnvironmentValid rawLayouts layouts method ∧
   DeclaredValid item.closed method ∧
   item.body.layoutDeclarations = layoutDeclarations rawLayouts ∧

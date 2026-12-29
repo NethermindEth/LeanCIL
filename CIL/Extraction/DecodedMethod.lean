@@ -75,7 +75,7 @@ def _root_.CIL.Method.ofBody? (profile : FeatureProfile) (environment : LayoutEn
     (links : List (Nat × Link)) (reachable : List Bool) (body : BodyEvidence)
     (original : RawMethod) (arguments : List TypeExpr) (externalCalls : List EffectBinding := []) :
     Option Method := do
-  let decoded ← (checkBody body original arguments).toOption
+  let decoded ← (checkBody body original arguments (!externalCalls.isEmpty)).toOption
   Method.ofRaw? profile environment links reachable
     { original with
       code := decoded.code, initLocals := decoded.initLocals, handlers := decoded.handlers }
@@ -89,7 +89,7 @@ theorem _root_.CIL.Method.ofBody?_externalCalls {profile : FeatureProfile}
     (decoded : Method.ofBody? profile environment links reachable body original arguments
       externalCalls = some method) : method.externalCalls = externalCalls := by
   unfold Method.ofBody? at decoded
-  cases checked : checkBody body original arguments with
+  cases checked : checkBody body original arguments (!externalCalls.isEmpty) with
   | error failure => simp [checked, Except.toOption] at decoded
   | ok originalBody =>
     simp only [checked, Except.toOption, bind, Option.bind] at decoded
@@ -224,7 +224,7 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     specialization, using the constant returns of the surrounding records. -/
 abbrev MethodEvidence.MaskValid (item : MethodEvidence) (all : List MethodEvidence)
     (method : Method) : Prop :=
-  bodyMatches item.body item.original item.arguments = true ∧
+  bodyMatches item.body item.original item.arguments (!method.externalCalls.isEmpty) = true ∧
   instantiateMethod method.environment.rawLayouts item.original item.arguments = some item.closed ∧
   FeatureFlowValid method.environment.rawLayouts.toArray (evidenceConstants all) (linkIndex method)
     item.closed method.profile item.featureStates item.reachable method.code
@@ -291,9 +291,10 @@ theorem decodedProgram?_statics {profile : FeatureProfile} {environment : Layout
 theorem BodyDecodes.code {pins : List AssemblyPin} {platform : PlatformTable}
     {pin : AssemblyPin} {body : BodyEvidence}
     {method : RawMethod} {arguments : List TypeExpr} {signature : String}
-    {calls : BodyImports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature calls) :
-    ∃ decoded, checkBody body method arguments = .ok decoded ∧
+    {calls : BodyImports} {externalOperands : Bool}
+    (decodes : BodyDecodes pins platform pin body method arguments signature calls
+      externalOperands) :
+    ∃ decoded, checkBody body method arguments externalOperands = .ok decoded ∧
       decoded.code = method.code ∧ decoded.initLocals = method.initLocals ∧
       decoded.handlers = method.handlers := by
   have matched := decodes.2.2.2.2.2.2.2
@@ -310,8 +311,9 @@ theorem BodyDecodes.code {pins : List AssemblyPin} {platform : PlatformTable}
 theorem BodyDecodes.prefixEntryFree {pins : List AssemblyPin} {platform : PlatformTable}
     {pin : AssemblyPin}
     {body : BodyEvidence} {method : RawMethod} {arguments : List TypeExpr} {signature : String}
-    {calls : BodyImports}
-    (decodes : BodyDecodes pins platform pin body method arguments signature calls) :
+    {calls : BodyImports} {externalOperands : Bool}
+    (decodes : BodyDecodes pins platform pin body method arguments signature calls
+      externalOperands) :
     PrefixEntryFree method.code := by
   obtain ⟨decoded, checks, sameCode, _⟩ := BodyDecodes.code decodes
   exact sameCode ▸ checkBody_prefixEntryFree checks
@@ -335,7 +337,8 @@ theorem MethodEvidenceValid.prefixEntryFree {rawLayouts : List RawLayout}
     has no branch into the instruction after a prefix. -/
 theorem checkBody_instantiated_prefixEntryFree {layouts : List RawLayout} {body : BodyEvidence}
     {original closed : RawMethod} {arguments : List TypeExpr} {decoded : DecodedBody}
-    (checked : checkBody body original arguments = .ok decoded)
+    {externalOperands : Bool}
+    (checked : checkBody body original arguments externalOperands = .ok decoded)
     (instantiated : instantiateMethod layouts
       { original with code := decoded.code, initLocals := decoded.initLocals } arguments =
         some closed) :
@@ -351,9 +354,9 @@ theorem _root_.CIL.Method.ofBody?_of_decodes {pins : List AssemblyPin} {platform
     {body : BodyEvidence} {original : RawMethod} {arguments : List TypeExpr}
     {signature : String} {profile : FeatureProfile} {environment : LayoutEnvironment}
     {links : List (Nat × Link)} {reachable : List Bool}
-    {calls : BodyImports}
-    (decodes : BodyDecodes pins platform pin body original arguments signature calls)
-    (externalCalls : List EffectBinding := []) :
+    {calls : BodyImports} {externalCalls : List EffectBinding}
+    (decodes : BodyDecodes pins platform pin body original arguments signature calls
+      (!externalCalls.isEmpty)) :
     Method.ofBody? profile environment links reachable body original arguments externalCalls =
       Method.ofRaw? profile environment links reachable original arguments externalCalls := by
   obtain ⟨decoded, checks, sameCode, sameInit, sameHandlers⟩ := BodyDecodes.code decodes
@@ -378,7 +381,7 @@ theorem MethodEvidenceValid.ofBody? {rawLayouts layouts pins platform all import
       item.closed item.reachable item.parameterInput := by
     rw [show method.environment = _ from environment]
     exact specialized
-  rw [Method.ofBody?_of_decodes body method.externalCalls,
+  rw [Method.ofBody?_of_decodes (externalCalls := method.externalCalls) body,
     storage.ofRaw?_eq_ofClosed? (externalCalls := method.externalCalls), decoded]
   rfl
 

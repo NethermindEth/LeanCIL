@@ -18,3 +18,12 @@ public sealed class AtomicCell
     public int IncrementIfUnchanged() =>
         Interlocked.CompareExchange(ref this.value, this.value + 1, this.value);
 }
+
+public sealed class ObjectCell
+{
+    private object value;
+
+    public void CopyFrom(ObjectCell other) => this.value = other.value;
+
+    public object Read() => this.value;
+}

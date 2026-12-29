@@ -249,7 +249,7 @@ internal static class ObjectTypes
     /// <paramref name="layouts"/>; a struct-typed field holds the start of its own allocation of the struct's size.
     /// </summary>
     internal static ClassViews.FieldOperation FieldOperation(FieldReference field, FieldDefinition resolved,
-        bool store, bool address, MetadataValidation.LayoutContext layouts)
+        bool store, bool address, MetadataValidation.LayoutContext layouts, bool externalOperands = false)
     {
         var owner = field.DeclaringType;
         Validate(owner);
@@ -257,7 +257,7 @@ internal static class ObjectTypes
         if (StructField(type, layouts))
             return new(store, GenericEvidence.ObjectType(owner), FieldSlot * layouts.ClassFieldIndex(owner, resolved),
                 ClassViews.FieldKind.Aggregate, layouts.Size(type), false, null);
-        if (address && !CallAssumptions.HasEffects)
+        if (address && !externalOperands)
             throw new InvalidDataException("Unsupported field address on a class instance: " + field.FullName +
                 "\n  Only a struct-typed field has storage of its own; the model chooses the offsets of other " +
                 "class fields, so no address may observe them.");

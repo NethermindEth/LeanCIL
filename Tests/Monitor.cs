@@ -88,9 +88,28 @@ Console.WriteLine("PASS changing the descriptor invalidates extraction replay");
 var unusedEffects = Execute(["dotnet", ExtractorPath, "extract", assembly,
     "ExternalExample.AtomicCell::Address()", At("artifacts/Monitor/UnusedEffectAddress"),
     "--external-effects", Path.Combine(fixture, "atomic-effects.json")]);
-if (unusedEffects.Code != 1 || !unusedEffects.Output.Contains("reached effect binding", StringComparison.Ordinal))
+if (unusedEffects.Code != 1 || !unusedEffects.Output.Contains("Unsupported field address", StringComparison.Ordinal))
     throw new InvalidOperationException("Unused effect selections must not admit scalar class-field addresses.");
 Console.WriteLine("PASS symbolic field admission requires an actually reached effect binding");
+
+var ordinaryCopy = At("artifacts/Monitor/OrdinaryObjectCopy");
+var unusedCopy = At("artifacts/Monitor/UnusedSelectionObjectCopy");
+Run(["dotnet", ExtractorPath, "extract", assembly,
+    "ExternalExample.ObjectCell::CopyFrom(ExternalExample.ObjectCell)", ordinaryCopy]);
+Run(["dotnet", ExtractorPath, "extract", assembly,
+    "ExternalExample.ObjectCell::CopyFrom(ExternalExample.ObjectCell)", unusedCopy,
+    "--external-effects", Path.Combine(fixture, "external-effects.json")]);
+Run(["dotnet", ExtractorPath, "check", ordinaryCopy]);
+Run(["dotnet", ExtractorPath, "check", unusedCopy]);
+if (File.ReadAllText(Path.Combine(ordinaryCopy, "Extracted.lean")) !=
+    File.ReadAllText(Path.Combine(unusedCopy, "Extracted.lean")))
+    throw new InvalidOperationException("Unused effect selections changed ordinary object-field classification.");
+var unusedObject = Execute(["dotnet", ExtractorPath, "extract", assembly,
+    "ExternalExample.ObjectCell::Read()", At("artifacts/Monitor/UnusedSelectionObjectRead"),
+    "--external-effects", Path.Combine(fixture, "external-effects.json")]);
+if (unusedObject.Code != 1 || !unusedObject.Output.Contains("reached effect binding", StringComparison.Ordinal))
+    throw new InvalidOperationException("Unused effect selections admitted an opaque runtime Object value.");
+Console.WriteLine("PASS unused effect selections preserve ordinary object fields and reject external-only values");
 
 using var verification = new Program();
 string Proof(string output, string control, bool lockSafety = true)

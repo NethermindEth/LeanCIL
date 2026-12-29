@@ -132,10 +132,12 @@ internal static class NativeOperands
         _ => Kind.Other
     };
 
-    // A generic class reference only reaches a store, a type test or a null test.
+    // Ordinary unnamed class references only reach a store, a type test or a null test.
     // A shared array pool is a call receiver instead, so it loads as an object.
-    static bool UnnamedClassField(FieldReference field) =>
-        OpaqueClassField(field) && FieldType(field) is GenericInstanceType &&
+    static bool UnnamedClassField(FieldReference field, bool externalOperands) =>
+        OpaqueClassField(field) &&
+        (FieldType(field) is GenericInstanceType ||
+            !externalOperands && FieldType(field).MetadataType == MetadataType.Object) &&
         !ArrayPools.Reference(FieldType(field)) && !Lists.Reference(FieldType(field));
 
     // An object reference whose class is outside the model; it only ever reaches a field, a test or a comparison.
@@ -154,7 +156,7 @@ internal static class NativeOperands
         Code.Blt or Code.Blt_S or Code.Blt_Un or Code.Blt_Un_S or Code.Ble or Code.Ble_S or Code.Ble_Un or Code.Ble_Un_S;
 
     internal static Certificate Certify(MethodDefinition method, IReadOnlySet<Instruction> reachable,
-        FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
+        FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null, bool externalOperands = false)
     {
         var dispatch = new NativeDispatch(method, reachable);
         var throws = Throws.Analyze(method, boundConstructors);
@@ -366,7 +368,8 @@ internal static class NativeOperands
                         Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or Code.Ldloc_2 or Code.Ldloc_3 =>
                             Slot(method.Body.Variables[FeatureConstants.Local(instruction)].VariableType,
                                 FeatureConstants.Local(instruction)),
-                        Code.Ldfld when UnnamedClassField((FieldReference)instruction.Operand) => Kind.Opaque,
+                        Code.Ldfld when UnnamedClassField((FieldReference)instruction.Operand, externalOperands) =>
+                            Kind.Opaque,
                         Code.Ldfld when OpaqueClassField((FieldReference)instruction.Operand) => Kind.Object,
                         Code.Ldfld or Code.Ldsfld => Type(FieldType((FieldReference)instruction.Operand)),
                         Code.Ldobj or Code.Ldelem_Any or Code.Castclass or Code.Isinst =>
