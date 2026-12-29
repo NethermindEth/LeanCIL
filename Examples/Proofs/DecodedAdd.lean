@@ -21,7 +21,8 @@ theorem correctness_decoded : ∃ program : CIL.Program,
         Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i64 result)] ∧
       result.toNat = (x.toNat + y.toNat) % 2^64 := by
   simp only [Extraction.decodedProgram?, Extracted.methodEvidence, List.mapM_cons,
-    List.mapM_nil, Method.ofBody?_of_decodes Extracted.method0_body_validated,
+    List.mapM_nil, Method.ofBody?_of_decodes (externalCalls := [])
+      Extracted.method0_body_validated,
     Option.filter_eq_some_iff]
   exact ⟨_, ⟨rfl, by decide +kernel⟩, fun x y => ⟨x + y, rfl, BitVec.toNat_add x y⟩⟩
 
