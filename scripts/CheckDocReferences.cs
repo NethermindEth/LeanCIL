@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include CI/Documentation.cs
+#:include CI/SoundnessInventory.cs
 #:include CI/ExportVerificationSuites.cs
 #:include CI/VerificationSuites.cs
 
@@ -20,6 +21,7 @@ var pages = Documentation.Documents(root).Select(path => Documentation.Read(root
 var (failures, references, blocks) = Documentation.CheckReferences(root, pages);
 var suitePage = pages.Single(page => Documentation.Relative(root, page.Path) == Documentation.SuiteDocument);
 failures.AddRange(Documentation.CheckSuiteTable(root, suitePage, VerificationSuites.Names()));
+failures.AddRange(SoundnessInventory.Check(root, pages));
 failures.AddRange(Documentation.CheckExamples(root));
 failures.AddRange(Documentation.ControlCharacterProblems(root, TrackedFiles(root)));
 if (failures.Count != 0)

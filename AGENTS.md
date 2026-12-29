@@ -17,7 +17,8 @@ LeanCIL extracts .NET CIL into Lean and proves properties of the compiled code. 
 
 ## Writing code
 
-Write for the next reader; [Semantics.lean](./CIL/Semantics.lean) is the model.
+Write for the next reader. [Semantics.lean](./CIL/Semantics.lean) evaluates instructions.
+[Execution.lean](./CIL/Safety/Execution.lean) defines checked whole-method execution.
 
 - Open each Lean file with a `/-! -/` docstring saying what it defines and where it fits. Give each
   definition, structure, tactic and non-obvious theorem a `/-- -/` docstring stating what it means
@@ -42,6 +43,8 @@ Write for the next reader; [Semantics.lean](./CIL/Semantics.lean) is the model.
   and usage. Put current reference figures and the commands to reproduce them in `docs/performance/`.
   Keep implementation history, alternatives tried and before-and-after measurements in PR
   descriptions or git history. Track future plans in issues.
+- When a guarantee or assumption changes, update its [owner and evidence](docs/SOUNDNESS-BOUNDARIES.md)
+  and the linked soundness section. Classify each new executable operation there.
 - Lean blocks in the README, `docs/` and `skills/` are elaborated by the `docs` suite unless marked,
   and documents for users cite nothing under `Tests/`; see
   [documentation checks](./docs/CI.md#documentation-checks).

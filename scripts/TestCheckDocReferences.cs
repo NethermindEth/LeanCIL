@@ -2,6 +2,7 @@
 #:property PublishAot=false
 #:include Verification/FixtureFailures.cs
 #:include CI/Documentation.cs
+#:include CI/SoundnessInventory.cs
 
 // Each stale or unshipped citation must fail the reference check with its reason, and the same
 // document with the citation fixed, or addressed to maintainers where that is allowed, must pass.
@@ -15,6 +16,13 @@ try
     Write("CIL/Sample.lean", """
         namespace CIL
         def sample : Nat := 1
+        def sample?_eq : Nat := 1
+        def final? : Nat := 1
+        /- /- a nested comment -/
+        def removed : Nat := 1
+        -/
+        def text := "a literal with /- and
+        def quoted : Nat := 2"
         syntax "bind_entry " ident : command
         end CIL
         """);
@@ -146,7 +154,13 @@ try
 
         See [first](#the-kept-heading-again) and [second](Case.md#the-kept-heading-again-1).
         """);
-    Fails("a renamed declaration", "[`CIL.removed`](../CIL/Sample.lean)", "no Lean declaration");
+    Fails("a commented declaration", "[`CIL.removed`](../CIL/Sample.lean)", "no Lean declaration");
+    Fails("a declaration in a string", "[`CIL.quoted`](../CIL/Sample.lean)", "no Lean declaration");
+    Fails("a syntax parameter", "[`ident`](../CIL/Sample.lean)", "no Lean declaration");
+    Passes("a decoder name", "[`CIL.sample?_eq`](../CIL/Sample.lean) and [`final?`](../CIL/Sample.lean)");
+    Fails("the prefix of a decoder", "[`CIL.final`](../CIL/Sample.lean)", "no Lean declaration");
+    Fails("a renamed decoder", "[`CIL.missing?`](../CIL/Sample.lean)", "no Lean declaration");
+    CheckInventory();
     Fails("a line citation", "[sample](../CIL/Sample.lean#L2)", "cites a source line");
     Fails("an unknown audience", "<!-- audience: everyone -->", "audience must be");
 
@@ -375,6 +389,62 @@ void SuitesFail(string name, string text, string reason)
         throw new InvalidOperationException($"{name} did not fail with `{reason}`:\n{string.Join('\n', failures)}");
     checks++;
     Console.WriteLine($"PASS {name} fails");
+}
+
+void CheckInventory()
+{
+    if (!SoundnessInventory.Check(root, []).Any(failure => failure.Contains("missing soundness inventory")))
+        throw new InvalidOperationException("Missing soundness inventory passed.");
+    checks++;
+    var families = LeanSource.Operations("""
+        /- inductive Instruction where
+             | old
+           deriving Repr -/
+        inductive Guard where
+          | zero
+        inductive Instruction where
+          | read (width : Nat) | write -- | removed
+          /-- A /- nested -/ comment containing | fake. -/
+          | halt
+          deriving Repr
+        def text := "| fake"
+        """);
+    var operations = families.SelectMany(pair => pair.Value.Select(name => pair.Key + "." + name)).ToArray();
+    const string Claim = "| [`TranslationValid`](../CIL/Translation.lean) | " +
+        SoundnessInventory.TranslationScope + " | Body records | [checks](Evidence.md) |";
+    const string Cases = "| `Instruction` | Checked | `read` `write` `halt` |\n| `Guard` | Runtime | `zero` |";
+    Write("CIL/Translation.lean", "def TranslationValid := True\n");
+    Write("docs/Evidence.md", "# Evidence\n");
+    Passes("a guarantee with a local owner and evidence", Claim);
+    Fails("a missing owner module", Claim.Replace("Translation.lean", "Removed.lean"), "does not exist");
+    Fails("a stale evidence link", Claim.Replace("Evidence.md", "Evidence.md#old"), "names no heading");
+    Write("CIL/Translation.lean", "def Other := True\n");
+    Fails("a removed owner", Claim, "no Lean declaration");
+
+    void Check(string claim, string cases, string? reason = null)
+    {
+        var lines = (claim + "\n" + cases).Split('\n').Select((line, i) => new ProseLine("Guide.md", i + 1, line));
+        var failures = SoundnessInventory.Problems(lines, operations, ["TranslationValid"]);
+        if (reason is null ? failures.Count > 0 : !failures.Any(failure => failure.Contains(reason)))
+            throw new InvalidOperationException(
+                $"Expected {reason ?? "no failures"}, got {string.Join(", ", failures)}");
+        checks++;
+    }
+    Check(Claim, Cases);
+    Check("", Cases, "missing guarantee for TranslationValid");
+    Check(Claim + "\n" + Claim, Cases, "repeated owner TranslationValid");
+    Check(Claim.Replace("../CIL/", "https://example.invalid/"), Cases, "needs a source");
+    Check(Claim.Replace("[checks](Evidence.md)", "]("), Cases, "evidence link");
+    Check(Claim.Replace("Evidence.md", "https://example.invalid/a.md"), Cases, "evidence link");
+    Check(Claim.Replace("Body records", ""), Cases, "assumptions");
+    Check(Claim.Replace(SoundnessInventory.TranslationScope, "Full raw CIL correspondence"), Cases,
+        "ordinary certificate");
+    Check(Claim, Cases.Replace("Checked", ""), "classification");
+    Check(Claim, Cases.Replace("`write`", ""), "unclassified operation Instruction.write");
+    Check(Claim, Cases.Split('\n')[0], "unclassified operation Guard.zero");
+    Check(Claim, Cases.Replace("halt", "read"), "repeated operation Instruction.read");
+    Check(Claim, Cases.Replace("read", "old"), "unknown or repeated operation Instruction.old");
+    Console.WriteLine("PASS inventory requires owners, evidence scope and classified Lean cases");
 }
 
 List<string> ControlCheck(string text)

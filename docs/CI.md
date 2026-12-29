@@ -435,6 +435,12 @@ Selection runs `dotnet run --file scripts/CheckDocReferences.cs`, which needs no
   string literal such as a test mutation name. A label may also be the file's own path. A link
   whose text names a `.lean` or `.cs` line, or whose target has a `#L` line anchor, fails: cite
   code by name, not by line number.
+- The [verification guarantees](SOUNDNESS-BOUNDARIES.md) must include each required owner,
+  its scope, assumptions and an evidence link. The ordinary translation certificate has a
+  fixed evidence scope. Each case of the listed instruction, runtime, memory, intrinsic and
+  feature families must have one classification. Reviewers check that these classifications
+  and the linked claims still follow from the implementation when behavior changes.
+  Register new operation modules in [`SoundnessInventory`](../scripts/CI/SoundnessInventory.cs).
 - Every `bind_*` and `cil_*` command, tactic or attribute named in prose or in an unelaborated
   block must be declared under `CIL/`.
 - Every line of a Lean block, excerpts included, fits in 100 characters, the limit of the

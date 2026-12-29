@@ -1,3 +1,5 @@
+#:include LeanSource.cs
+
 using System.Buffers;
 using System.Globalization;
 using System.Text;
@@ -1117,9 +1119,10 @@ sealed record DeclarationSource(string Text, HashSet<string> Declarations, HashS
     internal static DeclarationSource Read(string path)
     {
         var text = File.ReadAllText(path);
+        var code = path.EndsWith(".lean", StringComparison.Ordinal) ? LeanSource.Code(text) : text;
         return new(text,
-            Names(Patterns.LeanDeclaration.Matches(text)),
-            Names(Patterns.LeanNamespace.Matches(text)),
+            Names(Patterns.LeanDeclaration.Matches(code)),
+            Names(Patterns.LeanNamespace.Matches(code)),
             Names(Patterns.CSharpType.Matches(text)),
             Names(Patterns.CSharpMember.Matches(text).Where(declaration =>
                 !Statements.Contains(declaration.Groups["prefix"].Value.TrimEnd().Split(' ', '\t')[^1],
@@ -1217,7 +1220,7 @@ static partial class Patterns
         @"^(?<path>.+?):(?<line>\d+):(?<column>\d+): (?<severity>error|warning|info)(?:\([^)]*\))?: ?(?<message>.*)$")]
     internal static partial Regex Diagnostic { get; }
 
-    [GeneratedRegex(@"\A[A-Za-z_][\w']*(\.[A-Za-z_][\w']*)*\z")]
+    [GeneratedRegex(@"\A[A-Za-z_][\w'!?]*(\.[A-Za-z_][\w'!?]*)*\z")]
     internal static partial Regex DottedName { get; }
 
     [GeneratedRegex(@"\b[0-9a-f]{64}\b")]
@@ -1230,7 +1233,7 @@ static partial class Patterns
     [GeneratedRegex(@"(?m)^[ \t]*(?:@\[[^\]\n]*\]\s*)?" +
         @"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*" +
         @"(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque|macro|syntax|elab)\s+" +
-        @"(?<name>[\w'.]*[\w'])")]
+        @"(?<name>[\w'.!?]*[\w'!?])")]
     internal static partial Regex LeanDeclaration { get; }
 
     [GeneratedRegex(@"(?m)^namespace\s+(?<name>[\w'.]*[\w'])\s*$")]
