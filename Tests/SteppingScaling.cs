@@ -24,6 +24,8 @@ const int Repetitions = 3;
 const int LocalCount = 8;
 const int HypothesisBodyCycles = 30;
 const int VirtualSites = 16;
+// Elaboration of one source differs by about a dozen heartbeats between processes on Lean 4.37.
+const long ElaborationHeartbeatNoise = 100;
 const string Int32Type = ".primitive .int32";
 const string Int64Type = ".primitive .int64";
 const string NodeType = ".object \"Examples\" \"Examples.Node\"";
@@ -60,7 +62,7 @@ File.WriteAllText(Path.Combine(directory, "source.patch"), sourcePatch);
 File.Copy(At("Tests/SteppingScaling.cs"), Path.Combine(directory, "Runner.cs"), overwrite: true);
 var rows = new List<SteppingMeasurement>();
 // Sizes are instruction counts, except for hypotheses, where they count the hypotheses in scope. A
-// reduced measurement compiles once and checks heartbeats only, which are exactly repeatable.
+// reduced measurement compiles once and checks heartbeats only, which repeat to within ElaborationHeartbeatNoise.
 var workloads = new (string Name, int[] Sizes, bool Full)[]
 {
     ("scalar", [16, 64, 256], true), ("memory", [16, 64, 256], true),
@@ -860,9 +862,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
               cil_checked_steps
             """
     };
-    // The snapshot lemmas rest on choice, as `LocalSnapshots.store_at` and `LocalSnapshots.load` do.
-    var axioms = snapshots ? "propext, Classical.choice, Quot.sound"
-        : workload == "hypothesesdirect" ? "propext" : "propext, Quot.sound";
+    // The equations' list lookup rests on choice, and stepping adds quotients.
+    var axioms = workload == "hypothesesdirect" ? "propext, Classical.choice" : "propext, Classical.choice, Quot.sound";
     var Audit = $$"""
 
         /-- info: 'checked' depends on axioms: [{{axioms}}] -/
@@ -876,10 +877,11 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
         .Select(index => Compile(module, path, "proof" + index)).ToArray();
     var commands = samples.Select(sample => sample.Commands.Single(command => command.Label == "checked")).ToArray();
     // The message carries every sample, so a run that differs says which count moved and by how much.
-    if (commands.Select(command => command.Heartbeats).Distinct().Count() != 1 ||
+    if (commands.Max(command => command.Heartbeats) - commands.Min(command => command.Heartbeats) >
+            ElaborationHeartbeatNoise ||
         commands.Select(command => command.KernelHeartbeats).Distinct().Count() != 1 ||
         samples.Select(sample => sample.Bytes).Distinct().Count() != 1)
-        throw new InvalidOperationException($"Stepping work did not repeat exactly for {module}: heartbeats " +
+        throw new InvalidOperationException($"Stepping work did not repeat for {module}: heartbeats " +
             $"{string.Join(", ", commands.Select(command => command.Heartbeats))}; kernel heartbeats " +
             $"{string.Join(", ", commands.Select(command => command.KernelHeartbeats))}; bytes " +
             $"{string.Join(", ", samples.Select(sample => sample.Bytes))}");

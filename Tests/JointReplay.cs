@@ -389,9 +389,9 @@ void CheckFusedReplay()
     Audit(["JointUnapproved", "JointClean"], "JointUnapproved", "JointDuplicate.same",
         fused: false, rejected: true);
     Console.WriteLine("PASS duplicate theorem bodies retain their own rejected axiom closure in both orders");
-    // The library's refutation lemmas use the two standard axioms.
+    // The library's refutation lemmas use the three approved axioms.
     var refutation = Audit(["JointRefutation"], "JointRefutation", "JointRefutation.test", fused: false,
-        axioms: ["propext", "Quot.sound"]);
+        axioms: ["propext", "Classical.choice", "Quot.sound"]);
     if (refutation.GetProperty("theorems")[0].GetProperty("refutes").GetProperty("line").GetInt32() != 8)
         throw new InvalidOperationException("Fused fallback lost the refutation's source location");
     var own = Audit(["JointOwnRefuted"], "JointOwnRefuted", "JointOwnRefuted.test", fused: false);

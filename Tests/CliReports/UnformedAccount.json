@@ -60,35 +60,35 @@
       "line": 46,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.deposit_holds' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.deposit_holds' depends on axioms: [propext, Classical.choice, Quot.sound]"
     },
     {
       "file": "<proof>",
       "line": 95,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.depositBoth_holds' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.depositBoth_holds' depends on axioms: [propext, Classical.choice, Quot.sound]"
     },
     {
       "file": "<proof>",
       "line": 101,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.correctness' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.correctness' depends on axioms: [propext, Classical.choice, Quot.sound]"
     },
     {
       "file": "<proof>",
       "line": 112,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.first_null_throws' depends on axioms: [propext, sorryAx, Quot.sound]"
+      "text": "'ExampleProof.first_null_throws' depends on axioms: [propext, sorryAx, Classical.choice, Quot.sound]"
     },
     {
       "file": "<proof>",
       "line": 140,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.second_null_throws' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.second_null_throws' depends on axioms: [propext, Classical.choice, Quot.sound]"
     }
   ],
   "goals": null,

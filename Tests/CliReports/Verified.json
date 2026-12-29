@@ -12,6 +12,7 @@
   "output": "<output>",
   "axioms": [
     "propext",
+    "Classical.choice",
     "Quot.sound"
   ],
   "statement": "ExampleProof.correctness (x y : CIL.W64) :\n  ∃ result,\n    Except.map Prod.snd\n          (CIL.Safety.invoke Extracted.program 4 0\n            [CIL.Safety.Value.scalar (CIL.Value.i64 x), CIL.Safety.Value.scalar (CIL.Value.i64 y)]\n            CIL.Safety.Memory.empty) =\n        Except.ok [CIL.Safety.Value.scalar (CIL.Value.i64 result)] ∧\n      BitVec.toNat result = (BitVec.toNat x + BitVec.toNat y) % 2 ^ 64",
@@ -115,14 +116,14 @@
       "line": 16,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.correctness' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.correctness' depends on axioms: [propext, Classical.choice, Quot.sound]"
     },
     {
       "file": "<proof>",
       "line": 34,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.holds' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.holds' depends on axioms: [propext, Classical.choice, Quot.sound]"
     }
   ],
   "goals": null,

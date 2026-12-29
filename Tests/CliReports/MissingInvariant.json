@@ -58,7 +58,7 @@
       "line": 17,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.header.checked' depends on axioms: [propext]"
+      "text": "'ExampleProof.header.checked' depends on axioms: [propext, Classical.choice]"
     },
     {
       "file": "<proof>",
