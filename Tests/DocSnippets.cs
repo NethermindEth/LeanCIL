@@ -46,7 +46,7 @@ const string revised = """
     /- /- Nested -/ theorem ignored : False := bad -/
     namespace A
     section
-    variable (live : Alive pool)
+    private variable (live : Alive pool)
     include live
     @[simp] theorem rent {pool : Pool} [Ready pool] (x : Nat) (room : Fits (size x)) :
         let msg := "-- :="

@@ -19,7 +19,8 @@ library and tactic regressions kernel-check the resulting proofs.
 
 - `Tests.Automation` steps an eight-instruction arithmetic method (`arg, arg, ldc_i4, shl, add,
   ldc_i4, cgt_un, ret`) with symbolic inputs and arbitrary caller memory using `cil_checked_steps`;
-  its axiom assertion permits only `propext` and `Quot.sound`. It checks both paths of a symbolic
+  its axiom assertion permits only `propext`, `Classical.choice` and `Quot.sound`.
+  It checks both paths of a symbolic
   branch from a supplied truth hypothesis, and that failed candidate summaries do not escape their
   transaction. Memory and static dispatch facts keep abstract bitcast results in inferred stacks;
   a conjunction-wrapped store fact exercises the generic dispatch fallback.

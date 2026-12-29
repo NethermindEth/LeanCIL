@@ -938,7 +938,7 @@ For concrete safety fixtures and refutation witnesses over contracts with byref 
 worlds, [FixtureMemory](../CIL/Safety/FixtureMemory.lean) (`CIL.Safety.FixtureMemory`, re-exported
 by `import CIL`) provides three layers sharing `FixtureCallable`, using `decide +kernel` by default
 for descriptor and validity checks (elaborating large static tables at default `maxRecDepth`) and
-depending only on `[propext, Quot.sound]` without `Classical.choice`:
+depending only on `[propext, Classical.choice, Quot.sound]`:
 `memoryOfAllocations`, `allocationsViewsValid`, `memoryOfAllocations_wellFormed`, `validCallCheck`,
 `validCall_of_check`, `staticWorld_of_empty`, and `memoryOfAllocations_call` prove `WellFormed`,
 `ValidCall`, and `StaticWorldValid` over arbitrary allocation and view lists;

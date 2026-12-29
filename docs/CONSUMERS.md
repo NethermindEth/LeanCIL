@@ -1424,7 +1424,7 @@ boilerplate and name clashes:
   `import CIL`) provides three layers sharing `FixtureCallable`, using `decide +kernel` by default
   for `descriptorsFit`, `StaticDescriptorsCompatible`, `validCallCheck`, and `allocationsViewsValid`
   (so large static descriptor tables elaborate at default `maxRecDepth`) and depending only on
-  `[propext, Quot.sound]` without `Classical.choice`: arbitrary allocation/view lists
+  `[propext, Classical.choice, Quot.sound]`: arbitrary allocation/view lists
   with decidable `WellFormed` and `ValidCall` checks (`memoryOfAllocations`, `allocationsViewsValid`,
   `memoryOfAllocations_wellFormed`, `validCallCheck`, `validCall_of_check`, `staticWorld_of_empty`,
   `memoryOfAllocations_call`), per-buffer `FixtureBuffer` and `bufferMemory` supporting per-buffer

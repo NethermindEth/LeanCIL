@@ -1200,7 +1200,7 @@ Verified: ExampleProof.addTwo_holds
   Statement:
     ExampleProof.addTwo_holds : ExampleProof.addTwoContract.Holds Extracted.program ExampleProof.addTwo
   Lean messages (1):
-    TallyTwice.lean:38:0: info: 'ExampleProof.addTwo_holds' depends on axioms: [propext, Quot.sound]
+    TallyTwice.lean:38:0: info: 'ExampleProof.addTwo_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
 ```
 
 - `Subject:` names each method the statement's conclusion is about, and `Premise:` each method a

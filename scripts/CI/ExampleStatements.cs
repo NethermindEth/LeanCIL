@@ -83,7 +83,7 @@ internal static class ExampleStatements
 
         /-- Written binders and directives that can change the premises of a theorem. -/
         private def extendContext (context : Array String) (cmd : Syntax) : Array String :=
-          if cmd.isOfKind ``Parser.Command.variable then context ++ cmd[1].getArgs.map source
+          if cmd.isOfKind ``Parser.Command.variable then context ++ cmd[2].getArgs.map source
           else if cmd.isOfKind ``Parser.Command.include then context.push (source cmd)
           else if cmd.isOfKind ``Parser.Command.omit then
             context ++ cmd[1].getArgs.map (fun binder => "omit " ++ source binder)
