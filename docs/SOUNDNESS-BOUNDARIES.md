@@ -45,7 +45,7 @@ within its coverage.
 
 | Owner | Guarantee | Required input or limit | Evidence |
 | --- | --- | --- | --- |
-| [`ReplayCheckedModules`](../scripts/Verification/ReplayAndAudit.cs) | Requests independent kernel replay of the selected modules | Relies on the pinned kernel, import closure and build environment | [Trusted components](SOUNDNESS-VERIFICATION.md#trusted-computing-base) |
+| [`ReplayCheckedModules`](../scripts/Verification/ReplayAndAudit.cs) | Requests independent kernel replay of the selected modules | Relies on the pinned [Lean 4.36.0 kernel](../lean-toolchain), import closure and build environment | [Trusted components](SOUNDNESS-VERIFICATION.md#trusted-computing-base) |
 | [`AuditOleans`](../scripts/Verification/ReplayAndAudit.cs) | Checks requested declarations and their axiom dependencies | Only the requested statements and policies are audited | [Theorem audit](SOUNDNESS-VERIFICATION.md#theorem-audit) |
 | [`CheckContractInterfaces`](../scripts/Verification/ReplayAndAudit.cs) | Checks the imported contract declarations against the extraction | Interface identity alone gives no implementation proof | [Published contracts](SOUNDNESS-EVIDENCE.md#caller-proofs-and-published-library-contracts) |
 | [`RequireImplementationImports`](../scripts/Verification/ReplayAndAudit.cs) | Rejects reference-only input for certification | Explicit assumptions in the accepted scope remain assumptions | [Caller obligations](SOUNDNESS-EVIDENCE.md#caller-proofs-and-published-library-contracts) |
