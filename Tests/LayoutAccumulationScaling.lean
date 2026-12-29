@@ -1,6 +1,6 @@
 import CIL.Extraction.Layout
 
-/-! Standalone before/after kernel workload for layout field accumulation. -/
+/-! Compare appending and accumulating layout fields in the kernel. -/
 namespace Tests.LayoutAccumulationScaling
 open CIL CIL.Extraction
 /-- Width, natural alignment and whether the field is a nested struct. A nested struct
@@ -15,7 +15,9 @@ private def fieldStorage (previous : Array ComputedLayout) (architecture : Archi
   | .vector256 _ => some (32, if architecture == .arm64 then 16 else 32, false)
   | .aggregate index => do
     let child ← previous[index]?
+    guard child.spans.isEmpty
     return (child.layout.size, child.alignment, true)
+  | .span .. => some (16, 8, false)
 
 /-- The least multiple of `alignment` that is at least `size`. -/
 private def alignUp (size alignment : Nat) : Nat :=
@@ -55,7 +57,7 @@ def baselineLayout (previous : Array ComputedLayout) (raw : RawLayout)
     let finalSize := max 1
       (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
     if finalSize > 65536 then none else
-      return ⟨⟨finalSize, fields⟩, alignment⟩
+      return ⟨⟨finalSize, fields⟩, alignment, spanFields raw.fields fields⟩
 
 
 set_option maxRecDepth 65536
@@ -66,7 +68,7 @@ def raw (count : Nat) : RawLayout := {
     fields := List.replicate count ⟨.unsigned8, none⟩ }
 /-- The expected ordered offsets expose a reversed accumulator. -/
 def expected (count : Nat) : ComputedLayout :=
-  ⟨⟨count, (List.range count).map fun index => ⟨index, 1, false⟩⟩, 1⟩
+  ⟨⟨count, (List.range count).map fun index => ⟨index, 1, false⟩⟩, 1, []⟩
 /-- Original append-based kernel workload at 128 fields. -/
 theorem baseline128 : baselineLayout #[] (raw 128) = some (expected 128) := by decide +kernel
 #print axioms baseline128

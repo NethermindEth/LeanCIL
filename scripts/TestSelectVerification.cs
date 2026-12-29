@@ -32,6 +32,18 @@ void Test(string name, Action action)
     Console.WriteLine("PASS " + name);
 }
 
+Test("each Lean test is built by the test library or supplied to a suite", () =>
+{
+    var files = Directory.EnumerateFiles(Path.Combine(root, "Tests"), "*.lean", SearchOption.AllDirectories)
+        .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'));
+    var missing = files.Except(suiteInputs.Values.SelectMany(paths => paths), StringComparer.Ordinal)
+        .Order(StringComparer.Ordinal).ToArray();
+    Require(missing.Length == 0, "Import in Tests.lean or register with a runner: " + string.Join(", ", missing));
+    Equal(Select(["Tests/SnapshotWriteScaling.lean"]), ["core"]);
+    Equal(Select(["Tests/StrictBinding/ImportedLayoutCases.lean"]), ["cli"]);
+    Equal(Select(["Tests/Objects/ClassIdentity.lean"]), ["evidence"]);
+    Equal(Select(["Tests/MemorySpanWriteContracts.lean"]), ["evidence"]);
+});
 Test("longest-first preserves selection", () =>
 {
     var selected = Select(["Tests/Loops.cs", "Tests/UnsafeLayouts.cs", "Tests/IntegerMath.cs"]);

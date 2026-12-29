@@ -214,8 +214,15 @@ Passed("certified equality and bitwise binding families with rejected binding an
 RunFixture("Tests/MethodSelectors.cs", [], streamOutput: true, progress: "Method selector checks");
 Passed("method selector aliases, overloads and actionable diagnostics");
 
-Run(["lake", "build", "Tests"], verification.CheckoutPackage(), streamOutput: true,
-    progress: "Building the standalone Lean test library");
+// Keep the two large reference reductions out of the parallel build. Lake reuses their outputs.
+var checkoutPackage = verification.CheckoutPackage();
+foreach (var target in new[] { "Tests.RegionScaling", "Tests.CallIndexScaling", "Tests" })
+{
+    var output = Run(["lake", "build", target], checkoutPackage, streamOutput: true,
+        progress: $"Building {target}");
+    if (output.Contains("sorryAx", StringComparison.Ordinal))
+        throw new InvalidOperationException($"{target} reported a dependency on sorryAx.");
+}
 Passed("every standalone Lean test module imported by Tests.lean");
 
 verification.VerifyCoreExamples(At("artifacts"), Passed);
