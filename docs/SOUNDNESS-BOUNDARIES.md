@@ -20,7 +20,7 @@ when the definition changes.
 | [`decodedProgram?_eq_some`](../CIL/Safety/DecodedSummary.lean) | Decoding yields the specified program | Requires valid program bindings and body decodings under one profile and layout environment | [`BodiesDecode`](../CIL/Safety/DecodedSummary.lean) |
 | [`TranslationValid.entry`](../CIL/Runtime/ProgramEntry.lean) | Selects a closed executable entry for a supported target or returns none | Open imports and unsupported constructor packages cannot supply that entry | [`ProgramEntry.invoke`](../CIL/Runtime/ProgramEntry.lean) |
 | [`BodiesBound`](../StrictBinding/Evidence.lean) | Checks the method bytes against the pinned image at the claimed MethodDef token | The caller supplies the image digests and the deep check covers the carried bodies | [`bodyClaimBound`](../StrictBinding/Bind.lean) |
-| [`MetadataRowsBound`](../StrictBinding/Evidence.lean) | The deep check binds the carried metadata claims to pinned images | Applies to the rows covered by the supplied evidence | [`sliceMatches_of_metadataRowsBound`](../StrictBinding/Evidence.lean) |
+| [`MetadataRowsBound`](../StrictBinding/Evidence.lean) | The deep check binds the carried metadata claims to pinned images | Applies to the rows covered by the supplied evidence | [`StrictBinding.sliceMatches_of_metadataRowsBound`](../StrictBinding/Evidence.lean) |
 
 The extraction certificate checks consistency with the evidence the extractor supplies.
 The reconstruction equations identify the executable method and program under the listed
