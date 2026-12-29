@@ -65,7 +65,7 @@ foreach (var (name, signature, arguments, budget, predicate) in new[]
           nextIdentity := 0
           stackLimit := {{budget}} }
         private def result := CIL.Safety.invoke Extracted.program 160 0 {{arguments}} inputMemory
-        theorem allocation_result : ({{predicate}}) := by first | rfl | exact True.intro
+        theorem allocation_result : ({{predicate}}) := by first | cil_kernel_rfl | exact True.intro
         #print axioms allocation_result
         """);
     evidence.Add(proof, "PASS compiled stack allocation: " + name);
