@@ -95,7 +95,7 @@ theorem RaisesLeaving.invoke {program : CIL.Program} {method : Nat} {args : List
   obtain ⟨body, frame, entered, found, checked, setup, fuel, stopped, ran, named, satisfied⟩ :=
     raised
   refine ⟨fuel, stopped, ?_, named, satisfied⟩
-  simp only [invokeWithFaultState, invokeFaulting, found, checked, setup, Except.mapError,
+  simp only [invokeWithFaultState, invokeFaulting_eq, found, checked, setup, Except.mapError,
     Bind.bind, Except.bind]
   exact ran
 #print axioms RaisesLeaving.invoke
@@ -170,7 +170,7 @@ theorem loop_unwinds_next {program : CIL.Program} {method pc next : Nat}
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ := by
   obtain ⟨fuel, stopped, ran, named, satisfied⟩ := rest
   refine ⟨fuel + 1, stopped, ?_, named, satisfied⟩
-  simp only [runFaulting, found, instruction, stepped]
+  simp only [runFaulting_zero, runFaulting_succ, found, instruction, stepped]
   exact ran
 #print axioms loop_unwinds_next
 
@@ -245,7 +245,8 @@ theorem loop_unwinds_fault {program : CIL.Program} {method pc : Nat} {body : CIL
     (unprotected : body.unprotectedAt pc = true := by unprotected_at) :
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ :=
   ⟨1, ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, thrownReference memory op stack⟩,
-    by simp only [runFaulting, found, instruction, failed, recover_of_unprotected unprotected,
+    by simp only [runFaulting_zero, runFaulting_succ, found, instruction, failed,
+      recover_of_unprotected unprotected,
       Bind.bind, Except.bind], named, satisfied⟩
 #print axioms loop_unwinds_fault
 
@@ -266,7 +267,7 @@ theorem loop_unwinds_fault_finally {program : CIL.Program} {method pc index star
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ := by
   obtain ⟨fuel, stopped, ran, thrown, satisfied⟩ := rest
   refine ⟨fuel + 1, stopped, ?_, thrown, satisfied⟩
-  simp only [runFaulting, found, instruction, failed,
+  simp only [runFaulting_zero, runFaulting_succ, found, instruction, failed,
     recover_finallyAt (state := ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
       thrownReference memory op stack⟩) entered named, Bind.bind, Except.bind]
   exact ran
@@ -286,7 +287,8 @@ theorem loop_unwinds_raise {program : CIL.Program} {method pc : Nat} {body : CIL
     (unprotected : body.unprotectedAt pc = true := by unprotected_at) :
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ :=
   ⟨1, ⟨location, updated, leaveFrame raisedFrame updated, object⟩,
-    by simp only [runFaulting, found, instruction, stepped, recover_of_unprotected unprotected,
+    by simp only [runFaulting_zero, runFaulting_succ, found, instruction, stepped,
+      recover_of_unprotected unprotected,
       Bind.bind, Except.bind], named, satisfied⟩
 #print axioms loop_unwinds_raise
 
@@ -309,7 +311,7 @@ theorem loop_unwinds_raise_finally {program : CIL.Program} {method pc index star
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ := by
   obtain ⟨fuel, stopped, ran, thrown, satisfied⟩ := rest
   refine ⟨fuel + 1, stopped, ?_, thrown, satisfied⟩
-  simp only [runFaulting, found, instruction, stepped,
+  simp only [runFaulting_zero, runFaulting_succ, found, instruction, stepped,
     recover_finallyAt (state := ⟨location, updated, leaveFrame raisedFrame updated, object⟩)
       entered named, Bind.bind, Except.bind]
   exact ran
@@ -345,7 +347,7 @@ theorem runFaulting_call_of_invoke {program : CIL.Program} {fuel method pc calle
         simp only [invoke_eq, childFound, childChecked, childEntered, Except.mapError, Bind.bind,
           Except.bind] at child
         have childRun := runFaulting_of_run_ok child
-        rw [runFaulting]
+        simp only [runFaulting_zero, runFaulting_succ]
         simp only [found, instruction, stepped, childFound, childEntered, childRun,
           Except.mapError, Bind.bind, Except.bind]
         exact continuation
@@ -447,7 +449,8 @@ theorem loop_unwinds_call_raises {Input Output : Type} {c : UnwindContract Input
   obtain ⟨childBody, childFrame, entered, childFound, _, childEntered, fuel, stopped, ran, named,
       ⟨confined, unwound⟩, unwoundFormed, _⟩ := (holds.raising permitted raised).wellFormed formed
   refine ⟨fuel + 1, stopped.unwind frame, ?_, named, satisfied _ confined unwound unwoundFormed⟩
-  simp only [runFaulting, found, instruction, stepped, childFound, childEntered, ran,
+  simp only [runFaulting_zero, runFaulting_succ,
+    found, instruction, stepped, childFound, childEntered, ran,
     recover_of_unprotected unprotected, Except.mapError, Bind.bind, Except.bind]
 #print axioms loop_unwinds_call_raises
 
@@ -486,7 +489,8 @@ theorem loop_unwinds_call_finally {Input Output : Type} {c : UnwindContract Inpu
     _ (.error final) (stableState_of_clrException thrown) resumed
   rw [Nat.add_comm parentFuel childFuel] at parent
   refine ⟨childFuel + parentFuel + 1, final, ?_, thrown, satisfied⟩
-  simp only [runFaulting, found, instruction, stepped, childFound, childEntered, child,
+  simp only [runFaulting_zero, runFaulting_succ,
+    found, instruction, stepped, childFound, childEntered, child,
     FaultState.unwind, Except.mapError, Bind.bind, Except.bind,
     recover_finallyAt (state := ⟨stopped.location, stopped.memory,
       leaveFrame frame stopped.unwoundMemory, stopped.exceptionObject⟩) entered named]

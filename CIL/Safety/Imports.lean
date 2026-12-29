@@ -73,7 +73,7 @@ theorem runFaulting_extend {base linked : CIL.Program} (links : Links base linke
   induction fuel generalizing method pc args frame stack memory outcome with
   | zero => exact h
   | succ fuel ih =>
-    rw [runFaulting] at h ⊢
+    simp only [runFaulting_zero, runFaulting_succ] at h ⊢
     cases hb : base[method]? with
     | none =>
       simp only [hb] at h
@@ -262,7 +262,8 @@ theorem run_call_unlinked {program : CIL.Program} {fuel method pc callee : Nat}
     (missing : program[callee]? = none) :
     run program (fuel + 1) method pc args frame stack memory =
       .error ⟨method, pc, .invalidState⟩ := by
-  simp only [run, runWith, runFaulting, methodFound, instructionFound, stepped, missing,
+  simp only [run, runWith, runFaulting_zero, runFaulting_succ,
+    methodFound, instructionFound, stepped, missing,
     Except.mapError]
 
 /-- Invoking a method the program lacks faults `invalidState` at its entry. -/

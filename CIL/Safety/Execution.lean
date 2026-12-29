@@ -1331,86 +1331,225 @@ def recover (method : Nat) (body : CIL.Method) (pc : Nat) (frame : Frame) (memor
         (index, .raise state.location state.exceptionObject) :: frame.resumptions }, memory)
   | _, _ => .error (unraisedAt method pc frame memory)
 
+/-- A checked step can suspend before its action is consumed by the execution loop. -/
+abbrev ExecutionBackend (Computation : Type → Type) :=
+  Nat → Nat → CIL.Instruction → Frame → ExecutionResult FrameAction →
+    Computation (ExecutionResult FrameAction)
+
+/-- Ordinary execution consumes each checked step immediately. -/
+def ordinaryExecution : ExecutionBackend Id := fun _ _ _ _ result => result
+
+/-- Execute checked actions through one call, return, construction and exception-handling loop.
+    Fuel retains the recursive accounting of ordinary execution, including the caller's budget
+    when a callee returns. The backend supplies no alternative managed-call semantics. -/
+def runExecution [Monad Computation] (backend : ExecutionBackend Computation)
+    (lookup : Nat → Option CIL.Method) :
+    Nat → Nat → Nat → List Value → Frame → List Value → Memory →
+      ExceptT FaultState Computation (Memory × List Value)
+  | 0, method, pc, _, frame, _, memory =>
+    throw ⟨⟨method, pc, .fuelExhausted⟩, memory, leaveFrame frame memory, none⟩
+  | fuel + 1, method, pc, args, frame, stack, memory => do
+    let some body := lookup method |
+      throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+    let some operation := body.code[pc]? |
+      throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+    match ← ExceptT.lift
+        (backend method pc operation frame (step body operation pc args frame stack memory)) with
+    | .error fault =>
+      let (target, values, nextFrame, updated) ← liftM
+        (recover method body pc frame memory
+          ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
+            thrownReference memory operation stack⟩)
+      runExecution backend lookup fuel method target args nextFrame values updated
+    | .ok (.next target stack frame memory) =>
+      runExecution backend lookup fuel method target args frame stack memory
+    | .ok (.raise location object frame memory) =>
+      let (target, values, nextFrame, updated) ← liftM
+        (recover method body pc frame memory ⟨location, memory, leaveFrame frame memory, object⟩)
+      runExecution backend lookup fuel method target args nextFrame values updated
+    | .ok (.call callee arguments rest memory) =>
+      let some child := lookup callee |
+        throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+      let (childFrame, entered) ← liftM ((enterFrame child arguments memory).mapError
+        fun fault => (⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩ : FaultState))
+      match ← ExceptT.lift
+          (runExecution backend lookup fuel callee 0 arguments childFrame [] entered).run with
+      | .ok (updated, values) =>
+        runExecution backend lookup fuel method (pc + 1) args frame (values ++ rest) updated
+      | .error state =>
+        let (target, values, nextFrame, updated) ← liftM
+          (recover method body pc frame state.unwoundMemory (state.unwind frame))
+        runExecution backend lookup fuel method target args nextFrame values updated
+    | .ok (.tailCall callee arguments memory) =>
+      let some child := lookup callee |
+        throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+      if child.returnsValue != body.returnsValue then
+        throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+      else
+        let updated := leaveFrame frame memory
+        let checked ← liftM ((arguments.mapM (checkedValue updated)).mapError
+          fun fault => (⟨⟨method, pc, fault⟩, updated, updated, none⟩ : FaultState))
+        let (childFrame, entered) ← liftM ((enterFrame child checked updated).mapError
+          fun fault => (⟨⟨method, pc, fault⟩, updated, updated, none⟩ : FaultState))
+        runExecution backend lookup fuel callee 0 checked childFrame [] entered
+    | .ok (.construct callee arguments rest frame temporary kind memory) =>
+      let some child := lookup callee |
+        throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+      let (childFrame, entered) ← liftM ((enterFrame child arguments memory).mapError
+        fun fault => (⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩ : FaultState))
+      match ← ExceptT.lift
+          (runExecution backend lookup fuel callee 0 arguments childFrame [] entered).run with
+      | .error state =>
+        let (target, values, nextFrame, updated) ← liftM
+          (recover method body pc frame state.unwoundMemory (state.unwind frame))
+        runExecution backend lookup fuel method target args nextFrame values updated
+      | .ok (updated, values) =>
+        if !values.isEmpty then
+          throw ⟨⟨method, pc, .invalidState⟩, updated, leaveFrame frame updated, none⟩
+        else
+          let value ← liftM ((loadLocal updated (constructorSlot kind temporary)).mapError
+            fun fault =>
+              (⟨⟨method, pc, fault⟩, updated, leaveFrame frame updated, none⟩ : FaultState))
+          runExecution backend lookup fuel method (pc + 1) args frame (value :: rest) updated
+    | .ok (.returned values memory) =>
+      let updated := leaveFrame frame memory
+      let checked ← liftM ((values.mapM (checkedValue updated)).mapError
+        fun fault => (⟨⟨method, pc, fault⟩, updated, updated, none⟩ : FaultState))
+      return (updated, checked)
+
+/-- Enter the shared executor through the original argument and frame checks. -/
+def invokeExecution [Monad Computation] (backend : ExecutionBackend Computation)
+    (lookup : Nat → Option CIL.Method) (fuel method : Nat) (args : List Value) (memory : Memory) :
+    ExceptT FaultState Computation (Memory × List Value) := do
+  let some body := lookup method |
+    throw (⟨⟨method, 0, .invalidState⟩, memory, memory, none⟩ : FaultState)
+  let checked ← liftM ((args.mapM (checkedValue memory)).mapError
+    fun fault => (⟨⟨method, 0, fault⟩, memory, memory, none⟩ : FaultState))
+  let (frame, entered) ← liftM ((enterFrame body checked memory).mapError
+    fun fault => (⟨⟨method, 0, fault⟩, memory, memory, none⟩ : FaultState))
+  runExecution backend lookup fuel method 0 checked frame [] entered
+
 /-- Execute the methods `lookup` supplies, stopping in the state a fault leaves. An exception
     meets the handlers of each activation it leaves through `recover`, innermost first.
     Constructor storage belongs to its caller, so expiration of the constructor's private frame
     does not destroy the value being constructed. Static instructions use extraction-bound field
     identities and readonly allocation storage. -/
-def runFaulting (lookup : Nat → Option CIL.Method) :
-    Nat → Nat → Nat → List Value → Frame → List Value → Memory →
-    Except FaultState (Memory × List Value)
-  | 0, method, pc, _, frame, _, memory =>
-    .error ⟨⟨method, pc, .fuelExhausted⟩, memory, leaveFrame frame memory, none⟩
-  | fuel + 1, method, pc, args, frame, stack, memory => do
-    let some body := lookup method |
-      .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
-    let some op := body.code[pc]? |
-      .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
-    match step body op pc args frame stack memory with
-    | .error fault =>
-      let (target, stack, frame, memory) ← recover method body pc frame memory
-        ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, thrownReference memory op stack⟩
-      runFaulting lookup fuel method target args frame stack memory
-    | .ok (.next target stack frame memory) =>
-      runFaulting lookup fuel method target args frame stack memory
-    | .ok (.raise location object frame memory) =>
-      let (target, stack, frame, memory) ←
-        recover method body pc frame memory ⟨location, memory, leaveFrame frame memory, object⟩
-      runFaulting lookup fuel method target args frame stack memory
-    | .ok (.call callee arguments rest memory) =>
-      let some child := lookup callee |
-        .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
-      let (childFrame, memory) ← (enterFrame child arguments memory).mapError
-        fun fault => ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
-      match runFaulting lookup fuel callee 0 arguments childFrame [] memory with
-      | .ok (memory, result) =>
-        runFaulting lookup fuel method (pc + 1) args frame (result ++ rest) memory
-      | .error state =>
-        let (target, stack, frame, memory) ←
-          recover method body pc frame state.unwoundMemory (state.unwind frame)
-        runFaulting lookup fuel method target args frame stack memory
-    | .ok (.tailCall callee arguments memory) =>
-      let some child := lookup callee |
-        .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
-      if child.returnsValue != body.returnsValue then
-        .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩ else
-        let memory := leaveFrame frame memory
-        let arguments ← (arguments.mapM (checkedValue memory)).mapError
-          fun fault => ⟨⟨method, pc, fault⟩, memory, memory, none⟩
-        let (childFrame, memory) ← (enterFrame child arguments memory).mapError
-          fun fault => ⟨⟨method, pc, fault⟩, memory, memory, none⟩
-        runFaulting lookup fuel callee 0 arguments childFrame [] memory
-    | .ok (.construct callee arguments rest frame temporary kind memory) =>
-      let some child := lookup callee |
-        .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
-      let (childFrame, memory) ← (enterFrame child arguments memory).mapError
-        fun fault => ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
-      match runFaulting lookup fuel callee 0 arguments childFrame [] memory with
-      | .error state =>
-        let (target, stack, frame, memory) ←
-          recover method body pc frame state.unwoundMemory (state.unwind frame)
-        runFaulting lookup fuel method target args frame stack memory
-      | .ok (memory, result) =>
-        if !result.isEmpty then
-          .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩ else
-          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
-            fun fault => ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
-          runFaulting lookup fuel method (pc + 1) args frame (value :: rest) memory
-    | .ok (.returned result memory) =>
-      let memory := leaveFrame frame memory
-      let result ← (result.mapM (checkedValue memory)).mapError
-        fun fault => ⟨⟨method, pc, fault⟩, memory, memory, none⟩
-      return (memory, result)
+def runFaulting (lookup : Nat → Option CIL.Method) (fuel method pc : Nat) (args : List Value)
+    (frame : Frame) (stack : List Value) (memory : Memory) :
+    Except FaultState (Memory × List Value) :=
+  runExecution ordinaryExecution lookup fuel method pc args frame stack memory
+
+/-- The ordinary specialization's recursive equations, without exposing its computation monad. -/
+theorem runFaulting_succ (lookup : Nat → Option CIL.Method) (fuel method pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Value) (memory : Memory) :
+    runFaulting lookup (fuel + 1) method pc args frame stack memory =
+      (do
+        let some body := lookup method |
+          .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+        let some operation := body.code[pc]? |
+          .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
+        match step body operation pc args frame stack memory with
+        | .error fault =>
+          let (target, values, nextFrame, updated) ← recover method body pc frame memory
+            ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
+              thrownReference memory operation stack⟩
+          runFaulting lookup fuel method target args nextFrame values updated
+        | .ok (.next target values nextFrame updated) =>
+          runFaulting lookup fuel method target args nextFrame values updated
+        | .ok (.raise location object nextFrame updated) =>
+          let (target, values, recovered, final) ← recover method body pc nextFrame updated
+            ⟨location, updated, leaveFrame nextFrame updated, object⟩
+          runFaulting lookup fuel method target args recovered values final
+        | .ok (.call callee arguments rest updated) =>
+          let some child := lookup callee |
+            .error ⟨⟨method, pc, .invalidState⟩, updated, leaveFrame frame updated, none⟩
+          let (childFrame, entered) ← (enterFrame child arguments updated).mapError
+            fun fault => ⟨⟨method, pc, fault⟩, updated, leaveFrame frame updated, none⟩
+          match runFaulting lookup fuel callee 0 arguments childFrame [] entered with
+          | .ok (final, values) =>
+            runFaulting lookup fuel method (pc + 1) args frame (values ++ rest) final
+          | .error state =>
+            let (target, values, recovered, final) ←
+              recover method body pc frame state.unwoundMemory (state.unwind frame)
+            runFaulting lookup fuel method target args recovered values final
+        | .ok (.tailCall callee arguments updated) =>
+          let some child := lookup callee |
+            .error ⟨⟨method, pc, .invalidState⟩, updated, leaveFrame frame updated, none⟩
+          if child.returnsValue != body.returnsValue then
+            .error ⟨⟨method, pc, .invalidState⟩, updated, leaveFrame frame updated, none⟩
+          else
+            let final := leaveFrame frame updated
+            let values ← (arguments.mapM (checkedValue final)).mapError
+              fun fault => ⟨⟨method, pc, fault⟩, final, final, none⟩
+            let (childFrame, entered) ← (enterFrame child values final).mapError
+              fun fault => ⟨⟨method, pc, fault⟩, final, final, none⟩
+            runFaulting lookup fuel callee 0 values childFrame [] entered
+        | .ok (.construct callee arguments rest nextFrame temporary kind updated) =>
+          let some child := lookup callee |
+            .error ⟨⟨method, pc, .invalidState⟩, updated, leaveFrame nextFrame updated, none⟩
+          let (childFrame, entered) ← (enterFrame child arguments updated).mapError
+            fun fault => ⟨⟨method, pc, fault⟩, updated, leaveFrame nextFrame updated, none⟩
+          match runFaulting lookup fuel callee 0 arguments childFrame [] entered with
+          | .error state =>
+            let (target, values, recovered, final) ←
+              recover method body pc nextFrame state.unwoundMemory (state.unwind nextFrame)
+            runFaulting lookup fuel method target args recovered values final
+          | .ok (final, values) =>
+            if !values.isEmpty then
+              .error ⟨⟨method, pc, .invalidState⟩, final, leaveFrame nextFrame final, none⟩
+            else
+              let value ← (loadLocal final (constructorSlot kind temporary)).mapError
+                fun fault => ⟨⟨method, pc, fault⟩, final, leaveFrame nextFrame final, none⟩
+              runFaulting lookup fuel method (pc + 1) args nextFrame (value :: rest) final
+        | .ok (.returned values updated) =>
+          let final := leaveFrame frame updated
+          let checked ← (values.mapM (checkedValue final)).mapError
+            fun fault => ⟨⟨method, pc, fault⟩, final, final, none⟩
+          return (final, checked)) := by
+  unfold runFaulting
+  rw [runExecution]
+  dsimp only [ordinaryExecution, ExceptT.lift, ExceptT.run, ExceptT.mk,
+    ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+    liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw,
+    Except.bind, Except.pure, Except.mapError, id]
+  repeat' (split <;> try simp_all only [])
+  all_goals rfl
+
+#print axioms runFaulting_succ
+
+/-- An empty ordinary budget expires the active frame without evaluating an instruction. -/
+theorem runFaulting_zero (lookup : Nat → Option CIL.Method) (method pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Value) (memory : Memory) :
+    runFaulting lookup 0 method pc args frame stack memory =
+      .error ⟨⟨method, pc, .fuelExhausted⟩, memory, leaveFrame frame memory, none⟩ := rfl
+
+#print axioms runFaulting_zero
 
 /-- Calls the method `lookup` gives at `method` with checked `args` in a fresh frame, stopping
     in the state a fault leaves. -/
 def invokeFaulting (lookup : Nat → Option CIL.Method) (fuel method : Nat) (args : List Value)
-    (m : Memory) : Except FaultState (Memory × List Value) := do
-  let some body := lookup method | .error ⟨⟨method, 0, .invalidState⟩, m, m, none⟩
-  let args ← (args.mapM (checkedValue m)).mapError fun fault => ⟨⟨method, 0, fault⟩, m, m, none⟩
-  let (frame, memory) ← (enterFrame body args m).mapError
-    fun fault => ⟨⟨method, 0, fault⟩, m, m, none⟩
-  runFaulting lookup fuel method 0 args frame [] memory
+    (m : Memory) : Except FaultState (Memory × List Value) :=
+  invokeExecution ordinaryExecution lookup fuel method args m
+
+/-- Ordinary frame entry exposes no computation-monad details to invocation proofs. -/
+theorem invokeFaulting_eq (lookup : Nat → Option CIL.Method) (fuel method : Nat)
+    (args : List Value) (memory : Memory) :
+    invokeFaulting lookup fuel method args memory = (do
+      let some body := lookup method | .error ⟨⟨method, 0, .invalidState⟩, memory, memory, none⟩
+      let checked ← (args.mapM (checkedValue memory)).mapError
+        fun fault => ⟨⟨method, 0, fault⟩, memory, memory, none⟩
+      let (frame, entered) ← (enterFrame body checked memory).mapError
+        fun fault => ⟨⟨method, 0, fault⟩, memory, memory, none⟩
+      runFaulting lookup fuel method 0 checked frame [] entered) := by
+  unfold invokeFaulting invokeExecution runFaulting
+  dsimp only [ordinaryExecution, ExceptT.lift, ExceptT.run, ExceptT.mk,
+    ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+    liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw,
+    Except.bind, Except.pure, Except.mapError, id]
+  repeat' (split <;> try simp_all only [])
+  all_goals rfl
+
+#print axioms invokeFaulting_eq
 
 /-- Execute with the public located-fault observation. -/
 def runWith (lookup : Nat → Option CIL.Method) (fuel method pc : Nat) (args : List Value)
@@ -1534,7 +1673,7 @@ theorem runWith_succ (lookup : Nat → Option CIL.Method) (fuel method pc : Nat)
           fun fault => ⟨method, pc, fault⟩
         return (memory, result)) := by
   unfold runWith
-  rw [runFaulting]
+  rw [runFaulting_succ]
   cases found : lookup method with
   | none => rfl
   | some body =>
@@ -1652,7 +1791,7 @@ theorem invoke_eq (program : CIL.Program) (fuel method : Nat) (args : List Value
       let args ← (args.mapM (checkedValue m)).mapError fun fault => ⟨method, 0, fault⟩
       let (frame, memory) ← (enterFrame body args m).mapError fun fault => ⟨method, 0, fault⟩
       run program fuel method 0 args frame [] memory) := by
-  simp only [invoke, invokeWith, invokeFaulting, run, runWith]
+  simp only [invoke, invokeWith, invokeFaulting_eq, run, runWith]
   cases program[method]? with
   | none => rfl
   | some body =>

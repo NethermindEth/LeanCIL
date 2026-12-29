@@ -87,10 +87,10 @@ theorem runFaulting_mono (lookup : Nat → Option CIL.Method) (fuel extra method
   induction fuel generalizing method pc args frame stack memory outcome with
   | zero =>
     subst outcome
-    simp [runFaulting, StableState] at ready
+    simp [runFaulting_zero, StableState] at ready
   | succ fuel ih =>
     rw [Nat.succ_add]
-    rw [runFaulting] at h ⊢
+    simp only [runFaulting_zero, runFaulting_succ] at h ⊢
     cases hb : lookup method with
     | none => simpa [hb] using h
     | some body =>

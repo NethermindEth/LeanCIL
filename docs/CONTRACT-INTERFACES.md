@@ -255,6 +255,27 @@ named it. The final extraction recheck
 runs before a successful report is published. A manifest of another schema is
 rejected; run `leancil extract` again.
 
+## Resuming an imported call
+
+For a checked extraction, use `CIL.Safety.Resumable.invoke` with `Extracted.program` and
+its own `Extracted.imports`, followed by fuel, entry index, arguments and memory. The result
+is either `.done` with the ordinary return or fault state, or `.request` with a checked call
+and its continuation. Slot zero starts at `program.length`. Only direct, non-tail static
+calls to external import slots suspend. Managed bodies and builtin models still run normally.
+
+`CIL.Safety.Resumable.resume handler world execution` runs until completion or blocking.
+The handler receives the request and world. Return `(nextWorld, none)` to keep the call
+pending with its original memory, or supply `some (.returned memory values)` or
+`some (.raised memory fault)` to continue. Pass the saved computation back to `resume`
+to retry just that request. A retry does not restart the caller or replenish its fuel.
+
+The handler supplies a model, not evidence that the imported implementation satisfies its
+contract. The program and slot table must come from the same validated translation: the
+runner checks call shape, not provenance or the handler's memory footprint. Existing
+`HoldsGiven` obligations remain. A pending request is not a return or a termination proof.
+With an empty table, `CIL.Safety.Resumable.invoke_empty` proves agreement with ordinary
+execution at the same fuel, including fault memory.
+
 ## Assumed contracts
 
 A method whose body leaves managed code, such as a zkVM accelerator that calls a `[DllImport]` or

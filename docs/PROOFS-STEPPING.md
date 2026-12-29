@@ -265,13 +265,16 @@ program name keeps its method equations available without expanding the list for
 If simplification leaves the goal open, the stepper tries the registered equation at that index
 against the original lookup. For proofs, use the list equations `CIL.Safety.run_zero`,
 `CIL.Safety.run_succ` and `CIL.Safety.invoke_eq`. For functional
-induction over a list program, specialize the induction principle to its method lookup.
+induction over bounded execution, induct on fuel and rewrite these ordinary equations at the
+program's method lookup, without unfolding the shared executor.
 
 ```lean
 import CIL.Safety.Execution
 
 variable (program : CIL.Program)
-#check CIL.Safety.runFaulting.induct (lookup := fun i => program[i]?)
+#check CIL.Safety.runFaulting_zero (lookup := fun i => program[i]?)
+#check CIL.Safety.runFaulting_succ (lookup := fun i => program[i]?)
+#check CIL.Safety.invokeFaulting_eq (lookup := fun i => program[i]?)
 ```
 
 At a fetched `.ret`, narrow returns included, the tactic leaves the equation between the computed

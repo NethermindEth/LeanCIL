@@ -1,0 +1,168 @@
+import CIL.Safety.Execution
+import CIL.Extraction.Generics
+
+/-!
+# Resumable calls to imported methods
+
+An interpretation supplies responses at existing direct import slots. The checked step has
+already resolved the link and formed its arguments. Neither a request nor a response supplies
+a proof of the imported contract.
+-/
+
+namespace CIL.Safety.Resumable
+open CIL.Extraction
+
+/-- A call suspended at its original instruction, with the slot and checked arguments. -/
+structure Request where
+  caller : Nat
+  pc : Nat
+  index : Nat
+  slot : ImportSlot
+  method : MethodRef
+  arguments : List Value
+  memory : Memory
+
+/-- A completed call either returns or raises at its caller's instruction. -/
+inductive Response where
+  | returned (memory : Memory) (values : List Value)
+  | raised (memory : Memory) (fault : ExecutionFault)
+
+/-- A finite execution with a continuation for each unanswered call. -/
+inductive Computation (α : Type) where
+  | done (result : α)
+  | request (call : Request) (continueWith : Response → Computation α)
+
+/-- A suspended call postpones the rest of the enclosing execution, including recovery. -/
+def Computation.bind (run : Computation α) (next : α → Computation β) : Computation β :=
+  match run with
+  | .done result => next result
+  | .request call resume => .request call (fun answer => (resume answer).bind next)
+
+instance : Monad Computation where
+  pure := .done
+  bind := Computation.bind
+
+/-- Only the declared integer stack width or an empty void result may enter the caller. -/
+private def resultFits : TypeExpr → List Value → Bool
+  | .void, [] => true
+  | .primitive kind, [.scalar (.i32 _)] =>
+    (kind matches .boolean | .char | .sbyte | .byte | .int16 | .uint16 | .int32 | .uint32)
+  | .primitive kind, [.scalar (.i64 _)] => (kind matches .int64 | .uint64 | .intPtr | .uintPtr)
+  | _, _ => false
+
+/-- Responses continue the original frame; faults follow its normal exception path. -/
+private def respond (call : Request) (frame : Frame) (rest : List Value) :
+    Response → ExecutionResult FrameAction
+  | .raised memory fault => .ok (.raise ⟨call.caller, call.pc, fault⟩ none frame memory)
+  | .returned memory values =>
+    if resultFits call.method.returnType values then
+      .ok (.next (call.pc + 1) (values ++ rest) frame memory)
+    else .error .invalidState
+
+/-- Check the emitted static operand against an existing import, never a managed index.
+    Translation evidence, not this operation, binds the slot identity to the source bytes. -/
+private def request? (count : Nat) (imports : List ImportSlot) (caller pc : Nat)
+    (operation : Instruction) (target : Nat) (arguments : List Value) (memory : Memory) :
+    Option Request := do
+  let .call method prefixes := operation | none
+  guard (!prefixes.tail && !method.hasThis && count ≤ target)
+  let index := target - count
+  let slot ← imports[index]?
+  let name ← method.name.text?
+  let site : CallSite := {
+    method, name, declared := method.signature 0, target := .external slot.identity,
+    typeArguments := method.methodArguments, parameterCount := method.parameters.length,
+    returnsValue := method.returnType != .void }
+  guard (validateImportCallWith count (imports[·]?) 40 site slot.identity target arguments.length)
+  return ⟨caller, pc, index, slot, method, arguments, memory⟩
+
+/-- Only a successful call action to an import can suspend. Other steps are unchanged. -/
+def backend (count : Nat) (imports : List ImportSlot) : ExecutionBackend Computation :=
+  fun caller pc operation frame result =>
+    if imports.isEmpty then .done result else
+    match result with
+    | .ok (.call target arguments rest memory) =>
+      match request? count imports caller pc operation target arguments memory with
+      | some call => .request call (fun answer => .done (respond call frame rest answer))
+      | none => .done result
+    | _ => .done result
+
+/-- The remaining checked execution, including any enclosing managed callers. -/
+abbrev Execution := Computation (Except FaultState (Memory × List Value))
+
+/-- Start a checked invocation using the program and its corresponding import table. -/
+def invoke (program : Program) (imports : List ImportSlot) (fuel method : Nat)
+    (arguments : List Value) (memory : Memory) : Execution :=
+  (invokeExecution (backend program.length imports) (program[·]?) fuel method arguments memory).run
+
+/-- A handler can update its world without completing the current call. -/
+abbrev Handler (World : Type) := Request → World → World × Option Response
+
+/-- Interpret up to completion or the first blocked call. A blocked computation can be
+    passed back to `resume` with a new world, without re-entering its caller. -/
+def resume (handler : Handler World) (world : World) : Execution → World × Execution
+  | .done result => (world, .done result)
+  | .request call continueWith =>
+    match handler call world with
+    | (next, none) => (next, .request call continueWith)
+    | (next, some answer) => resume handler next (continueWith answer)
+
+/-- With no import slots the shared loop produces exactly the ordinary result at equal fuel. -/
+private theorem run_empty (lookup : Nat → Option Method) (count fuel method pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Value) (memory : Memory) :
+    (runExecution (backend count []) lookup fuel method pc args frame stack memory).run =
+      .done (runFaulting lookup fuel method pc args frame stack memory) := by
+  induction fuel generalizing method pc args frame stack memory with
+  | zero => rfl
+  | succ fuel ih =>
+    rw [runExecution, runFaulting_succ]
+    cases found : lookup method with
+    | none => rfl
+    | some body =>
+      dsimp only [ExceptT.lift, ExceptT.run, ExceptT.mk,
+        ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+        liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw, Computation.bind]
+      cases fetched : body.code[pc]? with
+      | none => rfl
+      | some operation =>
+        have immediate (result : ExecutionResult FrameAction) :
+            backend count [] method pc operation frame result = .done result := rfl
+        try dsimp only
+        rw [immediate]
+        dsimp only [ExceptT.lift, ExceptT.run, ExceptT.mk,
+          ExceptT.bind, ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map,
+          liftM, MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw, Computation.bind]
+        dsimp only [ExceptT.run] at ih
+        cases checked : step body operation pc args frame stack memory with
+        | error fault =>
+          try simp only [Computation.bind, ExceptT.bindCont, Function.comp_apply, ih]
+          repeat' (split <;> try simp_all only [Except.bind])
+          all_goals rfl
+        | ok action =>
+          cases action <;>
+            try simp only [Computation.bind, ExceptT.bindCont, Function.comp_apply, ih]
+          all_goals
+            repeat' (split <;> try simp_all only [Except.bind, Except.mapError])
+            all_goals rfl
+
+#print axioms run_empty
+
+/-- Without imports there is no suspension, even on faults or fuel exhaustion. -/
+theorem invoke_empty (program : Program) (fuel method : Nat) (args : List Value)
+    (memory : Memory) :
+    invoke program [] fuel method args memory =
+      .done (invokeFaulting (program[·]?) fuel method args memory) := by
+  unfold invoke
+  rw [invokeFaulting_eq]
+  dsimp only [invokeExecution, ExceptT.lift, ExceptT.run, ExceptT.mk, ExceptT.bind,
+    ExceptT.bindCont, ExceptT.pure, Bind.bind, Pure.pure, Functor.map, liftM,
+    MonadLiftT.monadLift, MonadLift.monadLift, MonadExceptOf.throw, Computation.bind]
+  have same := run_empty (program[·]?) program.length fuel method 0
+  dsimp only [ExceptT.run] at same
+  simp only [same]
+  repeat' (split <;> try simp_all only [Except.bind, Except.mapError])
+  all_goals rfl
+
+#print axioms invoke_empty
+
+end CIL.Safety.Resumable
