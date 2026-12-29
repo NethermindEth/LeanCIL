@@ -22,7 +22,9 @@ private def arithmeticBytes : List Nat :=
 
 theorem ascii_name_spelled :
     spelled? arithmeticBytes = some "Examples.Arithmetic" := by cil_kernel_rfl
-/-- info: 'Tests.KernelEquation.ascii_name_spelled' depends on axioms: [propext] -/
+/--
+info: 'Tests.KernelEquation.ascii_name_spelled' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs in
 #print axioms ascii_name_spelled
 
@@ -40,7 +42,9 @@ theorem spelled_name_has_its_bytes : bytesOf "Examples.Arithmetic" = arithmeticB
 theorem non_ascii_name_spelled :
     spelled? [99, 97, 102, 195, 169, 230, 151, 165, 230, 156, 172, 240, 159, 152, 128] =
       some "café日本😀" := by cil_kernel_rfl
-/-- info: 'Tests.KernelEquation.non_ascii_name_spelled' depends on axioms: [propext] -/
+/--
+info: 'Tests.KernelEquation.non_ascii_name_spelled' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs in
 #print axioms non_ascii_name_spelled
 

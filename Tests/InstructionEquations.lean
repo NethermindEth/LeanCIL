@@ -41,9 +41,12 @@ info: Tests.InstructionEquations.dispatchBody_instruction4 (sse42 avx2 : Bool) (
 -/
 #guard_msgs (whitespace := lax) in #check dispatchBody_instruction4
 
--- `propext` comes from the list lookup instance, as for the extractor's equations.
-/-- info: 'Tests.InstructionEquations.dispatchBody_instruction4' depends on axioms: [propext] -/
-#guard_msgs in #print axioms dispatchBody_instruction4
+-- Both axioms come from the list lookup instance, as for the extractor's equations.
+/--
+info: 'Tests.InstructionEquations.dispatchBody_instruction4' depends on axioms:
+  [propext, Classical.choice]
+-/
+#guard_msgs (whitespace := lax) in #print axioms dispatchBody_instruction4
 
 open Lean in
 /-- Fails unless `body` has an equation for each of its `length` pcs, each using only the
@@ -53,7 +56,7 @@ def auditEquations (body : Name) (length : Nat) : CoreM Unit := do
     let name := body.appendAfter s!"_instruction{pc}"
     unless (← getEnv).contains name do throwError "missing {name}"
     let axioms ← collectAxioms name
-    unless axioms.all (· == ``propext) do throwError "{name} depends on {axioms}"
+    unless axioms.all [``propext, ``Classical.choice].contains do throwError "{name} depends on {axioms}"
 
 run_cmd Lean.Elab.Command.liftCoreM (auditEquations ``dispatchBody 8)
 

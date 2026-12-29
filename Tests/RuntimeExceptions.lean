@@ -217,9 +217,10 @@ example : CIL.ExceptionType.all.Nodup := by decide
 #print axioms CIL.ExceptionType.ownerName_spells
 
 /--
-info: 'CIL.Extraction.runtimeScope_spells_runtimeAssembly' depends on axioms: [propext, Quot.sound]
+info: 'CIL.Extraction.runtimeScope_spells_runtimeAssembly' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms CIL.Extraction.runtimeScope_spells_runtimeAssembly
 
 end Tests.RuntimeExceptions

@@ -785,7 +785,7 @@ cil_decoded_method vectorBroadcastBody := wrapper FeatureProfile.scalar layouts
 
 /-- Broadcasting the word places it in all four lanes. -/
 theorem vectorBroadcast_result : run vectorBroadcastBody [.scalar (.i64 3)] =
-    .ok [.scalar (.v256 (CIL.Vector.pack256 3 3 3 3))] := rfl
+    .ok [.scalar (.v256 (CIL.Vector.pack256 3 3 3 3))] := by cil_kernel_rfl
 
 #print axioms vectorBroadcast_result
 

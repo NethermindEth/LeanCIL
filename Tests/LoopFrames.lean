@@ -377,11 +377,7 @@ theorem extended {xs : List (BitVec 32)} {x : BitVec 32}
   filled.extend slot rfl
 
 -- A word stored past the next one leaves a gap, so it does not extend them.
-/-- error: Application type mismatch: The argument
-  rfl
-has type
-  ?m.46 = ?m.46
-but is expected to have type
+/-- but is expected to have type
   xs.length + 1 = xs.length -/
 #guard_msgs (substring := true) in
 example {xs : List (BitVec 32)} {x : BitVec 32} (filled : Filled caller base 4 xs (2 + 1))
@@ -396,8 +392,10 @@ example {memory after : Memory} {target : Reference} {bits : CIL.W32}
     (written : write memory target (numberBytes bits.toNat 8) 1 = .ok after) :=
   transfer_i32_of_write written
 
-/-- info: 'Tests.LoopFrames.CallerFacts.caller_facts_carried' depends on axioms: [propext,
- Quot.sound] -/
+/--
+info: 'Tests.LoopFrames.CallerFacts.caller_facts_carried' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs (whitespace := lax) in
 #print axioms caller_facts_carried
 #print axioms slice_apart

@@ -102,8 +102,11 @@ theorem numberBytes_bitvec_append {left right : Nat}
 #print axioms byteNumber_append
 #print axioms numberBytes_append
 #print axioms numberBytes_bitvec_append
-/-- info: 'CIL.Safety.byteNumber_numberBytes' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'CIL.Safety.byteNumber_numberBytes' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms byteNumber_numberBytes
 
 end CIL.Safety

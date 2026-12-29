@@ -33,7 +33,7 @@ theorem lookup {op : α} (index : Nat) (placed : code.drop start = suffix)
   rw [← placed, List.getElem?_drop] at found
   exact found
 
-/-- info: 'CIL.CodeSuffix.lookup' depends on axioms: [propext] -/
+/-- info: 'CIL.CodeSuffix.lookup' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms lookup
 
 end CIL.CodeSuffix

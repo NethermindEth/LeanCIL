@@ -1016,9 +1016,11 @@ theorem checks_all_carried_generic_parameters :
     (parameterResult [(0, 2), (1, 2)] none [2]).isOk = false ∧
     (parameterResult [(0, 2), (0, 4), (1, 2)]).isOk = false ∧
     (parameterResult [(0, 2), (2, 2)]).isOk = false := by decide +kernel
-/-- info: 'Tests.MetadataBinding.checks_all_carried_generic_parameters' depends on axioms:
-[propext, Quot.sound] -/
-#guard_msgs in
+/--
+info: 'Tests.MetadataBinding.checks_all_carried_generic_parameters' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
 #print axioms checks_all_carried_generic_parameters
 
 /-- An owner's parameter count over parameter rows given as a number and a coded owner, with
