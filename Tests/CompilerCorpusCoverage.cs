@@ -72,28 +72,42 @@ partial class Program
         foreach (var (assembly, label, references) in scans)
         {
             using var module = ModuleDefinition.ReadModule(assembly);
-            var signatures = module.GetTypes().SelectMany(type => type.Methods).Select(method => method.FullName)
-                .Order(StringComparer.Ordinal).ToArray();
+            var methods = module.GetTypes().SelectMany(type => type.Methods)
+                .OrderBy(method => method.FullName, StringComparer.Ordinal).ToArray();
+            var collisions = methods.CountBy(method => method.FullName, StringComparer.Ordinal)
+                .Where(pair => pair.Value > 1).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
             var manifest = Path.Combine(directory, label + ".entries.json");
             var report = Path.Combine(directory, label + ".coverage.json");
             File.WriteAllText(manifest, JsonSerializer.Serialize(new
             {
-                entries = signatures.Select(signature => new { signature, profile = "scalar" }),
+                entries = methods.Select(method => new { signature = method.FullName, profile = "scalar" }),
                 references
             }));
             Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", manifest, "--output", report]);
             using var coverage = JsonDocument.Parse(File.ReadAllText(report));
-            foreach (var entry in coverage.RootElement.GetProperty("entries").EnumerateArray())
+            var entries = coverage.RootElement.GetProperty("entries");
+            if (entries.GetArrayLength() != methods.Length)
+                throw new InvalidDataException("Expected a coverage result for each method in " + label);
+            foreach (var (method, entry) in methods.Zip(entries.EnumerateArray()))
             {
-                if (entry.GetProperty("status").GetString() == "notChecked")
-                    uncheckedEntries.Add((label,
-                        entry.GetProperty("signature").GetString()!, entry.GetProperty("reason").GetString()!));
-                results.Add(label + ":" + entry.GetProperty("signature").GetString(),
-                    entry.GetProperty("status").GetString() switch
-                    {
-                        "admitted" => 'A', "blocked" => 'B', "notChecked" => 'N',
-                        var status => throw new InvalidDataException("Unexpected coverage status: " + status)
-                    });
+                var signature = method.FullName;
+                if (entry.GetProperty("signature").GetString() != signature)
+                    throw new InvalidDataException("Unexpected coverage result for " + signature);
+                var status = entry.GetProperty("status").GetString();
+                // Cecil omits generic arity. Neither overload can be selected by that spelling.
+                if (collisions.Contains(signature))
+                {
+                    if (status != "notChecked")
+                        throw new InvalidDataException("Expected an ambiguous selector for " + signature);
+                    if (method.HasGenericParameters) signature += $" [arity {method.GenericParameters.Count}]";
+                }
+                if (status == "notChecked")
+                    uncheckedEntries.Add((label, signature, entry.GetProperty("reason").GetString()!));
+                results.Add(label + ":" + signature, status switch
+                {
+                    "admitted" => 'A', "blocked" => 'B', "notChecked" => 'N',
+                    _ => throw new InvalidDataException("Unexpected coverage status: " + status)
+                });
             }
             Console.WriteLine($"COVERAGE {label} {language}: " +
                 coverage.RootElement.GetProperty("counts"));

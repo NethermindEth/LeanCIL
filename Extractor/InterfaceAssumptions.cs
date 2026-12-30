@@ -16,13 +16,6 @@ internal sealed class InterfaceAssumptions
     internal const string ContractOption = "--assume-interface-contract";
     internal const string SourceOption = "--assume-interface-source";
 
-    /// <summary>One assumed contract a reachable call binds.</summary>
-    /// <param name="Identity">The external identity: the declaring assembly, then Cecil's full member name.</param>
-    /// <param name="Member">The selector that named the member.</param>
-    /// <param name="ContractConstant">The `MethodContract` the caller assumes of every implementation.</param>
-    internal sealed record Binding(string Identity, string Member, string ContractConstant, int ParameterCount,
-        bool ReturnsValue);
-
     [ThreadStatic]
     static InterfaceAssumptions? active;
 

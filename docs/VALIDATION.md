@@ -121,7 +121,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `core-packages` | consumer packages and support candidates, binding catalogs and certified integer binding families, proof measurement imports, gate plans and required results |
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
-| `imports` | implementation-bound contract imports and conditional caller verification |
+| `imports` | implementation-bound contract imports, external effect selection and replay, and conditional caller verification |
 | `interfaces` | interface calls through assumed contracts and conditional caller verification |
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |

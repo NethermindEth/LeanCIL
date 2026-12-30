@@ -597,7 +597,10 @@ partial class Program
         AssumedContract[]? assumedContracts = null,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        SortedDictionary<string, string>? localContractDigests = null);
+        SortedDictionary<string, string>? localContractDigests = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        ExternalEffectReport? externalEffects = null);
 
     static JsonElement[] InitializationAssumptions(JsonElement extraction) =>
         extraction.TryGetProperty("initializationAssumptions", out var assumptions)
@@ -1217,6 +1220,7 @@ partial class Program
                 opaqueStaticValues: OpaqueStaticValues(extraction.Root),
                 contractImports: ContractImportAssumptions(extraction.Root),
                 interfaceContracts: InterfaceContractAssumptions(extraction.Root),
+                externalEffects: EffectReport(extraction.Root),
                 imports: fullResult?.Imports ?? PublishedImports(extraction.Root),
                 contractDependencies: fullResult?.Dependencies ?? DeploymentDependencies(extraction.Root),
                 compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,

@@ -19,7 +19,13 @@ internal sealed class ImportResolution : IDisposable
         ContractLayout[] PublishedLayouts, ContractLayout[] ActualLayouts, string ComputedLayouts,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        LocalSlot? Local = null);
+        LocalSlot? Local = null,
+        [property: System.Text.Json.Serialization.JsonIgnore] ExternalEffects.Target? Effect = null);
+
+    /// <summary>A caller-selected slot after the published and local imports. A handler supplies no contract.</summary>
+    internal sealed record CallerBinding(int Index, string Identity, string Member, string? ContractConstant,
+        int ParameterCount, bool ReturnsValue, bool HasThis, ExternalEffects.Target? Effect);
+
     /// <summary>
     /// The definition token and receiver of a method of an extracted assembly whose assumed contract stands in for its
     /// body; such a binding has no sidecar, and its implementation is the pinned assembly that defines the method.
@@ -53,17 +59,28 @@ internal sealed class ImportResolution : IDisposable
     readonly Dictionary<string, int> bindingSlots = new(StringComparer.Ordinal);
     readonly Dictionary<Instruction, int> sites = [];
     readonly Dictionary<string, TypeDefinition> localLayouts = new(StringComparer.Ordinal);
-    readonly List<InterfaceAssumptions.Binding> interfaceBindings = [];
-    readonly Dictionary<string, int> interfaceSlots = new(StringComparer.Ordinal);
-    readonly Dictionary<Instruction, int> interfaceSites = [];
+    readonly List<CallerBinding> callerBindings = [];
+    readonly Dictionary<string, int> callerSlots = new(StringComparer.Ordinal);
+    readonly Dictionary<Instruction, int> callerSites = [];
     AssumedContracts? assumed;
     internal IReadOnlyList<Binding> Bindings => bindings;
-    /// <summary>
-    /// The assumed interface contracts the extraction calls, in slot order after every published and local import.
-    /// </summary>
-    internal IReadOnlyList<InterfaceAssumptions.Binding> InterfaceBindings => interfaceBindings;
-    /// <summary>The number of import slots: published and local imports, then interface contracts.</summary>
-    internal int SlotCount => bindings.Count + interfaceBindings.Count;
+    internal IReadOnlyList<CallerBinding> CallerBindings => callerBindings;
+    internal IEnumerable<CallerBinding> InterfaceBindings =>
+        callerBindings.Where(binding => binding.ContractConstant is not null);
+    internal bool HasContracts => bindings.Count != 0 || InterfaceBindings.Any();
+    internal int SlotCount => bindings.Count + callerBindings.Count;
+    internal ExternalEffects? Effects { get; init; }
+    internal IEnumerable<ExternalEffects.Descriptor> EffectBindings()
+    {
+        foreach (var binding in bindings)
+            if (binding.Effect is { } effect)
+                yield return effect.Describe(binding.Slot, binding.Identity, binding.ContractConstant);
+        foreach (var binding in callerBindings)
+            if (binding.Effect is { } effect)
+                yield return effect.Describe(bindings.Count + binding.Index, binding.Identity,
+                    binding.ContractConstant);
+    }
+
     /// <summary>The interface member contracts the caller assumes, from `--assume-interface-contract`.</summary>
     internal InterfaceAssumptions Interfaces { get; init; } = new();
     internal Node[] Nodes => libraries.OrderBy(library => library.Interface.AssemblyIdentity, StringComparer.Ordinal)
@@ -222,6 +239,18 @@ internal sealed class ImportResolution : IDisposable
 
     internal void Admit(MethodReference reference, Instruction instruction, FeatureProfile profile)
     {
+        var scope = reference.DeclaringType.Scope;
+        string assembly = scope is AssemblyNameReference external ? external.FullName : scope.Name;
+        // A file beside the DLL alone does not select a contract for an explicit effect.
+        bool hasSidecar = librariesByIdentity.ContainsKey(assembly) ||
+            discovered.TryGetValue(scope.Name, out var source) &&
+            (source.ExpectedSha256.Length > 0 || source.ExpectedInterfaceDigest.Length > 0);
+        var effect = Effects?.Select(reference, instruction, hasSidecar);
+        if (effect is not null && !hasSidecar)
+        {
+            BindCaller(reference, instruction, effect.Signature, null, effect);
+            return;
+        }
         // Shapes no sidecar can import are rejected before any sidecar is read or suggested.
         if (instruction.OpCode.Code != Code.Call)
             throw new InvalidDataException("Contract imports support call only, not callvirt, newobj or ldftn.");
@@ -231,7 +260,6 @@ internal sealed class ImportResolution : IDisposable
             throw new InvalidDataException("Contract imports require an exact closed generic instantiation on a non-generic declaring type.");
         if (reference.DeclaringType.Scope.Name is "System.Runtime" or "System.Runtime.Intrinsics" or "System.Memory" or "System.Private.CoreLib" or "mscorlib" or "netstandard")
             throw new InvalidDataException($"External managed dependency: {reference.FullName}\n  Contract imports from framework assemblies are not supported.");
-        string assembly = reference.DeclaringType.Scope is AssemblyNameReference scope ? scope.FullName : reference.DeclaringType.Scope.Name;
         if (allowedDependencies is not null && !allowedDependencies.Contains(assembly))
             throw new InvalidDataException("Undeclared contract dependency: " + assembly + " required by " + validatingAssembly);
         if (!librariesByIdentity.ContainsKey(assembly) &&
@@ -245,8 +273,12 @@ internal sealed class ImportResolution : IDisposable
             throw new InvalidDataException($"External managed dependency: {reference.FullName}\n  Next: supply --import {reference.DeclaringType.Scope.Name}.leancil.contracts and --import-sha256 {reference.DeclaringType.Scope.Name}=<hex> and --import-interface-sha256 {reference.DeclaringType.Scope.Name}=<hex>.");
         ContractMethodMetadata.Selection selection = ContractMethodMetadata.ResolveImported(reference, library.Module, profile.Architecture);
         string identity = selection.Identity;
-        ContractExport export = library.Exports.GetValueOrDefault(identity)
-            ?? throw new InvalidDataException("Contract export not present: " + identity);
+        if (!library.Exports.TryGetValue(identity, out var export))
+        {
+            if (effect is null) throw new InvalidDataException("Contract export not present: " + identity);
+            BindCaller(reference, instruction, effect.Signature, null, effect);
+            return;
+        }
         MethodDefinition definition = selection.Definition;
         if (library.Interface.FormatVersion == 2)
         {
@@ -314,7 +346,7 @@ internal sealed class ImportResolution : IDisposable
                 certification.StaticIdentities, InitializationAssumption.ForProfile(export, profile.Name),
                 export.DefinitionSignature,
                 export.TypeArguments ?? [], export.TypedSignature, export.Layouts ?? [], metadata.ActualLayouts,
-                metadata.ComputedLayouts));
+                metadata.ComputedLayouts, Effect: effect));
             bindingSlots.Add(identity, slot);
         }
         sites[instruction] = slot;
@@ -445,7 +477,7 @@ internal sealed class ImportResolution : IDisposable
 
     internal string? Identity(Instruction instruction) =>
         sites.TryGetValue(instruction, out int slot) ? bindings[slot].Identity :
-        interfaceSites.TryGetValue(instruction, out int index) ? interfaceBindings[index].Identity : null;
+        callerSites.TryGetValue(instruction, out int index) ? callerBindings[index].Identity : null;
 
     /// <summary>
     /// Binds an unprefixed `callvirt` of an interface member that has an assumed contract to its import slot, or
@@ -477,16 +509,25 @@ internal sealed class ImportResolution : IDisposable
         MetadataValidation.Type(reference.ReturnType, reference.Module, returns: true);
         foreach (ParameterDefinition parameter in reference.Parameters)
             MetadataValidation.Type(parameter.ParameterType, reference.Module);
-        string identity = LayoutEvidence.Scope(reference.DeclaringType) + "::" + reference.FullName;
-        if (!interfaceSlots.TryGetValue(identity, out int index))
-        {
-            index = interfaceBindings.Count;
-            interfaceSlots.Add(identity, index);
-            interfaceBindings.Add(new(identity, Interfaces.SelectorOf(reference)!, contract,
-                reference.Parameters.Count, reference.ReturnType.MetadataType != MetadataType.Void));
-        }
-        interfaceSites[instruction] = index;
+        BindCaller(reference, instruction, Interfaces.SelectorOf(reference)!, contract, null);
         return true;
+    }
+
+    void BindCaller(MethodReference reference, Instruction instruction, string member, string? contract,
+        ExternalEffects.Target? effect)
+    {
+        string identity = LayoutEvidence.Scope(reference.DeclaringType) + "::" + reference.FullName;
+        if (!callerSlots.TryGetValue(identity, out int index))
+        {
+            index = callerBindings.Count;
+            callerSlots.Add(identity, index);
+            callerBindings.Add(new(index, identity, member, contract, reference.Parameters.Count,
+                reference.ReturnType.MetadataType != MetadataType.Void, reference.HasThis, effect));
+        }
+        else if (callerBindings[index].HasThis != reference.HasThis ||
+            !MetadataEqual(callerBindings[index].Effect?.Metadata, effect?.Metadata))
+            throw new InvalidDataException("Ambiguous external call binding: " + identity);
+        callerSites[instruction] = index;
     }
 
     internal bool ValidateByref(TypeReference type, FeatureProfile profile)
@@ -594,14 +635,18 @@ internal sealed class ImportResolution : IDisposable
         return $$"""{ {{metadata}}, {{arity}}, {{result}}{{typed}}{{token}} }""";
     }
 
-    // The slot stands for every implementation; its contract is the caller's premise, so it pins no closure digest.
-    internal static string LeanInterfaceSlot(InterfaceAssumptions.Binding binding, string identity) =>
-        $"{{ identity := {identity}, closureDigest := \"\", parameterCount := {binding.ParameterCount}, " +
-        "hasThis := true, " +
-        $"returnsValue := {LeanText.Bool(binding.ReturnsValue)}, interfaceDispatch := true }}";
+    // Caller-selected slots pin no implementation. A static effect carries its exact typed MemberRef.
+    internal static string LeanCallerSlot(CallerBinding binding, string identity)
+    {
+        var shape = binding.Effect is { } effect
+            ? $"signature := some ({effect.Metadata.Lean})" : "interfaceDispatch := true";
+        return $"{{ identity := {identity}, closureDigest := \"\", parameterCount := {binding.ParameterCount}, " +
+            $"hasThis := {LeanText.Bool(binding.HasThis)}, returnsValue := {LeanText.Bool(binding.ReturnsValue)}, " +
+            $"{shape} }}";
+    }
 
     internal int? Slot(Instruction instruction) => sites.TryGetValue(instruction, out var slot) ? slot :
-        interfaceSites.TryGetValue(instruction, out var index) ? bindings.Count + index : null;
+        callerSites.TryGetValue(instruction, out var index) ? bindings.Count + index : null;
 
     // Bound libraries, their declared dependencies and the caller's assumed contract modules contribute modules.
     internal SortedDictionary<string, string> InterfaceModules()
@@ -615,7 +660,7 @@ internal sealed class ImportResolution : IDisposable
                     throw new InvalidDataException("Conflicting contract interface module: " + name);
                 modules.Add(name, source);
             }
-        if (interfaceBindings.Count == 0) return modules;
+        if (!InterfaceBindings.Any()) return modules;
         foreach ((string name, string source) in Interfaces.ReadModules())
             if (modules.Keys.Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)) ||
                 !modules.TryAdd(name, source))
@@ -648,15 +693,15 @@ internal sealed class ImportResolution : IDisposable
         foreach (string module in InterfaceModules().Keys) lean.AppendLine("import " + module);
         // The verifier does not check an interface contract's footprint, so only an empty one is admitted, and
         // definitionally, so a contract needing a proof of emptiness fails here rather than being assumed.
-        foreach (InterfaceAssumptions.Binding binding in interfaceBindings)
+        foreach (var binding in InterfaceBindings)
             lean.AppendLine($"example : \u2200 input, (_root_.{binding.ContractConstant}).footprint input = " +
                 "_root_.List.nil := fun _ => rfl");
         lean.AppendLine("\nnamespace Extracted\ndef ImportsHold (linked : _root_.CIL.Program) : Prop :=");
         var premises = bindings.Select(binding =>
             $"@_root_.CIL.Safety.{(binding.ContractKind == "method" ? "MethodContract" : "OutcomeContract")}.Holds _ _ _root_.{binding.ContractConstant} linked {methodCount + binding.Slot}")
-            .Concat(interfaceBindings.Select((binding, index) =>
+            .Concat(InterfaceBindings.Select(binding =>
                 $"@_root_.CIL.Safety.MethodContract.Holds _ _ _root_.{binding.ContractConstant} linked " +
-                $"{methodCount + bindings.Count + index}"))
+                $"{methodCount + bindings.Count + binding.Index}"))
             .ToArray();
         lean.AppendLine(premises.Length == 0 ? "  True" : "  " + string.Join(" \u2227\n  ", premises));
         lean.AppendLine("end Extracted");

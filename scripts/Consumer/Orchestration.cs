@@ -510,6 +510,7 @@ partial class Program
                     contractImports = ContractImportAssumptions(current),
                     contractDependencies = DeploymentDependencies(current),
                     interfaceContracts = InterfaceContractAssumptions(current),
+                    externalEffects = EffectReport(current),
                     assumedContracts = AssumedContractsOrNull(current)
                 };
                 outcomes[i].Detail = null;
@@ -1438,6 +1439,7 @@ partial class Program
                     opaqueStaticValues: OpaqueStaticValues(extraction),
                     contractImports: ContractImportAssumptions(extraction),
                     interfaceContracts: InterfaceContractAssumptions(extraction),
+                    externalEffects: EffectReport(extraction),
                     imports: fullResult?.Imports ?? PublishedImports(extraction),
                     contractDependencies: fullResult?.Dependencies ?? DeploymentDependencies(extraction),
                     compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,

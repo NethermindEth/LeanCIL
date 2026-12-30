@@ -16,7 +16,7 @@ internal static partial class Program
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
         "[--assume-interface-contract 'Type::Member(parameter-types)=Module.contract']... " +
         "[--assume-interface-source Module=path.lean]... " +
-        "[--assume-contracts assumed.json]";
+        "[--assume-contracts assumed.json] [--external-effects effects.json]";
 
     const string CheckUsage =
         "Usage: leancil check output-directory [--assembly-path assembly.dll] " +
@@ -207,6 +207,7 @@ internal static partial class Program
             string? assemblyOverride = null;
             ImportOptions importOptions = new();
             InterfaceAssumptions interfaceAssumptions = new();
+            string? effectsPath = null;
             List<string> entryTypeArguments = [];
             List<string> referencePaths = [];
             var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
@@ -224,6 +225,13 @@ internal static partial class Program
                     string option = args[index];
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
                     interfaceAssumptions.Add(option, args[index]);
+                }
+                else if (args[0] == "extract" && args[index] == "--external-effects")
+                {
+                    if (effectsPath is not null || ++index == args.Length || string.IsNullOrWhiteSpace(args[index]) ||
+                        args[index].StartsWith("--", StringComparison.Ordinal))
+                        throw new ArgumentException("--external-effects takes one manifest path.");
+                    effectsPath = Path.GetFullPath(args[index]);
                 }
                 else if (args[index] == "--type-argument")
                 {
@@ -389,7 +397,11 @@ internal static partial class Program
                         "=" + global::Program.ExtractionIdentity.Resolve(output, contractSource.GetProperty("path").GetString()!));
             }
             interfaceAssumptions.Validate();
-            using ImportResolution imports = new(importSources) { Interfaces = interfaceAssumptions };
+            JsonElement? recordedEffects = recorded is { } previous &&
+                previous.TryGetProperty("externalEffects", out var effectsFile) ? effectsFile : null;
+            var effects = ExternalEffects.Read(effectsPath, output, recordedEffects);
+            using ImportResolution imports = new(importSources)
+                { Interfaces = interfaceAssumptions, Effects = effects };
             using var interfaceScope = interfaceAssumptions.Activate(pinned);
             string? assumedPath = importOptions.AssumedContracts;
             JsonElement? recordedAssumed = recorded is { } recordedFile &&
@@ -471,7 +483,7 @@ internal static partial class Program
 
                     """;
             SortedDictionary<string, string> importModules = imports.InterfaceModules();
-            if (imports.SlotCount > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
+            if (imports.HasContracts) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
             SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
                 pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
             var manifestRecord = new
@@ -487,9 +499,9 @@ internal static partial class Program
                     SidecarPath = Path.GetRelativePath(output, node.SidecarPath).Replace('\\', '/'),
                     ImplementationPath = Path.GetRelativePath(output, node.ImplementationPath).Replace('\\', '/')
                 }, ContractInterface.Json)),
-                interfaceContracts = imports.InterfaceBindings.Select((binding, index) => new
+                interfaceContracts = imports.InterfaceBindings.Select(binding => new
                 {
-                    slot = imports.Bindings.Count + index, identity = binding.Identity, member = binding.Member,
+                    slot = imports.Bindings.Count + binding.Index, identity = binding.Identity, member = binding.Member,
                     contractConstant = binding.ContractConstant, contractKind = "method",
                     parameterCount = binding.ParameterCount, returnsValue = binding.ReturnsValue
                 }),
@@ -536,20 +548,31 @@ internal static partial class Program
             };
             JsonSerializerOptions indented = new() { WriteIndented = true };
             string manifest;
-            if (assumedContracts is null) manifest = JsonSerializer.Serialize(manifestRecord, indented);
+            if (assumedContracts is null && effects is null)
+                manifest = JsonSerializer.Serialize(manifestRecord, indented);
             else
             {
                 // Recorded only when given, so every other extraction keeps its manifest bytes.
                 var node = JsonSerializer.SerializeToNode(manifestRecord)!.AsObject();
-                node["assumedContractsFile"] = new System.Text.Json.Nodes.JsonObject
+                if (effects is not null)
                 {
-                    ["path"] = Path.GetRelativePath(output, assumedContracts.Path).Replace('\\', '/'),
-                    ["sha256"] = assumedContracts.Sha256,
-                    ["entryContract"] = assumedContracts.Find(methods[0])?.Entry.contract,
-                    ["handlerFree"] = methods.All(method => !method.Body.HasExceptionHandlers),
-                    ["modules"] = new System.Text.Json.Nodes.JsonArray(
-                        [.. assumedContracts.Modules.Keys.Select(name => (System.Text.Json.Nodes.JsonNode)name)])
-                };
+                    var selection = effects.Describe(output, imports.EffectBindings());
+                    if (!refresh && recordedEffects is { } priorEffects &&
+                        !JsonElement.DeepEquals(priorEffects, selection))
+                        throw new InvalidDataException("Stale or mismatched verification artifact: " +
+                            "external effect bindings differ from the selected calls.");
+                    node["externalEffects"] = JsonSerializer.SerializeToNode(selection);
+                }
+                if (assumedContracts is not null)
+                    node["assumedContractsFile"] = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["path"] = Path.GetRelativePath(output, assumedContracts.Path).Replace('\\', '/'),
+                        ["sha256"] = assumedContracts.Sha256,
+                        ["entryContract"] = assumedContracts.Find(methods[0])?.Entry.contract,
+                        ["handlerFree"] = methods.All(method => !method.Body.HasExceptionHandlers),
+                        ["modules"] = new System.Text.Json.Nodes.JsonArray(
+                            [.. assumedContracts.Modules.Keys.Select(name => (System.Text.Json.Nodes.JsonNode)name)])
+                    };
                 manifest = node.ToJsonString(indented);
             }
             string leanPath = Path.Combine(output, "Extracted.lean");

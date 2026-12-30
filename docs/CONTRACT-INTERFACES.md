@@ -287,6 +287,55 @@ priority order. Only successful returns from every worker give `.completed`. Pro
 depends on the chosen schedule and wake rules. The model assumes no fairness or CLR
 thread scheduling behavior.
 
+## Selecting external effects
+
+Use `--external-effects effects.json` to handle a static call outside the extracted program
+with a Lean [resumable handler](#resuming-an-imported-call). Supply the full assembly
+identity from the caller's reference and the complete method signature, including the
+return type. For example, a client that calls `Client.Storage.Read` can use this manifest.
+
+```json
+{
+  "schema": 1,
+  "opaqueTypes": [],
+  "calls": [
+    {
+      "assembly": "Client.Data, Version=1.2.0.0, Culture=neutral, PublicKeyToken=null",
+      "signature": "System.UInt64 Client.Storage::Read(System.UInt64)",
+      "kind": "static"
+    }
+  ]
+}
+```
+
+```
+leancil extract App.dll 'App::Entry(ulong)' extracted --external-effects effects.json
+leancil check extracted
+```
+
+List one or more distinct calls. `kind` defaults to `static` and `opaqueTypes` must be
+empty. The caller must use an unprefixed `call` to a nongeneric method on a nongeneric
+type. Parameters and results can be integer primitives, including `bool`, `char` and native
+integers. A method may also return `void`. Builtin models and bodies pinned by `--reference`
+take precedence. A valid selection that the caller never reaches adds no import slot.
+
+Each reached target has one slot in `Extracted.imports`. An effect alone needs no sidecar
+and adds no `Extracted.ImportsHold` premise. Its handler models the dependency, so a proof
+about its responses applies to that model. Contract export and full implementation
+verification require a contract for each reached effect. When the method also has an
+imported contract, both use the same slot. A contract for another method or overload in the
+same assembly leaves the effect independent. An adjacent sidecar on its own does not
+select a contract for an effect. An explicit import or either digest pin triggers the
+ordinary checks for both pins and all caller proof obligations.
+
+Keep the manifest with the extraction. The `externalEffects` entry in `identity.json`
+records its relative path, SHA-256 digest and the resolved assembly, signature, identity,
+slot and optional contract constant of each reached call. Both `check` and `verify` read
+the recorded path and reject changed manifest bytes or mismatched bindings. When the
+assembly or extractor changes, `verify` recomputes the reached calls using the same
+pinned manifest. For a reached effect, `verified.json` includes the digest and bindings
+without the manifest path. Run `extract` again to change the selection.
+
 ## Resuming an imported call
 
 For a checked extraction, use `CIL.Safety.Resumable.invoke` with `Extracted.program` and

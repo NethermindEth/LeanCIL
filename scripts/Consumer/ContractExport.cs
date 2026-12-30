@@ -361,6 +361,8 @@ partial class Program
         // An assumed interface contract is never discharged, so an export would publish it as proved.
         if (identity.TryGetProperty("interfaceContracts", out var assumed) && assumed.GetArrayLength() != 0)
             throw new InvalidDataException("Contract export rejects assumed interface contracts: interfaceContracts");
+        if (HasUncontractedEffects(identity))
+            throw new InvalidDataException("Contract export rejects external effects without a contract.");
         string proof = ExportProof(manifest, request);
         StaticIdentityRecord[] statics = identity.GetProperty("staticIdentities")
             .Deserialize<StaticIdentityRecord[]>(ContractInterface.Json)
