@@ -34,7 +34,7 @@ jobs:
       groups: 8
       max-parallel: 4
       group-timeout: 90
-      build: verification/Build.cs
+      proof-root: Proofs
 ```
 
 Require **Require verified contracts** in branch protection. The workflow cancels superseded
@@ -42,9 +42,22 @@ runs of this workflow and manifest on the same ref. Rerun **all jobs** to start 
 The final check accepts results only from the current attempt. Use one invocation per caller
 workflow run, listing additional catalogs in `regressions`.
 
-Each worker starts in a clean checkout. It runs `build` after authenticating the library.
-To migrate an inline command, put its work in a trusted C# file in the consumer repository
-and supply the file's relative path. The workflow uses `dotnet run --file` with the verifier's
+Each worker starts in a clean checkout. Once it authenticates the library, it runs
+`lake env lean --version` in `proof-root` to resolve the package's pinned Git dependencies.
+The catalog's `build` entries build the assemblies. This setup needs no C# hook.
+
+Set `proof-root` relative to the checkout. Use `.` for a package at the checkout root.
+The catalog's `proofRoot` is relative to the catalog file. For example, with a manifest in
+`verification/leancil.gates.json` and `"proofRoot": "Proofs"`, set
+`proof-root: verification/Proofs`. Commit the Lake configuration, a matching `lean-toolchain`
+and a `lake-manifest.json` with full Git revisions. The worker requires the `leancil` revision
+to equal the called workflow commit. A failed command or any change to those files during
+resolution stops the worker before the optional build hook.
+
+For prebuilt DLLs, use `build` to run a trusted C# file in the consumer repository. For example,
+it can run `dotnet build MyLibrary.csproj -c Release` and propagate a nonzero exit code.
+If a hook already resolves dependencies or prepares multiple packages, omit `proof-root`.
+The workflow uses `dotnet run --file` with the verifier's
 SDK. It sets the program's working directory to the consumer root. The only argument is
 `before-plan`, `build` or `after-group`. Paths may contain spaces. Absolute paths, parent
 traversal and links are rejected. A hook that starts a second `dotnet` command there should
@@ -54,23 +67,7 @@ Keep hook files outside project directories. If a project at the repository root
 all C# files by default, add `<Compile Remove="verification/**/*.cs" />` to an `ItemGroup`
 in that project so its library build excludes the hook programs.
 
-For example, `verification/Build.cs` can resolve the proof package's pinned dependencies.
-
-```csharp
-using System.Diagnostics;
-
-using var lake = Process.Start(new ProcessStartInfo("lake")
-{
-    WorkingDirectory = "Proofs",
-    ArgumentList = { "env", "lean", "--version" },
-    UseShellExecute = false
-}) ?? throw new InvalidOperationException("Could not start Lake.");
-lake.WaitForExit();
-return lake.ExitCode;
-```
-
-For prebuilt DLLs, also build the project with `dotnet build MyLibrary.csproj -c Release`
-and propagate a nonzero exit code. Hooks run with the same privileges as any other PR build.
+Lake configuration and hooks run with the same privileges as any other PR build.
 Use isolated runners and keep secrets out of the build. Never run this workflow on
 [pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target).
 The workflow uses read permissions compatible with fork pull requests. Both checkouts disable
@@ -90,7 +87,8 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
 | `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
 | `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. Setup needs Git on PATH. Composite steps use sh to launch dotnet. The pinned SDK downloads and checks elan, which installs the Lean release named in `lean-toolchain`. |
-| `build` | C# file to run once per worker. Defaults to empty. |
+| `proof-root` | Directory of one pinned Lake package relative to the caller checkout. Empty skips dependency resolution. |
+| `build` | C# file to run once per worker after optional package resolution. Defaults to empty. |
 | `after-group` | C# file to run after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
 | `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
@@ -229,7 +227,7 @@ Setup installs the SDK unless the caller has already installed the pinned versio
 `sdk-installed: 'true'`. Setup sets `LEANCIL_ROOT`, `LEANCIL_REVISION` and `LEANCIL_TOOL`
 for later steps. Pass the
 restore destination as `library` and the producer's `manifest-sha256` to `run-shard` for the
-worker's own check.
+worker's own check. The action accepts the same optional `proof-root` and `build` inputs.
 To restore support, pass `support` as the download directory and `support-sha256` as the
 comma-separated digests from trusted producer metadata. The action exposes the verifier's
 `consumer-support-sha256` output when it exports support.

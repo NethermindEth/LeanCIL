@@ -42,6 +42,10 @@ on:
         description: JSON array of Linux x64 runner labels.
         type: string
         default: '["ubuntu-26.04"]'
+      proof-root:
+        description: Consumer-relative directory of a pinned Lake package to resolve on each worker.
+        type: string
+        default: ''
       build:
         description: Consumer-relative path to a C# file that builds the worker inputs.
         type: string
@@ -316,6 +320,7 @@ jobs:
           output: ${{ runner.temp }}/report
           catalog: ${{ matrix.catalog }}
           group: ${{ matrix.group }}
+          proof-root: ${{ inputs.proof-root }}
           build: ${{ inputs.build }}
           audit-project: ${{ inputs.audit-project }}
           audit-module: ${{ inputs.audit-module }}
