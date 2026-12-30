@@ -68,25 +68,39 @@ private def respond (call : Request) (frame : Frame) (rest : List Value) :
       | _ => .error .invalidState
     else .error .invalidState
 
-/-- Check the emitted static operand against an existing import, never a managed index.
-    Translation evidence, not this operation, binds the slot identity to the source bytes. -/
+/-- A static import or an explicitly selected interface call can suspend after its checked step.
+    Translation evidence binds the slot identity to the source bytes. -/
 private def request? (count : Nat) (imports : List ImportSlot) (caller pc : Nat)
     (operation : Instruction) (target : Nat) (arguments : List Value) (memory : Memory) :
     Option Request := do
-  let .call method prefixes := operation | none
-  guard (!prefixes.tail && prefixes.constrained.isNone && !method.hasThis && count ≤ target)
+  guard (count ≤ target)
   let index := target - count
   let slot ← imports[index]?
+  let (method, values) ← match operation, arguments with
+    | .call method prefixes, _ => do
+      guard (!prefixes.tail && prefixes.constrained.isNone &&
+        !method.hasThis && !slot.interfaceEffect)
+      pure (method, arguments)
+    | .callvirt method, .object (.address _) :: values => do
+      guard (slot.interfaceEffect && method.hasThis && method.genericArity == 0)
+      pure (method, values)
+    | _, _ => none
   let name ← method.name.text?
   let site : CallSite := {
-    method, name, declared := method.signature 0, target := .external slot.identity,
+    method, name, declared := method.signature (if method.hasThis then 0x20 else 0),
+    target := .external slot.identity,
     typeArguments := method.methodArguments, parameterCount := method.parameters.length,
     returnsValue := method.returnType != .void }
-  guard (validateImportCallWith count (imports[·]?) 40 site slot.identity target arguments.length)
-  guard (method.parameters.zip arguments |>.all fun (type, value) =>
+  if method.hasThis then
+    guard (validateInterfaceCallWith count (imports[·]?) 0x6F site slot.identity
+      target arguments.length)
+  else
+    guard (validateImportCallWith count (imports[·]?) 0x28 site slot.identity
+      target arguments.length)
+  guard (method.parameters.zip values |>.all fun (type, value) =>
     match type with
     | .primitive kind => primitiveFits kind value
-    | _ => true)
+    | _ => !method.hasThis)
   return ⟨caller, pc, index, slot, method, arguments, memory⟩
 
 /-- Only a successful call action to an import can suspend. Other steps are unchanged. -/

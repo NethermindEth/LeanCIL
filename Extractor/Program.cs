@@ -16,6 +16,7 @@ internal static partial class Program
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
         "[--assume-interface-contract 'Type::Member(parameter-types)=Module.contract']... " +
         "[--assume-interface-source Module=path.lean]... " +
+        "[--assume-interface-effect 'Type::Member(parameter-types)']... " +
         "[--assume-contracts assumed.json] [--external-effects effects.json]";
 
     const string CheckUsage =
@@ -223,6 +224,8 @@ internal static partial class Program
                 else if (InterfaceAssumptions.Names(args[index]))
                 {
                     string option = args[index];
+                    if (option == InterfaceAssumptions.EffectOption && args[0] == "check")
+                        throw new ArgumentException("check replays the recorded interface effects.");
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
                     interfaceAssumptions.Add(option, args[index]);
                 }
@@ -399,7 +402,7 @@ internal static partial class Program
             interfaceAssumptions.Validate();
             JsonElement? recordedEffects = recorded is { } previous &&
                 previous.TryGetProperty("externalEffects", out var effectsFile) ? effectsFile : null;
-            var effects = ExternalEffects.Read(effectsPath, output, recordedEffects);
+            var effects = ExternalEffects.Read(effectsPath, output, recordedEffects, interfaceAssumptions);
             using ImportResolution imports = new(importSources)
                 { Interfaces = interfaceAssumptions, Effects = effects };
             using var interfaceScope = interfaceAssumptions.Activate(pinned);
@@ -429,6 +432,7 @@ internal static partial class Program
                 entry, profile, initializedTypes, imports: imports, typeArguments: entryTypeArguments.ToArray(),
                 importedByref: type => imports.ValidateByref(type, profile), rewrites: admission?.Rewrites,
                 callSites: callSites, assumptions: ownInitialization);
+            interfaceAssumptions.Complete();
             foreach (var node in imports.Nodes)
                 if (pinned.References.Any(reference => reference.Pin.Identity == node.AssemblyIdentity))
                     throw new InvalidDataException(

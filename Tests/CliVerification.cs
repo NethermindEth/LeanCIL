@@ -955,7 +955,7 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
     var extractCheckLoop = SourceSlice("Extractor/Program.cs",
         "for (var index = 1; index < args.Length; index++)", "var recordedCheck =");
     // Only extract selects effects. Both check and verify replay the recorded selection.
-    string[] effectOptions = ["--external-effects"];
+    string[] effectOptions = ["--external-effects", "--assume-interface-effect"];
     var batchOptions = SourceSlice("Extractor/ProofVerification.cs", "static BatchOptions ParseBatchOptions(");
     var parsers = new (string Command, string Source, string[] Excluded)[]
     {

@@ -1176,7 +1176,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     static string? ImportAssumption(JsonElement import) =>
         import.TryGetProperty("certificationAssumption", out JsonElement assumption) ? assumption.GetString() : null;
 
-    sealed record ExternalEffectReport(string sha256, JsonElement[] bindings);
+    sealed record ExternalEffectReport(
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? sha256, JsonElement[] bindings);
 
     // The manifest path locates the input for replay. Only its digest and reached bindings identify a model.
     static ExternalEffectReport? EffectReport(JsonElement extraction)
@@ -1184,7 +1187,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         if (!extraction.TryGetProperty("externalEffects", out var effects)) return null;
         var bindings = effects.GetProperty("bindings");
         return bindings.GetArrayLength() == 0 ? null :
-            new(effects.GetProperty("sha256").GetString()!, [.. bindings.EnumerateArray()]);
+            new(effects.TryGetProperty("sha256", out var digest) ? digest.GetString() : null,
+                [.. bindings.EnumerateArray()]);
     }
 
     // A shared slot still has a published contract. An effect-only slot has no implementation evidence.

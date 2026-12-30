@@ -23,8 +23,11 @@ string source = Path.Combine(fixture, "Contracts.lean");
 string proof = Path.Combine(fixture, "SizeLimit.lean");
 string output = Path.Combine(directory, "extraction");
 string[] cli = ["dotnet", ExtractorPath];
-const string enabled = "InterfaceFixture.ILimits::get_IsEnabled()=InterfaceFixture.Contracts.enabled";
-const string size = "InterfaceFixture.ILimits::get_MaxSize()=InterfaceFixture.Contracts.maxSize";
+const string effectOption = "--assume-interface-effect";
+const string enabledMember = "InterfaceFixture.ILimits::get_IsEnabled()";
+const string sizeMember = "InterfaceFixture.ILimits::get_MaxSize()";
+const string enabled = enabledMember + "=InterfaceFixture.Contracts.enabled";
+const string size = sizeMember + "=InterfaceFixture.Contracts.maxSize";
 string[] Assumed(params string[] contracts) =>
     [.. contracts.SelectMany(contract => new[] { "--assume-interface-contract", contract }),
         "--assume-interface-source", "InterfaceFixture.Contracts=" + source];
@@ -38,16 +41,20 @@ void Reject(string[] command, string diagnostic)
         throw new InvalidOperationException("Expected " + diagnostic + ": " + result.Output);
 }
 
+JsonElement ReadJson(string path, string file) =>
+    JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(path, file)));
+
 const string method = "SizeLimit(InterfaceFixture.ILimits)";
 string extracted = Run(Extract(method, output, Assumed(enabled, size)));
 if (!extracted.Contains("Assumed interface contract: every implementation of", StringComparison.Ordinal) ||
     !extracted.Contains("satisfies InterfaceFixture.Contracts.maxSize; no implementation",
         StringComparison.Ordinal))
     throw new InvalidOperationException("Extraction did not report its assumed interface contracts: " + extracted);
-JsonElement identity = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "identity.json")));
+JsonElement identity = ReadJson(output, "identity.json");
 JsonElement[] slots = [.. identity.GetProperty("interfaceContracts").EnumerateArray()];
 if (identity.GetProperty("schema").GetInt32() != 4 || identity.GetProperty("imports").GetArrayLength() != 0 ||
-    slots.Length != 2 || slots[0].GetProperty("slot").GetInt32() != 0 || slots[1].GetProperty("slot").GetInt32() != 1 ||
+    slots.Length != 2 || slots[0].GetProperty("slot").GetInt32() != 0 ||
+    slots[1].GetProperty("slot").GetInt32() != 1 ||
     slots.Any(slot => slot.GetProperty("contractKind").GetString() != "method"))
     throw new InvalidOperationException("Unexpected interface contract slots: " + identity);
 string premise = File.ReadAllText(Path.Combine(output, "ExtractedImports.lean"));
@@ -81,6 +88,105 @@ Run(SelectScope($"[{spec.Name},{spec.Version}]"));
 Run([.. cli, "check", scoped]);
 Console.WriteLine("PASS only the named assembly supplies the opaque receiver and its assumed members");
 
+void CheckInterfaceEffects()
+{
+    const string adjusted = "AdjustedLimit(InterfaceFixture.ILimits)";
+    const string scale = "InterfaceFixture.ILimits::Scale(System.Int32,System.Int64)";
+    string selected = Path.Combine(directory, "selected");
+    string fromFile = Path.Combine(directory, "manifest");
+    string manifest = Path.Combine(directory, "effects.json");
+    void Select(string result)
+    {
+        var call = new { kind = "interface", assembly = spec.FullName, signature = result + " " + scale };
+        var selection = new { schema = 1, opaqueTypes = Array.Empty<string>(), calls = new[] { call } };
+        File.WriteAllText(manifest, JsonSerializer.Serialize(selection));
+    }
+
+    Reject(Extract(adjusted, selected, effectOption, scale, effectOption, scale), "Duplicate interface effect");
+    Reject([.. cli, "extract", ambiguous, "InterfaceFixture.Rules::" + adjusted, selected, effectOption, scale],
+        "Ambiguous assumed interface assembly");
+    Select("System.Int64");
+    Reject(Extract(adjusted, fromFile, "--external-effects", manifest),
+        "External effect assembly or signature mismatch");
+    Select("System.Int32");
+    Reject(Extract("IgnoredLimit(InterfaceFixture.ILimits)", fromFile, "--external-effects", manifest),
+        "Unreached interface effect");
+    Reject(Extract(adjusted, fromFile, "--external-effects", manifest, effectOption, scale),
+        "Duplicate interface effect");
+
+    Run(Extract(adjusted, selected, effectOption, scale));
+    Run([.. cli, "check", selected]);
+    Reject([.. cli, "check", selected, effectOption, scale], "check replays the recorded interface effects");
+    Run(Extract(adjusted, fromFile, "--external-effects", manifest));
+    Run([.. cli, "check", fromFile]);
+    var direct = ReadJson(selected, "identity.json");
+    var pinned = ReadJson(fromFile, "identity.json");
+    var effects = direct.GetProperty("externalEffects");
+    var bindings = effects.GetProperty("bindings");
+    var binding = bindings.EnumerateArray().Single();
+    bool sameCall = JsonElement.DeepEquals(bindings, pinned.GetProperty("externalEffects").GetProperty("bindings")) &&
+        direct.GetProperty("generatedSha256").GetString() == pinned.GetProperty("generatedSha256").GetString();
+    bool exactSlot = effects.GetProperty("interfaceEffects").EnumerateArray().Single().GetString() == scale &&
+        binding.GetProperty("slot").GetInt32() == 0 && binding.GetProperty("kind").GetString() == "interface" &&
+        binding.GetProperty("signature").GetString() == "System.Int32 " + scale &&
+        binding.GetProperty("assembly").GetString() == spec.FullName;
+    bool hasContract = binding.GetProperty("contractConstant").ValueKind != JsonValueKind.Null ||
+        direct.GetProperty("interfaceContracts").GetArrayLength() != 0 ||
+        File.Exists(Path.Combine(selected, "ExtractedImports.lean"));
+    if (!sameCall || !exactSlot || hasContract)
+        throw new InvalidOperationException("Both effect selectors must emit the same single slot without a premise.");
+
+    Run([.. cli, "verify", selected, "--proof", Path.Combine(fixture, "EffectCaller.lean"),
+        "--theorem", "InterfaceFixture.Effects.correctness"]);
+    var reported = ReadJson(selected, "verified.json").GetProperty("externalEffects").GetProperty("bindings");
+    if (!JsonElement.DeepEquals(bindings, reported))
+        throw new InvalidOperationException("Verification omitted the selected interface effect.");
+    Console.WriteLine("PASS both effect selectors bind the same checked and resumable interface call");
+}
+
+void CheckContractEffects()
+{
+    string unused = Path.Combine(directory, "unused");
+    Run(Extract(method, unused, [.. Assumed(enabled, size), effectOption,
+        "InterfaceFixture.ILimits::get_MaxSize(System.Int32)"]));
+    Run([.. cli, "check", unused]);
+    var selection = ReadJson(unused, "identity.json").GetProperty("externalEffects");
+    string ordinary = File.ReadAllText(Path.Combine(output, "Extracted.lean"));
+    if (selection.GetProperty("bindings").GetArrayLength() != 0 ||
+        File.ReadAllText(Path.Combine(unused, "Extracted.lean")) != ordinary)
+        throw new InvalidOperationException("An unused interface overload changed a contracted call.");
+
+    string mixed = Path.Combine(directory, "mixed");
+    Run(Extract(method, mixed, [.. Assumed(size), effectOption, enabledMember, effectOption, sizeMember]));
+    Run([.. cli, "check", mixed]);
+    var captured = ReadJson(mixed, "identity.json");
+    var summary = captured.GetProperty("interfaceContracts").EnumerateArray().Single();
+    var bindings = captured.GetProperty("externalEffects").GetProperty("bindings");
+    bool pairedSecond = bindings.GetArrayLength() == 2 &&
+        bindings[0].GetProperty("contractConstant").ValueKind == JsonValueKind.Null &&
+        bindings[1].GetProperty("contractConstant").GetString() == "InterfaceFixture.Contracts.maxSize" &&
+        bindings[1].GetProperty("slot").GetInt32() == 1 && summary.GetProperty("slot").GetInt32() == 1;
+    string obligation = File.ReadAllText(Path.Combine(mixed, "ExtractedImports.lean"));
+    if (!pairedSecond || !obligation.Contains("InterfaceFixture.Contracts.maxSize linked 2", StringComparison.Ordinal))
+        throw new InvalidOperationException("An effect-only call shifted the following summary to the wrong slot.");
+
+    string paired = Path.Combine(directory, "paired");
+    Run(Extract(method, paired, [.. Assumed(enabled, size), effectOption, enabledMember]));
+    if (File.ReadAllText(Path.Combine(paired, "ExtractedImports.lean")) != premise)
+        throw new InvalidOperationException("Selecting an effect changed the contract obligations.");
+    Run([.. cli, "verify", paired, "--proof", proof, "--theorem", "InterfaceFixture.SizeLimit.correctness"]);
+    var pairedReport = ReadJson(paired, "verified.json");
+    var effect = pairedReport.GetProperty("externalEffects").GetProperty("bindings").EnumerateArray().Single();
+    if (pairedReport.GetProperty("interfaceContracts").GetArrayLength() != 2 ||
+        pairedReport.GetProperty("assumedContracts").GetArrayLength() != 2 ||
+        effect.GetProperty("contractConstant").GetString() != "InterfaceFixture.Contracts.enabled")
+        throw new InvalidOperationException("The effect must leave the caller's verification conditional.");
+    Console.WriteLine("PASS interface effects share the assumed contract slots and retain their proof obligations");
+}
+
+CheckInterfaceEffects();
+CheckContractEffects();
+
 // The assumption is pinned to the module that states it: a weakened contract no longer replays.
 string edited = Path.Combine(directory, "edited");
 string editedSource = Path.Combine(directory, "Contracts.lean");
@@ -97,7 +203,7 @@ if (!verified.Contains("Conditional verification: assumes _root_.CIL.Safety.Meth
         "_root_.InterfaceFixture.Contracts.enabled linked 1", StringComparison.Ordinal) ||
     !verified.Contains("Assumed interface contract: every implementation of", StringComparison.Ordinal))
     throw new InvalidOperationException("Verification did not disclose its assumed interface contracts: " + verified);
-JsonElement report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
+JsonElement report = ReadJson(output, "verified.json");
 JsonElement[] assumed = [.. report.GetProperty("interfaceContracts").EnumerateArray()];
 if (!verified.Contains("Verified assuming unproved contracts:", StringComparison.Ordinal) ||
     report.GetProperty("assumedContracts").GetArrayLength() != 2 ||
@@ -154,7 +260,7 @@ int enabledFootprint = contracts.IndexOf("  footprint _ := []", StringComparison
 File.WriteAllText(footprintSource, contracts[..enabledFootprint] + "  footprint receiver := [(receiver, 1)]" +
     contracts[(enabledFootprint + "  footprint _ := []".Length)..]);
 Run(Extract(method, footprinted, "--assume-interface-contract", enabled, "--assume-interface-contract", size,
-    "--assume-interface-source", "InterfaceFixture.Contracts=" + footprintSource));
+    "--assume-interface-source", "InterfaceFixture.Contracts=" + footprintSource, effectOption, enabledMember));
 (int Code, string Output, string Stdout, string Stderr) footprintVerify = Execute([.. cli, "verify", footprinted,
     "--proof", proof, "--theorem", "InterfaceFixture.SizeLimit.correctness", "--fresh"]);
 if (footprintVerify.Code == 0 || !footprintVerify.Output.Contains("ExtractedImports", StringComparison.Ordinal))

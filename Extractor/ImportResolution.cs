@@ -392,6 +392,7 @@ internal sealed class ImportResolution : IDisposable
         string signature, string[]? typeArguments, FeatureProfile profile)
     {
         if (ReachesPlatformInvoke(definition)) return;
+        using var independent = InterfaceAssumptions.WithoutCaller();
         try { MetadataValidation.Validate(module, assemblyIdentity, signature, profile, typeArguments: typeArguments); }
         catch (InvalidDataException error)
         {
@@ -434,6 +435,7 @@ internal sealed class ImportResolution : IDisposable
         implementationState[key] = 1;
         try
         {
+            using var independent = InterfaceAssumptions.WithoutCaller();
             using ImportResolution imports = new(this, library.Interface);
             var assumptions = InitializationAssumption.ForProfile(export, profile.Name);
             var ownTypes = assumptions.Where(item => item.AssemblyIdentity == library.Interface.AssemblyIdentity)
@@ -480,19 +482,19 @@ internal sealed class ImportResolution : IDisposable
         callerSites.TryGetValue(instruction, out int index) ? callerBindings[index].Identity : null;
 
     /// <summary>
-    /// Binds an unprefixed `callvirt` of an interface member that has an assumed contract to its import slot, or
-    /// returns false for a prefixed call or a type without assumed contracts. Any other member of a type with an
-    /// assumed contract, and a named member outside the admitted shape, is rejected.
+    /// Binds an unprefixed `callvirt` to one slot for its contract, effect or both. Each called member of the
+    /// opaque receiver must have an explicit selection.
     /// </summary>
     internal bool AdmitInterface(MethodReference reference, Instruction instruction, ModuleDefinition module)
     {
         // A constrained call resolves its receiver's own method as before.
         if (instruction.OpCode.Code != Code.Callvirt || instruction.Previous?.OpCode.OpCodeType == OpCodeType.Prefix)
             return false;
-        if (Interfaces.ContractOf(reference) is not { } contract)
+        var (selector, effectSelector) = Interfaces.Select(reference);
+        if (selector is null && effectSelector is null)
             return Interfaces.Declares(reference.DeclaringType)
                 ? throw new InvalidDataException("No assumed interface contract names " + reference.FullName +
-                    "; supply --assume-interface-contract for every member the method calls.")
+                    "; select a contract or an effect for every member the method calls.")
                 : false;
         if (!External(reference, module) || PinnedAssemblies.Active?.ModuleOf(reference.DeclaringType) is not null ||
             reference.DeclaringType.Scope is AssemblyNameReference scope &&
@@ -509,7 +511,14 @@ internal sealed class ImportResolution : IDisposable
         MetadataValidation.Type(reference.ReturnType, reference.Module, returns: true);
         foreach (ParameterDefinition parameter in reference.Parameters)
             MetadataValidation.Type(parameter.ParameterType, reference.Module);
-        BindCaller(reference, instruction, Interfaces.SelectorOf(reference)!, contract, null);
+        ExternalEffects.Target? effect = null;
+        if (effectSelector is not null)
+        {
+            effect = ExternalEffects.CheckedTarget(reference, instruction, instance: true);
+            Interfaces.AdmitEffect(reference, effectSelector);
+        }
+        BindCaller(reference, instruction, selector ?? effectSelector!,
+            selector is null ? null : Interfaces.Contracts[selector], effect);
         return true;
     }
 
@@ -638,8 +647,12 @@ internal sealed class ImportResolution : IDisposable
     // Caller-selected slots pin no implementation. A static effect carries its exact typed MemberRef.
     internal static string LeanCallerSlot(CallerBinding binding, string identity)
     {
-        var shape = binding.Effect is { } effect
-            ? $"signature := some ({effect.Metadata.Lean})" : "interfaceDispatch := true";
+        var shape = binding.Effect switch
+        {
+            null => "interfaceDispatch := true",
+            { Interface: true } => "interfaceDispatch := true, interfaceEffect := true",
+            var effect => $"signature := some ({effect.Metadata.Lean})"
+        };
         return $"{{ identity := {identity}, closureDigest := \"\", parameterCount := {binding.ParameterCount}, " +
             $"hasThis := {LeanText.Bool(binding.HasThis)}, returnsValue := {LeanText.Bool(binding.ReturnsValue)}, " +
             $"{shape} }}";
