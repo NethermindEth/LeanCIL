@@ -261,6 +261,164 @@ void CheckInterfaceReuse()
     Reset();
 }
 
+void CheckExternalEffects(string proofRoot)
+{
+    Reset();
+    File.Delete(sidecar);
+    string manifest = Path.Combine(directory, "effects.json");
+    string identityFile = Path.Combine(output, "identity.json");
+    string extracted = Path.Combine(output, "Extracted.lean");
+    string contractSource = Path.Combine(output, "ExtractedImports.lean");
+    File.Delete(contractSource);
+    const string member = "ImportFixture.Library::AddOne(System.UInt64)";
+    const string signature = "System.UInt64 " + member;
+    string assembly;
+    string runtime;
+    using (var module = ModuleDefinition.ReadModule(app))
+    {
+        assembly = module.AssemblyReferences.Single(reference => reference.Name == "ImportFixture.Lib").FullName;
+        runtime = module.AssemblyReferences.Single(reference => reference.Name == "System.Runtime").FullName;
+    }
+    void Select(string owner, params string[] signatures)
+    {
+        var calls = signatures.Select(name => new { assembly = owner, signature = name, kind = "static" });
+        var selection = new { schema = 1, opaqueTypes = Array.Empty<string>(), calls };
+        File.WriteAllText(manifest, JsonSerializer.Serialize(selection));
+    }
+    string[] ExtractEffect() => Command("Entry", false, "--external-effects", manifest);
+    string[] check = [.. cli, "check", output];
+    string[] verify = [.. cli, "verify", output, "--proof", Path.Combine(fixture, "EffectCaller.lean")];
+    JsonObject Identity() => JsonNode.Parse(File.ReadAllText(identityFile))!.AsObject();
+
+    void Unchanged(string method, params string[] options)
+    {
+        Run(Command(method, false, options));
+        var ordinary = File.ReadAllBytes(extracted);
+        Run(Command(method, false, [.. options, "--external-effects", manifest]));
+        Run(check);
+        if (!File.ReadAllBytes(extracted).AsSpan().SequenceEqual(ordinary) ||
+            Identity()["externalEffects"]!["bindings"]!.AsArray().Count != 0)
+            throw new InvalidOperationException("An unused effect changed extraction of " + method);
+    }
+
+    Select(assembly, member);
+    Reject(ExtractEffect(), "External effect requires a full signature");
+    Select(assembly, signature, signature);
+    Reject(ExtractEffect(), "Duplicate external effect");
+    Select(runtime, signature);
+    Reject(ExtractEffect(), "External effect assembly or signature mismatch");
+    Select(assembly, "System.Int64 " + member);
+    Reject(ExtractEffect(), "External effect assembly or signature mismatch");
+    Select(assembly, "System.UInt64 ImportFixture.Library::AddOne(System.Int64)");
+    Reject(ExtractEffect(), "External effect assembly or signature mismatch");
+
+    Select(runtime, "System.Boolean System.UInt64::IsEvenInteger(System.UInt64)");
+    Reject(Command("PrimitiveOwner", false, "--external-effects", manifest), "Unsupported external effect call");
+    Select(runtime, "System.UInt64 System.Math::Max(System.UInt64,System.UInt64)");
+    Unchanged("Builtin");
+    Select(assembly, signature);
+    Unchanged("Unrelated");
+    Unchanged("Entry", "--reference", library);
+    Save();
+    Reject(Command("Entry", false, "--external-effects", manifest, "--import-sha256",
+        "ImportFixture.Lib=" + expectedHash), "independently supplied interface digest");
+    // An adjacent sidecar without a selected import or pin must not change the chosen effect.
+    Run(ExtractEffect());
+    Run(check);
+    var recorded = Identity();
+    var effects = recorded["externalEffects"]!;
+    var binding = effects["bindings"]!.AsArray().Single()!;
+    if (effects["sha256"]!.GetValue<string>() != Sha(manifest) ||
+        effects["path"]!.GetValue<string>() != "../effects.json" ||
+        binding["slot"]!.GetValue<int>() != 0 || binding["assembly"]!.GetValue<string>() != assembly ||
+        binding["signature"]!.GetValue<string>() != signature || binding["contractConstant"] is not null ||
+        recorded["imports"]!.AsArray().Count != 0 || File.Exists(contractSource) ||
+        DirectLinks(File.ReadAllText(extracted), 1).Length != 1)
+        throw new InvalidOperationException("The selected call must use one typed slot without a premise.");
+
+    File.AppendAllText(manifest, " ");
+    Reject(check, "External effects manifest digest mismatch");
+    Reject(verify, "External effects manifest digest mismatch");
+    Select(assembly, signature);
+    var original = File.ReadAllText(identityFile);
+    binding["identity"] = "another target";
+    File.WriteAllText(identityFile, recorded.ToJsonString());
+    Reject(check, "external effect bindings differ");
+    Reject(verify, "external effect bindings differ");
+    File.WriteAllText(identityFile, original);
+    // A rebuilt caller can stop reaching the selected method. Full verification stops at preflight.
+    using (var changed = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(app))))
+    {
+        var entry = changed.GetType("ImportFixture.Application").Methods.Single(method => method.Name == "Entry");
+        var call = entry.Body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Call);
+        call.OpCode = OpCodes.Nop;
+        call.Operand = null;
+        changed.Write(app);
+    }
+    Reject(check, "assembly has changed since extraction");
+    Reject([.. verify, "--force-full-verify"], "Full verification requires at least one contract import");
+    Run(check);
+    if (Identity()["externalEffects"]!["bindings"]!.AsArray().Count != 0)
+        throw new InvalidOperationException("Refresh kept a call that the rebuilt caller no longer reaches.");
+    File.Copy(originalApp, app, true);
+    Reject([.. verify, "--force-full-verify"], "Full verification cannot discharge external effects");
+    Run(check);
+    string exportPath = Path.Combine(directory, "effect-export.json");
+    var export = new
+    {
+        schema = 1, assembly = app, proofRoot,
+        @interface = new[] { new { module = interfaceModule, source = Path.Combine(fixture, "ImportFixture.lean") } },
+        exports = new[] { new { method = "ImportFixture.Application::Entry(ulong)", artifact = output,
+            contract = "ImportFixture.addOne", theorem = "ExampleProof.correctness" } }
+    };
+    File.WriteAllText(exportPath, JsonSerializer.Serialize(export));
+    Reject([.. cli, "export-contracts", exportPath], "Contract export rejects external effects without a contract");
+    Run(verify);
+    var verifiedEffects = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "verified.json")))!
+        ["externalEffects"]!.AsObject();
+    var selection = Identity()["externalEffects"]!;
+    if (verifiedEffects.ContainsKey("path") ||
+        !JsonNode.DeepEquals(verifiedEffects["sha256"], selection["sha256"]) ||
+        !JsonNode.DeepEquals(verifiedEffects["bindings"], selection["bindings"]))
+        throw new InvalidOperationException("The verification report must include the path-free effect selection.");
+
+    Select(assembly, "System.UInt64 ImportFixture.Library::AddOne(System.Int64)");
+    Run(Command());
+    var contractOnly = File.ReadAllBytes(extracted);
+    Run(Command(extra: ["--external-effects", manifest]));
+    Run(check);
+    if (!File.ReadAllBytes(extracted).AsSpan().SequenceEqual(contractOnly) ||
+        Identity()["externalEffects"]!["bindings"]!.AsArray().Count != 0)
+        throw new InvalidOperationException("An unused overload changed the contracted call.");
+
+    Select(assembly, "System.UInt64 ImportFixture.Library::Twice(System.UInt64)");
+    Reject(Command("GenericOverload", true, "--external-effects", manifest), "Contract export not present");
+    Run(Command("Mixed", true, "--external-effects", manifest));
+    Run(check);
+    recorded = Identity();
+    binding = recorded["externalEffects"]!["bindings"]!.AsArray().Single()!;
+    string mixed = File.ReadAllText(extracted);
+    if (binding["slot"]!.GetValue<int>() != 1 || binding["contractConstant"] is not null ||
+        recorded["imports"]!.AsArray().Single()!["slot"]!.GetValue<int>() != 0 ||
+        DirectLinks(mixed, 1).Length != 1 || DirectLinks(mixed, 2).Length != 1 ||
+        !File.ReadAllText(contractSource).Contains("ImportFixture.addOne linked 1", StringComparison.Ordinal))
+        throw new InvalidOperationException("Only the exported method should require a contract.");
+
+    Select(assembly, signature);
+    Run(Command(extra: ["--external-effects", manifest]));
+    Run(check);
+    recorded = Identity();
+    binding = recorded["externalEffects"]!["bindings"]!.AsArray().Single()!;
+    var summary = recorded["imports"]!.AsArray().Single()!;
+    if (binding["contractConstant"]!.GetValue<string>() != "ImportFixture.addOne" ||
+        !JsonNode.DeepEquals(binding["slot"], summary["slot"]) ||
+        DirectLinks(File.ReadAllText(extracted), 1).Length != 1 ||
+        !File.ReadAllText(contractSource).Contains("ImportFixture.addOne linked 1", StringComparison.Ordinal))
+        throw new InvalidOperationException("An effect and its contract must share the same conditional slot.");
+    Run([.. cli, "verify", output, "--proof", Path.Combine(fixture, "Caller.lean")]);
+    Console.WriteLine("PASS exact external effects and shared contract bindings");
+}
+
 if (args.Contains("--interface-reuse-only", StringComparer.Ordinal))
 {
     CheckInterfaceReuse();
@@ -1135,6 +1293,7 @@ try
 finally { Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", savedReferenceCache); }
 Console.WriteLine("PASS reference-only authoring disables success receipts only for its own request");
 CheckInterfaceReuse();
+CheckExternalEffects(package);
 
 // `blockers` admits exactly what `extract` accepts with a contract import named, discovered or listed in its manifest.
 void CheckBlockersAdmission()

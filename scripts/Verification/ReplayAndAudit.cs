@@ -1096,6 +1096,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     {
         JsonElement identity = extraction.Root;
         JsonElement[] graph = extraction.Graph;
+        string effects = EffectReport(identity) is { } report ? JsonSerializer.Serialize(report) : "";
         return ContentKey(JsonSerializer.Serialize(new
         {
             assembly = identity.GetProperty("assemblySha256"), generated = identity.GetProperty("generatedSha256"),
@@ -1112,7 +1113,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 closureDigest = import.GetProperty("closureDigest"), constant = import.GetProperty("contractConstant"),
                 kind = import.GetProperty("contractKind"), staticIdentities = import.GetProperty("staticIdentities")
             })
-        }) + extraction.AssumedEntryContract);
+        }) + extraction.AssumedEntryContract + effects);
     }
 
     // Certification fields are sidecar text outside every pinned digest; sidecarSha256 names the bytes they came from.
@@ -1174,6 +1175,22 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     static string? ImportAssumption(JsonElement import) =>
         import.TryGetProperty("certificationAssumption", out JsonElement assumption) ? assumption.GetString() : null;
+
+    sealed record ExternalEffectReport(string sha256, JsonElement[] bindings);
+
+    // The manifest path locates the input for replay. Only its digest and reached bindings identify a model.
+    static ExternalEffectReport? EffectReport(JsonElement extraction)
+    {
+        if (!extraction.TryGetProperty("externalEffects", out var effects)) return null;
+        var bindings = effects.GetProperty("bindings");
+        return bindings.GetArrayLength() == 0 ? null :
+            new(effects.GetProperty("sha256").GetString()!, [.. bindings.EnumerateArray()]);
+    }
+
+    // A shared slot still has a published contract. An effect-only slot has no implementation evidence.
+    static bool HasUncontractedEffects(JsonElement extraction) =>
+        EffectReport(extraction)?.bindings.Any(binding =>
+            binding.GetProperty("contractConstant").ValueKind == JsonValueKind.Null) == true;
 
     static bool HasContractImports(ExtractionIdentity extraction) =>
         extraction.Sources.ContainsKey("ExtractedImports") == (ImportSlots(extraction.Root).Length > 0)

@@ -3,8 +3,12 @@ namespace ImportFixture;
 public static class Application
 {
     public static ulong Entry(ulong value) => Library.AddOne(value);
+    public static ulong Mixed(ulong value) => Library.AddOne(Library.Twice(value));
     public static ulong Generic(ulong value) => Library.Identity(value);
     public static ulong Unrelated(ulong value) => value + 2;
+    public static ulong Builtin(ulong value) => System.Math.Max(value, 1UL);
+    public static bool PrimitiveOwner(ulong value) => ulong.IsEvenInteger(value);
+    public static ulong GenericOverload(ulong value) => Library.Twice<int>(value);
 }
 
 internal class MetadataBase<T>;

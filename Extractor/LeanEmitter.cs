@@ -303,8 +303,8 @@ internal static class LeanEmitter
         // The shape facts are written here once every method has been translated, so admission reports its own
         // refusals first, and every method's components see them.
         IReadOnlyList<ImportResolution.Binding> importBindings = importResolution?.Bindings ?? [];
-        IReadOnlyList<InterfaceAssumptions.Binding> interfaceBindings = importResolution?.InterfaceBindings ?? [];
-        var slotCount = importBindings.Count + interfaceBindings.Count;
+        IReadOnlyList<ImportResolution.CallerBinding> callerBindings = importResolution?.CallerBindings ?? [];
+        var slotCount = importBindings.Count + callerBindings.Count;
         var managed = constructor is not null;
         var package = managed ? null : ManagedConstructorPackage.Bind(methods, profile, slotCount);
         IReadOnlySet<Instruction>? BoundSites(MethodDefinition method) =>
@@ -313,11 +313,11 @@ internal static class LeanEmitter
             managed || package is not null ? "sourceAssemblies" : "assemblies", packagePins: package is not null);
         var importNames = importBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
-        var interfaceNames = interfaceBindings.Select(binding =>
+        var callerNames = callerBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
         genericEvidence.ExternalIdentities.Emit(lean, inputs);
         var slots = string.Join(", ", importBindings.Zip(importNames, ImportResolution.LeanSlot)
-            .Concat(interfaceBindings.Zip(interfaceNames, ImportResolution.LeanInterfaceSlot)));
+            .Concat(callerBindings.Zip(callerNames, ImportResolution.LeanCallerSlot)));
         lean.AppendLine($"""def imports : List ImportSlot := [{slots}]""");
         if (slotCount != 0)
             lean.AppendLine("""
@@ -545,7 +545,7 @@ internal static class LeanEmitter
             " signatures : List String := methodEvidence.map Extraction.MethodEvidence.signature");
         lean.AppendLine("theorem signatures_length : signatures.length = program.length := " +
             (package is null ? "rfl" : "by cil_kernel_rfl"));
-        var signatures = string.Join(", ", importNames.Concat(interfaceNames));
+        var signatures = string.Join(", ", importNames.Concat(callerNames));
         lean.AppendLine($"def importSignatures : List String := [{signatures}]");
         lean.AppendLine("theorem importSignatures_length : importSignatures.length = imports.length := rfl");
         lean.AppendLine("theorem statics_validated : Extraction.StaticValuesValid program := " + Decide);

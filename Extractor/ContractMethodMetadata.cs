@@ -169,7 +169,7 @@ internal static class ContractMethodMetadata
         RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime) && type.IsValueType &&
         PrimitiveName(type.FullName);
 
-    static bool PrimitiveName(string name) => name is
+    internal static bool PrimitiveName(string name) => name is
         "System.SByte" or "System.Byte" or "System.Boolean" or "System.Int16" or "System.UInt16" or
         "System.Char" or "System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64" or
         "System.IntPtr" or "System.UIntPtr";

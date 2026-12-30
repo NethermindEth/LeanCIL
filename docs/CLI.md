@@ -90,7 +90,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
     [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...
     [--assume-interface-contract 'Type::Member(parameters)=Module.contract']...
     [--assume-interface-source Module=path.lean]...
-    [--assume-contracts assumed.json]
+    [--assume-contracts assumed.json] [--external-effects effects.json]
 ```
 
 | Option | Meaning |
@@ -103,6 +103,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
 | `--assume-interface-contract` and `--assume-interface-source` | A contract the caller assumes of every implementation of an interface member, and the Lean source that states it; see [assumed interface contracts](CONTRACT-INTERFACES.md#assumed-interface-contracts). |
 | `--assume-contracts` | Contracts assumed of methods of the pinned assemblies; see [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods). |
+| `--external-effects` | A manifest selecting direct static calls for a Lean handler. See [selecting external effects](CONTRACT-INTERFACES.md#selecting-external-effects). |
 
 Build the example assembly and extract a method from it:
 

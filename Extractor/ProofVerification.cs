@@ -668,6 +668,13 @@ partial class Program
             foreach (AssumedInterfaceContract contract in report.interfaceContracts ?? [])
                 Console.WriteLine("  Assumed interface contract: every implementation of " + contract.identity +
                     " satisfies " + contract.contractConstant + ". " + contract.deploymentObligation);
+            if (report.externalEffects is { } effects)
+            {
+                Console.WriteLine("  External effects manifest SHA-256: " + effects.sha256);
+                foreach (var binding in effects.bindings)
+                    Console.WriteLine($"  External effect at slot {binding.GetProperty("slot")}: " +
+                        binding.GetProperty("identity").GetString());
+            }
             if (report.compositionTheorem is not null)
                 Console.WriteLine("  Independently composed theorem: " + report.compositionTheorem);
             Console.WriteLine($"  Proof: {CliPaths.Display(proof)}");
@@ -776,6 +783,8 @@ partial class Program
             "initializedTypes", "staticIdentities", "assumedContractsFile" })
             if (manifest.TryGetProperty(field, out var value))
                 dependencies[field] = JsonSerializer.SerializeToNode(value);
+        if (EffectReport(manifest) is { } effects)
+            dependencies["externalEffects"] = JsonSerializer.SerializeToNode(effects);
         var sources = new SortedDictionary<string, string>(StringComparer.Ordinal);
         if (root is not null)
         {

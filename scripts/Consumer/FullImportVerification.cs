@@ -126,10 +126,17 @@ partial class Program
                 "Unused --full-artifact override; supply the imported assembly simple name.");
     }
 
+    static void RequireFullContracts(ExtractionIdentity extraction)
+    {
+        if (HasUncontractedEffects(extraction.Root))
+            throw new InvalidDataException("Full verification cannot discharge external effects without a contract.");
+        if (extraction.Imports.Length == 0) throw new InvalidDataException(NoFullImports);
+    }
+
     void PreflightFullImports(string output, IReadOnlyDictionary<string, string> overrides)
     {
         ExtractionIdentity extraction = ExtractionIdentity.Read(output);
-        if (extraction.Imports.Length == 0) throw new InvalidDataException(NoFullImports);
+        RequireFullContracts(extraction);
         if (extraction.Imports.FirstOrDefault(binding => binding.TryGetProperty("local", out _)) is
             { ValueKind: JsonValueKind.Object } local)
             throw new InvalidDataException("Full verification cannot check an assumed contract import: " +
@@ -187,8 +194,8 @@ partial class Program
         SortedDictionary<string, string> originalModules = FullModulePaths(originalLeanPath);
         CheckFullResolution(callerSession, originalLeanPath, originalModules);
         ExtractionIdentity identity = ExtractionIdentity.Read(output);
+        RequireFullContracts(identity);
         JsonElement[] bindings = identity.Imports.OrderBy(BindingSlot).ToArray();
-        if (bindings.Length == 0) throw new InvalidDataException(NoFullImports);
         if (identity.InterfaceContracts.Length != 0)
             throw new InvalidDataException("Full verification cannot discharge an assumed interface contract.");
         for (int index = 0; index < bindings.Length; index++)
