@@ -13,7 +13,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 string[] cli = ["dotnet", ExtractorPath];
-var root = At("artifacts/ProofWorkspace-" + Guid.NewGuid().ToString("N"));
+// Leave room for Lean's temporary module outputs below a watched proof on Windows.
+var root = At("artifacts/ProofWorkspace-" + Guid.NewGuid().ToString("N")[..8]);
 var consumer = Path.Combine(root, "Consumer");
 var package = Path.Combine(root, "Package");
 Directory.CreateDirectory(Path.Combine(package, "Client"));
@@ -438,6 +439,207 @@ Reject(["dotnet", Path.Combine(toolCopy, Path.GetFileName(ExtractorPath)), .. co
 Console.WriteLine("PASS reserved sources, other frameworks and moved dependency revisions are rejected; another " +
     "profile is a second extraction beside the first, and removing it leaves the first untouched");
 
+void CheckCheckoutTheorem(string checkout, string file, string[] open)
+{
+    var editorRoot = Path.Combine(checkout, ".lake", "leancil");
+    var records = Path.Combine(editorRoot, "selections", key, "proofs");
+    JsonElement Watch(string status, bool rechecked = true)
+    {
+        var cycle = Execute([.. cli, "watch", checkout, "--once", "--format", "json"]);
+        var result = JsonSerializer.Deserialize<JsonElement>(cycle.Stdout).GetProperty("results").EnumerateArray()
+            .Single(item => item.GetProperty("proof").GetString() == Path.GetFileName(file));
+        var certified = Directory.EnumerateFiles(records, "verified.json", SearchOption.AllDirectories).Any();
+        var success = status == "verified";
+        if ((cycle.Code == 0) != success || certified != success ||
+            result.GetProperty("status").GetString() != status ||
+            result.GetProperty("rechecked").GetBoolean() != rechecked)
+            throw new InvalidOperationException($"Expected {status} and certificate={success}: " + cycle.Output);
+        return result;
+    }
+    void RequireAdvice(string reason)
+    {
+        var message = Watch("failed").GetProperty("message").GetString();
+        var repeated = Watch("failed", rechecked: false).GetProperty("message").GetString();
+        if (message?.Contains(reason, StringComparison.Ordinal) != true || repeated != message)
+            throw new InvalidOperationException("Watch did not keep the failure advice about " + reason);
+    }
+
+    var proof = $"""
+        import Extracted.{key}
+        theorem checkoutProbe : Extracted.program.length = 1 := rfl
+        #print axioms checkoutProbe
+        """;
+    File.WriteAllText(file, proof);
+    Run([.. open, "--theorem", "checkoutProbe"]);
+    Watch("verified");
+    Watch("verified", rechecked: false);
+
+    // Even an unchanged proof must stop using the consumer root saved in a watch-owned extraction.
+    var settings = Directory.EnumerateFiles(records, "verification.json", SearchOption.AllDirectories).Single();
+    var directory = Path.GetDirectoryName(settings)!;
+    var saved = JsonSerializer.Serialize(new
+    {
+        schema = 1, proof = Path.GetRelativePath(directory, file), theorem = "checkoutProbe",
+        proofRoot = Path.GetRelativePath(directory, checkout)
+    });
+    File.WriteAllText(settings, saved);
+    var outside = Path.Combine(checkout, "verification.json");
+    File.WriteAllText(outside, saved);
+    Watch("verified");
+    if (JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(settings)).GetProperty("proofRoot")
+            .ValueKind != JsonValueKind.Null || File.ReadAllText(outside) != saved)
+        throw new InvalidOperationException("The watch settings kept a consumer root or changed unrelated settings.");
+
+    var generated = Path.Combine(editorRoot, "Extracted", key + ".lean");
+    var original = Sha(generated);
+    File.AppendAllText(generated, "\ndef forgedEditor : Nat := 0\n");
+    File.WriteAllText(file, proof + "\n#check forgedEditor\n");
+    var failed = Watch("failed");
+    if (Sha(generated) != original || !failed.GetProperty("report").GetRawText().Contains("forgedEditor"))
+        throw new InvalidOperationException("Watch trusted a forged checkout editor module.");
+    File.WriteAllText(Path.Combine(checkout, "CheckoutHelper.lean"), "def extra : Nat := 0\n");
+    File.WriteAllText(file, "import CheckoutHelper\n" + proof);
+    RequireAdvice("CheckoutHelper");
+    File.WriteAllText(file, proof);
+    Watch("verified");
+
+    const string framework = "CIL/ProfileEquivalence.lean";
+    var source = Path.Combine(checkout, framework);
+    File.AppendAllText(source, "\n-- local edit outside the proof's direct imports\n");
+    RequireAdvice(framework);
+    File.Copy(At(framework), source, true);
+    Watch("verified");
+
+    // A package error can end the cycle before watch visits any proof.
+    void RejectConfiguration(string name, string diagnostic)
+    {
+        var cycle = Execute([.. cli, "watch", checkout, "--once", "--format", "json"]);
+        if (cycle.Code == 0 || !cycle.Output.Contains(diagnostic, StringComparison.Ordinal) ||
+            File.Exists(Path.Combine(directory, "watch.json")) ||
+            File.Exists(Path.Combine(directory, "verified.json")) ||
+            File.ReadAllText(outside) != saved)
+            throw new InvalidOperationException($"Watch kept stale results after changing {name}: {cycle.Output}");
+        File.Copy(At(name), Path.Combine(checkout, name), true);
+        Watch("verified");
+    }
+    Edit(Path.Combine(checkout, "lakefile.toml"), "name = \"CIL\"",
+        "name = \"CIL\"\nmoreLeanArgs = [\"-Dpp.all=true\"]");
+    RejectConfiguration("lakefile.toml", "framework configuration in lakefile.toml differs");
+    Edit(Path.Combine(checkout, "lake-manifest.json"), ".lake/packages", ".lake/other-packages");
+    RejectConfiguration("lake-manifest.json", "framework configuration in lake-manifest.json differs");
+    File.WriteAllText(Path.Combine(checkout, "lean-toolchain"), "other-toolchain\n");
+    RejectConfiguration("lean-toolchain", "toolchains differ");
+    Console.WriteLine("PASS checkout watch verifies single-file proofs and invalidates stale certificates");
+}
+
+// The tool stays fixed while a contributor edits the framework that holds the proof.
+void CheckCheckout(string checkout, string certified, Action<string> requireUnwritten)
+{
+    foreach (var name in CommonInputs(libraryOnly: true).Keys)
+    {
+        var destination = Path.Combine(checkout, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Copy(At(name), destination);
+    }
+    var checkoutProof = Path.Combine(checkout, "Proof.lean");
+    File.WriteAllText(checkoutProof,
+        $"import Extracted.{key}\nimport ExtractedSymbols.{key}\n#check Extracted.program\n");
+    string[] open = [.. cli, "workspace", assembly, method, "--profile", "scalar", "--proof", checkoutProof,
+        "--assume-initialized", initializedType];
+    var view = Path.Combine(checkout, ".lake", "leancil-editor");
+    var selections = new List<string> { key };
+    const string entry = "CIL/Runtime/ProgramEntry";
+    void CheckEditor(string source)
+    {
+        var setup = Execute(["lake", "setup-file", checkoutProof], view);
+        if (setup.Code != 0) throw new InvalidOperationException("Editor setup failed: " + setup.Output);
+        var artifact = JsonSerializer.Deserialize<JsonElement>(setup.Stdout).GetProperty("importArts")
+            .GetProperty(entry.Replace('/', '.'))[0][0].GetString()!;
+        if (!SamePath(artifact, Path.Combine(source, ".lake", "build", "lib", "lean", entry + ".olean")))
+            throw new InvalidOperationException("The editor resolved the wrong framework: " + artifact);
+    }
+    (DateTime Built, string Trace) Compiled(string selection)
+    {
+        var compiled = Path.Combine(view, ".lake", "build", "lib", "lean", "Extracted", selection + ".olean");
+        return (File.GetLastWriteTimeUtc(compiled), Sha(Path.ChangeExtension(compiled, ".trace")));
+    }
+    void WatchUnchanged(string source, bool rebuild = true)
+    {
+        var before = selections.ToDictionary(selection => selection, Compiled);
+        var cycle = Execute([.. cli, "watch", checkout, "--once", "--format", "json"]);
+        if (cycle.Code != 0 || JsonSerializer.Deserialize<JsonElement>(cycle.Stdout)
+                .GetProperty("refreshed").GetArrayLength() != 0)
+            throw new InvalidOperationException("A framework edit changed the extraction: " + cycle.Output);
+        // setup-file can itself rebuild a stale extraction, so inspect the compiled module first.
+        if (before.Any(pair => (pair.Value != Compiled(pair.Key)) != rebuild) ||
+            !rebuild && cycle.Stderr.Contains("Building the framework", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected editor rebuild during watch: " + cycle.Output);
+        CheckEditor(source);
+    }
+    var opened = Run(open);
+    if (KeyOf(opened) != key || !opened.Contains("leancil-editor", StringComparison.Ordinal))
+        throw new InvalidOperationException("The checkout did not name its editor package: " + opened);
+    RequirePinned(view);
+    Run(["lake", "lean", checkoutProof], view);
+    CheckEditor(certified);
+    var outputs = Directory.EnumerateFiles(checkout, "*.olean", SearchOption.AllDirectories)
+        .Select(path => Path.GetFileName(Path.GetDirectoryName(path))).Order(StringComparer.Ordinal);
+    if (!outputs.SequenceEqual(["Extracted", "ExtractedSymbols"]))
+        throw new InvalidOperationException("Unexpected checkout modules: " + string.Join(", ", outputs));
+    requireUnwritten("opening a matching checkout");
+
+    var otherProof = Path.Combine(checkout, "Other.lean");
+    File.WriteAllText(otherProof, "-- second selection\n");
+    selections.Add(KeyOf(Run([.. cli, "workspace", assembly, twiceMethod, "--profile", "scalar", "--proof",
+        otherProof])));
+    var edited = Path.Combine(checkout, entry + ".lean");
+    File.AppendAllText(edited, "\n-- contributor edit\n");
+    var local = Run(open);
+    if (!local.Contains("in place because " + entry + ".lean differs", StringComparison.Ordinal) ||
+        !File.Exists(Path.Combine(checkout, ".lake", "build", "lib", "lean", entry + ".olean")))
+        throw new InvalidOperationException("The checkout did not explain and build the edited module: " + local);
+    CheckEditor(checkout);
+    requireUnwritten("building a checkout with a framework edit");
+
+    // Reverting the edit must put the cache back on the editor path despite a local build still on disk.
+    File.Copy(At(entry + ".lean"), edited, true);
+    Run(open);
+    CheckEditor(certified);
+    File.AppendAllText(edited, "\ndef checkoutWatchValue : Nat := 1\n");
+    WatchUnchanged(checkout);
+    WatchUnchanged(checkout, rebuild: false);
+    Edit(edited, "checkoutWatchValue : Nat := 1", "checkoutWatchValue : Nat := 2");
+    WatchUnchanged(checkout);
+    File.Copy(At(entry + ".lean"), edited, true);
+    WatchUnchanged(certified);
+    var binding = Path.Combine(checkout, "StrictBinding", "WorkspaceOnly.lean");
+    File.WriteAllText(binding, "-- added binding module\n");
+    if (!Run(open).Contains("StrictBinding/WorkspaceOnly.lean differs", StringComparison.Ordinal))
+        throw new InvalidOperationException("An added binding module did not change the editor framework.");
+    CheckEditor(checkout);
+    File.Delete(binding);
+    Run(open);
+    CheckEditor(certified);
+    CheckCheckoutTheorem(checkout, checkoutProof, open);
+    requireUnwritten("returning to the certified library");
+    Run([.. cli, "workspace", "--remove", key, "--proof-root", checkout]);
+    if (Directory.EnumerateFiles(view, key + ".*", SearchOption.AllDirectories).Any() ||
+        new[] { "lakefile.toml", "lake-manifest.json", "lean-toolchain" }.Any(name =>
+            Sha(At(name)) != Sha(Path.Combine(checkout, name))))
+        throw new InvalidOperationException("Removing a checkout selection left outputs or changed package inputs.");
+    var lakefile = Path.Combine(checkout, "lakefile.toml");
+    Edit(lakefile, "name = \"CIL\"", "name = \"CIL\"\nmoreLeanArgs = [\"-Dpp.universes=true\"]");
+    Reject(open, "framework configuration in lakefile.toml differs");
+    File.Copy(At("lakefile.toml"), lakefile, true);
+    var manifest = Path.Combine(checkout, "lake-manifest.json");
+    Edit(manifest, ".lake/packages", ".lake/other-packages");
+    Reject(open, "framework configuration in lake-manifest.json differs");
+    File.Copy(At("lake-manifest.json"), manifest, true);
+    File.WriteAllText(Path.Combine(checkout, "lean-toolchain"), "other-toolchain\n");
+    Reject(open, "toolchains differ");
+    Console.WriteLine("PASS the checkout editor uses the certified library except while framework sources differ");
+}
+
 // A scratch proof has no Lake package above it; the temp directory keeps the checkout's lakefile out of reach.
 var standalone = Path.Combine(Path.GetTempPath(), "leancil-standalone-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(standalone);
@@ -501,6 +703,9 @@ try
     Run(["lake", "setup-file", scratchProof], standalone);
     Run(["lake", "build"], standalone);
     RequireCertifiedUnwritten("checking the proof in the package");
+    var checkout = Path.Combine(root, "Checkout");
+    try { CheckCheckout(checkout, certified, RequireCertifiedUnwritten); }
+    finally { if (Directory.Exists(checkout)) Directory.Delete(checkout, true); }
     // The library is required by path, which certification never accepts in place of a pinned revision.
     var unpinned = Execute([.. cli, "verify", output, "--proof", scratchProof, "--proof-root", standalone,
         "--theorem", "scratch"]);

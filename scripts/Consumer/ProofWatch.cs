@@ -35,7 +35,7 @@ partial class Program
     /// goals of a run that asked for them, null for one that did not.
     /// </summary>
     sealed record WatchState(string Extracted, string? Symbols, SortedDictionary<string, string> Sources,
-        string Status, JsonArray? Goals = null);
+        string Status, JsonArray? Goals = null, string? Message = null);
 
     /// <summary>
     /// One proof's outcome in a cycle: `verified` or `failed` by ordinary verification, `stale` when the build
@@ -49,7 +49,8 @@ partial class Program
     internal static int Watch(string[] args)
     {
         var settings = ParseWatchSettings(args);
-        var editor = Path.Combine(LinkedEditorPackage(settings.Root), EditorSourceDirectory);
+        var root = ReadWatchConfiguration(settings.Root, () => LinkedEditorPackage(settings.Root));
+        var editor = Path.Combine(root, EditorSourceDirectory);
         if (EditorSelections(editor).Count == 0)
             throw new InvalidDataException("No method extraction is recorded in " + CliPaths.Display(settings.Root) +
                 "; run leancil workspace for each proof first.");
@@ -151,9 +152,6 @@ partial class Program
             }
         }
         root ??= Directory.GetCurrentDirectory();
-        if (!File.Exists(Path.Combine(root, "lake-manifest.json")))
-            throw new InvalidDataException(CliPaths.Display(root) + " is no resolved Lake package; run lake update " +
-                "there, or pass the package directory that leancil workspace used.");
         return new(root, [.. projects], configuration ?? "Release", once, format == "json", goals);
     }
 
@@ -247,8 +245,44 @@ partial class Program
     // A certificate or state of an extraction that may no longer describe the assembly must not outlive a cycle.
     static void ForgetVerification(string directory)
     {
+        if (!Directory.Exists(directory)) return;
         File.Delete(Path.Combine(directory, "verified.json"));
         File.Delete(Path.Combine(directory, WatchStateFile));
+    }
+
+    /// <summary>Every selection depends on the package configuration, including on the first watch cycle.</summary>
+    static T ReadWatchConfiguration<T>(string root, Func<T> read)
+    {
+        try
+        {
+            if (!File.Exists(Path.Combine(root, "lake-manifest.json")))
+                throw new InvalidDataException(CliPaths.Display(root) + " is no resolved Lake package; " +
+                    "run lake update there, or pass the package directory that leancil workspace used.");
+            return read();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            var editor = Path.Combine(root, EditorSourceDirectory);
+            foreach (var (key, selection) in EditorSelections(editor))
+                foreach (var proof in selection.Proofs)
+                    ForgetVerification(WatchDirectory(editor, key, proof));
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// A saved consumer root would override single-file verification even when the command omits it.
+    /// Replace only the settings of this watch-owned extraction and invalidate the result they described.
+    /// </summary>
+    static void CheckoutWatchSettings(string directory, string proof, string theorem)
+    {
+        var path = Path.Combine(directory, "verification.json");
+        if (!File.Exists(path)) return;
+        var settings = new VerificationSettings(1, Path.GetRelativePath(directory, proof).Replace('\\', '/'), theorem);
+        var expected = JsonSerializer.Serialize(settings, Json) + "\n";
+        if (File.ReadAllText(path) == expected) return;
+        ForgetVerification(directory);
+        WriteIfChanged(path, expected);
     }
 
     /// <summary>
@@ -279,6 +313,8 @@ partial class Program
                     }
                 return PrintWatchCycle(settings, cycle, clock.Elapsed, buildErrors, refreshed, results);
             }
+            var framework = ReadWatchConfiguration(root,
+                () => IsCheckout(root) ? CheckoutEditorFramework(root) : null);
             var checks = new List<(string Key, EditorSelection Selection, EditorProof Proof, string Extraction,
                 WatchState State)>();
             foreach (var (key, selection) in selections)
@@ -311,30 +347,45 @@ partial class Program
                 var symbols = Path.Combine(extraction, "Symbols.lean");
                 foreach (var proof in selection.Proofs)
                 {
+                    var directory = WatchDirectory(editor, key, proof);
+                    var path = Path.GetFullPath(proof.Proof, root);
+                    var sources = ProofSources(root, path);
+                    if (framework is not null && proof.Theorem is { } theorem)
+                    {
+                        // Imports through Extracted.KEY also depend on framework files outside the proof's imports.
+                        sources["checkout:framework"] = framework.Key;
+                        CheckoutWatchSettings(directory, path, theorem);
+                    }
                     var state = new WatchState(Sha(Path.Combine(extraction, "Extracted.lean")),
                         File.Exists(symbols) ? ContentKey(EditorSymbols(File.ReadAllText(symbols))) : null,
-                        ProofSources(root, Path.GetFullPath(proof.Proof, root)), "");
-                    var statePath = Path.Combine(WatchDirectory(editor, key, proof), WatchStateFile);
+                        sources, "");
+                    var statePath = Path.Combine(directory, WatchStateFile);
                     var previous = File.Exists(statePath)
                         ? JsonSerializer.Deserialize<WatchState>(File.ReadAllText(statePath)) : null;
                     // A result recorded without goals does not answer a run that prints them.
                     if (previous is not null && previous.Extracted == state.Extracted &&
                         previous.Symbols == state.Symbols && Same(previous.Sources, state.Sources) &&
                         (!settings.Goals || previous.Goals is not null))
-                        results.Add(WatchOutcome(key, selection, proof, previous.Status, false, null, null) with
+                        results.Add(WatchOutcome(key, selection, proof, previous.Status, false,
+                            previous.Message, null) with
                         {
                             Goals = settings.Goals ? previous.Goals : null
                         });
-                    else checks.Add((key, selection, proof, extraction, state));
+                    else
+                    {
+                        // A failed editor build must not leave a certificate for earlier inputs.
+                        ForgetVerification(directory);
+                        checks.Add((key, selection, proof, extraction, state));
+                    }
                 }
             }
-            BuildEditorModules(root, refreshed);
+            BuildEditorModules(root, refreshed, framework);
             foreach (var (key, selection, proof, extraction, state) in checks)
             {
-                var result = VerifyWatched(settings, editor, key, selection, proof, extraction);
-                File.WriteAllText(Path.Combine(WatchDirectory(editor, key, proof), WatchStateFile),
-                    JsonSerializer.Serialize(state with { Status = result.Status, Goals = result.Goals }, Json) +
-                    "\n");
+                var result = VerifyWatched(settings, editor, key, selection, proof, extraction, framework);
+                var updated = state with { Status = result.Status, Goals = result.Goals, Message = result.Message };
+                WriteIfChanged(Path.Combine(WatchDirectory(editor, key, proof), WatchStateFile),
+                    JsonSerializer.Serialize(updated, Json) + "\n");
                 results.Add(result);
             }
             return PrintWatchCycle(settings, cycle, clock.Elapsed, [], refreshed, results);
@@ -352,14 +403,17 @@ partial class Program
 
     /// <summary>Verifies one proof with ordinary `leancil verify` against a copy of the cycle's extraction.</summary>
     static WatchResult VerifyWatched(WatchSettings settings, string editor, string key, EditorSelection selection,
-        EditorProof proof, string extraction)
+        EditorProof proof, string extraction, EditorFramework? framework)
     {
         var directory = WatchDirectory(editor, key, proof);
         Directory.CreateDirectory(directory);
-        ForgetVerification(directory);
         if (proof.Theorem is null)
             return WatchOutcome(key, selection, proof, "unverified", true,
                 "no --theorem was given to leancil workspace; only the editor modules were refreshed", null);
+        if (framework?.EditedSource is { } changed)
+            return WatchOutcome(key, selection, proof, "failed", true,
+                $"The editor uses a local change in {changed}. Restore the bundled sources or rebuild leancil " +
+                "from this checkout before verifying its theorems.", null);
         // A copy of the cycle's extraction would carry assembly paths relative to the scratch directory.
         foreach (var name in new[] { "identity.json", "Extracted.lean", "Symbols.lean" })
             File.Delete(Path.Combine(directory, name));
@@ -368,8 +422,8 @@ partial class Program
             return WatchOutcome(key, selection, proof, "failed", true,
                 "the assembly changed during the cycle; the next cycle checks the new build", null);
         var proofPath = Path.GetFullPath(proof.Proof, settings.Root);
-        // A generated scratch package requires the framework by path, which only single-file verification accepts.
-        string[] root = IsScratchPackage(settings.Root) ? [] : ["--proof-root", settings.Root];
+        // Only pinned consumers have a Git dependency on leancil. A checkout is itself the framework.
+        string[] root = framework is not null || IsScratchPackage(settings.Root) ? [] : ["--proof-root", settings.Root];
         string[] goals = settings.Goals ? ["--goals"] : [];
         var verified = Execute(["dotnet", ExtractorPath, "verify", directory, "--proof", proofPath,
             "--theorem", proof.Theorem, .. root, "--format", "json", .. goals], settings.Root);
@@ -379,8 +433,25 @@ partial class Program
         var status = verified.Code == 0 && report?["result"]?.GetValue<string>() == "verified" ? "verified" : "failed";
         // A run that asked for goals records them, none included, so its result can stand for a later one.
         var open = !settings.Goals ? null : report?["goals"]?.DeepClone() as JsonArray ?? [];
-        return WatchOutcome(key, selection, proof, status, true,
-            report is null && status == "failed" ? verified.Output.Trim() : null, report) with { Goals = open };
+        string? message = null;
+        if (status == "failed")
+        {
+            if (report is null) message = verified.Output.Trim();
+            if (framework is not null && CheckoutDependencyAdvice(proofPath) is { } advice)
+                message = string.IsNullOrEmpty(message) ? advice : message + "\n" + advice;
+        }
+        return WatchOutcome(key, selection, proof, status, true, message, report) with { Goals = open };
+    }
+
+    // Source imports give advice after a failure. Only the ordinary verifier decides whether the proof checks.
+    static string? CheckoutDependencyAdvice(string proof)
+    {
+        if (!File.Exists(proof)) return null;
+        var helper = ConsumerSourceImports(File.ReadAllText(proof)).FirstOrDefault(module =>
+            !IsCertifiedLibraryModule(module) && !SelectionModules.Is(module) &&
+            module.Split('.')[0] is not ("Extracted" or "ExtractedSymbols" or "Init" or "Lean" or "Std"));
+        return helper is null ? null : $"Checkout verification checks one proof file. Move the definitions from " +
+            $"{helper} into this proof or use a consumer package with a pinned leancil dependency.";
     }
 
     /// <summary>Prints the cycle's report and returns whether every proof verified or names no theorem.</summary>
@@ -412,7 +483,7 @@ partial class Program
         {
             Console.WriteLine($"  {result.Status.ToUpperInvariant()}{(result.Rechecked ? "" : " (unchanged)")} " +
                 $"{result.Proof}{(result.Theorem is null ? "" : " " + result.Theorem)} [{result.Module}]");
-            if (result.Message is not null) Console.WriteLine("    " + result.Message.Split('\n')[0]);
+            foreach (var line in result.Message?.Split('\n') ?? []) Console.WriteLine("    " + line);
             foreach (var failure in result.Report?["failures"]?.AsArray() ?? [])
             {
                 var source = failure?["source"];

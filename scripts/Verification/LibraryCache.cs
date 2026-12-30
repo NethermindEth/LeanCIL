@@ -206,24 +206,31 @@ partial class Program
     static SortedDictionary<string, string> Inputs(string proof, string? settings = null)
         => Inputs(CommonInputs(), proof, settings);
 
-    static SortedDictionary<string, string> CommonInputs(bool libraryOnly = false)
+    static SortedDictionary<string, string> CommonInputs(bool libraryOnly = false) =>
+        SourceInputs(libraryOnly ? Root : null);
+
+    /// <summary>The full verifier inputs, or just the certified library inputs at `libraryRoot`.</summary>
+    static SortedDictionary<string, string> SourceInputs(string? libraryRoot)
     {
-        var files = CertifiedLibraryRoots.Select(root => root + ".lean")
-            .Prepend("lake-manifest.json").Prepend("lean-toolchain").Select(name => (name, At(name))).ToList();
-        var folders = CertifiedLibraryRoots.Select(root => (root, new[] { ".lean" })).ToList();
+        var libraryOnly = libraryRoot is not null;
+        var root = libraryRoot ?? Root;
+        var files = CertifiedLibraryRoots.Select(name => name + ".lean")
+            .Prepend("lake-manifest.json").Prepend("lean-toolchain")
+            .Select(name => (name, Path.Combine(root, name))).ToList();
+        var folders = CertifiedLibraryRoots.Select(name => (name, new[] { ".lean" })).ToList();
         AddHarnessCommonInputs(files, folders, libraryOnly);
         foreach (var (folder, extensions) in folders)
-            foreach (var path in Directory.EnumerateFiles(At(folder), "*", SearchOption.AllDirectories))
+            foreach (var path in Directory.EnumerateFiles(Path.Combine(root, folder), "*", SearchOption.AllDirectories))
             {
                 if (!extensions.Contains(Path.GetExtension(path))) continue;
-                var relative = Path.GetRelativePath(Root, path).Replace('\\', '/');
+                var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
                 if (!relative.Contains("/bin/", StringComparison.Ordinal) &&
                     !relative.Contains("/obj/", StringComparison.Ordinal))
                     files.Add((relative, path));
             }
         var result = HashFiles(files);
         // The checkout key also covers test declarations omitted from the certified library.
-        var lakefile = File.ReadAllBytes(At("lakefile.toml"));
+        var lakefile = File.ReadAllBytes(Path.Combine(root, "lakefile.toml"));
         if (!libraryOnly) result[CheckoutLakefileInput] = Convert.ToHexStringLower(SHA256.HashData(lakefile));
         result["lakefile.toml"] = ContentKey(LibraryLakefile(Encoding.UTF8.GetString(lakefile)));
         return result;
@@ -1808,23 +1815,23 @@ partial class Program
 
     /// <summary>
     /// A package named leancil whose only libraries are <see cref="CertifiedLibraryRoots"/>, read in place from
-    /// the certified library, so no other target of the certified lakefile can claim a requiring package's own
-    /// modules.
+    /// the certified library or an edited checkout. No other target can claim a requiring package's own modules.
     /// `requirements` are further lakefile tables, such as a package this one brings into the workspace.
     /// </summary>
     // Lake's module traces name the package, so under another name it rebuilds every module into the library.
-    static string FrameworkPackage(string owner, string certified, string requirements = "", bool pin = false)
+    static string FrameworkPackage(string owner, string framework, string requirements = "", bool pin = false)
     {
         var directory = Path.Combine(owner, ".lake", "leancil-framework");
         Directory.CreateDirectory(directory);
         // A package that outlives this process keeps its cache entry from removal for as long as it requires it.
-        if (pin) PinEntry(certified, directory);
-        var root = Path.GetFullPath(certified).Replace('\\', '/');
+        if (pin) PinEntry(framework, directory);
+        var root = Path.GetFullPath(framework).Replace('\\', '/');
         WriteIfChanged(Path.Combine(directory, "lakefile.toml"),
             $"name = \"leancil\"\nsrcDir = {JsonSerializer.Serialize(root)}\nbuildDir = " +
             $"{JsonSerializer.Serialize(root + "/.lake/build")}\n" +
             string.Concat(CertifiedLibraryRoots.Select(name => $"\n[[lean_lib]]\nname = \"{name}\"\n")) + requirements);
-        WriteIfChanged(Path.Combine(directory, "lean-toolchain"), File.ReadAllText(Path.Combine(certified, "lean-toolchain")));
+        WriteIfChanged(Path.Combine(directory, "lean-toolchain"),
+            File.ReadAllText(Path.Combine(framework, "lean-toolchain")));
         return directory;
     }
 
@@ -1876,11 +1883,11 @@ partial class Program
                 "a supplied library is rehashed, and refused if it changed, by the next leancil workspace.");
     }
 
-    /// <summary>The lakefile requirement of a package below owner on the certified framework.</summary>
+    /// <summary>The lakefile requirement of a package below owner on the selected framework.</summary>
     // Relative, so equal sessions have equal configurations wherever their directories are.
-    static string FrameworkRequirement(string owner, string certified, bool pin = false) =>
+    static string FrameworkRequirement(string owner, string framework, bool pin = false) =>
         "\n[[require]]\nname = \"leancil\"\npath = " + JsonSerializer.Serialize(
-            Path.GetRelativePath(owner, FrameworkPackage(owner, certified, pin: pin)).Replace('\\', '/')) + "\n";
+            Path.GetRelativePath(owner, FrameworkPackage(owner, framework, pin: pin)).Replace('\\', '/')) + "\n";
 
     /// <summary>Declarations of every library in a lakefile except the certified library roots and the editor's.</summary>
     static string LibraryDeclarations(string lakefile) => string.Concat(

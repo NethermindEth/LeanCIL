@@ -144,7 +144,13 @@ partial class Program
                     consumer + (SourceRevision is { } revision
                         ? $"\n  Pin leancil to rev \"{revision}\" (see leancil --version)." : ""));
         }
-        if (File.ReadAllText(Path.Combine(root, "lean-toolchain")).Trim() != File.ReadAllText(At("lean-toolchain")).Trim())
+        RequireBundledToolchain(root);
+    }
+
+    static void RequireBundledToolchain(string root)
+    {
+        var pin = File.ReadAllText(Path.Combine(root, "lean-toolchain")).Trim();
+        if (pin != File.ReadAllText(At("lean-toolchain")).Trim())
             throw new InvalidDataException("Consumer and verifier Lean toolchains differ.");
     }
 
