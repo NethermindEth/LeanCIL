@@ -225,11 +225,16 @@ partial class Program
                 if (!File.Exists(proofs[i]))
                     throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proofs[i])}", proofs[i]);
                 RejectRepositoryImports(proofs[i]);
+                if (!Directory.Exists(outputs[i]))
+                {
+                    stage = "extraction integrity";
+                    throw new DirectoryNotFoundException(
+                        $"Extraction directory not found: {CliPaths.Display(outputs[i])}");
+                }
                 var settingsPath = Path.Combine(outputs[i], "verification.json");
                 // As in sequential runs, the last request for an output owns its settings.
                 if (lastForOutput.Contains(i))
                 {
-                    Directory.CreateDirectory(outputs[i]);
                     File.Delete(Path.Combine(outputs[i], "verified.json"));
                     FailureReports.Delete(outputs[i]);
                     File.WriteAllText(settingsPath, JsonSerializer.Serialize(new VerificationSettings(1,
@@ -339,7 +344,7 @@ partial class Program
             }
         }
         // A last request rejected before verification leaves no certificate for its output, as in sequential runs.
-        foreach (var i in lastForOutput.Where(i => assemblies[i] is null))
+        foreach (var i in lastForOutput.Where(i => assemblies[i] is null && Directory.Exists(outputs[i])))
             File.Delete(Path.Combine(outputs[i], "verified.json"));
 
         var results = new List<BatchResult>();

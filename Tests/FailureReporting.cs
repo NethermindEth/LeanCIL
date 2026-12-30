@@ -327,6 +327,68 @@ if (Text(stale, "kind") != "stale-input" || Text(stale, "stage") != "extraction 
     throw new InvalidOperationException("Unexpected stale assembly report:\n" + stale);
 Console.WriteLine("PASS a replaced assembly is a stale input naming the extracted method and its recorded assembly");
 
+void CheckMissingOutputs()
+{
+    var absent = Path.Combine(package, "Absent.lean");
+    var missing = Path.Combine(root, "NoOutput");
+    var typo = Path.Combine(root, "MissingExtraction");
+    var failedLast = Extraction("FailedLast", arithmetic);
+    var verifiedLast = Extraction("VerifiedLast", arithmetic);
+    File.WriteAllText(Path.Combine(failedLast, "verified.json"), "stale success");
+    File.WriteAllText(Path.Combine(verifiedLast, "failed.json"), "stale failure");
+
+    const string selection = "proof selection";
+    var paths = new (string Output, string Proof, string? FailedAt)[]
+    {
+        (missing, absent, selection), (typo, added, "extraction integrity"),
+        (failedLast, added, null), (verifiedLast, absent, selection),
+        (failedLast, absent, selection), (verifiedLast, added, null)
+    };
+    var input = Path.Combine(root, "MissingOutputs.json");
+    var resultsFile = Path.Combine(root, "MissingOutputResults.json");
+    File.WriteAllText(input, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = package,
+        requests = paths.Select(path => new { output = path.Output, proof = path.Proof,
+            theorem = "ExampleProof.correctness" })
+    }));
+    var run = Execute([.. cli, "verify-batch", input, "--format", "json", "--results", resultsFile]);
+    if (run.Code != 1 || !File.Exists(resultsFile) || string.IsNullOrWhiteSpace(run.Stdout) ||
+        Directory.Exists(missing) || Directory.Exists(typo))
+        throw new InvalidOperationException("Missing extraction changed the batch output:\n" + run.Output);
+    var printed = JsonSerializer.Deserialize<JsonElement>(run.Stdout).GetProperty("requests");
+    var saved = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllBytes(resultsFile))!;
+    if (printed.GetArrayLength() != paths.Length || saved.Length != paths.Length)
+        throw new InvalidOperationException("The batch lost a request:\n" + run.Output);
+    for (var index = 0; index < paths.Length; index++)
+    {
+        var (output, proof, stage) = paths[index];
+        var status = stage is null ? "verified" : "failed";
+        var report = printed[index].GetProperty("report");
+        if (Text(printed[index], "status") != status || Text(saved[index], "status") != status ||
+            Text(report, "proof") != proof || Text(saved[index], "output") != output)
+            throw new InvalidOperationException($"Unexpected batch result at {index}:\n{report}");
+        if (stage is null) continue;
+        var failure = saved[index].GetProperty("failure");
+        var diagnostic = report.GetProperty("failures").EnumerateArray().Single();
+        var kind = stage == selection ? "invalid-request" : "stale-input";
+        var reason = stage == selection ? "Proof file not found: " : "Extraction directory not found: ";
+        if (Text(report, "stage") != stage || Text(saved[index], "stage") != stage ||
+            Text(diagnostic, "kind") != kind || Text(failure, "kind") != kind ||
+            Text(failure, "stage") != stage || Text(diagnostic, "message") != Text(failure, "message") ||
+            !Text(failure, "message")!.StartsWith(reason, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Lost the original failure at {index}:\n{report}");
+    }
+    var keptFailure = !File.Exists(Path.Combine(failedLast, "verified.json")) &&
+        Text(Failure(failedLast), "proof") == absent;
+    var keptCertificate = File.Exists(Path.Combine(verifiedLast, "verified.json")) &&
+        !File.Exists(Path.Combine(verifiedLast, "failed.json"));
+    if (!keptFailure || !keptCertificate)
+        throw new InvalidOperationException("The final request did not own its output's reports.");
+    Console.WriteLine("PASS missing extractions preserve batch results and the last request's files");
+}
+CheckMissingOutputs();
+
 // SameText returns true on the CLR from every memory; with no object bound to its literal the model stops as
 // unsupported, which proves the negation of the contract but is no counterexample, so the audit refuses it.
 const string Forged = """

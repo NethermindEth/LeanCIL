@@ -979,8 +979,10 @@ Paths are relative to the manifest. Each `output` is an extraction directory wri
 `leancil extract` and must lie outside the consumer sources (for example under `artifacts/`).
 A request's optional `expect` is `verified` (the default) or `rejected`; a `rejected` request
 names in `refutes` the index, from 0, of a `verified` request of the same manifest. Unknown manifest
-properties are rejected. `verify-batch` does not extract again: an output whose assembly changed
-is reported as a stale input.
+properties are rejected. `verify-batch` uses existing extractions. An assembly change or
+missing extraction directory fails at `extraction integrity` as a stale input. If proof selection
+fails first, the report retains that failure. The command leaves missing output directories
+absent and reports the other requests independently.
 
 | Option | Meaning |
 | --- | --- |
@@ -996,7 +998,8 @@ as soon as its outcome is final (an unchanged-result cache hit, or the end of it
 so lines follow completion order. The exit code is `0` only when every request met its
 expectation.
 
-- Only the last request for an output writes its `verification.json` and `verified.json`.
+- Only the last request for an output writes its `verification.json` and determines which of
+  `verified.json` and `failed.json` remain. A failed selection removes a stale certificate.
 - Each `--results` entry has `output`, `proof`, `theorem`, `expect`, `status`, `stage`, `error`,
   `axioms`, `libraryBuild`, `failure` and `elapsedSeconds`. `failure`, and the `failed.json` of
   each failed or rejected output, hold the report described in
