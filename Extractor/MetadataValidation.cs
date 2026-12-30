@@ -631,7 +631,8 @@ internal static class MetadataValidation
         }
     }
 
-    internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
+    internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error,
+        MethodDefinition[] Chain, bool MessageInMethod = true);
 
     const string OpenGenericMethod = "Unsupported method metadata: open generic method";
     const string OpenGenericMember = "Unsupported method metadata: member of an open generic type";

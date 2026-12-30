@@ -164,11 +164,52 @@ static string CheckBuild(OptimizationLevel level, List<Finding> expected, string
     }
 }
 
+static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+static IEnumerable<JsonElement> Sites(JsonElement result) => result.GetProperty("blockers").EnumerateArray()
+    .SelectMany(blocker => blocker.GetProperty("sites").EnumerateArray());
+
+static void CheckUnavailable(JsonElement located, JsonElement result, string expected)
+{
+    if (!JsonElement.DeepEquals(result.GetProperty("entries"), located.GetProperty("entries")) ||
+        Sites(result).Any(site => site.GetProperty("symbolStatus").GetString() != expected ||
+            site.GetProperty("source").ValueKind != JsonValueKind.Null ||
+            site.GetProperty("sourceSpan").ValueKind != JsonValueKind.Null))
+        throw new InvalidOperationException($"Expected unchanged admission and no locations for status {expected}.");
+}
+
+static void CheckLocations(OptimizationLevel level, string directory, JsonElement located, JsonElement stripped,
+    Assembly assembly, List<Finding> warnings)
+{
+    CheckUnavailable(located, stripped, "missing");
+    if (located.GetProperty("symbols").GetString() == "none")
+        throw new InvalidOperationException($"The {level} build has no symbols.");
+    if (level == OptimizationLevel.Debug)
+    {
+        if (Sites(located).Any()) throw new InvalidOperationException("Debug produced a blocker site.");
+        return;
+    }
+    var box = assembly.GetType("Fixture.Input")!.GetMethod("Box", [typeof(int)])!;
+    var boxing = Sites(located).Single(site => site.GetProperty("methodToken").GetInt32() == box.MetadataToken &&
+        site.GetProperty("instruction").GetString()?.Contains(": box ", StringComparison.Ordinal) == true);
+    var span = boxing.GetProperty("sourceSpan");
+    var warning = warnings.Single(item => item.DocumentationId == "M:Fixture.Input.Box(System.Int32)");
+    var position = SourceText.From(source).Lines.GetLinePositionSpan(warning.Span);
+    if (boxing.GetProperty("mvid").GetGuid() != box.Module.ModuleVersionId ||
+        boxing.GetProperty("assemblySha256").GetString() != located.GetProperty("assemblySha256").GetString() ||
+        boxing.GetProperty("symbolStatus").GetString() != "matched" ||
+        span.GetProperty("checksum").GetString() != Digest(File.ReadAllBytes(Path.Combine(directory, "Fixture.cs"))))
+        throw new InvalidOperationException($"The boxing site has a different source or module: {boxing}");
+    if (span.GetProperty("startLine").GetInt32() != position.Start.Line + 1 ||
+        span.GetProperty("startColumn").GetInt32() != position.Start.Character + 1 ||
+        span.GetProperty("endLine").GetInt32() != position.End.Line + 1 ||
+        span.GetProperty("endColumn").GetInt32() != position.End.Character + 1)
+        throw new InvalidOperationException($"The boxing instruction differs from the source warning: {boxing}");
+}
+
 static void CheckAdmission(OptimizationLevel level, string directory, byte[] compiled, string extractor,
     List<Finding> warnings)
 {
-    // Run the post-build check on precisely the compiler output, without source locations.
-    File.Delete(Path.Combine(directory, "out", "Fixture.pdb"));
     var manifest = Path.Combine(directory, "manifest.json");
     JsonElement Run(params (string Signature, string Profile)[] selected)
     {
@@ -187,12 +228,24 @@ static void CheckAdmission(OptimizationLevel level, string directory, byte[] com
         return JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(directory, "blockers.json")));
     }
     const string add = "Fixture.Input::Box(int,int)";
-    var report = Run(("Fixture.Input::Box(int)", "scalar"), (add, "scalar"), (add, "arm64-advsimd"),
+    (string Signature, string Profile)[] methods =
+    [
+        ("Fixture.Input::Box(int)", "scalar"), (add, "scalar"), (add, "arm64-advsimd"),
         ("Fixture.Input::Config(int)", "scalar"), ("Fixture.Input::CollisionB(int)", "scalar"),
-        ("Fixture.Input::Variable(int)", "scalar"), ("Fixture.Input::Missing(int)", "scalar"));
+        ("Fixture.Input::Variable(int)", "scalar"), ("Fixture.Input::Missing(int)", "scalar")
+    ];
+    var located = Run(methods);
+    var pdb = Path.Combine(directory, "out", "Fixture.pdb");
+    if (level == OptimizationLevel.Release)
+    {
+        File.WriteAllBytes(pdb, [0, 1, 2]);
+        CheckUnavailable(located, Run(methods), "unreadable");
+    }
+    File.Delete(pdb);
+    var report = Run(methods);
     var assembly = Assembly.Load(compiled);
     var entries = report.GetProperty("entries");
-    static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    CheckLocations(level, directory, located, report, assembly, warnings);
     if (report.GetProperty("assemblySha256").GetString() != Digest(compiled) ||
         report.GetProperty("extractorSha256").GetString() != Digest(File.ReadAllBytes(extractor)) ||
         report.GetProperty("mvid").GetGuid() != assembly.ManifestModule.ModuleVersionId ||

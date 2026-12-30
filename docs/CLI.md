@@ -310,6 +310,43 @@ method once.
   `IsSupported` is never reported.
 - An admitted entry is only extractable; verifying it needs a proof.
 
+### Locate a compiled blocker
+
+The [source analyzer](CONSUMERS.md#matching-warnings-to-compiled-methods) reports warnings
+against the C# declaration it checks. A compiled blocker may belong to a callee in another
+assembly. Each `blockers[].sites[]` identifies the affected assembly by `assemblyIdentity`,
+`assemblySha256` and `mvid`, the defining MethodDef by `methodToken`, and the instruction by its
+`ilOffset` in bytes. Generic specializations use the original MethodDef. If extraction cannot
+attribute an offset to a method, the site names the entry with no offset or location.
+The report's top-level `symbols` describes only the selected assembly.
+
+For each site, `symbolStatus` describes the symbols of that site's module.
+
+| Status | Meaning |
+| --- | --- |
+| `matched` | The last visible sequence point at or before the instruction has a unique location. |
+| `missing` | The module has no portable PDB embedded or available beside its DLL. |
+| `stale` | The PDB identity differs from the module's CodeView record. |
+| `unreadable` | The PDB or the relevant location could not be read. |
+| `unpinned` | The method lies outside the pinned assemblies. Its `assemblySha256` is `null`. |
+| `ambiguous` | The module has competing debug records or multiple documents with the same recorded path. |
+| `noInstruction` | The blocker names method metadata without an IL offset. |
+| `noVisiblePoint` | No visible sequence point precedes or coincides with the instruction. |
+
+Only `matched` provides `source` and `sourceSpan`. Use `source` for display, such as
+`Shared.cs:12:9`. To navigate, identify the document by the portable PDB's `pdbId` (hexadecimal
+content ID) and `documentId` (one-based Document row). Use the full recorded `sourceSpan.path`
+with the build's source-root mapping. Leave a path unresolved if it maps to several files.
+Never select a file by basename. When present, `checksumAlgorithm` is the PDB hash algorithm
+GUID and `checksum` is the hexadecimal digest of the original file bytes. For example,
+`8829d00f-11b8-4213-878b-770e8597ac16` identifies SHA-256. Hash the local file with that
+algorithm before highlighting the range. Treat missing or unsupported checksums as
+unconfirmed and discard a location on a mismatch.
+
+The span's `ilOffset` names the sequence point, which can precede the failing instruction.
+Its `startLine`, `startColumn`, `endLine` and `endColumn` are one-based with an exclusive end.
+Locations help readers navigate the source. Admission and verification use the compiled code.
+
 ## Check
 
 Check that the generated files still match the assembly and extraction settings:

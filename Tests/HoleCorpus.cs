@@ -211,10 +211,20 @@ static void CheckRefusalReport()
     var site = Blockers.SiteOf(failure);
     var construct = Blockers.Construct(site.Message);
     if (failure.Method != body || !failure.Chain.SequenceEqual([entry]) ||
-        site != site with { Method = body.FullName, IlOffset = 6, Instruction = "IL_0006: arglist", Source = null } ||
+        site != site with { Method = body.FullName, IlOffset = 6, Instruction = "IL_0006: arglist",
+            Module = decoded, MethodToken = body.MetadataToken.ToInt32() } ||
         !site.Message.EndsWith($"at pc 2 of {body.FullName}", StringComparison.Ordinal) ||
         construct != "Unsupported instruction: the decoder has no form for arglist")
         throw new InvalidOperationException($"Incorrect decode refusal site {site} in {construct}");
+    using var symbols = new BlockerSymbols();
+    var unpinned = JsonSerializer.SerializeToElement(symbols.Report(site));
+    if (unpinned.GetProperty("symbolStatus").GetString() != "unpinned" ||
+        unpinned.GetProperty("assemblySha256").ValueKind != JsonValueKind.Null ||
+        unpinned.GetProperty("sourceSpan").ValueKind != JsonValueKind.Null)
+        throw new InvalidOperationException($"A module outside the pins received a location: {unpinned}");
+    var unattributed = Blockers.Rejection(entry, new InvalidDataException("IL_0000: Unknown method"));
+    if (Blockers.SiteOf(unattributed).IlOffset is not null)
+        throw new InvalidOperationException("An offset without a method was attributed to the entry.");
     var live = instructions.Where(instruction => instruction.OpCode != OpCodes.Arglist).ToHashSet();
     if (GenericEvidence.FirstDecodeRefusal(body, live, calls, null) is { } dead)
         throw new InvalidOperationException($"The decoder refused a dead {dead.At}.");

@@ -22,9 +22,9 @@ internal static partial class Blockers
     ];
     const string Disclaimer = "Admission only: admitted entries are extractable under their profile; nothing here is proved.";
 
-    /// <summary>One occurrence of a blocker: the method and instruction it names, its source line and its
-    /// diagnostic.</summary>
-    internal sealed record Site(string Method, int? IlOffset, string? Instruction, string? Source, string Message);
+    /// <summary>A blocker belongs to the defining module and MethodDef, even on a specialized call.</summary>
+    internal sealed record Site(string Method, int? IlOffset, string? Instruction, string Message,
+        ModuleDefinition Module, int MethodToken);
 
     sealed class ChainComparer : IEqualityComparer<string[]>
     {
@@ -192,7 +192,7 @@ internal static partial class Blockers
             ? new SortedSet<string>(types.Deserialize<string[]>() ?? [], StringComparer.Ordinal) : new SortedSet<string>(StringComparer.Ordinal);
 
         // The batch reads and hashes the image, PDB and extractor once.
-        var batch = new Program.ExtractionBatch();
+        var batch = new Program.ExtractionBatch(preloadSymbols: false);
         var image = batch.ReadAssembly(assemblyPath);
         image.ValidateSignatures();
         using (var probe = ModuleDefinition.ReadModule(new MemoryStream(image.Bytes)))
@@ -215,13 +215,12 @@ internal static partial class Blockers
         var resolvedProfiles = new Dictionary<string, FeatureProfile>(StringComparer.Ordinal);
         var identity = pinned.SelectedPin.Identity;
         var mvid = module.Mvid;
-        var origin = Symbols.Read(module, assemblyPath, out _, batch.ReadPdb);
-        var symbols = origin switch
-        {
-            null => "none",
-            "embedded" => "embedded portable PDB",
-            _ => "portable PDB " + origin
-        };
+        using var sourcesByModule = new BlockerSymbols();
+        sourcesByModule.Add(module, assemblyPath, batch);
+        foreach (var reference in pinned.References)
+            sourcesByModule.Add(reference.Module, reference.Path, batch);
+        // Confirm admission with the same symbol reader and symbol emission as standalone extraction.
+        var (origin, symbolFailure) = sourcesByModule.ReadForExtraction(module, assemblyPath, batch);
         foreach (var entry in entries.EnumerateArray())
         {
             var signature = entry.ValueKind == JsonValueKind.Object ? Text(entry, "signature") : null;
@@ -291,9 +290,12 @@ internal static partial class Blockers
             }
             finally { admission.RestoreOperands(); }
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
-            if (blocked.Count == 0 && Extract(batch, assemblyPath, signature, profileName, profile,
-                    expectedAssembly, typeArguments, initializedTypes, references, imports, admission) is { } rejected)
-                blocked.Add(Rejection(methods[0], rejected));
+            if (blocked.Count == 0)
+            {
+                var refusal = symbolFailure ?? Extract(batch, assemblyPath, signature, profileName, profile,
+                    expectedAssembly, typeArguments, initializedTypes, references, imports, admission);
+                if (refusal is not null) blocked.Add(Rejection(methods[0], refusal));
+            }
             var entryMethod = blocked.Count == 0 ? methods[0] : blocked[0].Chain[0];
             var selection = sourceMethods.Identify(entryMethod, digest);
             if (blocked.Count == 0)
@@ -345,7 +347,7 @@ internal static partial class Blockers
             assemblySha256 = image.Hash,
             extractorSha256 = batch.ExtractorHash,
             resolvedProfiles,
-            symbols,
+            symbols = sourcesByModule.Description(module),
             initializedTypes,
             counts = new
             {
@@ -372,7 +374,7 @@ internal static partial class Blockers
             blockers = ordered.Select(f => new
             {
                 id = f.Id, construct = f.Construct,
-                sites = f.Sites.Select(s => new { method = s.Method, ilOffset = s.IlOffset, instruction = s.Instruction, source = s.Source, message = s.Message }),
+                sites = f.Sites.Select(sourcesByModule.Report),
                 entries = f.Entries.Select(r => new
                 {
                     signature = r.Signature, profile = r.Profile,
@@ -388,16 +390,20 @@ internal static partial class Blockers
                 new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
             stream.WriteByte((byte)'\n');
         }
-        Console.Write(Summary(identity, outcomes, ordered, outputPath));
+        Console.Write(Summary(identity, outcomes, ordered, outputPath, sourcesByModule));
         return 0;
     }
 
-    /// <summary>The blocker of an entry whose extraction failed with `error`: an undecoded instruction names its
-    /// method and instruction, and any other failure names the entry.</summary>
-    internal static MetadataValidation.Blocked Rejection(MethodDefinition entry, Exception error) =>
-        error is GenericEvidence.UndecodedInstruction undecoded
-            ? new(undecoded.Method, undecoded.Refusal.At, error, [entry])
-            : new(entry, null, error, [entry]);
+    /// <summary>An extraction failure names the method that owns its instruction. Without an owner, an
+    /// IL offset in the message cannot be attributed to the entry.</summary>
+    internal static MetadataValidation.Blocked Rejection(MethodDefinition entry, Exception error)
+    {
+        if (error is GenericEvidence.UndecodedInstruction undecoded)
+            return new(undecoded.Method, undecoded.Refusal.At, error, [entry]);
+        if (error.Data[typeof(GenericEvidence.UnboundField)] is GenericEvidence.UnboundField field)
+            return new(field.Method, field.At, error, [entry]);
+        return new(entry, null, error, [entry], MessageInMethod: false);
+    }
 
     /// <summary>The construct a diagnostic reports: its first line without its site, so every occurrence of
     /// one construct shares one blocker.</summary>
@@ -408,9 +414,10 @@ internal static partial class Blockers
     internal static Site SiteOf(MetadataValidation.Blocked failure)
     {
         var message = failure.Error.Message;
-        int? offset = failure.At?.Offset ?? Symbols.InstructionOffset(message);
-        return new(failure.Method.FullName, offset, failure.At?.ToString(),
-            offset is int at ? Symbols.Location(failure.Method, at, Path.GetFileName) : null, message);
+        int? offset = failure.At?.Offset ?? (failure.MessageInMethod ? Symbols.InstructionOffset(message) : null);
+        var definition = MethodSpecialization.Definition(failure.Method);
+        return new(failure.Method.FullName, offset, failure.At?.ToString(), message,
+            definition.Module, definition.MetadataToken.ToInt32());
     }
 
     [GeneratedRegex(@"\bIL_[0-9a-f]{4,}: ")]
@@ -476,7 +483,8 @@ internal static partial class Blockers
         }
     }
 
-    static string Summary(string identity, List<Outcome> outcomes, Finding[] findings, string outputPath)
+    static string Summary(string identity, List<Outcome> outcomes, Finding[] findings, string outputPath,
+        BlockerSymbols sources)
     {
         const int examples = 3;
         static string Line(string text) => text.Split('\n')[0];
@@ -509,7 +517,7 @@ internal static partial class Blockers
             foreach (var site in finding.Sites.Take(examples))
                 text.AppendLine($"     at {Display(site.Method)}" +
                     (site.IlOffset is int offset ? $" IL_{offset:x4}" : "") +
-                    (site.Source is null ? "" : $" ({site.Source})"));
+                    (sources.Display(site) is { } location ? $" ({location})" : ""));
             if (finding.Sites.Count > examples)
                 text.AppendLine($"     and {Count(finding.Sites.Count - examples, "more site", "more sites")}");
             var chains = finding.Entries.SelectMany(entry => entry.Chains)

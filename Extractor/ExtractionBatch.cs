@@ -27,11 +27,14 @@ internal static partial class Program
         readonly Dictionary<string, AssemblySnapshot> assemblies = new(StringComparer.Ordinal);
         readonly Dictionary<string, string?> files = new(StringComparer.Ordinal);
         readonly Dictionary<string, Symbols.PdbFile?> pdbFiles = new(StringComparer.Ordinal);
+        readonly bool preloadSymbols;
 
         internal string ExtractorHash { get; }
 
-        internal ExtractionBatch()
+        // Blocker reports load symbols separately so they can report even an unreadable PDB.
+        internal ExtractionBatch(bool preloadSymbols = true)
         {
+            this.preloadSymbols = preloadSymbols;
             var extractor = typeof(LeanEmitter).Assembly.Location;
             ExtractorHash = Hash(File.ReadAllBytes(extractor));
             files.Add(extractor, ExtractorHash);
@@ -50,7 +53,7 @@ internal static partial class Program
         internal AssemblySnapshot ReadAssembly(string path)
         {
             var image = ReadImage(path);
-            ReadPdb(Path.ChangeExtension(path, ".pdb"));
+            if (preloadSymbols) ReadPdb(Path.ChangeExtension(path, ".pdb"));
             return image;
         }
 
