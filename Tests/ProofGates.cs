@@ -276,6 +276,60 @@ object Refute(string witness, string? extra = null)
     return new { template = "Refutation.lean.in", theorem = "FixtureWitness.refuted", values };
 }
 var scalar = new[] { "scalar" };
+void CheckProofPaths()
+{
+    var proofs = Directory.CreateDirectory(Path.Combine(package, "Nested")).FullName;
+    File.WriteAllText(Path.Combine(proofs, "Subtract.lean"), Correctness("Subtract", "Second", "-"));
+    var missing = new (string Name, string Path, string? Module)[]
+    {
+        ("short", "a", null),
+        ("suffix", "Nested/Subtract.txt", null),
+        ("empty", "Nested/.lean", null),
+        ("absent", "Nested/Absent.lean", "Nested.Absent")
+    };
+    object Gate(string name, string proof) => new
+    {
+        name, assembly = "Second/output/Second.dll", method = "Methods::Second(ulong,ulong)", profiles = scalar,
+        proof, theorem = "Subtract.correctness"
+    };
+    var pathManifest = Path.Combine(directory, "paths.json");
+    File.WriteAllText(pathManifest, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = "Package", outputRoot = "PathOutputs",
+        gates = missing.Select(item => Gate(item.Name, item.Path)).Append(Gate("valid", "Nested/Subtract.lean"))
+    }));
+    var prior = Directory.CreateDirectory(Path.Combine(directory, "PathOutputs", "short",
+        ContentKey(scalar[0])[..12], "production")).FullName;
+    File.WriteAllText(Path.Combine(prior, "verified.json"), "stale success");
+    var run = Execute([.. cli, "gates", pathManifest, "--format", "json"]);
+    Expect(run.Code == 1, "Expected invalid proof paths to fail:\n" + run.Output);
+    var report = JsonSerializer.Deserialize<JsonElement>(run.Stdout);
+    var rows = report.GetProperty("variants").EnumerateArray().ToArray();
+    Expect(Text(Row(rows, "production", gate: "short"), "output") == prior,
+        "The short proof path must reuse the output with the stale certificate", report);
+    var valid = Row(rows, "production", gate: "valid");
+    Expect(report.GetProperty("failed").GetInt32() == missing.Length && report.GetProperty("passed").GetInt32() == 1 &&
+        Text(valid, "status") == "verified" && File.Exists(Path.Combine(Text(valid, "output")!, "verified.json")),
+        "A bad proof path affected the valid nested proof", report);
+    foreach (var (name, path, module) in missing)
+    {
+        var row = Row(rows, "production", gate: name);
+        var failure = row.GetProperty("failure");
+        var output = Text(row, "output")!;
+        var saved = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(output, "failed.json")));
+        var reason = Text(row, "error")!;
+        Expect(Text(row, "status") == "failed" && Text(row, "stage") == "proof selection" &&
+            Text(failure, "kind") == "invalid-request" && Text(failure, "stage") == "proof selection" &&
+            Text(failure, "module") == module && Text(failure, "message") == reason &&
+            reason.StartsWith("Proof file not found: ", StringComparison.Ordinal) &&
+            reason.EndsWith(path, StringComparison.Ordinal) && JsonElement.DeepEquals(saved, failure) &&
+            !File.Exists(Path.Combine(output, "verified.json")), "Incorrect proof selection failure", row);
+    }
+    Console.WriteLine("PASS invalid proof paths preserve each gate's failure and the valid nested proof");
+}
+if (args is not ["--project-only"]) CheckProofPaths();
+if (args is ["--proof-paths-only"]) return;
+
 var manifest = Path.Combine(directory, "gates.json");
 var results = Path.Combine(directory, "results.json");
 var outputs = Path.Combine(directory, "Outputs");

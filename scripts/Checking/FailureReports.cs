@@ -21,9 +21,9 @@ internal static partial class FailureReports
 
     internal sealed record Method(string entry, string assembly, string assemblySha256);
     internal sealed record Diagnostic(string kind, string? resource, string? module, string? file, int? line, int? column, string message);
-    internal sealed record Report(int schema, string kind, string? resource, string stage, string theorem, string module,
-        string proof, string output, Method? method, string? file, int? line, int? column, Diagnostic[] diagnostics,
-        string message, string[] rerun,
+    internal sealed record Report(int schema, string kind, string? resource, string stage, string theorem,
+        string? module, string proof, string output, Method? method, string? file, int? line, int? column,
+        Diagnostic[] diagnostics, string message, string[] rerun,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindingFailure? binding = null);
 
     /// <summary>A failed attempt can identify a rejected check or an incomplete check.</summary>
@@ -173,8 +173,17 @@ internal static partial class FailureReports
         return copies?.Position(file, line, column) ?? (file, line, column);
     }
 
-    static string ModuleOf(string proof, string? proofRoot) => proofRoot is null ? "Proof"
-        : Path.GetRelativePath(proofRoot, proof).Replace('\\', '/')[..^".lean".Length].Replace('/', '.');
+    // Proof selection can fail before the requested file exists or even names a Lean source.
+    static string? ModuleOf(string proof, string? proofRoot)
+    {
+        if (proofRoot is null) return "Proof";
+        const string suffix = ".lean";
+        var relative = Path.GetRelativePath(proofRoot, proof).Replace('\\', '/');
+        if (Path.IsPathRooted(relative) || relative.StartsWith("../", StringComparison.Ordinal) ||
+            !relative.EndsWith(suffix, StringComparison.Ordinal) || Path.GetFileName(relative).Length <= suffix.Length)
+            return null;
+        return relative[..^suffix.Length].Replace('/', '.');
+    }
 
     internal static Method? MethodOf(string output)
     {

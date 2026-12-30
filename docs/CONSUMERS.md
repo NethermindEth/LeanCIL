@@ -1000,7 +1000,10 @@ expectation.
 - Each `--results` entry has `output`, `proof`, `theorem`, `expect`, `status`, `stage`, `error`,
   `axioms`, `libraryBuild`, `failure` and `elapsedSeconds`. `failure`, and the `failed.json` of
   each failed or rejected output, hold the report described in
-  [failure reports](CLI.md#failure-reports).
+  [failure reports](CLI.md#failure-reports). In `verify --proof-root`, `verify-batch` and `gates`,
+  a missing proof such as `Proofs/Absent.lean` still identifies the requested module
+  `Proofs.Absent`. If the path does not name a `.lean` file under the proof root, `module` is
+  `null`. The report keeps the original failure stage and message.
 - `elapsedSeconds` is the time from the start of batch verification until that request's result
   is known, including shared preparation and waiting for earlier workspaces and excluding later
   workspace cleanup. Requests that share work can finish together, so do not sum these times as

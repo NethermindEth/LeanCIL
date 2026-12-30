@@ -165,6 +165,8 @@ File.Copy(aliasing, staleAssembly, true);
 outputs["Stale"] = Extraction("Stale", staleAssembly);
 var extractedSha = Sha(staleAssembly);
 File.Copy(arithmetic, staleAssembly, true);
+foreach (var name in new[] { "Short", "Outside" })
+    outputs[name] = Directory.CreateDirectory(Path.Combine(root, "Out", name)).FullName;
 // Stale results from an earlier run must be replaced, whichever way this one goes.
 foreach (var output in outputs.Values)
 {
@@ -254,17 +256,22 @@ var manifest = Path.Combine(root, "Batch.json");
 var resultsPath = Path.Combine(root, "BatchResults.json");
 var cases = new (string Name, string Proof)[]
 {
-    ("Unsolved", unsolved), ("Heartbeat", heartbeat), ("Refuted", refuted), ("Added", added), ("Aliased", added), ("Stale", added)
+    ("Unsolved", unsolved), ("Heartbeat", heartbeat), ("Refuted", refuted), ("Added", added),
+    ("Aliased", added), ("Stale", added), ("Short", Path.Combine(package, "a")),
+    ("Outside", Path.Combine(root, "Outside.lean"))
 };
 File.WriteAllText(manifest, JsonSerializer.Serialize(new
 {
     schema = 1, proofRoot = package,
     requests = cases.Select(item => new { output = outputs[item.Name], proof = item.Proof, theorem = "ExampleProof.correctness" }).ToArray()
 }));
-var batch = Execute([.. cli, "verify-batch", manifest, "--results", resultsPath]);
+var batch = Execute([.. cli, "verify-batch", manifest, "--results", resultsPath, "--format", "json"]);
 var results = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(resultsPath))!;
 var statuses = results.Select(item => item.GetProperty("status").GetString()).ToArray();
-if (batch.Code != 1 || !statuses.SequenceEqual(["failed", "failed", "verified", "verified", "failed", "failed"]))
+var requests = JsonSerializer.Deserialize<JsonElement>(batch.Stdout).GetProperty("requests");
+string[] expectedStatuses = ["failed", "failed", "verified", "verified", "failed", "failed", "failed", "failed"];
+if (batch.Code != 1 || !statuses.SequenceEqual(expectedStatuses) ||
+    !requests.EnumerateArray().Select(request => Text(request, "status")).SequenceEqual(expectedStatuses))
     throw new InvalidOperationException("Unexpected batch outcomes: " + string.Join(", ", statuses) + "\n" + batch.Output);
 for (var i = 0; i < cases.Length; i++)
 {
@@ -282,7 +289,19 @@ for (var i = 0; i < cases.Length; i++)
     Rerun(failure, output, cases[i].Proof, package);
     if (cases[i].Name != "Refuted" && File.Exists(Path.Combine(output, "verified.json")))
         throw new InvalidOperationException($"{cases[i].Name}: a failure left the stale certificate");
+    if (cases[i].Name is "Short" or "Outside")
+    {
+        var invalid = requests[i].GetProperty("report");
+        var diagnostic = invalid.GetProperty("failures").EnumerateArray().Single();
+        if (Text(invalid, "stage") != "proof selection" || Text(failure, "stage") != "proof selection" ||
+            Text(diagnostic, "kind") != "invalid-request" || Text(failure, "kind") != "invalid-request" ||
+            Text(diagnostic, "module") is not null || Text(failure, "module") is not null ||
+            Text(diagnostic, "message") != Text(results[i], "error") ||
+            !Text(diagnostic, "message")!.Contains("Proof file not found: ", StringComparison.Ordinal))
+            throw new InvalidOperationException("The batch lost the original proof selection error:\n" + invalid);
+    }
 }
+Console.WriteLine("PASS short and outside-root proof paths preserve batch failures and clear stale certificates");
 Located("arithmetic bug", results[0].GetProperty("failure"), "unsolved-goal", unsolved);
 Located("heartbeat limit", results[1].GetProperty("failure"), "resource-limit", heartbeat, "heartbeats");
 Located("aliasing precondition", results[4].GetProperty("failure"), "unsolved-goal", added);
