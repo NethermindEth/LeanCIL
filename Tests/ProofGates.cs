@@ -459,9 +459,10 @@ void CheckProjectGate()
     const string method = "Methods::First(ulong,ulong)";
     string[] Options(string selected, string signature = method) =>
         ["--method", signature, "--proof", proof, "--theorem", selected, "--format", "json"];
-    JsonElement Direct(int exit, string selected = theorem, string signature = method)
+    JsonElement Direct(int exit, string selected = theorem, string signature = method, string? framework = null)
     {
-        var result = Execute([.. cli, "gates", project, .. Options(selected, signature)]);
+        string[] target = framework is null ? [] : ["--framework", framework];
+        var result = Execute([.. cli, "gates", project, .. target, .. Options(selected, signature)]);
         Expect(result.Code == exit, "Unexpected direct gate exit:\n" + result.Output);
         var report = JsonSerializer.Deserialize<JsonElement>(result.Stdout);
         Expect(report.GetProperty("failed").GetInt32() == exit, "Unexpected failure count", report);
@@ -484,12 +485,15 @@ void CheckProjectGate()
     Expect(Text(absent, "stage") == "extraction" && Text(absent, "build") == "built" &&
         !File.Exists(certificate), "Missing method kept a certificate", absent);
 
-    void BuildFailure(string diagnostic)
+    void BuildFailure(string diagnostic, string? framework = null)
     {
         File.WriteAllText(certificate, verified.GetRawText());
-        var row = Direct(1);
+        var failure = Path.Combine(output, "failed.json");
+        File.WriteAllText(failure, "{}");
+        var row = Direct(1, framework: framework);
         Expect(Text(row, "stage") == "build" && Text(row, "build") == "failed" &&
-            Text(row, "error")!.Contains(diagnostic, StringComparison.Ordinal) && !File.Exists(certificate),
+            Text(row, "error")!.Contains(diagnostic, StringComparison.Ordinal) &&
+            !File.Exists(certificate) && !File.Exists(failure),
             "Project failure retained an earlier result or lacked its diagnostic", row);
     }
     var timestamp = File.GetLastWriteTimeUtc(source);
@@ -507,9 +511,7 @@ void CheckProjectGate()
     BuildFailure("could not evaluate");
     File.WriteAllText(project, projectText.Replace("net11.0", "net10.0"));
     BuildFailure("net11.0");
-    File.WriteAllText(project, projectText.Replace("TargetFramework", "TargetFrameworks")
-        .Replace("net11.0", "net10.0;net11.0"));
-    BuildFailure("single TargetFramework");
+    BuildFailure("does not declare", "net11.0");
     File.WriteAllText(project, "<Project />");
     BuildFailure("SDK-style");
     File.WriteAllText(project, projectText.Replace("</Project>",
@@ -519,6 +521,63 @@ void CheckProjectGate()
     File.WriteAllText(project, projectText);
     Run(["dotnet", "build", project, "-c", "Release", "--no-incremental"]);
     Expect(Sha(ordinary) == original, "The ordinary build picked up generated project sources");
+
+    void CheckFrameworkSelection()
+    {
+        const string target = "net11.0";
+        var single = Direct(0, framework: target);
+        Expect(Text(single, "status") == "verified", "Explicit single framework failed", single);
+        foreach (var empty in new[] { "", "   " })
+            Invalid(project, "requires a target framework name", [.. Options(theorem), "--framework", empty]);
+        Expect(File.Exists(certificate), "A blank framework option cleared the previous run");
+        File.WriteAllText(project, projectText.Replace("net11.0", "net10.0;net11.0"));
+        BuildFailure("Use TargetFrameworks", target);
+        File.WriteAllText(project, projectText.Replace("</PropertyGroup>",
+            "<TargetFrameworks>net10.0;net11.0</TargetFrameworks></PropertyGroup>"));
+        BuildFailure("either TargetFramework or TargetFrameworks", target);
+        const string multi = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net10.0</TargetFrameworks>
+                <TargetFrameworks Condition="'$(Configuration)' == 'Release'">net10.0;net11.0</TargetFrameworks>
+                <AssemblyName Condition="'$(TargetFramework)' == 'net11.0'">Selected.Target</AssemblyName>
+              </PropertyGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+                <ProjectReference Include="Missing.csproj" />
+              </ItemGroup>
+              <Target Name="OtherFramework" BeforeTargets="CollectPackageReferences;CoreCompile"
+                      Condition="'$(TargetFramework)' == 'net10.0'">
+                <Error Text="Restored or built the unselected target" />
+              </Target>
+              <Target Name="CheckDeclaration" BeforeTargets="CoreCompile"
+                      Condition="'$(TargetFrameworks)' != 'net10.0;net11.0'">
+                <Error Text="Changed the project's declared framework list" />
+              </Target>
+            </Project>
+            """;
+        File.WriteAllText(project, multi);
+        File.WriteAllText(source, implementation + "\n#if NET10_0\n#error Unselected framework\n#endif\n");
+        BuildFailure("--framework net11.0");
+        BuildFailure("does not declare", "net9.0");
+        BuildFailure("supports only net11.0", "net10.0");
+        var chosen = Direct(0, framework: target);
+        Expect(Text(chosen, "status") == "verified" && Path.GetFileName(Assembly(chosen)) == "Selected.Target.dll" &&
+            File.Exists(certificate) && Sha(ordinary) == original, "Wrong or unisolated target build", chosen);
+
+        File.WriteAllText(project, multi.Replace("ItemGroup Condition=\"'$(TargetFramework)' == 'net10.0'",
+            "ItemGroup Condition=\"'$(TargetFramework)' == 'net11.0'"));
+        BuildFailure("ProjectReference", target);
+        File.WriteAllText(project, "<Project");
+        BuildFailure("could not evaluate", target);
+        File.WriteAllText(project, multi);
+        File.AppendAllText(source, "\n#error Selected implementation fails\n");
+        BuildFailure("Selected implementation fails", target);
+        File.WriteAllText(source, implementation);
+        File.WriteAllText(project, projectText);
+        Expect(Sha(ordinary) == original, "Framework selection changed the ordinary Release build");
+        Console.WriteLine("PASS direct framework selection restores and builds only the chosen inner project");
+    }
+    CheckFrameworkSelection();
 
     void Invalid(string path, string diagnostic, params string[] options)
     {
@@ -535,6 +594,9 @@ void CheckProjectGate()
         Path.Combine(Path.GetPathRoot(proof)!, "AbsentPackage", "First.lean"), "--theorem", theorem);
     Invalid(project, "duplicate option", [.. Options(theorem), "--proof", proof]);
     Invalid(project, "duplicate option", [.. Options(theorem), "--theorem", theorem]);
+    Invalid(project, "duplicate option", [.. Options(theorem), "--framework", "net11.0", "--framework", "net11.0"]);
+    Invalid(project, "Missing value", [.. Options(theorem), "--framework"]);
+    Invalid(manifest, ".csproj", "--framework", "net11.0");
     Invalid(project, "manifest", [.. Options(theorem), "--plan", "2"]);
     Invalid(manifest, ".csproj", "--proof", proof);
     var missing = Path.Combine(library, "absent");

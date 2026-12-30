@@ -38,9 +38,19 @@ leancil gates Library.csproj --method "Methods::Add(ulong,ulong)" \
 ```
 
 Paths are relative to the working directory. LeanCIL uses the nearest `lakefile.toml` or
-`lakefile.lean` above the proof. The project must use the .NET SDK, declare a single
-`TargetFramework` of `net11.0`, produce a DLL and have no project references. MSBuild evaluates
-the output name in Release, including a custom `AssemblyName`.
+`lakefile.lean` above the proof. The project must use the .NET SDK and declare `net11.0` in
+Release. Pass `--framework net11.0` when the project declares several frameworks. For example,
+this command checks the .NET 11 build of a library targeting `net10.0;net11.0`.
+
+```sh
+leancil gates Library.csproj --framework net11.0 --method "Methods::Add(ulong,ulong)" \
+  --proof Proofs/Add.lean --theorem Add.correctness --format json
+```
+
+Only `net11.0` is supported. The option is optional for a single target and applies only to
+direct project commands. LeanCIL reads the declared frameworks before selecting one. MSBuild
+restores and builds only the chosen target. That target must produce a DLL and have no project
+references. Its conditional `AssemblyName` determines the output name.
 
 Each run builds under `.work/leancil/Library.csproj/build` beside the project, leaving the
 ordinary `bin` and `obj` directories in place. LeanCIL extracts the method with the scalar
