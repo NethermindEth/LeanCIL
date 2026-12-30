@@ -1,9 +1,12 @@
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Collections.Generic;
+using BlobContentId = System.Reflection.Metadata.BlobContentId;
+using MetadataReaderProvider = System.Reflection.Metadata.MetadataReaderProvider;
 
 namespace Nethermind.LeanCIL;
 
@@ -23,59 +26,150 @@ internal static partial class Symbols
         }
     }
 
-    // Cecil can match a PDB before it sees an invalid document in a method's sequence points.
-    sealed class DiagnosticReader(ISymbolReader reader, string source) : ISymbolReader
+    // A symbol reader works from memory. Opening the assembly or PDB may still fail with an I/O error.
+    internal static bool Malformed(Exception error) => error is SymbolsNotMatchingException or
+        BadImageFormatException or EndOfStreamException or InvalidDataException or ArgumentException or
+        InvalidOperationException or OverflowException or IndexOutOfRangeException;
+
+    internal sealed class ReadFailure(string message, MethodDefinition? method, Exception error)
+        : IOException(message, error)
+    {
+        internal MethodDefinition? Method { get; } = method;
+    }
+
+    /// <summary>The PDB failure behind a contextual admission diagnostic, if any.</summary>
+    internal static ReadFailure? Failure(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+            if (error is ReadFailure failure) return failure;
+        return null;
+    }
+
+    // Cecil attaches a matching PDB before reading each method's tables and sequence-point blobs.
+    sealed class DiagnosticReader(ISymbolReader reader, ModuleDefinition module, string source) : ISymbolReader
     {
         public void Dispose() => reader.Dispose();
         public ISymbolWriterProvider GetWriterProvider() => reader.GetWriterProvider();
-        public bool ProcessDebugHeader(ImageDebugHeader header) => reader.ProcessDebugHeader(header);
-        public Collection<CustomDebugInformation> Read(ICustomDebugInformationProvider owner) => reader.Read(owner);
+        internal Exception? HeaderError { get; private set; }
+
+        public bool ProcessDebugHeader(ImageDebugHeader header)
+        {
+            try { return reader.ProcessDebugHeader(header); }
+            catch (Exception error) when (Malformed(error))
+            {
+                // Returning false lets Cecil detach this reader before the caller disposes it.
+                HeaderError = error;
+                return false;
+            }
+        }
+
+        ReadFailure Unreadable(Exception error, MethodDefinition? method)
+        {
+            var reason = error is ArgumentNullException { ParamName: "document" }
+                ? "has an invalid document reference" : "contains invalid debug information";
+            var detail = method is null ? "\n  The custom debug information is invalid." :
+                $"\n  MethodDebugInformation row {method.MetadataToken.RID} {reason}.\n  Method: {method.FullName}";
+            return CliDiagnostics.WithNext(new ReadFailure(
+                $"Unreadable portable PDB {source} for module {module.Name}." + detail, method, error),
+                "Rebuild the assembly and its portable PDB together, then retry.");
+        }
+
+        public Collection<CustomDebugInformation> Read(ICustomDebugInformationProvider owner)
+        {
+            try { return reader.Read(owner); }
+            catch (Exception error) when (Malformed(error))
+            {
+                throw Unreadable(error, owner is MethodDebugInformation info ? info.Method : owner as MethodDefinition);
+            }
+        }
 
         public MethodDebugInformation Read(MethodDefinition method)
         {
             try { return reader.Read(method); }
-            catch (ArgumentNullException error) when (error.ParamName == "document")
-            {
-                throw CliDiagnostics.WithNext(new IOException(
-                    $"Unreadable portable PDB {source} for module {method.Module.Name}.\n" +
-                    $"  MethodDebugInformation row {method.MetadataToken.RID} has an invalid document reference.\n" +
-                    $"  Method: {method.FullName}", error),
-                    "Rebuild the assembly and its portable PDB together, then retry.");
-            }
+            catch (Exception error) when (Malformed(error)) { throw Unreadable(error, method); }
         }
     }
 
-    // `module` gains debug information when a matching PDB is read; returns where it came from. `pdbFile` reads the
-    // PDB beside the assembly, so a batch of extractions can read and hash it once.
-    internal static string? Read(ModuleDefinition module, string assemblyPath, out string? notice,
-        Func<string, PdbFile?>? pdbFile = null)
+    /// <summary>A matching portable PDB or the reason the image has no unambiguous source of symbols.</summary>
+    internal sealed record Selection(string Status, string Source, MetadataReaderProvider? Provider = null,
+        PdbFile? Adjacent = null, string? Reason = null) : IDisposable
     {
-        notice = null;
-        if (!module.HasDebugHeader) return null;
-        var entries = module.GetDebugHeader().Entries;
+        public void Dispose() => Provider?.Dispose();
+
+        internal string? Attach(ModuleDefinition module, string assemblyPath, out string? notice)
+        {
+            string Skipped(string reason) => $"Symbols: not read from portable PDB {Source} ({reason})";
+            notice = Reason is null ? null : Skipped(Reason);
+            if (Provider is null) return null;
+            DiagnosticReader? reader = null;
+            try
+            {
+                var inner = Adjacent is null
+                    ? new EmbeddedPortablePdbReaderProvider().GetSymbolReader(module, assemblyPath)
+                    : new PortablePdbReaderProvider().GetSymbolReader(module,
+                        new MemoryStream(Adjacent.Bytes, writable: false));
+                reader = new(inner, module, Source);
+                module.ReadSymbols(reader, true);
+                reader = null; // The module owns the attached reader.
+                return Adjacent?.Sha256 ?? "embedded";
+            }
+            catch (Exception error) when (Malformed(error))
+            {
+                notice = Skipped(reader?.HeaderError?.Message ?? error.Message);
+                return null;
+            }
+            finally { reader?.Dispose(); }
+        }
+    }
+
+    /// <summary>Match a portable PDB to the single CodeView identity of the given assembly image.</summary>
+    internal static Selection Select(byte[]? assembly, string path, Func<string, PdbFile?> readPdb)
+    {
+        var source = CliPaths.Display(path);
+        MetadataReaderProvider? provider = null;
         try
         {
-            if (entries.Any(e => e.Directory.Type == ImageDebugType.EmbeddedPortablePdb))
+            using var image = new PEReader(assembly is null ? File.OpenRead(path) :
+                new MemoryStream(assembly, writable: false));
+            var directory = image.ReadDebugDirectory();
+            var embedded = directory.Where(entry => entry.Type == DebugDirectoryEntryType.EmbeddedPortablePdb)
+                .ToArray();
+            var views = directory.Where(entry => entry.Type == DebugDirectoryEntryType.CodeView).ToArray();
+            if (embedded.Length != 0) source = "embedded in " + source;
+            if (embedded.Length > 1 || views.Length > 1)
+                return new("ambiguous", source, Reason: "ambiguous portable PDB debug directory");
+            if (views is not [{ IsPortableCodeView: true }])
+                return embedded.Length == 0 ? new("missing", source) :
+                    new("unreadable", source, Reason: "no portable CodeView record for the embedded PDB");
+            PdbFile? adjacent = null;
+            if (embedded.Length == 1)
+                provider = image.ReadEmbeddedPortablePdbDebugDirectoryData(embedded[0]);
+            else
             {
-                var embedded = new EmbeddedPortablePdbReaderProvider().GetSymbolReader(module, assemblyPath);
-                var source = "embedded in " + CliPaths.Display(assemblyPath);
-                module.ReadSymbols(new DiagnosticReader(embedded, source), true);
-                return "embedded";
+                var pdb = Path.ChangeExtension(path, ".pdb");
+                source = CliPaths.Display(pdb);
+                if (readPdb(pdb) is not { } file) return new("missing", source);
+                adjacent = file;
+                provider = MetadataReaderProvider.FromPortablePdbStream(new MemoryStream(file.Bytes, writable: false));
             }
-            var path = Path.ChangeExtension(assemblyPath, ".pdb");
-            if (!entries.Any(e => e.Directory.Type == ImageDebugType.CodeView) ||
-                (pdbFile ?? PdbFile.Load)(path) is not { } pdb)
-                return null;
-            var reader = new PortablePdbReaderProvider().GetSymbolReader(module,
-                new MemoryStream(pdb.Bytes, writable: false));
-            module.ReadSymbols(new DiagnosticReader(reader, CliPaths.Display(path)), true);
-            return pdb.Sha256;
+            var header = provider.GetMetadataReader().DebugMetadataHeader ?? throw new BadImageFormatException();
+            var view = image.ReadCodeViewDebugDirectoryData(views[0]);
+            var id = new BlobContentId(header.Id);
+            if (view.Age != 1 || view.Guid != id.Guid || views[0].Stamp != id.Stamp)
+                return new("stale", source, Reason: "portable PDB identity differs from the assembly");
+            var selection = new Selection("matched", source, provider, adjacent);
+            provider = null;
+            return selection;
         }
-        catch (Exception error) when (error is SymbolsNotMatchingException or BadImageFormatException or InvalidOperationException)
-        {
-            notice = $"Symbols: not read from {CliPaths.Display(Path.ChangeExtension(assemblyPath, ".pdb"))} ({error.Message})";
-            return null;
-        }
+        catch (Exception error) when (Malformed(error)) { return new("unreadable", source, Reason: error.Message); }
+        finally { provider?.Dispose(); }
+    }
+
+    internal static string? Read(ModuleDefinition module, string assemblyPath, out string? notice,
+        Func<string, PdbFile?>? pdbFile = null, byte[]? assembly = null)
+    {
+        using var selection = Select(assembly, assemblyPath, pdbFile ?? PdbFile.Load);
+        return selection.Attach(module, assemblyPath, out notice);
     }
 
     static Dictionary<int, int> Pcs(MethodDefinition definition) =>

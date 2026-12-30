@@ -24,7 +24,10 @@ internal static partial class Blockers
 
     /// <summary>A blocker belongs to the defining module and MethodDef, even on a specialized call.</summary>
     internal sealed record Site(string Method, int? IlOffset, string? Instruction, string Message,
-        ModuleDefinition Module, int MethodToken);
+        ModuleDefinition Module, int MethodToken)
+    {
+        internal bool UnreadableSymbols { get; init; }
+    }
 
     sealed class ChainComparer : IEqualityComparer<string[]>
     {
@@ -220,7 +223,7 @@ internal static partial class Blockers
         foreach (var reference in pinned.References)
             sourcesByModule.Add(reference.Module, reference.Path, batch);
         // Confirm admission with the same symbol reader and symbol emission as standalone extraction.
-        var (origin, symbolFailure) = sourcesByModule.ReadForExtraction(module, assemblyPath, batch);
+        var (origin, symbolFailure) = sourcesByModule.ReadForExtraction(module, assemblyPath);
         foreach (var entry in entries.EnumerateArray())
         {
             var signature = entry.ValueKind == JsonValueKind.Object ? Text(entry, "signature") : null;
@@ -316,6 +319,7 @@ internal static partial class Blockers
                 if (!findings.TryGetValue(construct, out var finding)) findings[construct] = finding = new(construct);
                 var site = SiteOf(failure);
                 var chain = failure.Chain.Select(NameOf).ToArray();
+                if (site.UnreadableSymbols && chain[^1] != site.Method) chain = [.. chain, site.Method];
                 finding.Add(site, chain[0], profileName, chain);
                 if (knownFindings.Add(finding)) entryFindings.Add(finding);
             }
@@ -347,7 +351,10 @@ internal static partial class Blockers
             assemblySha256 = image.Hash,
             extractorSha256 = batch.ExtractorHash,
             resolvedProfiles,
-            symbols = sourcesByModule.Description(module),
+            symbols = origin switch
+            {
+                null => "none", "embedded" => "embedded portable PDB", _ => "portable PDB " + origin
+            },
             initializedTypes,
             counts = new
             {
@@ -414,6 +421,12 @@ internal static partial class Blockers
     internal static Site SiteOf(MetadataValidation.Blocked failure)
     {
         var message = failure.Error.Message;
+        if (Symbols.Failure(failure.Error) is { } diagnostic)
+        {
+            var owner = diagnostic.Method ?? MethodSpecialization.Definition(failure.Method);
+            return new(owner.FullName, null, null, message, owner.Module, owner.MetadataToken.ToInt32())
+                { UnreadableSymbols = true };
+        }
         int? offset = failure.At?.Offset ?? (failure.MessageInMethod ? Symbols.InstructionOffset(message) : null);
         var definition = MethodSpecialization.Definition(failure.Method);
         return new(failure.Method.FullName, offset, failure.At?.ToString(), message,

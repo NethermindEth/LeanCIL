@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:package Mono.Cecil
+#:include BlockerPdb.cs
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
@@ -32,7 +33,8 @@ var source = Path.Combine(directory, "Assembly");
 Directory.CreateDirectory(source);
 File.WriteAllText(Path.Combine(source, "Fixture.csproj"), """
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
-<Optimize>true</Optimize><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup></Project>
+<Optimize>true</Optimize><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+<EmbedUntrackedSources>false</EmbedUntrackedSources></PropertyGroup></Project>
 """);
 var fixture = """
 using System.Runtime.CompilerServices;
@@ -60,6 +62,15 @@ public static class Fixture
         x = Identity(x);
         if (Avx2.IsSupported) return (ulong)System.GC.GetGeneration(new double[(int)x]);
         return x + y;
+    }
+
+    public static int Mapped(int x)
+    {
+    #line 301 "First.cs"
+        x += 3;
+    #line 501 "Second.cs"
+        return x * 5;
+    #line default
     }
 }
 
@@ -109,6 +120,13 @@ public struct Cell<T>
 public static class Seeded
 {
     public static readonly int Seed = System.Environment.TickCount;
+}
+
+public sealed class Singleton
+{
+    public static readonly Singleton Instance = new();
+    public Singleton() { }
+    public static int Get(int x) => x;
 }
 
 public readonly ref struct DigitState
@@ -515,28 +533,26 @@ var badAssembly = Path.Combine(badDirectory, "Fixture.dll");
 File.Copy(assembly, badAssembly, overwrite: true);
 var validSymbols = File.ReadAllBytes(Path.ChangeExtension(assembly, ".pdb"));
 var staleSymbols = validSymbols.ToArray();
-var brokenSymbols = validSymbols.ToArray();
-var token = entries[0].GetProperty("methodToken").GetInt32();
-int row = MetadataTokens.GetRowNumber((MethodDefinitionHandle)MetadataTokens.Handle(token));
-using (var provider = MetadataReaderProvider.FromPortablePdbStream(new MemoryStream(brokenSymbols)))
-{
-    var reader = provider.GetMetadataReader();
-    staleSymbols[reader.DebugMetadataHeader!.IdStartOffset] ^= 1;
-    const TableIndex table = TableIndex.MethodDebugInformation;
-    int start = reader.GetTableMetadataOffset(table) + (row - 1) * reader.GetTableRowSize(table);
-    // This small fixture has fewer than 255 documents. Its first column is the Document row number.
-    brokenSymbols[start] = checked((byte)(reader.Documents.Count + 1));
-}
+using (var provider = MetadataReaderProvider.FromPortablePdbStream(new MemoryStream(validSymbols)))
+    staleSymbols[provider.GetMetadataReader().DebugMetadataHeader!.IdStartOffset] ^= 1;
 var badManifest = Path.Combine(badDirectory, "manifest.json");
-File.WriteAllText(badManifest, JsonSerializer.Serialize(new { entries = manifestEntries.Take(2) }));
-void CheckSymbols(byte[]? bytes, string helperStatus, bool invalidDocument = false)
+const string good = "Fixture::Admitted(ulong,ulong)";
+void WriteSymbolManifest(string admitted, string blocked)
 {
+    File.WriteAllText(badManifest, JsonSerializer.Serialize(new
+    {
+        entries = new[] { admitted, blocked }.Select(signature => new { signature, profile = "scalar" })
+    }));
+}
+void CheckSymbols(byte[]? bytes, string helperStatus, MethodBase? broken = null, string signature = good,
+    string reason = "has an invalid document reference")
+{
+    WriteSymbolManifest(signature, "Fixture::First(int)");
     var pdb = Path.ChangeExtension(badAssembly, ".pdb");
     if (bytes is null) File.Delete(pdb);
     else File.WriteAllBytes(pdb, bytes);
-    var output = Path.Combine(badDirectory, invalidDocument ? "InvalidDocument" : helperStatus);
-    var direct = Execute(["dotnet", ExtractorPath, "extract", badAssembly,
-        manifestEntries[0].GetProperty("signature").GetString()!, output]);
+    var output = Path.Combine(badDirectory, broken?.Name ?? helperStatus);
+    var direct = Execute(["dotnet", ExtractorPath, "extract", badAssembly, signature, output]);
     Run(["dotnet", ExtractorPath, "blockers", badAssembly, "--manifest", badManifest]);
     var result = JsonSerializer.Deserialize<JsonElement>(
         File.ReadAllBytes(Path.Combine(badDirectory, "blockers.json")));
@@ -550,18 +566,28 @@ void CheckSymbols(byte[]? bytes, string helperStatus, bool invalidDocument = fal
         (matched ? JsonElement.DeepEquals(span, site.GetProperty("sourceSpan")) : span.ValueKind == JsonValueKind.Null),
         "The callee's independent CIL diagnostic lost its location or symbol status: " + result);
     var outcome = result.GetProperty("entries")[0].GetProperty("status").GetString();
-    if (invalidDocument)
+    if (broken is not null)
     {
-        var failed = sites.Single(item => item.GetProperty("methodToken").GetInt32() == token);
+        var row = MetadataTokens.GetRowNumber((MethodDefinitionHandle)MetadataTokens.Handle(broken.MetadataToken));
+        var failed = sites.Single(item => item.GetProperty("methodToken").GetInt32() == broken.MetadataToken);
+        var diagnostic = result.GetProperty("blockers").EnumerateArray().Single(item =>
+            item.GetProperty("construct").GetString()!.StartsWith("Unreadable portable PDB", StringComparison.Ordinal));
+        var chain = diagnostic.GetProperty("entries")[0].GetProperty("chains")[0].EnumerateArray()
+            .Select(index => result.GetProperty("methods")[index.GetInt32()].GetString()).ToArray();
         Require(direct.Code == 1 && outcome == "blocked" &&
+            chain[0] == result.GetProperty("entries")[0].GetProperty("method").GetString() &&
+            chain[^1] == failed.GetProperty("method").GetString() &&
+            failed.GetProperty("ilOffset").ValueKind == JsonValueKind.Null &&
+            failed.GetProperty("instruction").ValueKind == JsonValueKind.Null &&
             failed.GetProperty("symbolStatus").GetString() == "unreadable" &&
             failed.GetProperty("sourceSpan").ValueKind == JsonValueKind.Null &&
             direct.Output.Contains(failed.GetProperty("message").GetString()!) &&
             direct.Output.Contains("Unreadable portable PDB") && direct.Output.Contains("Fixture.pdb") &&
-            direct.Output.Contains("module Fixture.dll") && direct.Output.Contains("Fixture::Admitted(") &&
-            direct.Output.Contains($"MethodDebugInformation row {row} has an invalid document reference") &&
+            direct.Output.Contains("module Fixture.dll") &&
+            direct.Output.Contains($"{broken.DeclaringType!.Name}::{broken.Name}(") &&
+            direct.Output.Contains($"MethodDebugInformation row {row} {reason}") &&
             direct.Output.Contains("Next: Rebuild the assembly") && !direct.Output.Contains("Value cannot be null"),
-            "An invalid document needs a method and PDB diagnostic: " + direct.Output + result);
+            "Invalid symbols need the affected method and PDB diagnostic: " + direct.Output + result);
         return;
     }
     Require(direct.Code == 0 && outcome == "admitted" &&
@@ -574,7 +600,61 @@ CheckSymbols(validSymbols, "matched");
 CheckSymbols(null, "missing");
 CheckSymbols(staleSymbols, "stale");
 CheckSymbols(validSymbols[..3], "unreadable");
-CheckSymbols(brokenSymbols, helperStatus: "matched", invalidDocument: true);
+var fixtureType = spanFieldsType.Assembly.GetType("Fixture")!;
+var admittedMethod = fixtureType.GetMethod("Admitted")!;
+var mappedMethod = fixtureType.GetMethod("Mapped")!;
+var genericMethod = fixtureType.GetMethod("Identity", BindingFlags.Static | BindingFlags.NonPublic)!;
+CheckSymbols(BlockerPdb.InvalidMethodRow(validSymbols, admittedMethod.MetadataToken), "matched", admittedMethod);
+CheckSymbols(BlockerPdb.InvalidMethodRow(validSymbols, admittedMethod.MetadataToken, invalidBlob: true),
+    "matched", admittedMethod, reason: "contains invalid debug information");
+CheckSymbols(BlockerPdb.InvalidLastDocument(validSymbols, mappedMethod.MetadataToken),
+    "matched", mappedMethod, "Fixture::Mapped(int)");
+CheckSymbols(BlockerPdb.InvalidMethodRow(validSymbols, genericMethod.MetadataToken),
+    "matched", genericMethod, "Fixture::Excluded(ulong,ulong)");
+// Checking a static initializer reads both constructors without following ordinary call edges.
+var singleton = fixtureType.Assembly.GetType("Singleton")!;
+const string singletonEntry = "Singleton::Get(int)";
+Run(["dotnet", ExtractorPath, "extract", assembly, singletonEntry, Path.Combine(badDirectory, "Singleton")]);
+foreach (var constructor in new[] { singleton.TypeInitializer!, singleton.GetConstructor(Type.EmptyTypes)! })
+    CheckSymbols(BlockerPdb.InvalidMethodRow(validSymbols, constructor.MetadataToken),
+        "matched", constructor, singletonEntry);
+
+void CheckDebugDirectory(string original, string admitted, string blocked, bool embedded,
+    (string Assembly, string Manifest)? caller = null)
+{
+    WriteSymbolManifest(admitted, blocked);
+    foreach (var (name, status, image) in BlockerPdb.DirectoryCases(original, embedded))
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(badDirectory, (embedded ? "Embedded" : "File") + name));
+        var dll = Path.Combine(folder.FullName, Path.GetFileName(original));
+        File.WriteAllBytes(dll, image);
+        if (!embedded) File.Copy(Path.ChangeExtension(original, ".pdb"), Path.ChangeExtension(dll, ".pdb"), true);
+        var direct = Execute(["dotnet", ExtractorPath, "extract", dll, admitted, folder.FullName]);
+        var report = Path.Combine(folder.FullName, "report.json");
+        Run(["dotnet", ExtractorPath, "blockers", dll, "--manifest", badManifest, "--output", report]);
+        var result = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(report));
+        Require(direct.Code == 0 && direct.Output.Contains("Symbols: not read") &&
+            (!embedded || direct.Output.Contains("embedded in ")) &&
+            !File.Exists(Path.Combine(folder.FullName, "Symbols.lean")) &&
+            result.GetProperty("symbols").GetString() == "none" &&
+            result.GetProperty("entries")[0].GetProperty("status").GetString() == "admitted" &&
+            result.GetProperty("entries")[1].GetProperty("status").GetString() == "blocked" &&
+            result.GetProperty("blockers").EnumerateArray()
+                .SelectMany(item => item.GetProperty("sites").EnumerateArray())
+                .All(item => item.GetProperty("symbolStatus").GetString() == status),
+            $"Unexpected symbol selection for {name}: " + direct.Output + result);
+        if (caller is not { } root) continue;
+        Run(["dotnet", ExtractorPath, "blockers", root.Assembly, "--manifest", root.Manifest,
+            "--reference", dll, "--output", report]);
+        var referenced = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(report));
+        var callee = referenced.GetProperty("blockers").EnumerateArray().Single().GetProperty("sites")[0];
+        Require(callee.GetProperty("assemblySha256").GetString() == Sha(dll) &&
+            callee.GetProperty("symbolStatus").GetString() == status &&
+            callee.GetProperty("sourceSpan").ValueKind == JsonValueKind.Null,
+            $"A reference selected different symbols for {name}: " + referenced);
+    }
+}
+CheckDebugDirectory(assembly, good, "Fixture::First(int)", embedded: false);
 
 // The report groups the condition across methods; extract still names the method it stopped at.
 var classInstance = Execute(["dotnet", ExtractorPath, "extract", assembly, "Counter::Add(int)",
@@ -876,11 +956,25 @@ Directory.CreateDirectory(unpinnedLibrary);
 Directory.CreateDirectory(unpinnedApplication);
 File.WriteAllText(Path.Combine(unpinnedLibrary, "Lib.csproj"), """
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
-<AssemblyName>Unpinned.Lib</AssemblyName><Optimize>true</Optimize></PropertyGroup></Project>
+<AssemblyName>Unpinned.Lib</AssemblyName><Optimize>true</Optimize>
+<EmbedUntrackedSources>false</EmbedUntrackedSources></PropertyGroup></Project>
 """);
 File.WriteAllText(Path.Combine(unpinnedLibrary, "Point.cs"), """
 namespace Unpinned;
 public struct Point { public int X; public int Y; }
+public static class Later
+{
+    public static int Size(int x)
+    {
+    #line 21 "Before.cs"
+        var count = new decimal[x].Length;
+    #line hidden
+        count += 4;
+    #line 45 "After.cs"
+        return count;
+    #line default
+    }
+}
 """);
 foreach (var name in new[] { "Alpha", "Bravo" })
 {
@@ -908,6 +1002,7 @@ public static class Reader
     public static Unpinned.Point Origin;
     public static int Both(int x) => Unpinned.Alpha.Size<int>(x) + Unpinned.Bravo.Size<int>(x);
     public static int Hidden(int x) => Unpinned.Alpha.Hidden(x);
+    public static int Later(int x) => Unpinned.Later.Size(x);
     public static int Admitted(int x) => x;
     #line 42 "Mapped.cs"
     public static int Mapped(int x) => new double[x].Length;
@@ -974,6 +1069,8 @@ Require(dead.GetProperty("construct").GetString() == UnpinnedConstruct &&
     deadSite.GetProperty("source").GetString()!.StartsWith("Reader.cs:", StringComparison.Ordinal),
     "A dead field access in a callee must resolve against the callee's module: " + deadReport);
 
+CheckDebugDirectory(unpinnedAssembly, "Reader::Admitted(int)", "Reader::Mapped(int)", embedded: true,
+    caller: (Path.Combine(caller, "bin/Caller.dll"), unpinnedManifest));
 // The two callees have the same short location. A site identifies the document in the callee's module.
 var libraryPath = Path.Combine(unpinnedLibrary, "bin", "Unpinned.Lib.dll");
 var library = Assembly.Load(File.ReadAllBytes(libraryPath));
@@ -981,7 +1078,7 @@ var libraryPdb = Path.ChangeExtension(libraryPath, ".pdb");
 var symbolBytes = File.ReadAllBytes(libraryPdb);
 File.WriteAllText(unpinnedManifest, JsonSerializer.Serialize(new
 {
-    entries = new[] { "Both", "Hidden", "Admitted", "Mapped" }.Select(name =>
+    entries = new[] { "Both", "Hidden", "Admitted", "Mapped", "Later" }.Select(name =>
         new { signature = $"Reader::{name}(int)", profile = "scalar" })
 }));
 JsonElement LocateCallees()
@@ -1048,6 +1145,17 @@ void ExpectUnavailable(string status)
 }
 try
 {
+    var later = library.GetType("Unpinned.Later")!.GetMethod("Size")!;
+    File.WriteAllBytes(libraryPdb, BlockerPdb.InvalidLastDocument(symbolBytes, later.MetadataToken));
+    var corrupted = LocateCallees();
+    var invalid = corrupted.GetProperty("blockers").EnumerateArray()
+        .SelectMany(item => item.GetProperty("sites").EnumerateArray())
+        .Single(item => item.GetProperty("method").GetString()!.Contains("Unpinned.Later::Size"));
+    Require(JsonElement.DeepEquals(corrupted.GetProperty("entries"), located.GetProperty("entries")) &&
+        invalid.GetProperty("ilOffset").GetInt32() > 0 &&
+        invalid.GetProperty("symbolStatus").GetString() == "unreadable" &&
+        invalid.GetProperty("sourceSpan").ValueKind == JsonValueKind.Null,
+        "A later invalid sequence point must preclude a misleading location: " + invalid);
     File.Delete(libraryPdb);
     ExpectUnavailable("missing");
     File.Copy(Path.ChangeExtension(assembly, ".pdb"), libraryPdb);

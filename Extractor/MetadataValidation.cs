@@ -803,11 +803,10 @@ internal static class MetadataValidation
             Reject(() => method.IsConstructor && method.IsStatic,
                 "Unsupported static initialisation: static constructors are never extracted");
             var owner = InitializationNames.Qualified(method.DeclaringType.FullName, method.Module, selected);
-            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic) ||
-                StaticInitializers.Unobservable(method.DeclaringType);
+            bool hasInitializer = method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
             // A static constructor is already reported as itself, not again through its owner.
-            Reject(() => !initialised && !(method.IsConstructor && method.IsStatic) &&
-                    !initialized.Contains(method.DeclaringType),
+            Reject(() => hasInitializer && !StaticInitializers.Unobservable(method.DeclaringType) &&
+                    !(method.IsConstructor && method.IsStatic) && !initialized.Contains(method.DeclaringType),
                 $"Unsupported static initialisation: {owner} has a static constructor\n" +
                 "  It is never extracted. If every caller runs it first, pass " +
                 $"--assume-initialized {InitializationArgument(owner)}; " +

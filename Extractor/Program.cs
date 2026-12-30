@@ -349,7 +349,7 @@ internal static partial class Program
                         $"{record.GetProperty("assemblyIdentity").GetString()}.");
             string? symbolNotice = null;
             var symbols = admission is null
-                ? Symbols.Read(module, assemblyPath, out symbolNotice, batch is null ? null : batch.ReadPdb)
+                ? Symbols.Read(module, assemblyPath, out symbolNotice, batch is null ? null : batch.ReadPdb, assembly)
                 : admission.Symbols;
             var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
             stage = "contract import validation";

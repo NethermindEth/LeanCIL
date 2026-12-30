@@ -128,10 +128,15 @@ The output directory holds:
 | `identity.json` | The manifest: assembly path, identity and SHA-256, entry, profile, assumptions, references, imports and extractor hash. |
 | `Symbols.lean` | PDB names and source locations, written only when the assembly has a matching portable PDB. |
 
-Extraction can proceed without a PDB or with a PDB that fails the initial format or identity
-check. If a matching portable PDB refers to an invalid document while reading a method's
-sequence points, extraction stops. The diagnostic names the PDB, module, method and
-`MethodDebugInformation` row. Rebuild the assembly and its portable PDB together before retrying.
+Extraction proceeds without symbols if the PDB is missing, cannot be decoded at open time,
+or has an ambiguous or mismatched identity. The extractor prefers the embedded portable PDB
+over a file beside the assembly. Both forms require one portable CodeView record with a
+matching identifier and timestamp. Multiple embedded PDBs or CodeView records are ambiguous,
+even if only one CodeView record is portable.
+
+If the extractor cannot read a method's debug information from a matching PDB, extraction
+stops. The diagnostic names the PDB, module, method and `MethodDebugInformation` row.
+Rebuild the assembly and its portable PDB together before retrying.
 
 `Extracted.lean` also holds raw metadata and an `Extracted.translation_valid` certificate.
 Verification requires this certificate to have the exact validator type for the complete emitted
@@ -325,14 +330,17 @@ assembly. Each `blockers[].sites[]` identifies the affected assembly by `assembl
 attribute an offset to a method, the site names the entry with no offset or location.
 The report's top-level `symbols` describes only the selected assembly.
 
-For each site, `symbolStatus` describes the symbols of that site's module.
+For each site, `symbolStatus` describes the symbols of that site's module. The reader checks
+every sequence point in the method, including hidden points and later document changes.
+An unreadable method's debug information is reported against that method with no IL offset,
+including constructors inspected during static initialization checks.
 
 | Status | Meaning |
 | --- | --- |
 | `matched` | The last visible sequence point at or before the instruction has a unique location. |
-| `missing` | The module has no portable PDB embedded or available beside its DLL. |
+| `missing` | The module has no embedded PDB and lacks a portable CodeView record or an adjacent PDB. |
 | `stale` | The PDB identity differs from the module's CodeView record. |
-| `unreadable` | The PDB or the relevant location could not be read. |
+| `unreadable` | The PDB or location could not be read, or an embedded PDB lacks a portable CodeView record. |
 | `unpinned` | The method lies outside the pinned assemblies. Its `assemblySha256` is `null`. |
 | `ambiguous` | The module has competing debug records or multiple documents with the same recorded path. |
 | `noInstruction` | The blocker names method metadata without an IL offset. |
