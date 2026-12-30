@@ -228,28 +228,40 @@ example : Safety.invoke extracted 0 1 [.scalar (.i64 101)] empty = .error ⟨1, 
   Embeds.invoke_raise (program := extracted) (index := 1) (exception := .runtime outOfRange)
     rfl check_embeds_at literal_exhausted rfl
 
-/-- info: 'Tests.OutcomeEmbedding.extracted_outer' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms extracted_outer
+/--
+info: 'Tests.OutcomeEmbedding.extracted_outer' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms extracted_outer
 
-/-- info: 'CIL.Safety.run_outcome_refines' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms run_outcome_refines
+/--
+info: 'CIL.Safety.run_outcome_refines' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms run_outcome_refines
 
-/-- info: 'CIL.Safety.step_raise' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms step_raise
+/-- info: 'CIL.Safety.step_raise' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms step_raise
 
-/-- info: 'CIL.MethodEmbeds.holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms MethodEmbeds.holds
+/-- info: 'CIL.MethodEmbeds.holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms MethodEmbeds.holds
 
 #print axioms check_in_range
 
-/-- info: 'CIL.MethodEmbeds.method_holds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms MethodEmbeds.method_holds
+/--
+info: 'CIL.MethodEmbeds.method_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms MethodEmbeds.method_holds
 
-/-- info: 'Tests.OutcomeEmbedding.extracted_in_range' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms extracted_in_range
+/--
+info: 'Tests.OutcomeEmbedding.extracted_in_range' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms extracted_in_range
 
-/-- info: 'CIL.MethodEmbeds.raises' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms MethodEmbeds.raises
+/-- info: 'CIL.MethodEmbeds.raises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms MethodEmbeds.raises
 
 /-- An exception class whose identity includes its declaring assembly. -/
 private def readerClass : Extraction.TypeExpr := .object "Reader" "Example.ReaderException"

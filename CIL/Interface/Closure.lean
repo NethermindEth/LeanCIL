@@ -254,10 +254,9 @@ def interfaceDeclarations (environment : Environment) (interfaceModules : Array 
           declarations := name :: declarations
   if interfaceModules.contains environment.mainModule then
     let constants := environment.constants
-    -- Imported declarations live in stage one; new declarations live in stage two.
+    -- `map₁` holds imported declarations and `map₂` holds those of the current module.
     -- A colliding module name still requires the complete ownership check.
-    let candidates := if constants.stage₁ ||
-        environment.header.moduleNames.contains environment.mainModule then
+    let candidates := if environment.header.moduleNames.contains environment.mainModule then
       constants.toList
     else
       constants.map₂.toList

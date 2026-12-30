@@ -113,7 +113,7 @@ example := late.call
 example := tail.backEdge
 
 -- A docstring before a binding command documents the bound label.
-/-- info: [some "The loop of the long body. ", some "The call to the late helper. "] -/
+/-- info: [some "The loop of the long body.", some "The call to the late helper."] -/
 #guard_msgs in
 open Lean in
 #eval show MetaM _ from do

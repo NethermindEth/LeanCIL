@@ -163,7 +163,7 @@ theorem changed_exception_rejected : percentRenamed.Refuted Extracted.program 0 
 #guard_msgs (whitespace := lax) in
 #print axioms stronger_post_not_refines
 /-- info: 'DerivedPercentProof.Rejected.stronger_post_rejected'
-  depends on axioms: [propext, Quot.sound] -/
+  depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms stronger_post_rejected
 /-- info: 'DerivedPercentProof.Rejected.weaker_pre_not_refines'
@@ -171,7 +171,7 @@ theorem changed_exception_rejected : percentRenamed.Refuted Extracted.program 0 
 #guard_msgs (whitespace := lax) in
 #print axioms weaker_pre_not_refines
 /-- info: 'DerivedPercentProof.Rejected.weaker_pre_rejected'
-  depends on axioms: [propext, Quot.sound] -/
+  depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms weaker_pre_rejected
 /-- info: 'DerivedPercentProof.Rejected.changed_exception_not_refines'
@@ -179,7 +179,7 @@ theorem changed_exception_rejected : percentRenamed.Refuted Extracted.program 0 
 #guard_msgs (whitespace := lax) in
 #print axioms changed_exception_not_refines
 /-- info: 'DerivedPercentProof.Rejected.changed_exception_rejected'
-  depends on axioms: [propext, Quot.sound] -/
+  depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms changed_exception_rejected
 

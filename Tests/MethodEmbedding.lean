@@ -433,20 +433,24 @@ example : ¬ MethodEmbeds [storedDead] 0 stored := by
 end DeadLocals
 
 -- Tactic proofs and the transport theorems use only the standard axioms.
-/-- info: 'Tests.MethodEmbedding.mulscalar_embeds' depends on axioms: [propext] -/
+/--
+info: 'Tests.MethodEmbedding.mulscalar_embeds' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs in #print axioms mulscalar_embeds
 
-/-- info: 'Tests.MethodEmbedding.dead_block_inserted' depends on axioms: [propext] -/
+/--
+info: 'Tests.MethodEmbedding.dead_block_inserted' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs in #print axioms dead_block_inserted
 
-/-- info: 'CIL.Safety.step_relabel' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Safety.step_relabel
+/-- info: 'CIL.Safety.step_relabel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Safety.step_relabel
 
-/-- info: 'CIL.Safety.run_refines' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Safety.run_refines
+/-- info: 'CIL.Safety.run_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Safety.run_refines
 
-/-- info: 'CIL.MethodEmbeds.invoke' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms MethodEmbeds.invoke
+/-- info: 'CIL.MethodEmbeds.invoke' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms MethodEmbeds.invoke
 
 /-- info: 'CIL.MethodEmbeds.certificate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms MethodEmbeds.certificate
@@ -455,16 +459,18 @@ end DeadLocals
   [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms stored_dead_returns
 
-/-- info: 'Tests.MethodEmbedding.stored_dead_embeds' depends on axioms:
-  [propext] -/
+/--
+info: 'Tests.MethodEmbedding.stored_dead_embeds' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs (whitespace := lax) in #print axioms stored_dead_embeds
 
-/-- info: 'Tests.MethodEmbedding.stored_embeds' depends on axioms:
-  [propext] -/
+/-- info: 'Tests.MethodEmbedding.stored_embeds' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in #print axioms stored_embeds
 
-/-- info: 'Tests.MethodEmbedding.stored_invocation' depends on axioms:
-  [propext, Quot.sound] -/
+/--
+info: 'Tests.MethodEmbedding.stored_invocation' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs (whitespace := lax) in #print axioms stored_invocation
 
 /-- info: 'Tests.MethodEmbedding.stored_returns' depends on axioms:
@@ -491,16 +497,20 @@ end DeadLocals
   [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms vector_dead_returns
 
-/-- info: 'Tests.MethodEmbedding.vector_dead_embeds' depends on axioms:
-  [propext] -/
+/--
+info: 'Tests.MethodEmbedding.vector_dead_embeds' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs (whitespace := lax) in #print axioms vector_dead_embeds
 
-/-- info: 'Tests.MethodEmbedding.vector_invocation' depends on axioms:
-  [propext, Quot.sound] -/
+/--
+info: 'Tests.MethodEmbedding.vector_invocation' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs (whitespace := lax) in #print axioms vector_invocation
 
-/-- info: 'Tests.MethodEmbedding.numeric_dead_rejected' depends on axioms:
-  [propext] -/
+/--
+info: 'Tests.MethodEmbedding.numeric_dead_rejected' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs (whitespace := lax) in #print axioms numeric_dead_rejected
 
 end Tests.MethodEmbedding
@@ -581,8 +591,11 @@ theorem links_rejected : ¬ Embeds caller otherLink identityMap :=
 /-- info: 'Tests.MethodEmbedding.Metadata.environment_rejected' depends on axioms:
   [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms environment_rejected
-/-- info: 'Tests.MethodEmbedding.Metadata.links_rejected' depends on axioms: [propext] -/
-#guard_msgs in #print axioms links_rejected
+/--
+info: 'Tests.MethodEmbedding.Metadata.links_rejected' depends on axioms:
+  [propext, Classical.choice]
+-/
+#guard_msgs (whitespace := lax) in #print axioms links_rejected
 
 /-- The diagnostic of a link difference names the actual pc of the call. -/
 example : (MethodBinding.embedFailure caller otherLink identityMap).map Prod.snd =

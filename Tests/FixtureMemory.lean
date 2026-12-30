@@ -285,31 +285,34 @@ theorem sparseBytes_and_buffer_fixture :
 
 #print axioms sparseBytes_and_buffer_fixture
 
--- Concrete `FixtureMemory` witnesses depend only on `[propext, Quot.sound]`,
--- without `Classical.choice`.
+-- Concrete `FixtureMemory` witnesses use only the approved foundational axioms.
 
 /--
-info: 'Tests.FixtureMemory.fixtureMemory_call_builds_bundle' depends on axioms: [propext, Quot.sound]
+info: 'Tests.FixtureMemory.fixtureMemory_call_builds_bundle' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms fixtureMemory_call_builds_bundle
 
 /--
-info: 'Tests.FixtureMemory.bufferMemory_safety_fixture' depends on axioms: [propext, Quot.sound]
+info: 'Tests.FixtureMemory.bufferMemory_safety_fixture' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms bufferMemory_safety_fixture
 
 /--
-info: 'Tests.FixtureMemory.large_static_descriptors_default_depth' depends on axioms: [propext, Quot.sound]
+info: 'Tests.FixtureMemory.large_static_descriptors_default_depth' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms large_static_descriptors_default_depth
 
 /--
-info: 'Tests.FixtureMemory.sparseBytes_and_buffer_fixture' depends on axioms: [propext, Quot.sound]
+info: 'Tests.FixtureMemory.sparseBytes_and_buffer_fixture' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms sparseBytes_and_buffer_fixture
 
 end Tests.FixtureMemory

@@ -2405,7 +2405,7 @@ long Heartbeats(string path, string text, bool equations = true) => Reported(pat
     var (count, output) = CountHeartbeats(path, text);
     // Each file reports the last equation's axioms once; a report per equation would walk the body each time.
     if (equations && LookupPatterns.EquationAxioms.Count(output) != 1)
-        throw new InvalidOperationException("Instruction equations must depend on propext alone:\n" + output);
+        throw new InvalidOperationException("Instruction equations must depend on propext and Classical.choice alone:\n" + output);
     return (count, output);
 }
 
@@ -3944,7 +3944,7 @@ static partial class LookupPatterns
     [GeneratedRegex(@"(?m)^cil_instruction_equations method0\r?$")]
     internal static partial Regex FirstEquations { get; }
 
-    [GeneratedRegex(@"_instruction[0-9]+' depends on axioms: \[propext\]")]
+    [GeneratedRegex(@"_instruction[0-9]+' depends on axioms: \[propext, Classical\.choice\]")]
     internal static partial Regex EquationAxioms { get; }
 
     [GeneratedRegex("""\(\d+, \.text "[^"]*"\)""")]

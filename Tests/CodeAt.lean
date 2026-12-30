@@ -146,8 +146,11 @@ theorem placement_limits {body _other : CIL.Method} {start : Nat}
 
 #print axioms placement_limits
 
-/-- info: 'Tests.CodeAt.run_sum_segment' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms run_sum_segment
+/--
+info: 'Tests.CodeAt.run_sum_segment' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms run_sum_segment
 
 /-- A placed region containing `sumSegment` runs it, through the segment theorem applied to
     the region's middle placement. -/
@@ -162,8 +165,11 @@ theorem run_sum_in_region {program : CIL.Program} {method fuel : Nat} {body : CI
         [.scalar (.i64 (left + right))] memory :=
   run_sum_segment found placed.middle first second memory frame left right
 
-/-- info: 'Tests.CodeAt.run_sum_in_region' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms run_sum_in_region
+/--
+info: 'Tests.CodeAt.run_sum_in_region' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms run_sum_in_region
 
 /-- A concrete body holding `sumSegment` at pc 4. -/
 def placedMethod : CIL.Method := {
@@ -184,8 +190,11 @@ theorem run_placed_method (memory : Memory) (frame : Frame) (left right : CIL.W6
   run_sum_segment (fuel := 2) (start := 4) (body := placedMethod) rfl rfl rfl rfl memory
     frame left right
 
-/-- info: 'Tests.CodeAt.run_placed_method' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms run_placed_method
+/--
+info: 'Tests.CodeAt.run_placed_method' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms run_placed_method
 
 -- The positional hypotheses an older segment theorem threads give the same placement.
 example {body : CIL.Method} {tail : List CIL.Instruction}

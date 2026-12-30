@@ -713,10 +713,6 @@ A result whose inputs did not change is reported again with `rechecked` false. S
 reports byte-identical extraction text and sources and issues no new certificate: its
 `verified.json` names the assembly it was verified against.
 
-On Windows the command also checks that the environment `lake serve` passes to Lean fits Lean's
-32,767-byte limit, and fails with the largest variables instead of leaving the editor without
-`LEAN_PATH`; see [environment size on Windows](CLI.md#environment-size-on-windows).
-
 A proof with no `lakefile.toml` or `lakefile.lean` in its directory or above it needs no setup.
 The command makes that directory a Lake package: it writes a `lakefile.toml` that declares the
 editor library and a `lean-toolchain` beside the proof, and runs `lake update` without network
@@ -1424,7 +1420,7 @@ boilerplate and name clashes:
   `import CIL`) provides three layers sharing `FixtureCallable`, using `decide +kernel` by default
   for `descriptorsFit`, `StaticDescriptorsCompatible`, `validCallCheck`, and `allocationsViewsValid`
   (so large static descriptor tables elaborate at default `maxRecDepth`) and depending only on
-  `[propext, Quot.sound]` without `Classical.choice`: arbitrary allocation/view lists
+  `[propext, Classical.choice, Quot.sound]`: arbitrary allocation/view lists
   with decidable `WellFormed` and `ValidCall` checks (`memoryOfAllocations`, `allocationsViewsValid`,
   `memoryOfAllocations_wellFormed`, `validCallCheck`, `validCall_of_check`, `staticWorld_of_empty`,
   `memoryOfAllocations_call`), per-buffer `FixtureBuffer` and `bufferMemory` supporting per-buffer

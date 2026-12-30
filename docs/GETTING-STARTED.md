@@ -46,7 +46,7 @@ Verified: ExampleProof.correctness
   Subject: System.UInt64 Examples.Arithmetic::Add(System.UInt64,System.UInt64) (method 0) via CIL.Safety.invoke
   Extraction entry: System.UInt64 Examples.Arithmetic::Add(System.UInt64,System.UInt64)
   Proof: Examples/Proofs/Add.lean
-  Axioms: propext, Quot.sound
+  Axioms: propext, Classical.choice, Quot.sound
   Binding: default
   body-bytes: trusted
   metadata-rows: trusted
@@ -74,8 +74,8 @@ Verified: ExampleProof.correctness
             Except.ok [CIL.Safety.Value.scalar (CIL.Value.i64 result)] ∧
           BitVec.toNat result = (BitVec.toNat x + BitVec.toNat y) % 2 ^ 64
   Lean messages (2):
-    Examples/Proofs/Add.lean:16:0: info: 'ExampleProof.correctness' depends on axioms: [propext, Quot.sound]
-    Examples/Proofs/Add.lean:34:0: info: 'ExampleProof.holds' depends on axioms: [propext, Quot.sound]
+    Examples/Proofs/Add.lean:16:0: info: 'ExampleProof.correctness' depends on axioms: [propext, Classical.choice, Quot.sound]
+    Examples/Proofs/Add.lean:34:0: info: 'ExampleProof.holds' depends on axioms: [propext, Classical.choice, Quot.sound]
 ```
 
 `Binding:` lists the facts this run trusts about the assembly image. With the assembly digests,

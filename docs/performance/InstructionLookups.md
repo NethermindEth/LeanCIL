@@ -14,7 +14,7 @@ equations and the suffix declarations of `cil_instruction_equations`. The comman
 named suffix from the one before it with `CIL.CodeSuffix.advance` and each equation from the
 suffix that starts its block with `CIL.CodeSuffix.lookup`. No proof walks more than 16 cells of
 the code list, so each equation costs about 6,400 heartbeats at any method length. The equations
-depend on `propext` alone.
+depend only on `propext` and `Classical.choice`.
 
 Three properties keep that cost:
 

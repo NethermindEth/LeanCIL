@@ -785,7 +785,7 @@ cil_decoded_method vectorBroadcastBody := wrapper FeatureProfile.scalar layouts
 
 /-- Broadcasting the word places it in all four lanes. -/
 theorem vectorBroadcast_result : run vectorBroadcastBody [.scalar (.i64 3)] =
-    .ok [.scalar (.v256 (CIL.Vector.pack256 3 3 3 3))] := rfl
+    .ok [.scalar (.v256 (CIL.Vector.pack256 3 3 3 3))] := by cil_kernel_rfl
 
 #print axioms vectorBroadcast_result
 
@@ -1121,9 +1121,10 @@ theorem memoryEntries_stepRenamed (entries : List ModelEntry)
   obtain ⟨operation, rfl⟩ := memoryOnly entry member environment method model found
   exact CIL.RuntimeModel.FixedStepRenamed.extending (memory_stepRenamed operation)
 /--
-info: 'Tests.RuntimeModels.memoryEntries_stepRenamed' depends on axioms: [propext, Quot.sound]
+info: 'Tests.RuntimeModels.memoryEntries_stepRenamed' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms memoryEntries_stepRenamed
 
 end

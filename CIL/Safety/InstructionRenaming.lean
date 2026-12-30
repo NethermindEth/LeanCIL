@@ -200,6 +200,8 @@ theorem Memory.Renamed.typedElementInstructionResult {mapping : AllocationRenami
   | method signature =>
     cases store
     all_goals unfold typedElementInstruction at observable ⊢
+    -- A store has no arm for a method table, so its equation is already the fault.
+    case true => exact .error _
     all_goals split at observable
     all_goals try simp only [CIL.ElementShape.method.injEq] at *
     all_goals try subst_vars

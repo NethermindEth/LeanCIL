@@ -99,7 +99,9 @@ theorem find_insert (tree : CollectionIndex α) (key : Nat) (value : α) (index 
     (tree.insert key value).find? index =
       if index = key then some value else tree.find? index :=
   find_write value (key + 1) key index tree (Nat.lt_succ_self key)
-/-- info: 'CIL.Safety.CollectionIndex.find_insert' depends on axioms: [propext] -/
+/--
+info: 'CIL.Safety.CollectionIndex.find_insert' depends on axioms: [propext, Classical.choice]
+-/
 #guard_msgs in #print axioms find_insert
 
 end CollectionIndex

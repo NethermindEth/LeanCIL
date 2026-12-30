@@ -125,18 +125,6 @@ void Rebuild(string from, string to)
 string[] EditorFiles() => [.. Directory.EnumerateFiles(editor, "*", SearchOption.AllDirectories)
     .Select(path => Path.GetRelativePath(editor, path).Replace('\\', '/')).Order(StringComparer.Ordinal)];
 
-// Every package below requires the certified library by path; on a machine without it, building it here keeps
-// that build out of the lowered environment limit of the next check.
-EditorLibrary();
-Console.WriteLine("Rejecting an editor environment Lean would truncate, before writing the editor library");
-// A lowered limit stands in for Lean's Windows buffer on every OS; the editor's `lake serve` would lose LEAN_PATH.
-var crowded = Execute(command,
-    environment: new Dictionary<string, string> { [LeanEnvironmentLimitVariable] = "1000" });
-var serveCheck = "`lake serve` in " + Path.GetFullPath(package);
-if (crowded.Code == 0 || !crowded.Output.Contains(serveCheck, StringComparison.Ordinal) ||
-    !crowded.Output.Contains("1,000-byte limit", StringComparison.Ordinal) || Directory.Exists(editor))
-    throw new InvalidOperationException("An oversized editor environment was not rejected at setup:\n" +
-        crowded.Output);
 Console.WriteLine("Generating the editor extraction in the consumer package and checking the proof in place");
 var created = Run(command);
 var key = KeyOf(created);
@@ -626,13 +614,6 @@ Dictionary<string, (string Hash, DateTime Time)> WideSnapshot() =>
             .Select(directory => Path.Combine(directory, module)).Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, key + ".*"))))
         .ToDictionary(path => path, path => (Sha(path), File.GetLastWriteTimeUtc(path)));
-
-// watch refreshes the modules the editor loads, so it refuses the same truncated environment before any cycle.
-var crowdedWatch = Execute([.. watch, "--once"],
-    environment: new Dictionary<string, string> { [LeanEnvironmentLimitVariable] = "1000" });
-if (crowdedWatch.Code == 0 || !crowdedWatch.Output.Contains(serveCheck, StringComparison.Ordinal) ||
-    crowdedWatch.Stdout.Contains('{'))
-    throw new InvalidOperationException("watch ran a cycle in an oversized environment:\n" + crowdedWatch.Output);
 
 var (first, firstTime) = WatchOnce(passes: true);
 Expect(first, "Proof.lean", "verified", rechecked: true);

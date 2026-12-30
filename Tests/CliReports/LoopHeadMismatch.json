@@ -159,14 +159,14 @@
       "line": 13,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.entry.checked' depends on axioms: [propext, Quot.sound]"
+      "text": "'ExampleProof.entry.checked' depends on axioms: [propext, Classical.choice, Quot.sound]"
     },
     {
       "file": "<proof>",
       "line": 26,
       "column": 0,
       "severity": "info",
-      "text": "'ExampleProof.header.checked' depends on axioms: [propext]"
+      "text": "'ExampleProof.header.checked' depends on axioms: [propext, Classical.choice]"
     },
     {
       "file": "<proof>",

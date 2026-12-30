@@ -32,6 +32,8 @@ dotnet run --file scripts/Test.cs -- --suite outlines
   `RejectedBatch.lean` and `KernelRefutations.lean` files can be checked individually.
 - In CI one job builds the extractor and example assembly with `--build-tools`, and suite jobs set
   `LEANCIL_PREBUILT_TOOLS=true` to use them.
+- Rebuild those tools after changing `lean-toolchain` or library sources before setting
+  `LEANCIL_PREBUILT_TOOLS=true`: the extractor bundles its own copy of those verification inputs.
 - `lake build` builds only `CIL`. A change under `CIL/` requires building every library target in
   `lakefile.toml` before pushing. `lake build Tests` builds the standalone Lean test modules
   imported by `Tests.lean`; scaling benchmarks and the test files that import suite-generated
@@ -397,7 +399,7 @@ body up to 256 instructions, and one compilation for every other body.
   hypothesis adds 600 to 1,950 and fails that limit, as does a direct lookup that builds an index
   of the hypotheses, which adds about 410; reading each hypothesis once adds about 25.
 - The suite builds the measurement driver once from `scripts/ProofCost.lean` with the pinned toolchain.
-  Each sample runs in a fresh process. Heartbeats and bytes must repeat exactly across the three runs.
+  Each sample runs in a fresh process. Kernel heartbeats and bytes must repeat exactly across the three runs, and elaboration heartbeats to within 100.
 - Frontend heartbeats include the initial kernel check; the kernel columns measure a separate
   recheck. Compiled proof bytes subtract the same module containing only the body and its lookup
   equations.

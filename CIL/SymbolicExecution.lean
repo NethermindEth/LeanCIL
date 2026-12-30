@@ -41,7 +41,8 @@ elab "if_extracted " name:ident " {" commands:command* "}" : command => do
       if (← get).messages.hasErrors then
         throwError "Summary proof failed"
     let env ← getEnv
-    for (declName, info) in env.constants.toList do
+    -- Commands add constants only to `map₂`, so the imported constants need no scan.
+    for (declName, info) in env.constants.map₂.toList do
       if saved.env.contains declName then continue
       if info.isAxiom || (info.value? true).any Expr.hasSorry then
         throwError "Summary contains an admitted declaration"

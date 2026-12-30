@@ -17,8 +17,8 @@ example (returns : Bool) (pc : Nat) (stack : List CIL.Value) (memory : CIL.Memor
 run_cmd do
   let env ← getEnv
   for (name, owner) in [
-      (`CIL.step.eq_def, `CIL.Safety.Execution), (`CIL.Safety.step.eq_def, `CIL.Safety.Execution),
-      (`CIL.step.eq_1, `CIL.StepEquations),
+      (`CIL.step.eq_def, `CIL.StepEquations), (`CIL.step.eq_1, `CIL.StepEquations),
+      (`CIL.Safety.step.eq_def, `CIL.Safety.Execution),
       (`CIL.Safety.step.eq_1, `CIL.Safety.Equations), (`CIL.Safety.instruction.eq_1, `CIL.Safety.Equations),
       (`CIL.Safety.instruction.eq_def, `CIL.Safety.Equations),
       (`CIL.Safety.memoryInstruction.eq_1, `CIL.Safety.Equations),

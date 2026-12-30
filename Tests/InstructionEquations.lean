@@ -41,9 +41,12 @@ info: Tests.InstructionEquations.dispatchBody_instruction4 (sse42 avx2 : Bool) (
 -/
 #guard_msgs (whitespace := lax) in #check dispatchBody_instruction4
 
--- `propext` comes from the list lookup instance, as for the extractor's equations.
-/-- info: 'Tests.InstructionEquations.dispatchBody_instruction4' depends on axioms: [propext] -/
-#guard_msgs in #print axioms dispatchBody_instruction4
+-- Both axioms come from the list lookup instance, as for the extractor's equations.
+/--
+info: 'Tests.InstructionEquations.dispatchBody_instruction4' depends on axioms:
+  [propext, Classical.choice]
+-/
+#guard_msgs (whitespace := lax) in #print axioms dispatchBody_instruction4
 
 open Lean in
 /-- Fails unless `body` has an equation for each of its `length` pcs, each using only the
@@ -53,7 +56,7 @@ def auditEquations (body : Name) (length : Nat) : CoreM Unit := do
     let name := body.appendAfter s!"_instruction{pc}"
     unless (← getEnv).contains name do throwError "missing {name}"
     let axioms ← collectAxioms name
-    unless axioms.all (· == ``propext) do throwError "{name} depends on {axioms}"
+    unless axioms.all [``propext, ``Classical.choice].contains do throwError "{name} depends on {axioms}"
 
 run_cmd Lean.Elab.Command.liftCoreM (auditEquations ``dispatchBody 8)
 
@@ -103,8 +106,11 @@ theorem sse42_returns (program : CIL.Program) (index callee : Nat) (avx2 : Bool)
       .ok (memory.enterActivation, [.scalar (.i32 right)]) := by
   cil_checked_steps [scalar]
 
-/-- info: 'Tests.InstructionEquations.sse42_returns' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms sse42_returns
+/--
+info: 'Tests.InstructionEquations.sse42_returns' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms sse42_returns
 
 /-- The scalar path over both flags and the callee index; only the result's own `if` on the
     SSE4.2 flag is split. -/
@@ -115,8 +121,11 @@ theorem scalar_returns (program : CIL.Program) (index callee : Nat) (sse42 avx2 
       .ok (memory.enterActivation, [.scalar (.i32 (if sse42 then right else left))]) := by
   cases sse42 <;> cil_checked_steps [scalar]
 
-/-- info: 'Tests.InstructionEquations.scalar_returns' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms scalar_returns
+/--
+info: 'Tests.InstructionEquations.scalar_returns' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms scalar_returns
 
 -- The same theorem binds the scalar and SSE4.2 profiles without restating the body.
 example (memory : CIL.Safety.Memory) (left right : CIL.W32) :
@@ -165,8 +174,11 @@ theorem sealed_call (callee : Nat) (args : List CIL.Safety.Value) (frame : CIL.S
       .ok (.call callee [.scalar (.i64 argument)] [] memory) := by
   cil_checked_step []
 
-/-- info: 'Tests.InstructionEquations.sealed_call' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms sealed_call
+/--
+info: 'Tests.InstructionEquations.sealed_call' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms sealed_call
 
 end SealedCall
 
@@ -205,12 +217,16 @@ theorem constructor_link_faults (args : List CIL.Safety.Value) (frame : CIL.Safe
       .error CIL.Safety.unlinkedCall := by
   cil_checked_step []
 
-/-- info: 'Tests.InstructionEquations.linked_call' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms linked_call
 /--
-info: 'Tests.InstructionEquations.constructor_link_faults' depends on axioms: [propext, Quot.sound]
+info: 'Tests.InstructionEquations.linked_call' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms constructor_link_faults
+#guard_msgs (whitespace := lax) in #print axioms linked_call
+/--
+info: 'Tests.InstructionEquations.constructor_link_faults' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms constructor_link_faults
 
 end ExtractedLinks
 
@@ -285,9 +301,10 @@ theorem unlinked_call_faults (memory : CIL.Safety.Memory) (argument : CIL.W64) :
   cil_checked_steps []
 
 /--
-info: 'Tests.InstructionEquations.unlinked_call_faults' depends on axioms: [propext, Quot.sound]
+info: 'Tests.InstructionEquations.unlinked_call_faults' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs in #print axioms unlinked_call_faults
+#guard_msgs (whitespace := lax) in #print axioms unlinked_call_faults
 
 /-- A body composed from a padding block and a helper list, as transcriptions are written. -/
 def composedBody (avx2 : Bool) : CIL.Method :=

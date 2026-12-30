@@ -523,8 +523,8 @@ example (memory current : Memory) (value total : W32) (home : Reference)
 
 -- A docstring before `bind_entry` documents its checked entry, and before `bind_cutpoint` its
 -- state.
-/-- info: [some "The entered frame of `tally`. ",
-  some "The loop test, with the input and `count` on the stack. "] -/
+/-- info: [some "The entered frame of `tally`.",
+  some "The loop test, with the input and `count` on the stack."] -/
 #guard_msgs (whitespace := lax) in
 open Lean in
 #eval show MetaM _ from do
@@ -665,7 +665,10 @@ theorem stamp_holds : stampContract.Holds stampsProgram 1 := by
   refine MethodContract.Holds.intro after () ?_
     ((Confined.enterActivation _ memory).trans confined) filled
   cil_checked_steps [step_stind_narrow_of_write .i4 wrote, formed]
-/-- info: 'Tests.LoopDiagnostics.stamp_holds' depends on axioms: [propext, Quot.sound] -/
+/--
+info: 'Tests.LoopDiagnostics.stamp_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs (whitespace := lax) in
 #print axioms stamp_holds
 
@@ -911,7 +914,10 @@ def stampMethod : Nat := 1
 
 /-- `stamp_holds` at the named callee, whose precondition goals take its name. -/
 theorem stampMethod_holds : stampContract.Holds stampsProgram stampMethod := stamp_holds
-/-- info: 'Tests.LoopDiagnostics.stampMethod_holds' depends on axioms: [propext, Quot.sound] -/
+/--
+info: 'Tests.LoopDiagnostics.stampMethod_holds' depends on axioms:
+  [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs (whitespace := lax) in
 #print axioms stampMethod_holds
 

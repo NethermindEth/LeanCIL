@@ -846,5 +846,333 @@
     "from": 768030,
     "to": 962035,
     "reason": "Every decoded method now checks its struct-field list against the checked layouts and its metadata."
+  },
+  {
+    "group": "Tests.MetadataAssemblies",
+    "name": "open Lean",
+    "measure": "heartbeats",
+    "from": 179969667,
+    "to": 190763249,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.Slice",
+    "name": "Tests.StrictBinding.Slice.long_payload_checks",
+    "measure": "heartbeats",
+    "from": 81635907,
+    "to": 90985311,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.LayoutAccumulationScaling",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 42858111,
+    "to": 47776381,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.LayoutAccumulationScaling",
+    "name": "Tests.LayoutAccumulationScaling.baseline512",
+    "measure": "heartbeats",
+    "from": 34901288,
+    "to": 39700421,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.PercentRuntime",
+    "name": "Tests.PercentRuntime.startAtBranch",
+    "measure": "heartbeats",
+    "from": 37312264,
+    "to": 39937917,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.Container",
+    "name": "Tests.StrictBinding.Container.accepts_a_version_length_of_256",
+    "measure": "heartbeats",
+    "from": 26343208,
+    "to": 28005747,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.Container",
+    "name": "Tests.StrictBinding.Container.rejects_a_version_length_of_260",
+    "measure": "heartbeats",
+    "from": 25507967,
+    "to": 27168822,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.UnsafeWrappers",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 2594296,
+    "to": 3158008,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.ValueDecoding",
+    "name": "Tests.ValueDecoding.readOnly_only_address",
+    "measure": "heartbeats",
+    "from": 6432357,
+    "to": 6782305,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.LayoutAccumulationScaling",
+    "name": "Tests.LayoutAccumulationScaling.baseline128",
+    "measure": "heartbeats",
+    "from": 2682404,
+    "to": 2994516,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.Slice",
+    "name": "Tests.StrictBinding.Slice.shared_rows",
+    "measure": "heartbeats",
+    "from": 5665035,
+    "to": 5954098,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.Rows",
+    "name": "Tests.StrictBinding.Rows.accepts_the_carried_slice_rows",
+    "measure": "heartbeats",
+    "from": 4968393,
+    "to": 5223148,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.RegionScaling",
+    "name": "Tests.RegionScaling.candidate2048",
+    "measure": "heartbeats",
+    "from": 2377155,
+    "to": 2621090,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.VectorLocalCalls",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 835760,
+    "to": 975272,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.PlatformDefinitions",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 1385880,
+    "to": 1510376,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.WrapperProofs",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 1037376,
+    "to": 1143864,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.SimdCarryCalls",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 2016680,
+    "to": 2118448,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.LoopSummary",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 285600,
+    "to": 366736,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.HomeEnumerationScaling",
+    "name": "HomeEnumerationScaling.newSparse2048",
+    "measure": "heartbeats",
+    "from": 1011117,
+    "to": 1091407,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.BodyLiteral",
+    "name": "Tests.BodyLiteral.changed_byte_is_rejected",
+    "measure": "heartbeats",
+    "from": 1447912,
+    "to": 1525887,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.BodyLiteral",
+    "name": "Tests.BodyLiteral.other_full_name_is_rejected",
+    "measure": "heartbeats",
+    "from": 1400283,
+    "to": 1475572,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.CallIndexScaling",
+    "name": "CallIndexScaling.constrainedNew512",
+    "measure": "heartbeats",
+    "from": 1402993,
+    "to": 1473866,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.Slice",
+    "name": "Tests.StrictBinding.Slice.accepts_two_byte_prefix",
+    "measure": "heartbeats",
+    "from": 774604,
+    "to": 844454,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.PinnedIndexScaling.Construction",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 869576,
+    "to": 931424,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.RegionScaling",
+    "name": "Tests.RegionScaling.candidate512",
+    "measure": "heartbeats",
+    "from": 619968,
+    "to": 676101,
+    "reason": "Cost of the Lean 4.37.1 upgrade on this row; the test libraries' heartbeats fall by 17.6% in total."
+  },
+  {
+    "group": "Tests.InstructionEquations",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 1018248,
+    "to": 1072400,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.PercentRuntime.Startup",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 389504,
+    "to": 441664,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "StrictBinding.EnumEvidence",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 211848,
+    "to": 248960,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.CoreHeaderPointer",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 402344,
+    "to": 433432,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "StrictBinding.Bind",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 556280,
+    "to": 587328,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.RunCut",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 332832,
+    "to": 352376,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.ManagedPointerValues",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 328912,
+    "to": 346448,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "StrictBinding.EnumStorageEvidence",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 284256,
+    "to": 299016,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.ShuffleContract",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 250496,
+    "to": 263416,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.MethodIdentity",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 182024,
+    "to": 193072,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.Support.IntrinsicMethods",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 178120,
+    "to": 187592,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.StrictBinding.PreparedData",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 119768,
+    "to": 128368,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.CallIndexScaling",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 146056,
+    "to": 154344,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.HomeEnumerationScaling",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 91064,
+    "to": 97512,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.StrictBinding",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 117472,
+    "to": 123640,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.ContractClosure",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 55712,
+    "to": 59856,
+    "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
   }
 ]

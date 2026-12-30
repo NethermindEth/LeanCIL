@@ -111,11 +111,11 @@ theorem smaller_footprint_rejected : addUnframed.Refuted Extracted.program 0 := 
 
 -- An explicit `sorry` is only a warning, so each refutation's axioms are pinned to fail the build.
 /-- info: 'DerivedAddProof.Rejected.smaller_footprint_not_refines'
-  depends on axioms: [propext] -/
+  depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms smaller_footprint_not_refines
 /-- info: 'DerivedAddProof.Rejected.smaller_footprint_rejected'
-  depends on axioms: [propext, Quot.sound] -/
+  depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms smaller_footprint_rejected
 

@@ -1200,7 +1200,7 @@ Verified: ExampleProof.addTwo_holds
   Statement:
     ExampleProof.addTwo_holds : ExampleProof.addTwoContract.Holds Extracted.program ExampleProof.addTwo
   Lean messages (1):
-    TallyTwice.lean:38:0: info: 'ExampleProof.addTwo_holds' depends on axioms: [propext, Quot.sound]
+    TallyTwice.lean:38:0: info: 'ExampleProof.addTwo_holds' depends on axioms: [propext, Classical.choice, Quot.sound]
 ```
 
 - `Subject:` names each method the statement's conclusion is about, and `Premise:` each method a
@@ -1396,33 +1396,6 @@ verification checks the proof with `lean --json` and renders each message in Lea
 `file:line:col: severity:` form. Informational messages, which plain Lean output prints without a
 position, appear there as `info:` entries, and the proof's own messages follow under
 [`Lean messages`](#reading-the-report).
-
-### Environment size on Windows
-
-Lean on Windows builds the environment of each process it starts in a 32,767-byte buffer.
-Lake starts Lean, including the editor's language server, with its own variables
-(`LEAN_PATH`, `LEAN_SRC_PATH`, `PATH` and others) added to the environment it inherited,
-and Lean drops every variable that no longer fits without an error, so `LEAN_PATH` can
-be dropped and imports stop resolving. Each `name=value` entry counts its UTF-8 bytes plus a
-terminator, and the block adds one more. Lean replaces an inherited variable only when the
-name matches exactly, so Lake's `PATH` is added beside an inherited `Path` and the search
-path counts twice.
-
-Before running Lake, leancil computes what Lake will pass on: the environment it gives Lake, with
-the changes elan's `lake` proxy makes, and the variables `lake env` prints (for `lake build`,
-which passes Lean only `LEAN_PATH`, just that one). It fails when the result exceeds the limit,
-naming the size, the limit and the largest variables. `leancil workspace` makes the same check for
-`lake serve`, taking its own environment as the editor's, so the failure appears at setup. Lake
-prints a variable it unsets as empty; counting it can overstate the size by a few bytes and
-cannot understate it.
-
-Lake adds a package's source directory to `LEAN_SRC_PATH` once for every `[[lean_lib]]` table in
-the package's lakefile. After `leancil workspace`, a generated package and a package that pins
-`leancil` resolve the framework to packages that declare only the framework and editor libraries,
-which adds two directories. A LeanCIL checkout declares one library per test module, which adds
-about ninety. A shorter checkout path and fewer `PATH` entries reduce the size. Setting
-`LEANCIL_LEAN_ENVIRONMENT_LIMIT` to a byte count lowers the limit; on other systems, where Lean
-has no such buffer, it enables the check, for example to measure headroom.
 
 ## Failure reports
 

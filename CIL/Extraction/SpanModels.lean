@@ -178,9 +178,11 @@ theorem spanEntries_yields {property : RuntimeModel → Prop}
     List.not_mem_nil, or_false, List.mem_map] at member
   obtain ⟨writable, _, (rfl | rfl) | ⟨_, _, rfl⟩⟩ := member <;> apply yields
 
-/-- info: 'CIL.Extraction.spanEntries_yields' depends on axioms: [propext, Quot.sound] -/
+/--
+info: 'CIL.Extraction.spanEntries_yields' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in #print axioms spanEntries_yields
-/-- info: 'CIL.Extraction.spanEntry' depends on axioms: [propext] -/
+/-- info: 'CIL.Extraction.spanEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms spanEntry
 
 end CIL.Extraction
