@@ -128,6 +128,16 @@ The output directory holds:
 | `identity.json` | The manifest: assembly path, identity and SHA-256, entry, profile, assumptions, references, imports and extractor hash. |
 | `Symbols.lean` | PDB names and source locations, written only when the assembly has a matching portable PDB. |
 
+Extraction proceeds without symbols if the PDB is missing, cannot be decoded at open time,
+or has an ambiguous or mismatched identity. The extractor prefers the embedded portable PDB
+over a file beside the assembly. Both forms require one portable CodeView record with a
+matching identifier and timestamp. Multiple embedded PDBs or CodeView records are ambiguous,
+even if only one CodeView record is portable.
+
+If the extractor cannot read a method's debug information from a matching PDB, extraction
+stops. The diagnostic names the PDB, module, method and `MethodDebugInformation` row.
+Rebuild the assembly and its portable PDB together before retrying.
+
 `Extracted.lean` also holds raw metadata and an `Extracted.translation_valid` certificate.
 Verification requires this certificate to have the exact validator type for the complete emitted
 program and kernel-replays it separately from the user proof.
@@ -309,6 +319,46 @@ method once.
 - Only code reachable under the entry's profile is checked, so a branch excluded by a constant
   `IsSupported` is never reported.
 - An admitted entry is only extractable; verifying it needs a proof.
+
+### Locate a compiled blocker
+
+The [source analyzer](CONSUMERS.md#matching-warnings-to-compiled-methods) reports warnings
+against the C# declaration it checks. A compiled blocker may belong to a callee in another
+assembly. Each `blockers[].sites[]` identifies the affected assembly by `assemblyIdentity`,
+`assemblySha256` and `mvid`, the defining MethodDef by `methodToken`, and the instruction by its
+`ilOffset` in bytes. Generic specializations use the original MethodDef. If extraction cannot
+attribute an offset to a method, the site names the entry with no offset or location.
+The report's top-level `symbols` describes only the selected assembly.
+
+For each site, `symbolStatus` describes the symbols of that site's module. The reader checks
+every sequence point in the method, including hidden points and later document changes.
+An unreadable method's debug information is reported against that method with no IL offset,
+including constructors inspected during static initialization checks.
+
+| Status | Meaning |
+| --- | --- |
+| `matched` | The last visible sequence point at or before the instruction has a unique location. |
+| `missing` | The module has no embedded PDB and lacks a portable CodeView record or an adjacent PDB. |
+| `stale` | The PDB identity differs from the module's CodeView record. |
+| `unreadable` | The PDB or location could not be read, or an embedded PDB lacks a portable CodeView record. |
+| `unpinned` | The method lies outside the pinned assemblies. Its `assemblySha256` is `null`. |
+| `ambiguous` | The module has competing debug records or multiple documents with the same recorded path. |
+| `noInstruction` | The blocker names method metadata without an IL offset. |
+| `noVisiblePoint` | No visible sequence point precedes or coincides with the instruction. |
+
+Only `matched` provides `source` and `sourceSpan`. Use `source` for display, such as
+`Shared.cs:12:9`. To navigate, identify the document by the portable PDB's `pdbId` (hexadecimal
+content ID) and `documentId` (one-based Document row). Use the full recorded `sourceSpan.path`
+with the build's source-root mapping. Leave a path unresolved if it maps to several files.
+Never select a file by basename. When present, `checksumAlgorithm` is the PDB hash algorithm
+GUID and `checksum` is the hexadecimal digest of the original file bytes. For example,
+`8829d00f-11b8-4213-878b-770e8597ac16` identifies SHA-256. Hash the local file with that
+algorithm before highlighting the range. Treat missing or unsupported checksums as
+unconfirmed and discard a location on a mismatch.
+
+The span's `ilOffset` names the sequence point, which can precede the failing instruction.
+Its `startLine`, `startColumn`, `endLine` and `endColumn` are one-based with an exclusive end.
+Locations help readers navigate the source. Admission and verification use the compiled code.
 
 ## Check
 

@@ -331,11 +331,15 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         _ => type.FullName
     };
 
+    /// <summary>The instruction whose field has no carried metadata row, including a dead access.</summary>
+    internal sealed record UnboundField(MethodDefinition Method, Instruction At);
+
     /// <summary>
     /// The declaring type, model index, held type and static flag of a field operand, which the raw operand and the
     /// typed field reference both state.
     /// </summary>
-    (string Owner, int Index, string Held, bool IsStatic) FieldOperand(Instruction instruction, FieldReference field)
+    (string Owner, int Index, string Held, bool IsStatic) FieldOperand(MethodDefinition method,
+        Instruction instruction, FieldReference field)
     {
         var isStatic = instruction.OpCode.Code is Code.Ldsfld or Code.Stsfld or Code.Ldsflda or Code.Ldtoken;
         var index = 0;
@@ -367,9 +371,11 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         else if (!(instruction.OpCode.Code == Code.Ldsfld &&
             (FeatureProfile.PlatformField(field) is not null || StringModels.EmptyField(field))))
         {
-            throw new InvalidDataException(
+            var error = new InvalidDataException(
                 $"IL_{instruction.Offset:x4}: Unsupported field access: {field.FullName}\n" +
                 "  Its owner has no carried definition, so no metadata row gives the field's position.");
+            error.Data[typeof(UnboundField)] = new UnboundField(method, instruction);
+            throw error;
         }
         // A class field of a type outside the model holds an object reference like an admitted one.
         var heldType = !isStatic && ObjectTypes.Is(field.DeclaringType) && ObjectTypes.Opaque(fieldType) &&
@@ -394,7 +400,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         methodParameterCount = method.GenericParameters.Count;
         var instruction = method.Body.Instructions[pc];
-        var (owner, index, held, _) = FieldOperand(instruction, (FieldReference)instruction.Operand);
+        var (owner, index, held, _) = FieldOperand(method, instruction, (FieldReference)instruction.Operand);
         return new(owner, index, held, FieldName(method, pc));
     }
 
@@ -453,7 +459,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                     $"{List(site.Parameters.Select(parameter => Type(parameter.ParameterType)))} "+
                     $"{Bool(site.HasThis)} {Bool(site.ExplicitThis)} {(int)site.CallingConvention}";
             case FieldReference field:
-                var (owner, index, held, isStatic) = FieldOperand(instruction, field);
+                var (owner, index, held, isStatic) = FieldOperand(admitted, admittedInstruction, field);
                 var name = FieldName(method, instructions.Position(instruction)).ToLean();
                 return $".field ({owner}) {index} ({held}) {name} {Bool(isStatic)}";
             case string text: return $".text {Quote(text)}";
