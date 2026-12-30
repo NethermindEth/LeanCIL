@@ -444,8 +444,10 @@ edit. It verifies the same files fresh, shows that a forged editor module change
 verification reads, and rejects a tampered extraction and a proof importing another extraction's
 key. Under `watch`, editing a second method, `Workspace.Arith::Twice(ulong)`, refreshes and
 rechecks only its proof, which fails at its theorem, while every file of the first method keeps
-its bytes and write time. A C# syntax error makes both proofs stale and deletes both
-certificates, and renaming the method reports its proof missing.
+its bytes and write time. Renaming the method reports its proof missing. A C# syntax
+error makes every proof stale and deletes its certificate. A proof save in the separate
+package directory retries the failed build. After recovery, the suite checks the project's
+build count across a failing proof edit and its repair.
 
 ## Execution and extraction regressions
 

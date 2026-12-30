@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using Nethermind.LeanCIL;
 
 // `leancil watch`: keeps every method extraction that `leancil workspace` recorded in a package current with the C#
-// and its proofs verified. Each cycle rebuilds the projects, refreshes only the extractions whose generated modules
+// and its proofs verified. Each cycle builds pending projects, refreshes only the extractions whose generated modules
 // changed and runs ordinary `leancil verify` for the proofs those or their own sources affect.
 partial class Program
 {
@@ -54,7 +54,8 @@ partial class Program
             throw new InvalidDataException("No method extraction is recorded in " + CliPaths.Display(settings.Root) +
                 "; run leancil workspace for each proof first.");
         var inputs = WatchedInputs(settings, editor);
-        var passed = WatchCycle(settings, editor, 1, build: true);
+        var buildPending = true;
+        var passed = WatchCycle(settings, editor, 1, ref buildPending);
         if (settings.Once) return passed ? 0 : 1;
         inputs = AfterCycle(inputs, settings, editor);
         for (var cycle = 2; ; cycle++)
@@ -76,10 +77,10 @@ partial class Program
             var changed = current.Keys.Union(inputs.Keys).Where(path =>
                 !current.TryGetValue(path, out var stamp) || !inputs.TryGetValue(path, out var previous) ||
                 stamp != previous).ToArray();
-            var csharp = changed.Any(path => settings.Projects.Any(project =>
+            buildPending |= changed.Any(path => settings.Projects.Any(project =>
                 path.StartsWith(Path.GetDirectoryName(project)! + Path.DirectorySeparatorChar,
                     StringComparison.Ordinal)));
-            try { WatchCycle(settings, editor, cycle, csharp); }
+            try { WatchCycle(settings, editor, cycle, ref buildPending); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 Console.Error.WriteLine("Watch cycle " + cycle + " failed: " + error.Message);
@@ -254,18 +255,20 @@ partial class Program
     /// Runs one cycle and prints its report; true when every proof verified or names no theorem. A failed build
     /// makes every proof stale and deletes its certificate, so no result of an earlier build stays green.
     /// </summary>
-    static bool WatchCycle(WatchSettings settings, string editor, int cycle, bool build)
+    static bool WatchCycle(WatchSettings settings, string editor, int cycle, ref bool buildPending)
     {
         var clock = Stopwatch.StartNew();
         var root = settings.Root;
         var selections = EditorSelections(editor);
         var results = new List<WatchResult>();
-        var buildErrors = build ? BuildProjects(settings) : [];
+        var buildErrors = buildPending ? BuildProjects(settings) : [];
+        // A failed build must block verification on later proof saves until the projects build again.
+        buildPending = buildErrors.Length > 0;
         var refreshed = new List<string>();
         var scratch = new List<string>();
         try
         {
-            if (buildErrors.Length > 0)
+            if (buildPending)
             {
                 foreach (var (key, selection) in selections)
                     foreach (var proof in selection.Proofs)
