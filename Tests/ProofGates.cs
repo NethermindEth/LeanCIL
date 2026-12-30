@@ -493,6 +493,12 @@ void CheckProjectGate()
             "Project failure retained an earlier result or lacked its diagnostic", row);
     }
     var timestamp = File.GetLastWriteTimeUtc(source);
+    File.WriteAllText(certificate, verified.GetRawText());
+    File.WriteAllText(source, implementation.Replace("left + right", "left - right"));
+    File.SetLastWriteTimeUtc(source, timestamp);
+    var wrong = Direct(1);
+    Expect(Text(wrong, "stage") == "proof checking" && Text(wrong, "extraction") == "extracted" &&
+        !File.Exists(certificate), "Changed implementation kept a certificate", wrong);
     File.AppendAllText(source, "\n#error Invalid implementation\n");
     File.SetLastWriteTimeUtc(source, timestamp);
     BuildFailure("Invalid implementation");
@@ -501,6 +507,11 @@ void CheckProjectGate()
     BuildFailure("could not evaluate");
     File.WriteAllText(project, projectText.Replace("net11.0", "net10.0"));
     BuildFailure("net11.0");
+    File.WriteAllText(project, projectText.Replace("TargetFramework", "TargetFrameworks")
+        .Replace("net11.0", "net10.0;net11.0"));
+    BuildFailure("single TargetFramework");
+    File.WriteAllText(project, "<Project />");
+    BuildFailure("SDK-style");
     File.WriteAllText(project, projectText.Replace("</Project>",
         """<ItemGroup><ProjectReference Include="Other.csproj" /></ItemGroup></Project>"""));
     BuildFailure("ProjectReference");
@@ -518,10 +529,21 @@ void CheckProjectGate()
     Invalid(project, "--theorem", "--method", method, "--proof", proof);
     Invalid(project, "--method", "--theorem", theorem, "--proof", proof);
     Invalid(project, "--proof", "--method", method, "--theorem", theorem);
+    foreach (var invalid in new[] { Path.GetPathRoot(proof)!, Path.Combine(package, "a"), project, package })
+        Invalid(project, ".lean source", "--method", method, "--proof", invalid, "--theorem", theorem);
+    Invalid(project, "Lake package", "--method", method, "--proof",
+        Path.Combine(Path.GetPathRoot(proof)!, "AbsentPackage", "First.lean"), "--theorem", theorem);
     Invalid(project, "duplicate option", [.. Options(theorem), "--proof", proof]);
     Invalid(project, "duplicate option", [.. Options(theorem), "--theorem", theorem]);
     Invalid(project, "manifest", [.. Options(theorem), "--plan", "2"]);
     Invalid(manifest, ".csproj", "--proof", proof);
+    var missing = Path.Combine(library, "absent");
+    Invalid(Path.Combine(missing, "Library.csproj"), "Project not found", Options(theorem));
+    Expect(!Directory.Exists(missing), "A mistyped project created its parent directory");
+    File.WriteAllText(certificate, verified.GetRawText());
+    File.Delete(project);
+    Invalid(project, "Project not found", Options(theorem));
+    Expect(!File.Exists(certificate), "The missing project kept its earlier certificate");
     Console.WriteLine("PASS direct project gate isolates the build and clears stale certificates on failure");
 }
 

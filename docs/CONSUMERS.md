@@ -23,7 +23,11 @@ commands and their output are in the [CLI reference](CLI.md).
 | Verify a caller against published contracts | [Published contract imports](#published-contract-imports) |
 | Write consumer proofs with `bind_entry`, static spans and snapshot walks | [Consumer proof API conventions](#consumer-proof-api-conventions) |
 
-## Run a project proof
+## Run a proof catalog
+
+Use `gates` with a project for one method or [a manifest](#run-a-manifest) for a catalog.
+
+### Run a project proof
 
 For one method and an existing [proof package](#consumer-proof-packages), pass the project,
 method signature, proof file and theorem directly to `gates` in one command.
@@ -46,10 +50,10 @@ profile and checks the named theorem as one production row. The project director
 reports its stage and leaves no certificate. Use separate checkouts for concurrent runs on
 the same project.
 
-The [verification options](#run-a-proof-catalog) include `--check` for compilation alone and
+The [verification options](#run-a-manifest) include `--check` for compilation alone and
 `--results` for a report. Use a manifest for custom profiles, selection, variants or planning.
 
-## Run a proof catalog
+### Run a manifest
 
 ```text
 leancil gates manifest.json [--method name] [--profile name] [--only id-prefix]...

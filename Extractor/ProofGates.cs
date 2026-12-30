@@ -303,7 +303,15 @@ partial class Program
             throw new ArgumentException("Profile selection, row filters and planning require a gate manifest.");
         var directory = Path.GetDirectoryName(project)!;
         var output = Path.Combine(directory, ".work", "leancil", Path.GetFileName(project));
+        var production = Path.Combine(output, "production");
+        if (!File.Exists(project))
+        {
+            ClearGateReports(production);
+            throw new ArgumentException("Project not found: " + CliPaths.Display(project));
+        }
         var proof = Path.GetFullPath(options.Proof);
+        if (Path.GetExtension(proof) != ".lean" || Directory.Exists(proof))
+            throw new ArgumentException("--proof requires a .lean source file.");
         var package = FindProofPackage(proof) ??
             throw new ArgumentException("Select a proof in a Lake package with lakefile.toml or lakefile.lean.");
         var build = new GateBuildPlan(project, null, new(StringComparer.OrdinalIgnoreCase)
@@ -313,7 +321,7 @@ partial class Program
         {
             Gate = "method", Profile = profile, ExtractionProfile = profile, Variant = "production",
             Method = options.Method, Proof = Within(package, proof), Theorem = options.Theorem,
-            Expect = "verified", Output = Path.Combine(output, "production"), Build = build, Assembly = null,
+            Expect = "verified", Output = production, Build = build, Assembly = null,
             InitializedTypes = null, TypeArguments = null, Pin = null, ExpectedProgram = null, ProgramOf = null,
             Statement = null, RefutationProof = null, RefutationTheorem = null, Generated = [],
             Imports = [], ImportFiles = [], References = [], Inputs = []
@@ -435,6 +443,17 @@ partial class Program
     static bool OnlySelects(string prefix, GateRow row) =>
         row.Name == prefix || row.Name.StartsWith(prefix + "/", StringComparison.Ordinal);
 
+    /// <summary>A failed row must not keep a certificate or failure report from an earlier run.</summary>
+    static void ClearGateReports(string output)
+    {
+        if (!Directory.Exists(output)) return;
+        foreach (var name in new[] { "verified.json", FailureReports.FileName })
+        {
+            var path = Path.Combine(output, name);
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     /// <summary>
     /// Builds and extracts `selected` and the rows their program and statement comparisons need, once each, after
     /// removing each such row's earlier certificate and failure report.
@@ -450,10 +469,7 @@ partial class Program
         needed.UnionWith(selected);
         var prepared = gates.Rows.Where(row => needed.Contains(row) &&
             row.Extraction is null && row.ExtractionStatus is null && row.BuildStatus is null).ToList();
-        // A row that fails before verification must keep no certificate or failure report from an earlier run.
-        foreach (var row in prepared.Where(row => Directory.Exists(row.Output)))
-            foreach (var name in new[] { "verified.json", FailureReports.FileName })
-                if (File.Exists(Path.Combine(row.Output, name))) File.Delete(Path.Combine(row.Output, name));
+        foreach (var row in prepared) ClearGateReports(row.Output);
         BuildGateProjects(prepared);
         // Keep rows without an assembly in the plan. One missing DLL would force the entire batch to retry.
         if (planning) prepared.RemoveAll(row => !File.Exists(row.Assembly));
@@ -1291,6 +1307,16 @@ partial class Program
         }
     }
 
+    sealed record ProjectProperties(string UsingMicrosoftNETSdk, string TargetFramework, string TargetFrameworks,
+        string TargetFileName, string TargetPath);
+    sealed record ProjectItems(JsonElement[] ProjectReference);
+    sealed record ProjectEvaluation(ProjectProperties Properties, ProjectItems Items);
+    static readonly JsonSerializerOptions ProjectJson = new()
+    {
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true
+    };
+
     /// <summary>The direct gate accepts one .NET 11 SDK project and its evaluated Release output.</summary>
     static string ProjectAssembly(string project, string[] arguments, string output)
     {
@@ -1299,23 +1325,27 @@ partial class Program
             "-getItem:ProjectReference"], Path.GetDirectoryName(project), progress: "Evaluating " + project);
         if (result.Code != 0)
             throw new InvalidDataException("MSBuild could not evaluate the project.\n" + result.Output);
-        JsonElement evaluation;
-        try { evaluation = JsonSerializer.Deserialize<JsonElement>(result.Stdout); }
+        ProjectEvaluation evaluation;
+        try
+        {
+            evaluation = JsonSerializer.Deserialize<ProjectEvaluation>(result.Stdout, ProjectJson) ??
+                throw new JsonException("Missing MSBuild project properties.");
+        }
         catch (JsonException error)
         {
             throw new InvalidDataException("MSBuild did not return project properties.\n" + result.Output, error);
         }
-        var properties = evaluation.GetProperty("Properties");
-        string Property(string name) => properties.GetProperty(name).GetString()!;
-        if (!string.Equals(Property("UsingMicrosoftNETSdk"), "true", StringComparison.OrdinalIgnoreCase))
+        var properties = evaluation.Properties;
+        if (!properties.UsingMicrosoftNETSdk.Equals("true", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("A direct gate requires an SDK-style C# project.");
-        if (Property("TargetFrameworks").Length != 0 || Property("TargetFramework") != "net11.0")
+        if (properties.TargetFrameworks.Length != 0 ||
+            !properties.TargetFramework.Equals("net11.0", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("A direct gate requires a single TargetFramework of net11.0.");
-        if (evaluation.GetProperty("Items").GetProperty("ProjectReference").GetArrayLength() != 0)
+        if (evaluation.Items.ProjectReference.Length != 0)
             throw new InvalidDataException("Build projects with ProjectReference separately and use a gate manifest.");
-        string file = Property("TargetFileName");
+        string file = properties.TargetFileName;
         if (file != Path.GetFileName(file) || !file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
-            !GatePathComparer.Equals(Property("TargetPath"), Path.Combine(output, file)))
+            !GatePathComparer.Equals(properties.TargetPath, Path.Combine(output, file)))
             throw new InvalidDataException("Expected the project's TargetPath to name a DLL in the gate output.");
         return file;
     }
