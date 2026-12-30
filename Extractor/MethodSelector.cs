@@ -3,7 +3,7 @@ using Mono.Cecil;
 
 namespace Nethermind.LeanCIL;
 
-internal static class MethodSelector
+internal static partial class MethodSelector
 {
     static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
     {
@@ -15,12 +15,21 @@ internal static class MethodSelector
         ["string"] = "System.String", ["object"] = "System.Object", ["void"] = "System.Void"
     };
 
+    [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_.`/]*")]
+    private static partial Regex TypeName { get; }
+
+    [GeneratedRegex(@"`[0-9]+(?=\s*<)")]
+    private static partial Regex GenericArity { get; }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace { get; }
+
     static string NormalizeType(string type)
     {
-        var normalized = Regex.Replace(type.Trim(), @"[A-Za-z_][A-Za-z0-9_.`/]*",
+        var normalized = TypeName.Replace(type.Trim(),
             match => Aliases.GetValueOrDefault(match.Value, match.Value));
-        normalized = Regex.Replace(normalized, @"`[0-9]+(?=\s*<)", "");
-        return Regex.Replace(normalized, @"\s+", "");
+        normalized = GenericArity.Replace(normalized, "");
+        return Whitespace.Replace(normalized, "");
     }
 
     static string[] Parameters(string text)
@@ -58,10 +67,12 @@ internal static class MethodSelector
     /// <summary>A selector's declaring type, member name, optional return type and parameter types.</summary>
     internal readonly record struct Parsed(string Type, string Method, string? Return, string[] Parameters);
 
+    [GeneratedRegex(@"\A(?:(?<return>.+)\s+)?(?<type>[^\s:]+)\s*::\s*(?<method>[^\s():]+)\s*\((?<parameters>.*)\)\z")]
+    private static partial Regex SelectorSyntax { get; }
+
     internal static Parsed Parse(string selector)
     {
-        var syntax = Regex.Match(selector.Trim(),
-            @"\A(?:(?<return>.+)\s+)?(?<type>[^\s:]+)\s*::\s*(?<method>[^\s():]+)\s*\((?<parameters>.*)\)\z");
+        var syntax = SelectorSyntax.Match(selector.Trim());
         if (!syntax.Success)
             throw Rejections.Tag(Rejection.Selector, new ArgumentException("Malformed method selector. Use [return-type ]Type::Method(parameter-types)"));
         return new(syntax.Groups["type"].Value, syntax.Groups["method"].Value,

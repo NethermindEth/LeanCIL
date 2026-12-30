@@ -2,9 +2,10 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 /// <summary>Admit optional inputs from a trusted worker without relying on its checkout paths.</summary>
-internal static class ConsumerReuse
+internal static partial class ConsumerReuse
 {
-    static bool Digest(string text) => Regex.IsMatch(text, @"\A[0-9a-f]{64}\z");
+    [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
+    private static partial Regex DigestPattern { get; }
 
     static int Dotnet(string[] arguments)
     {
@@ -21,7 +22,7 @@ internal static class ConsumerReuse
     {
         run ??= Dotnet;
         var candidate = Path.Combine(temp, "candidate");
-        var restored = Digest(manifest) && Digest(archive) &&
+        var restored = DigestPattern.IsMatch(manifest) && DigestPattern.IsMatch(archive) &&
             run(["run", "--file", "scripts/LibraryArchive.cs", "-c", "Release", "--", "restore",
                 Path.Combine(temp, "cached-library"), candidate, manifest, archive]) == 0 &&
             run(["run", "--file", "scripts/PrepareLibrary.cs", "--", candidate, "--reuse", manifest]) == 0;
@@ -46,7 +47,7 @@ internal static class ConsumerReuse
         set(enabled, null);
         if (fresh || group == "audit" || digests.Length == 0) return;
         var keys = digests.Split(',');
-        if (directory.Length == 0 || directory.Contains(Path.PathSeparator) || !keys.All(Digest))
+        if (directory.Length == 0 || directory.Contains(Path.PathSeparator) || !keys.All(DigestPattern.IsMatch))
             throw new InvalidDataException("Expected a support directory and comma-separated SHA256 digests.");
         string Manifest(string digest) => Path.Combine(directory, digest + ".json");
         var present = keys.Where(key => File.Exists(Manifest(key))).ToArray();

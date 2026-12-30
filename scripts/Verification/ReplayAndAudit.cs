@@ -8,6 +8,12 @@ using System.Text.RegularExpressions;
 // Kernel replay, olean theorem/axiom auditing and extraction manifest checks.
 partial class Program
 {
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\z")]
+    private static partial Regex ContractModulePattern { get; }
+
+    [GeneratedRegex("[^A-Za-z0-9_]")]
+    private static partial Regex NonIdentifierCharacter { get; }
+
     string LeanExecutable => Path.Combine(Toolchain, "bin", OperatingSystem.IsWindows() ? "lean.exe" : "lean");
 
     // Pin the sysroot that `lake env` would supply, so direct Lean runs use the trusted toolchain.
@@ -757,7 +763,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             "StrictBinding", "BindingAudit"];
 
         internal static bool Name(string? value) => value is not null && !value.Split('.').Contains("_root_", StringComparer.Ordinal) &&
-            Regex.IsMatch(value, @"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\z");
+            ContractModulePattern.IsMatch(value);
 
         internal static bool Interface(string? value) => Name(value) && value!.Split('.')[0] is var root &&
             !ReservedRoots.Contains(root, StringComparer.OrdinalIgnoreCase) && !root.StartsWith("LeanCIL", StringComparison.OrdinalIgnoreCase);
@@ -789,8 +795,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             var type = member[..member.IndexOf("::", StringComparison.Ordinal)];
             type = type.Split('<')[0];
             type = type[(type.LastIndexOfAny(['.', '/']) + 1)..];
-            var readable = Regex.Replace(type + "_" + member[(member.IndexOf("::", StringComparison.Ordinal) + 2)..],
-                "[^A-Za-z0-9_]", "_");
+            var readable = NonIdentifierCharacter.Replace(
+                type + "_" + member[(member.IndexOf("::", StringComparison.Ordinal) + 2)..], "_");
             return (char.IsAsciiLetter(readable[0]) ? "" : "M") + readable + "_" + digest;
         }
 

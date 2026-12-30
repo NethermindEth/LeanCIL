@@ -23,6 +23,7 @@ using Mono.Cecil.Cil;
 CheckContractSpineScaling();
 CheckProcessInitDiagnostics();
 CheckGateClaims();
+CheckOutlineParameters();
 if (args is ["--spine-only"]) return;
 
 // One fixture project builds every case of `First` from its FixtureCase property; `Second` is a prebuilt
@@ -1494,6 +1495,16 @@ static void CheckProcessInitDiagnostics()
             throw new InvalidOperationException($"Missing 0xC0000142 diagnostic for {name}:\n{text}");
     }
     Console.WriteLine("PASS CLI diagnostics classify 0xC0000142 process-init failures distinctly");
+}
+
+static void CheckOutlineParameters()
+{
+    static bool UsesX(string term) =>
+        IdentityExtractor::Nethermind.LeanCIL.ProofOutline.MentionsParameter(term, "x");
+    if (!UsesX("(x + 1)") || !UsesX("x.field") || !UsesX("obj.x + x") ||
+        UsesX("x1") || UsesX("_x") || UsesX("obj.x") || UsesX("x_value"))
+        throw new InvalidOperationException("An outline parameter must match a whole, unqualified name.");
+    Console.WriteLine("PASS outline parameter names distinguish fields and longer binders");
 }
 
 // A gate's theorem must state a contract's Holds of the extracted program at the entry method the gate names.

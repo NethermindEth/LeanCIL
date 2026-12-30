@@ -8,7 +8,7 @@ namespace Nethermind.LeanCIL;
 
 // Local names and source locations from a matching portable PDB. They only locate: nothing in
 // Extracted.lean depends on them, and a missing or mismatched PDB leaves extraction unchanged.
-internal static class Symbols
+internal static partial class Symbols
 {
     /// <summary>A portable PDB's bytes and their SHA-256.</summary>
     internal sealed record PdbFile(byte[] Bytes, string Sha256)
@@ -64,13 +64,16 @@ internal static class Symbols
         return point is null ? null : $"{file(point.Document.Url)}:{point.StartLine}:{point.StartColumn}";
     }
 
+    [GeneratedRegex(@"\bIL_([0-9a-f]{4,})\b")]
+    private static partial Regex OffsetLabel { get; }
+
+    internal static int? InstructionOffset(string message) => OffsetLabel.Match(message) is { Success: true } label
+        ? Convert.ToInt32(label.Groups[1].Value, 16) : null;
+
     // `InMethod` appends this to instruction errors, whose messages carry Cecil's `IL_xxxx` label.
-    internal static string? Locate(MethodDefinition method, string message)
-    {
-        var label = Regex.Match(message, @"\bIL_([0-9a-f]{4,})\b");
-        return label.Success && Location(method, Convert.ToInt32(label.Groups[1].Value, 16), Path.GetFileName) is { } at
+    internal static string? Locate(MethodDefinition method, string message) =>
+        InstructionOffset(message) is int offset && Location(method, offset, Path.GetFileName) is { } at
             ? "\n  Source: " + at : null;
-    }
 
     internal static string Emit(MethodDefinition[] methods, string origin)
     {

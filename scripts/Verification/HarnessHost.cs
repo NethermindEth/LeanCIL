@@ -7,6 +7,12 @@ using System.Text.RegularExpressions;
 // Host configuration and fixture management for file-based verification scripts.
 partial class Program
 {
+    [GeneratedRegex(@"(?m)^[\t ]*#:project\b")]
+    private static partial Regex ProjectDirective { get; }
+
+    [GeneratedRegex(@"(?m)^[\t ]*#:include\s+([^\r\n]+)")]
+    private static partial Regex IncludeDirective { get; }
+
     static bool IsToolMode => false;
 
     // Settable so a test can stand a few modules in for the framework; the tool's root is fixed.
@@ -93,8 +99,8 @@ partial class Program
             if (Path.GetExtension(path) != ".cs") return;
             var source = File.ReadAllText(path);
             // Project references bring in an MSBuild graph not described by file-app includes.
-            if (Regex.IsMatch(source, @"(?m)^[\t ]*#:project\b")) supported = false;
-            foreach (Match include in Regex.Matches(source, @"(?m)^[\t ]*#:include\s+([^\r\n]+)"))
+            if (ProjectDirective.IsMatch(source)) supported = false;
+            foreach (Match include in IncludeDirective.Matches(source))
                 Add(Path.Combine(Path.GetDirectoryName(path)!, include.Groups[1].Value.Trim()));
         }
         Add(At(script));

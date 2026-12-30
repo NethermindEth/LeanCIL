@@ -5,6 +5,9 @@ using System.Text.RegularExpressions;
 
 partial class Program
 {
+    [GeneratedRegex(@"^import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)[ \t]*\r?$", RegexOptions.Multiline)]
+    private static partial Regex BatchImportPattern { get; }
+
     // Only generated, namespace-relative fixtures belong here. Arbitrary consumer
     // proofs keep their original module environment through Verify.
     // Assembly overrides the batch assembly for fixtures generated from a modified copy.
@@ -49,7 +52,7 @@ partial class Program
             throw new ArgumentException("Batch outputs must be distinct");
         foreach (var request in requests)
         {
-            if (!Regex.IsMatch(request.Theorem, @"\A[A-Za-z_][A-Za-z0-9_.]*\z"))
+            if (!TheoremNamePattern.IsMatch(request.Theorem))
                 throw new ArgumentException("Invalid theorem name");
             Directory.CreateDirectory(request.Output);
             File.Delete(Path.Combine(request.Output, "verified.json"));
@@ -61,12 +64,12 @@ partial class Program
         var imports = new SortedSet<string>(StringComparer.Ordinal);
         string Body(string source)
         {
-            return Regex.Replace(source, @"^import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)[ \t]*\r?$", match =>
+            return BatchImportPattern.Replace(source, match =>
             {
                 var module = match.Groups[1].Value;
                 if (module is not ("Extracted" or "ExtractedSymbols")) imports.Add(module);
                 return "";
-            }, RegexOptions.Multiline);
+            });
         }
         var bodies = new string[requests.Count];
         var hashes = new string[requests.Count];

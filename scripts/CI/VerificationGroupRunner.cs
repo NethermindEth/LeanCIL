@@ -3,13 +3,16 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 /// <summary>Runs independent suites sequentially, retaining every failure and each suite's own cache.</summary>
-internal static class VerificationGroupRunner
+internal static partial class VerificationGroupRunner
 {
+    [GeneratedRegex(@"\A[a-z]+(?:-[a-z]+)*\z")]
+    private static partial Regex SuiteName { get; }
+
     internal static async Task<int> Run(string[] command, string[] suites, string artifacts)
     {
         var invalidSuites = suites.Length == 0 ||
             suites.Distinct(StringComparer.Ordinal).Count() != suites.Length ||
-            suites.Any(suite => !Regex.IsMatch(suite, "\\A[a-z]+(?:-[a-z]+)*\\z"));
+            suites.Any(suite => !SuiteName.IsMatch(suite));
         if (command.Length == 0 || invalidSuites)
             throw new ArgumentException("Expected a command and distinct suite names");
         artifacts = Path.GetFullPath(artifacts);

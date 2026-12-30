@@ -4,6 +4,18 @@ using System.Text.RegularExpressions;
 
 partial class Program
 {
+    [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
+    private static partial Regex ReleaseKeyPattern { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z")]
+    private static partial Regex ReleaseTagPattern { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*\z")]
+    private static partial Regex ReleaseRepositoryPattern { get; }
+
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex ReleaseCommitPattern { get; }
+
     static readonly string[] ReleaseRuntimes = ["linux-x64", "win-x64", "osx-arm64"];
 
     sealed record ReleasePlan(string Source, string Tag, string Version, bool MainPush, bool Publish)
@@ -13,13 +25,13 @@ partial class Program
 
         public static ReleasePlan For(string key, string reference, string trigger, string? input)
         {
-            if (!Regex.IsMatch(key, @"\A[0-9a-f]{64}\z")) throw new InvalidDataException("Invalid source key.");
+            if (!ReleaseKeyPattern.IsMatch(key)) throw new InvalidDataException("Invalid source key.");
             var tagged = reference.StartsWith("refs/tags/v", StringComparison.Ordinal);
             var main = reference == "refs/heads/main" && trigger == "push";
             var tag = tagged ? reference["refs/tags/".Length..] : main ? MainReleaseTag(key) :
                 string.IsNullOrEmpty(input) ? "v0.0.0-manual" : input;
             var version = main ? "0.1.0-main." + key[..12] : tag.StartsWith('v') ? tag[1..] : tag;
-            if (version.Length == 0 || !Regex.IsMatch(tag, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+            if (version.Length == 0 || !ReleaseTagPattern.IsMatch(tag))
                 throw new InvalidDataException("Invalid release tag or package version.");
             return new(key, tag, version, main, tagged || main);
         }
@@ -43,7 +55,7 @@ partial class Program
                 var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(
                     File.ReadAllText(descriptor.FullName), Json);
                 if (asset?.Tag != Tag || asset.LibraryKey == null ||
-                    !Regex.IsMatch(asset.LibraryKey, @"\A[0-9a-f]{64}\z") ||
+                    !ReleaseKeyPattern.IsMatch(asset.LibraryKey) ||
                     !ValidReleaseAsset(asset, asset.LibraryKey, runtime))
                     throw new InvalidDataException("Invalid release descriptor for " + runtime);
                 var archive = new FileInfo(Path.Combine(directory, asset.Archive));
@@ -75,7 +87,7 @@ partial class Program
 
         public GitHubReleases(string repository, string token, HttpMessageHandler handler)
         {
-            if (!Regex.IsMatch(repository, @"\A[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*\z"))
+            if (!ReleaseRepositoryPattern.IsMatch(repository))
                 throw new InvalidDataException("Invalid release repository.");
             this.repository = repository;
             client = new HttpClient(handler)
@@ -236,7 +248,7 @@ partial class Program
 
         public async Task Publish(ReleasePlan plan, string commit, FileInfo[] files)
         {
-            if (!plan.Publish || !Regex.IsMatch(commit, @"\A[0-9a-f]{40}\z"))
+            if (!plan.Publish || !ReleaseCommitPattern.IsMatch(commit))
                 throw new InvalidDataException("Invalid release ref or commit.");
             var (id, draft, publish) = await Destination(plan, commit);
             var assets = await Assets(id);

@@ -1166,7 +1166,7 @@ partial class Program
     static void CheckBuildProperties(string owner, Dictionary<string, string>? properties)
     {
         foreach (var (name, value) in properties ?? [])
-            if (!Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*\z") || ReservedBuildProperties.Contains(name) ||
+            if (!SimpleIdentifierPattern.IsMatch(name) || ReservedBuildProperties.Contains(name) ||
                 value is null || value.IndexOfAny([';', ',', '%', '"', '\r', '\n']) >= 0)
                 throw new InvalidDataException($"Invalid build property {name} of {owner}: names are MSBuild " +
                     "identifiers other than the output paths the tool sets, and values hold no ; , % or quote.");
@@ -1658,8 +1658,10 @@ partial class Program
     /// <summary>A name the audit encodes as its components, written with dots.</summary>
     static string Dotted(JsonElement name) => string.Join('.', name.EnumerateArray().Select(part => part.ToString()));
 
-    static bool SafeGateName(string? name) => name is not (null or "" or "." or "..") &&
-        Regex.IsMatch(name, @"\A[A-Za-z0-9_.-]+\z");
+    [GeneratedRegex(@"\A[A-Za-z0-9_.-]+\z")]
+    private static partial Regex GateNamePattern { get; }
+
+    static bool SafeGateName(string? name) => name is not (null or "" or "." or "..") && GateNamePattern.IsMatch(name);
 
     /// <summary>Whether `path` is `directory` or lies under it.</summary>
     static bool Under(string path, string directory)

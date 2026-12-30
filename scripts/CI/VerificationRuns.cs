@@ -6,8 +6,11 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 /// <summary>Finds artifacts of the verification workflow by commit and producer job.</summary>
-internal sealed class VerificationRuns(string repository, string workflow, Action<string> warning)
+internal sealed partial class VerificationRuns(string repository, string workflow, Action<string> warning)
 {
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex RevisionPattern { get; }
+
     internal const int RunsPerCommit = 10;
 
     /// <summary>Resolve the run's checkout or its first parent for donor and proof cost lookup.</summary>
@@ -21,7 +24,7 @@ internal sealed class VerificationRuns(string repository, string workflow, Actio
         using var process = Process.Start(start) ?? throw new IOException("Could not start Git.");
         var sha = process.StandardOutput.ReadToEnd().Trim();
         process.WaitForExit();
-        if (process.ExitCode != 0 || !Regex.IsMatch(sha, @"\A[0-9a-f]{40}\z"))
+        if (process.ExitCode != 0 || !RevisionPattern.IsMatch(sha))
             throw new InvalidDataException("Could not resolve " + revision);
         return sha;
     }
@@ -34,7 +37,7 @@ internal sealed class VerificationRuns(string repository, string workflow, Actio
     string RunPath(long run) => $"repos/{repository}/actions/runs/{run}";
 
     // An empty or abbreviated commit would match unrelated runs instead of none.
-    internal IEnumerable<long> Runs(string commit, string filter) => Regex.IsMatch(commit, "^[0-9a-f]{40}$")
+    internal IEnumerable<long> Runs(string commit, string filter) => RevisionPattern.IsMatch(commit)
         ? CertifiedLibraryDonor.Available("Commit " + commit, () =>
             Api($"repos/{repository}/actions/workflows/{workflow}/runs?per_page={RunsPerCommit}" +
                 $"&head_sha={commit}{filter}").GetProperty("workflow_runs").EnumerateArray()

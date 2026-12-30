@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 
 namespace Nethermind.LeanCIL;
 
@@ -43,7 +42,7 @@ internal sealed record ContractInterface(int Schema, int SemanticsVersion, int F
     };
 
     internal static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-    internal static bool Digest(string value) => value is not null && Regex.IsMatch(value, @"\A[0-9a-f]{64}\z");
+    internal static bool Digest(string value) => value is not null && global::Program.Sha256Pattern.IsMatch(value);
     internal static bool Constant(string value) => global::Program.ContractModules.Name(value);
     internal static bool ModuleName(string value) => global::Program.ContractModules.Interface(value);
 

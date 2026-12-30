@@ -343,17 +343,13 @@ internal static partial class Blockers
     internal static Site SiteOf(MetadataValidation.Blocked failure)
     {
         var message = failure.Error.Message;
-        int? offset = failure.At?.Offset ?? (OffsetLabel.Match(message) is { Success: true } label
-            ? Convert.ToInt32(label.Groups[1].Value, 16) : null);
+        int? offset = failure.At?.Offset ?? Symbols.InstructionOffset(message);
         return new(failure.Method.FullName, offset, failure.At?.ToString(),
             offset is int at ? Symbols.Location(failure.Method, at, Path.GetFileName) : null, message);
     }
 
     [GeneratedRegex(@"\bIL_[0-9a-f]{4,}: ")]
     private static partial Regex SiteLabel { get; }
-
-    [GeneratedRegex(@"\bIL_([0-9a-f]{4,})\b")]
-    private static partial Regex OffsetLabel { get; }
 
     /// <summary>One manifest entry borrows the report's pinned modules until its operands are restored.</summary>
     internal sealed class EntryExtraction(PinnedAssemblies pins, string assemblyPath, string? symbols)
@@ -458,7 +454,9 @@ internal static partial class Blockers
         return text.ToString();
     }
 
+    [GeneratedRegex(@"\b(?:[A-Za-z_]\w*\.)+(?=[A-Za-z_])")]
+    private static partial Regex TypeQualifier { get; }
+
     // `Type::Method(parameters)` without the return type or namespaces, for readable chains.
-    static string Short(string signature) =>
-        Regex.Replace(signature[(signature.IndexOf(' ') + 1)..], @"\b(?:[A-Za-z_]\w*\.)+(?=[A-Za-z_])", "");
+    static string Short(string signature) => TypeQualifier.Replace(signature[(signature.IndexOf(' ') + 1)..], "");
 }

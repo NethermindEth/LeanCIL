@@ -3,12 +3,39 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 // Conservative suite ownership: unknown/shared inputs select every suite.
-internal static class VerificationSelection
+internal static partial class VerificationSelection
 {
+    [GeneratedRegex(@"<Compile Include=""\.\./([^""]+\.cs)""")]
+    private static partial Regex LinkedSource { get; }
+
+    [GeneratedRegex(@"""((?:Tests|Examples)/[^""{}\n]+\.(?:cs|lean(?:\.in)?))""")]
+    private static partial Regex FixturePath { get; }
+
+    [GeneratedRegex(@"""(Examples/Proofs/[^""\n]*\{[^""\n]+\.lean)""")]
+    private static partial Regex ProofPath { get; }
+
+    [GeneratedRegex(@"^import\s+([\w.]+)", RegexOptions.Multiline)]
+    private static partial Regex Import { get; }
+
+    [GeneratedRegex(@"^\s*import\s+((?:CIL|StrictBinding)(?:\.[\w]+)*)", RegexOptions.Multiline)]
+    private static partial Regex EmbeddedImport { get; }
+
+    [GeneratedRegex(@"""(Tests\.[\w.]+)""")]
+    private static partial Regex TestName { get; }
+
+    [GeneratedRegex(@"^#:include\s+(\S+)", RegexOptions.Multiline)]
+    private static partial Regex IncludeDirective { get; }
+
+    [GeneratedRegex(@"(Examples/[\w./-]+\.(?:lean|cs))")]
+    private static partial Regex ExampleInput { get; }
+
+    [GeneratedRegex(@"\{[^}]+\}")]
+    private static partial Regex Interpolation { get; }
+
     internal static string Root { get; } = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Source())!, "..", ".."));
     static string Source([CallerFilePath] string path = "") => path;
-    static IEnumerable<string> Matches(string text, string pattern, RegexOptions options = RegexOptions.None) =>
-        Regex.Matches(text, pattern, options).Select(match => match.Groups[1].Value);
+    static IEnumerable<string> Matches(string text, Regex pattern) =>
+        pattern.Matches(text).Select(match => match.Groups[1].Value);
     static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 
     internal sealed record RunDurations(string WorkflowRun, Dictionary<string, double> Suites,
@@ -193,7 +220,7 @@ internal static class VerificationSelection
         inputs["blockers"].UnionWith(["Tests/SelfAdmissionBaseline.txt", "Tests/ExampleAdmissionBaseline.txt"]);
         inputs["blockers"].UnionWith(["Tests/HoleCorpus.cs", "Tests/HoleCorpusBaseline.txt"]);
         inputs["blockers"].UnionWith(Matches(File.ReadAllText(Path.Combine(root, "Extractor/Extractor.csproj")),
-            @"<Compile Include=""\.\./([^""]+\.cs)""").Select(path => path.Replace('\\', '/')));
+            LinkedSource).Select(path => path.Replace('\\', '/')));
 
         // Each suite owns its transitive inputs. Shared files have the same direct references in this checkout.
         var referencesByPath = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -214,6 +241,35 @@ internal static class VerificationSelection
         return inputs;
     }
 
+    // Only a star is special. It may match an empty string but cannot span a directory separator.
+    internal static bool MatchesProofPath(string glob, string path)
+    {
+        var segments = path.Split('/');
+        var patterns = glob.Split('/');
+        if (segments.Length != patterns.Length) return false;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var segment = segments[i];
+            var parts = patterns[i].Split('*');
+            if (parts.Length == 1)
+            {
+                if (parts[0] != segment) return false;
+                continue;
+            }
+            if (!segment.StartsWith(parts[0], StringComparison.Ordinal) ||
+                !segment.EndsWith(parts[^1], StringComparison.Ordinal)) return false;
+            var position = parts[0].Length;
+            for (var j = 1; j < parts.Length - 1; j++)
+            {
+                var match = segment.IndexOf(parts[j], position, StringComparison.Ordinal);
+                if (match < 0) return false;
+                position = match + parts[j].Length;
+            }
+            if (position > segment.Length - parts[^1].Length) return false;
+        }
+        return true;
+    }
+
     static HashSet<string> DirectReferences(string root, string path)
     {
         // Registries name every fixture; including their types does not execute those fixtures.
@@ -222,30 +278,29 @@ internal static class VerificationSelection
         if (!File.Exists(source)) return [];
         var text = File.ReadAllText(source);
         var references = new HashSet<string>(
-            Matches(text, @"""((?:Tests|Examples)/[^""{}\n]+\.(?:cs|lean(?:\.in)?))"""), StringComparer.Ordinal);
-        foreach (var pattern in Matches(text, @"""(Examples/Proofs/[^""\n]*\{[^""\n]+\.lean)"""))
+            Matches(text, FixturePath), StringComparer.Ordinal);
+        foreach (var pattern in Matches(text, ProofPath))
         {
-            var glob = Regex.Replace(pattern, @"\{[^}]+\}", "*");
-            var matcher = new Regex(@"\A" + Regex.Escape(glob).Replace(@"\*", "[^/]*") + @"\z");
-            foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "Examples/Proofs"), "*.lean", SearchOption.AllDirectories))
+            var glob = Interpolation.Replace(pattern, "*");
+            var proofs = Path.Combine(root, "Examples/Proofs");
+            foreach (var file in Directory.EnumerateFiles(proofs, "*.lean", SearchOption.AllDirectories))
             {
                 var relative = Relative(root, file);
-                if (matcher.IsMatch(relative)) references.Add(relative);
+                if (MatchesProofPath(glob, relative)) references.Add(relative);
             }
         }
-        references.UnionWith(Matches(text, @"^import\s+([\w.]+)", RegexOptions.Multiline)
+        references.UnionWith(Matches(text, Import)
             .Select(name => name.Replace('.', '/') + ".lean"));
         if (path.EndsWith(".cs", StringComparison.Ordinal) &&
             (path.StartsWith("Tests/", StringComparison.Ordinal) ||
                 path.StartsWith("Examples/", StringComparison.Ordinal)))
         {
-            references.UnionWith(Matches(text, @"^\s*import\s+((?:CIL|StrictBinding)(?:\.[\w]+)*)",
-                    RegexOptions.Multiline)
+            references.UnionWith(Matches(text, EmbeddedImport)
                 .Select(name => name.Replace('.', '/') + ".lean"));
         }
-        references.UnionWith(Matches(text, @"""(Tests\.[\w.]+)""")
+        references.UnionWith(Matches(text, TestName)
             .Select(name => name.Replace('.', '/') + ".lean"));
-        foreach (var include in Matches(text, @"^#:include\s+(\S+)", RegexOptions.Multiline))
+        foreach (var include in Matches(text, IncludeDirective))
         {
             var relative = Relative(root, Path.GetFullPath(include, Path.GetDirectoryName(source)!));
             if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith("../", StringComparison.Ordinal))
@@ -260,7 +315,7 @@ internal static class VerificationSelection
         Documentation.Documents(root).SelectMany(path => Documentation.Read(root, path).Walkthrough)
             .Where(block => block.Kind is WalkthroughKind.Run or WalkthroughKind.RunFails)
             .SelectMany(block => Documentation.CommandLines(block))
-            .SelectMany(entry => Matches(entry.Command, @"(Examples/[\w./-]+\.(?:lean|cs))"));
+            .SelectMany(entry => Matches(entry.Command, ExampleInput));
 
     // Modules reachable from the default `CIL` import, extracted files, the auditor or observation hooks.
     // Any other existing `.lean` module under `CIL/` is opt-in and only reaches suites that import it.
@@ -331,7 +386,7 @@ internal static class VerificationSelection
         while (pending.TryPop(out var path))
         {
             var text = File.ReadAllText(Path.Combine(root, path));
-            foreach (var module in Matches(text, @"^import\s+([\w.]+)", RegexOptions.Multiline))
+            foreach (var module in Matches(text, Import))
             {
                 var target = module.Replace('.', '/') + ".lean";
                 if ((target == "CIL.lean" || target.StartsWith("CIL/", StringComparison.Ordinal)) &&

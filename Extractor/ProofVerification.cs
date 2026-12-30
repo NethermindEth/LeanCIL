@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Nethermind.LeanCIL;
 
 // Share the same fresh-build and theorem-audit implementation as the test scripts.
@@ -55,8 +54,7 @@ partial class Program
     }
 
     /// <summary>LeanCIL's own example and test modules, which the tool does not ship.</summary>
-    static HashSet<string> RepositoryModules() => [.. Regex.Matches(File.ReadAllText(At("lakefile.toml")),
-            @"^\[\[lean_lib\]\]\r?\nname = ""([^""]+)""", RegexOptions.Multiline)
+    static HashSet<string> RepositoryModules() => [.. LeanLibraryPattern.Matches(File.ReadAllText(At("lakefile.toml")))
         .Select(match => match.Groups[1].Value).Where(name => name is not ("CIL" or "StrictBinding")),
         "Examples.Support"];
 
@@ -222,7 +220,7 @@ partial class Program
             var stage = "proof selection";
             try
             {
-                if (!Regex.IsMatch(request.theorem, @"\A[A-Za-z_][A-Za-z0-9_.]*\z"))
+                if (!TheoremNamePattern.IsMatch(request.theorem))
                     throw new ArgumentException("Invalid theorem name");
                 if (!File.Exists(proofs[i]))
                     throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proofs[i])}", proofs[i]);
@@ -553,7 +551,7 @@ partial class Program
             FailureReports.Delete(output);
             proof ??= Path.Combine(output, "Proof.lean");
             theorem ??= "ExampleProof.correctness";
-            if (!Regex.IsMatch(theorem, @"\A[A-Za-z_][A-Za-z0-9_.]*\z"))
+            if (!TheoremNamePattern.IsMatch(theorem))
                 throw new ArgumentException("Invalid theorem name");
             if (!File.Exists(proof))
                 throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proof)}", proof);

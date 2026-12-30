@@ -387,6 +387,16 @@ void CheckSources()
     var requested = new ConsumerArtifacts.Library(80, 105, manifest, archive);
     Expect(found.Library == requested && found.Support is { Run: 80, Ids: [106, 107] } &&
         found.Support.Digests.SequenceEqual([first, second]), "trusted artifact names bind both digests and support");
+    Expect(lookup.Find(90, ".*", true, true) is { Library: null, Support: null },
+        "metacharacters in the key cannot match unrelated artifacts");
+    var originalLibrary = library;
+    var originalSupport = support;
+    library = library.Replace(key, "a.[b]+");
+    support = support.Replace(key, "a.[b]+");
+    Expect(lookup.Find(90, "a.[b]+", true, true) is { Library.Id: 105, Support.Ids: [106, 107] },
+        "library and support names accept the exact literal key");
+    library = originalLibrary;
+    support = originalSupport;
     recent = support + "1-" + second;
     Expect(lookup.Find(90, key, true, true) is { Library.Run: 80, Support: { Run: 81, Ids: [201] } },
         "newer support keeps the older library without mixing support attempts");

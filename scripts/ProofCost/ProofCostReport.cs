@@ -13,6 +13,9 @@ using System.Text.RegularExpressions;
 // Only reproducible measures decide the result; elapsed times are carried for the reader.
 internal static partial class ProofCostReport
 {
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex CommitPattern { get; }
+
     internal const int Schema = 1;
     internal const string ModuleKind = "module";
     internal const string ModuleRow = "(module)";
@@ -909,14 +912,14 @@ internal static partial class ProofCostReport
 
     internal static string[] ComparisonCommits(string mergeBase, string directory)
     {
-        if (!Regex.IsMatch(mergeBase, "^[0-9a-f]{40}$"))
+        if (!CommitPattern.IsMatch(mergeBase))
             throw new ArgumentException("Expected a full merge base commit");
         var history = Execute(["git", "rev-list", "--first-parent", $"--max-count={MaximumAncestors + 1}",
             mergeBase], directory);
         var commits = history.Output.Split('\n',
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (history.Code != 0 || commits.FirstOrDefault() != mergeBase ||
-            commits.Any(commit => !Regex.IsMatch(commit, "^[0-9a-f]{40}$")))
+            commits.Any(commit => !CommitPattern.IsMatch(commit)))
             throw new InvalidOperationException("Could not read the first-parent history of " + mergeBase);
         return commits;
     }

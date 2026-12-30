@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Nethermind.LeanCIL;
 
@@ -6,12 +7,15 @@ namespace Nethermind.LeanCIL;
 internal sealed record ContractBundleManifest(int Schema, SortedDictionary<string, string> Files, JsonElement Exports,
     string FrameworkKey, string LeanCilRevision);
 
-internal static class ContractSourceBundle
+internal static partial class ContractSourceBundle
 {
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex RevisionPattern { get; }
+
     internal static string Publish(string destination, SortedDictionary<string, string> sources,
         SortedDictionary<string, string> expected, JsonElement exports, string frameworkKey, string revision)
     {
-        if (!ContractInterface.Digest(frameworkKey) || !System.Text.RegularExpressions.Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
+        if (!ContractInterface.Digest(frameworkKey) || !RevisionPattern.IsMatch(revision))
             throw new InvalidDataException("Contract bundles require a framework key and a full leancil revision.");
         Directory.CreateDirectory(destination);
         string staging = Path.Combine(destination, ".staging-" + Guid.NewGuid().ToString("N"));
@@ -59,8 +63,9 @@ internal static class ContractSourceBundle
             throw new InvalidDataException("Contract source bundle manifest digest mismatch.");
         ContractBundleManifest manifest = JsonSerializer.Deserialize<ContractBundleManifest>(bytes, ContractExportManifest.Json)
             ?? throw new InvalidDataException("Missing contract source bundle manifest.");
-        if (manifest.Schema != 1 || manifest.Files is null || manifest.Files.Count == 0 || !ContractInterface.Digest(manifest.FrameworkKey) ||
-            manifest.LeanCilRevision is null || !System.Text.RegularExpressions.Regex.IsMatch(manifest.LeanCilRevision, @"\A[0-9a-f]{40}\z"))
+        if (manifest.Schema != 1 || manifest.Files is null || manifest.Files.Count == 0 ||
+            !ContractInterface.Digest(manifest.FrameworkKey) || manifest.LeanCilRevision is null ||
+            !RevisionPattern.IsMatch(manifest.LeanCilRevision))
             throw new InvalidDataException("Invalid contract source bundle manifest.");
         foreach ((string relative, string hash) in manifest.Files)
         {

@@ -10,6 +10,15 @@ using System.Text.RegularExpressions;
 // Certified Lean library cache, pinning, retention, eviction and session setup.
 partial class Program
 {
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z")]
+    private static partial Regex LibraryTagPattern { get; }
+
+    [GeneratedRegex(@"^\[\[lean_lib\]\]\r?\nname = ""([^""]+)""", RegexOptions.Multiline)]
+    internal static partial Regex LeanLibraryPattern { get; }
+
+    [GeneratedRegex(@"\ACIL/(?:[A-Za-z_][A-Za-z0-9_]*/)*[A-Za-z_][A-Za-z0-9_]*\.lean\z")]
+    private static partial Regex CilModulePathPattern { get; }
+
     /// <summary>The certified library, read in place; deleted on disposal only when this process built it.</summary>
     string? library;
     bool ownsLibrary;
@@ -352,11 +361,11 @@ partial class Program
 
     static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key, string runtime) => asset.Schema == 1 &&
         asset.Runtime == runtime && asset.LibraryKey == key &&
-        asset.Tag is not null && Regex.IsMatch(asset.Tag, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z") &&
+        asset.Tag is not null && LibraryTagPattern.IsMatch(asset.Tag) &&
         asset.Archive == ReleaseAssetName(asset.Runtime, key) &&
         asset.ArchiveBytes is > 0 and <= 4L * 1024 * 1024 * 1024 &&
-        asset.ArchiveSha256 is not null && Regex.IsMatch(asset.ArchiveSha256, @"\A[0-9a-f]{64}\z") &&
-        asset.ManifestSha256 is not null && Regex.IsMatch(asset.ManifestSha256, @"\A[0-9a-f]{64}\z");
+        asset.ArchiveSha256 is not null && Sha256Pattern.IsMatch(asset.ArchiveSha256) &&
+        asset.ManifestSha256 is not null && Sha256Pattern.IsMatch(asset.ManifestSha256);
 
 
     void InstallReleasedLibrary(string archive, string staging, string cached, CertifiedReleaseAsset asset)
@@ -649,9 +658,9 @@ partial class Program
         TouchEntry(directory);
     }
 
-    /// <summary>The name of a certified library entry: its key.</summary>
+    /// <summary>A lowercase SHA-256 digest, including a certified library key.</summary>
     [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
-    private static partial Regex KeyName { get; }
+    internal static partial Regex Sha256Pattern { get; }
 
     [GeneratedRegex(@"\A[0-9a-f]{64}-[0-9a-f]{64}\z")]
     private static partial Regex SupportGeneration { get; }
@@ -812,7 +821,7 @@ partial class Program
     static void PinEntry(string entry, string package)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry));
-        if (Path.GetDirectoryName(full) is not { } parent || !KeyName.IsMatch(Path.GetFileName(full)) ||
+        if (Path.GetDirectoryName(full) is not { } parent || !Sha256Pattern.IsMatch(Path.GetFileName(full)) ||
             !SamePath(parent, LibraryCacheRoot))
             return;
         var packageFull = Path.GetFullPath(package);
@@ -1205,7 +1214,7 @@ partial class Program
         var report = new PassReport();
         try
         {
-            EvictUnused(cacheRoot, KeyName, LibraryStaging, LibraryRetention, LibraryEntryLimit, current,
+            EvictUnused(cacheRoot, Sha256Pattern, LibraryStaging, LibraryRetention, LibraryEntryLimit, current,
                 count =>
                 {
                     stage = $"Removing up to {count} unused certified library cache " +
@@ -1563,7 +1572,7 @@ partial class Program
         {
             var key = File.ReadAllText(ClosureRecord(cacheRoot, libraryKey)).Trim();
             var directory = Path.Combine(cacheRoot, key);
-            if (!KeyName.IsMatch(key) || !CertifiedLocalLibrary(directory, key) ||
+            if (!Sha256Pattern.IsMatch(key) || !CertifiedLocalLibrary(directory, key) ||
                 ReadManifest(directory) is not { } manifest) return null;
             const string extension = ".lean";
             string[] modules = [.. LibrarySources(manifest).Keys
@@ -1588,7 +1597,7 @@ partial class Program
             if (!File.Exists(record)) return;
             var key = File.ReadAllText(record).Trim();
             var directory = Path.Combine(cacheRoot, key);
-            if (KeyName.IsMatch(key) && Directory.Exists(directory) && HoldsReceipt(new DirectoryInfo(directory)))
+            if (Sha256Pattern.IsMatch(key) && Directory.Exists(directory) && HoldsReceipt(new DirectoryInfo(directory)))
             {
                 string doomed;
                 using (var hold = HoldEntryExclusively(directory))
@@ -1875,7 +1884,7 @@ partial class Program
 
     /// <summary>Declarations of every library in a lakefile except the certified library roots and the editor's.</summary>
     static string LibraryDeclarations(string lakefile) => string.Concat(
-        Regex.Matches(File.ReadAllText(lakefile), @"^\[\[lean_lib\]\]\r?\nname = ""([^""]+)""", RegexOptions.Multiline)
+        LeanLibraryPattern.Matches(File.ReadAllText(lakefile))
             .Select(match => match.Groups[1].Value)
             .Where(name => name != EditorLibraryName && !IsCertifiedLibraryModule(name))
             .Select(name => $"\n[[lean_lib]]\nname = \"{name}\"\n"));
@@ -2048,8 +2057,7 @@ partial class Program
         if (oldSources.Any(pair => !newSources.TryGetValue(pair.Key, out var hash) || hash != pair.Value))
             throw new InvalidDataException("Source extension changed or removed an existing certified source");
         var additions = newSources.Where(pair => !oldSources.ContainsKey(pair.Key)).ToArray();
-        if (additions.Any(pair => !Regex.IsMatch(pair.Key,
-                @"\ACIL/(?:[A-Za-z_][A-Za-z0-9_]*/)*[A-Za-z_][A-Za-z0-9_]*\.lean\z")))
+        if (additions.Any(pair => !CilModulePathPattern.IsMatch(pair.Key)))
             throw new InvalidDataException("Source extension accepts only new CIL modules");
         var staging = destination.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
             "." + Guid.NewGuid().ToString("N");

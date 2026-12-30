@@ -648,7 +648,7 @@ internal static partial class ProofOutline
                         array.Width != elementLoad.Width)
                         return Stop("an array element read without a named word array and index");
                     if (linear) { stack.Add(new Word(null, array.Width)); continue; }
-                    var callerIndex = !Regex.IsMatch(term, @"\bstored\d+\b");
+                    var callerIndex = !StoredMemory.IsMatch(term);
                     var name = array.Name + "Read" + pc;
                     var writes = PathSteps.Select(step => step switch
                     {
@@ -971,7 +971,7 @@ internal static partial class ProofOutline
                     _ => parameter.Name
                 })).Concat(callee.Targets.Zip(found, (target, passed) => (target.Name, passed.Target.Name)))
                 .Append(("initial", memory)).ToDictionary(pair => pair.Item1, pair => pair.Item2);
-            return Regex.Replace(term, @"(?<![\w.])[A-Za-z_][\w]*(?![\w])",
+            return UnqualifiedName.Replace(term,
                 match => names.TryGetValue(match.Value, out var value) ? value : match.Value);
         }
 
@@ -1182,6 +1182,12 @@ internal static partial class ProofOutline
     [GeneratedRegex(@"\([^()]*\)")]
     private static partial Regex InnermostGroup { get; }
 
+    [GeneratedRegex(@"\bstored\d+\b")]
+    private static partial Regex StoredMemory { get; }
+
+    [GeneratedRegex(@"\binitial\b")]
+    private static partial Regex InitialMemory { get; }
+
     /// <summary>A contract read from a callee's body. An open contract may test named words and
     /// call a pure leaf or write a word on one returning side.</summary>
     static Callee? Summarize(Extraction extraction, int index, string name, FieldViews views, bool splits = false,
@@ -1279,7 +1285,7 @@ internal static partial class ProofOutline
             : "(" + string.Join(", ", inputs.Select(input => Used(input.Name, body))) + ")";
         // An open contract may refer to any input in its author-supplied body.
         string Used(string name, string body) =>
-            body.Contains("sorry", StringComparison.Ordinal) || Regex.IsMatch(body, $@"(?<![\w.]){name}(?!\w)")
+            body.Contains("sorry", StringComparison.Ordinal) || MentionsParameter(body, name)
                 ? name : "_";
         var inputType = inputs.Length == 1 ? inputs[0].Lean
             : "(" + string.Join(" × ", inputs.Select(input => input.Lean)) + ")";
@@ -1294,7 +1300,7 @@ internal static partial class ProofOutline
                 .Concat(callee.Plan.Premises).ToList() : callee.Plan.Premises;
         var bound = premises.FindIndex(premise => targets.Any(target => target.Held == premise.Name));
         string Conjunction(IEnumerable<(string Name, string Statement)> parts) => string.Join(" ∧ ",
-            parts.Select(premise => Regex.Replace(premise.Statement, @"\binitial\b", "memory")));
+            parts.Select(premise => InitialMemory.Replace(premise.Statement, "memory")));
         var binders = string.Join(" ", targets.Select(target => target.Name));
         var pre = bound < 0 ? Conjunction(premises)
             : $"{Conjunction(premises.Take(bound))} ∧ ∃ {binders}, {Conjunction(premises.Skip(bound))}";

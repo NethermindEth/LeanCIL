@@ -4,8 +4,14 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 /// <summary>Only a completed, successful push to this repository's main branch can supply prior artifacts.</summary>
-internal sealed class ConsumerArtifacts(string repository, Func<string, JsonElement> api)
+internal sealed partial class ConsumerArtifacts(string repository, Func<string, JsonElement> api)
 {
+    [GeneratedRegex(@"\A([a-f0-9]{64})-([a-f0-9]{64})\z")]
+    private static partial Regex LibrarySuffix { get; }
+
+    [GeneratedRegex(@"\A[1-9][0-9]*-job-[1-9][0-9]*-([a-f0-9]{64})\z")]
+    private static partial Regex SupportSuffix { get; }
+
     internal sealed record Library(long Run, long Id, string Manifest, string Archive);
     internal sealed record Support(long Run, long[] Ids, string[] Digests);
     internal sealed record Sources(Library? Library, Support? Support);
@@ -69,17 +75,17 @@ internal sealed class ConsumerArtifacts(string repository, Func<string, JsonElem
             var id = run.GetProperty("id").GetInt64();
             var attempt = run.GetProperty("run_attempt").GetInt32();
             if (id == current || id <= 0 || attempt <= 0) continue;
-            var tag = $"{attempt}-{Regex.Escape(key)}-";
+            var libraryPrefix = $"leancil-library-{attempt}-{key}-";
+            var supportPrefix = $"leancil-support-{attempt}-{key}-";
             Dictionary<string, long> manifests = new(StringComparer.Ordinal);
             foreach (var (artifact, name) in Artifacts(run))
             {
                 if (artifact <= 0) continue;
-                var archive = Regex.Match(name, @"\Aleancil-library-" + tag + @"([a-f0-9]{64})-([a-f0-9]{64})\z");
-                if (library && archive.Success)
-                    prepared ??= new(id, artifact, archive.Groups[1].Value, archive.Groups[2].Value);
-                var group = Regex.Match(name, @"\Aleancil-support-" + tag +
-                    @"[1-9][0-9]*-job-[1-9][0-9]*-([a-f0-9]{64})\z");
-                if (support && restored is null && group.Success)
+                if (library && prepared is null && name.StartsWith(libraryPrefix, StringComparison.Ordinal) &&
+                    LibrarySuffix.Match(name[libraryPrefix.Length..]) is { Success: true } archive)
+                    prepared = new(id, artifact, archive.Groups[1].Value, archive.Groups[2].Value);
+                if (support && restored is null && name.StartsWith(supportPrefix, StringComparison.Ordinal) &&
+                    SupportSuffix.Match(name[supportPrefix.Length..]) is { Success: true } group)
                     manifests.TryAdd(group.Groups[1].Value, artifact);
             }
             if (manifests.Count > 0) restored = new(id, [.. manifests.Values], [.. manifests.Keys]);
