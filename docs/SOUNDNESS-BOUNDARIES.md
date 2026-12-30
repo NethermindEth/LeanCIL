@@ -41,6 +41,7 @@ within its coverage.
 | [`access`](../CIL/Safety/Memory.lean) | Checks formation, byte bounds, reference slots, alignment and authority | The operation specifies width, alignment and read or write intent | [Storage model](SOUNDNESS-EXECUTION.md#allocation-and-access) |
 | [`runModel`](../CIL/Safety/Execution.lean) | Checks a modeled external call | The runtime implementation must satisfy the selected model | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
 | [`FeatureProfile.Valid`](../CIL/Features.lean) | Checks consistency conditions on the feature flags | Deployment must match the chosen target and available features | [Target selection](RUNTIME-PROFILES.md) |
+| [`Schedule.step?`](../CIL/Safety/ResumableSchedules.lean) | Advances one enabled worker and preserves the other executions | The consumer supplies shared state, handler and wake rules, and scheduling choices | [Scheduling resumable executions](CONTRACT-INTERFACES.md#scheduling-resumable-executions) |
 
 ## Verification and reuse
 

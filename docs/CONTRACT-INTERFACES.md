@@ -255,6 +255,38 @@ named it. The final extraction recheck
 runs before a successful report is published. A manifest of another schema is
 rejected; run `leancil extract` again.
 
+## Scheduling resumable executions
+
+Use `CIL.Safety.Resumable.Schedule.start` to explore interleavings of several
+[resumable invocations](#resuming-an-imported-call). Supply a shared world, one execution
+per worker, a handler per worker and an optional wake rule per worker. Each worker has
+a stable `Fin count` index and keeps its own CIL memory, stack and remaining fuel. Check
+that externally supplied indices are in range before constructing them. Put shared
+resources in the world. A worker runs ordinary instructions without interleaving until
+it reaches a supported direct static import or a terminal outcome.
+
+Choose an index from `state.enabled` and call `state.step? index`. For a new request the
+handler receives the call and the current world. Returning `(nextWorld, none)` records a
+wait and commits the world update once. A waiting worker becomes runnable when its wake
+rule offers `some (nextWorld, response)`. Inspecting the enabled set leaves the world
+unchanged. Selecting that worker commits the wake response and resumes its saved call.
+The default wake rule leaves every wait pending. Selecting a blocked or finished worker
+returns `none`.
+
+Explore separate branches with `state.replay? choices` on the same immutable snapshot.
+For two workers that each read, increment locally and write a shared counter initially
+at zero, `[0, 0, 1, 1]` yields two. With `[0, 1, 0, 1]`, both workers read zero and
+write one. Replay rejects an illegal choice. An empty list preserves the current state,
+even if work remains. Pass `result.choices` to the original starting snapshot to repeat
+the whole run with the same model and inputs.
+
+Inspect `state.statusAt index` for each worker. The overall `state.status` is `.runnable`
+while any worker can step. Otherwise it reports `.fuelExhausted` for exhausted invocation
+fuel, then `.faulted` for other failures, then `.blocked` for unresolved waits, in that
+priority order. Only successful returns from every worker give `.completed`. Progress
+depends on the chosen schedule and wake rules. The model assumes no fairness or CLR
+thread scheduling behavior.
+
 ## Resuming an imported call
 
 For a checked extraction, use `CIL.Safety.Resumable.invoke` with `Extracted.program` and

@@ -16,7 +16,7 @@ internal static class SoundnessInventory
         "BodiesBound", "MetadataRowsBound",
         "ReplayCheckedModules", "AuditOleans", "CheckContractInterfaces", "RequireImplementationImports",
         "runModel", "FeatureProfile.Valid", "AuthenticatedSuccess", "RequireCertifiedLibraryContents",
-        "CopyCertifiedLibrary"
+        "CopyCertifiedLibrary", "Schedule.step?"
     ];
 
     // Constructor additions to these families need a coverage decision in the same change.

@@ -115,6 +115,7 @@ import CIL.Safety.Linking
 import CIL.Safety.ProgramClosure
 import CIL.Safety.StepFlow
 import CIL.Safety.RegionRun
+import CIL.Safety.ResumableSchedules
 import CIL.Safety.LocalSnapshots
 import CIL.Safety.LocalSnapshotSteps
 import CIL.Safety.RunCut
