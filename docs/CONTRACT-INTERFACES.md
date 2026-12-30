@@ -348,6 +348,8 @@ assembly. Keep `opaqueTypes` empty. A method that reaches a selected Monitor cal
 carry the object argument and the compiler's object temporary. Pass the object directly to
 Monitor. A managed wrapper taking `System.Object` as a parameter cannot forward it on
 behalf of another method. An unused entry gives other methods no additional permissions.
+Each use of the same selected member in that method requires a direct call link. An
+unreachable use has no link, so extraction rejects a body with both live and dead uses.
 
 The checked executor accepts a null object or the origin of a live object allocation.
 Unlike an interface dispatch, this static call passes null to the handler. Enter also

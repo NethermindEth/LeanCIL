@@ -7,6 +7,8 @@ internal static class MonitorEffects
 {
     const string Owner = "System.Threading.Monitor";
     const string Gate = "System.Object";
+    static readonly TypeLevel MonitorOwner =
+        new(MetadataName.OfText("System.Threading"), MetadataName.OfText("Monitor"));
 
     internal static bool Selects(string assembly, MethodSelector.Parsed signature) =>
         signature.Type == Owner && assembly == PlatformAssemblies.SystemThreading.ToDisplay() &&
@@ -23,8 +25,8 @@ internal static class MonitorEffects
     internal static bool Matches(MethodReference reference)
     {
         var owner = reference.DeclaringType;
-        if (owner.FullName != Owner || owner.IsValueType ||
-            !RuntimeModels.ExactScope(owner, PlatformAssemblies.SystemThreading) ||
+        if (owner.FullName != Owner || owner.IsValueType || owner is TypeSpecification ||
+            !IdentityRows.TopLevelMatches(owner, MonitorOwner, PlatformAssemblies.SystemThreading) ||
             !RuntimeElement(reference.ReturnType, MetadataType.Void)) return false;
         return (reference.Name, reference.Parameters) switch
         {

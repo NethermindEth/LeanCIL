@@ -1180,6 +1180,12 @@ internal static class MetadataValidation
             if (hasGate && imports?.UsesMonitor(method) != true)
                 Check(method, null, () => throw new InvalidDataException(
                     "Unsupported type: System.Object requires a selected Monitor call in this method."), named: true);
+            if (imports?.UsesMonitor(method) == true)
+                foreach (var instruction in method.Body.Instructions)
+                    if (!reachable.Contains(instruction) && instruction.Operand is MethodReference target &&
+                        imports.MonitorOperand(method, target))
+                        Check(method, instruction, () => throw new InvalidDataException(
+                            $"Unreachable use of a selected Monitor member has no call link: {target.FullName}"));
         }
         Visit(entry);
         // One condition is one blocker: keep the more specific of a shape and a walk rejection.

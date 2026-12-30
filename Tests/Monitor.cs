@@ -86,6 +86,13 @@ RejectCaller(Mutate("WrongScope", type =>
     var reference = type.Module.AssemblyReferences.Single(assembly => assembly.Name == "System.Threading");
     reference.Version = new Version(10, 0, 0, 0);
 }), divide, "External effect assembly or signature mismatch");
+RejectCaller(Mutate("WrongOwner", type =>
+{
+    var target = type.Methods.Single(method => method.Name == "Exit").Body.Instructions
+        .Select(site => site.Operand).OfType<MethodReference>().Single().DeclaringType;
+    target.Namespace = "System";
+    target.Name = "Threading.Monitor";
+}), exit, "Unsupported external effect call");
 
 string selection = Path.Combine(directory, "selection.json");
 void RejectManifest(string signature, string diagnostic, params string[] opaqueTypes)
@@ -103,7 +110,7 @@ RejectManifest(acquire.Replace("Boolean&", "Boolean"), "integer parameters");
 RejectManifest(acquire.Replace("Boolean&", "Byte&"), "integer parameters");
 RejectManifest(release.Replace("::Exit", "::Wait"), "integer parameters");
 
-// Both sites point at one MemberRef. Its checked signature must agree even in unreachable code.
+// Only the reached Exit receives a link. Lean requires one at each use of the same identity.
 string shared = Mutate("Shared", type =>
 {
     var body = type.Methods.Single(method => method.Name == "Exit").Body.Instructions;
@@ -112,9 +119,10 @@ string shared = Mutate("Shared", type =>
     body.Add(Instruction.Create(OpCodes.Call, target));
     body.Add(Instruction.Create(OpCodes.Ret));
 });
-string replay = Path.Combine(directory, "shared");
+RejectCaller(shared, exit, "Unreachable use of a selected Monitor member");
+string replay = Path.Combine(directory, "replay");
 File.Copy(manifest, selection, overwrite: true);
-Run([.. cli, "extract", shared, exit, replay, "--external-effects", selection]);
+Run([.. cli, "extract", app, exit, replay, "--external-effects", selection]);
 Run([.. cli, "check", replay]);
 File.AppendAllText(selection, " ");
 Reject([.. cli, "check", replay], "External effects manifest digest mismatch");

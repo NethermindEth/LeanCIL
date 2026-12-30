@@ -71,10 +71,10 @@ internal sealed class ImportResolution : IDisposable
     internal int SlotCount => bindings.Count + callerBindings.Count;
     internal ExternalEffects? Effects { get; init; }
 
-    // One token must have the same signature in live and dead code. Only reached sites receive links.
-    readonly Dictionary<MethodDefinition, HashSet<MetadataToken>> monitorCalls = [];
+    // BodyImports.checkUses requires a direct link at every use of a registered identity.
+    readonly Dictionary<MethodDefinition, HashSet<string>> monitorCalls = [];
     internal bool MonitorOperand(MethodDefinition caller, MethodReference target) =>
-        monitorCalls.TryGetValue(caller, out var tokens) && tokens.Contains(target.MetadataToken);
+        monitorCalls.TryGetValue(caller, out var members) && members.Contains(CallerIdentity(target));
 
     /// <summary>Only the method containing the admitted call can use a lock object as an argument or local.</summary>
     internal bool UsesMonitor(MethodDefinition method) => monitorCalls.ContainsKey(method);
@@ -251,8 +251,8 @@ internal sealed class ImportResolution : IDisposable
     {
         BindCaller(reference, instruction, effect.Signature, null, effect);
         if (!effect.Monitor) return;
-        if (!monitorCalls.TryGetValue(caller, out var tokens)) monitorCalls.Add(caller, tokens = []);
-        tokens.Add(reference.MetadataToken);
+        if (!monitorCalls.TryGetValue(caller, out var members)) monitorCalls.Add(caller, members = []);
+        members.Add(CallerIdentity(reference));
     }
 
     internal void Admit(MethodDefinition caller, MethodReference reference, Instruction instruction,
@@ -541,10 +541,13 @@ internal sealed class ImportResolution : IDisposable
         return true;
     }
 
+    static string CallerIdentity(MethodReference reference) =>
+        LayoutEvidence.Scope(reference.DeclaringType) + "::" + reference.FullName;
+
     void BindCaller(MethodReference reference, Instruction instruction, string member, string? contract,
         ExternalEffects.Target? effect)
     {
-        string identity = LayoutEvidence.Scope(reference.DeclaringType) + "::" + reference.FullName;
+        string identity = CallerIdentity(reference);
         if (!callerSlots.TryGetValue(identity, out int index))
         {
             index = callerBindings.Count;
