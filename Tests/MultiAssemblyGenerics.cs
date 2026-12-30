@@ -3,6 +3,12 @@ using Mono.Cecil;
 
 partial class Program
 {
+    [GeneratedRegex(@"identity := (\{ owner := ""[^""]*::GenericFixture\.LocalAlgo\\u00601"", [^}]*\})")]
+    private static partial Regex LocalAlgoIdentity { get; }
+
+    [GeneratedRegex(@"arguments := \[.*\]")]
+    private static partial Regex IdentityArguments { get; }
+
     /// <summary>Generic structs and members of generic classes across their own SDK-built Lib and
     /// App pair, run by the assemblies suite after the non-generic cases; returns the App and Lib it built.</summary>
     static (string App, string Lib) CheckGenericAssemblies()
@@ -224,14 +230,12 @@ partial class Program
         })
         {
             string extracted = Extract(name, "GenericFixture.Application::" + selector, referencedBody: false, extra);
-            Match catalogued = Regex.Match(extracted,
-                @"identity := (\{ owner := ""[^""]*::GenericFixture\.LocalAlgo\\u00601"", [^}]*\})");
+            Match catalogued = LocalAlgoIdentity.Match(extracted);
             if (!catalogued.Success)
                 throw new InvalidOperationException(
                     "Precondition: the catalog must hold LocalAlgo<Mine>.Run: " + name);
             string identity = catalogued.Groups[1].Value;
-            string uncatalogued = Regex.Replace(identity, @"arguments := \[.*\]",
-                "arguments := [.primitive .uint64]");
+            string uncatalogued = IdentityArguments.Replace(identity, "arguments := [.primitive .uint64]");
             string theorems = $$"""
 
                 /-- The exact managed signature of `delegate*<ulong, ulong>`. -/

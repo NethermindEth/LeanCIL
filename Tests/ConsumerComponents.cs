@@ -135,8 +135,8 @@ partial class Program
                 "Joint kernel replay of consumer proof and dependencies").ToArray();
             var replayed = replays.SelectMany(stage => Transcript(stage).Split('\n').Where(line => line.StartsWith('{')))
                 .Select(line => JsonSerializer.Deserialize<JsonElement>(line).GetProperty("module").GetString()).ToArray();
-            var builds = certificates.SelectMany(stage => Regex.Matches(Transcript(stage),
-                @"\bBuilt (LeanCILComponent_[a-f0-9]+)(?:\s|$)").Select(match => match.Groups[1].Value)).ToArray();
+            var builds = certificates.SelectMany(stage => BuiltModules(Transcript(stage)))
+                .Where(name => ComponentModuleName.IsMatch(name)).ToArray();
             if (!measure && (reused.Any(module => builds.Count(name => name == module) != 1 ||
                     replayed.Count(name => name == module) != 1) || replayed.Count(name => name == "Extracted") != 4 ||
                     replayed.Contains("ExtractionAudit")))
@@ -234,6 +234,9 @@ partial class Program
             throw new Exception($"The components of {signature} have {left.Length} and {right.Length} lines.");
         return [.. left.Zip(right).Where(pair => pair.First != pair.Second)];
     }
+
+    [GeneratedRegex(@"\ALeanCILComponent_[a-f0-9]+\z")]
+    private static partial Regex ComponentModuleName { get; }
 
     [GeneratedRegex(@"\bmethod[0-9]+")]
     private static partial Regex ComponentMethodNumber { get; }

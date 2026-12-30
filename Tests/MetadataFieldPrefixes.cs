@@ -116,7 +116,7 @@ uint[] FieldRows(string metadata)
 {
     var start = metadata.IndexOf("rows := [", StringComparison.Ordinal) + "rows := [".Length;
     var stop = metadata.IndexOf("], strings :=", start, StringComparison.Ordinal);
-    return [.. FieldRowPattern().Matches(metadata[start..stop])
+    return [.. FieldRowPattern.Matches(metadata[start..stop])
         .Select(match => uint.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
         .Where(token => token >> 24 == 4)];
 }
@@ -205,5 +205,5 @@ static void Require(bool condition, string message)
 partial class Program
 {
     [System.Text.RegularExpressions.GeneratedRegex(@"\((\d+), \(CIL\.Extraction\.fixedBytes ")]
-    private static partial System.Text.RegularExpressions.Regex FieldRowPattern();
+    private static partial System.Text.RegularExpressions.Regex FieldRowPattern { get; }
 }

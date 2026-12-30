@@ -7,6 +7,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include OutlinePatterns.cs
 
 using System.Text.RegularExpressions;
 using Mono.Cecil;
@@ -28,9 +29,9 @@ foreach (var methodName in new[] { "Drain", "Clear" })
     var source = File.ReadAllText(outline).ReplaceLineEndings("\n");
     if (source.Contains("-- not outlined:", StringComparison.Ordinal))
         throw new InvalidOperationException("Receiver loop left an execution hole:\n" + source);
-    source = Regex.Replace(source, @"^import Extracted\.[^\n]+", "import Extracted");
-    source = Regex.Replace(source, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
-    source = Regex.Replace(source, @"(def Postcondition[\s\S]*?: Prop :=) sorry", """
+    source = ReceiverImport.Replace(source, "import Extracted");
+    source = OutlinePrecondition.Replace(source, "$1 True");
+    source = OutlinePostcondition.Replace(source, """
         $1
           ∀ remaining count : W64,
             Contents initial outlineCountdown 8 [remaining] →
@@ -38,16 +39,15 @@ foreach (var methodName in new[] { "Drain", "Clear" })
             result = count + remaining ∧ Contents final outlineCountdown 8 [0] ∧
               Contents final (outlineCountdown.element 1 8) 8 [result]
         """);
-    source = Regex.Replace(source, @"(def invariant[\s\S]*?: Prop :=) sorry", """
+    source = ReceiverInvariant.Replace(source, """
         $1
           ∀ remaining count : W64,
             Contents initial outlineCountdown 8 [remaining] →
             Contents initial (outlineCountdown.element 1 8) 8 [count] →
             state.count + state.remaining = count + remaining
         """);
-    source = Regex.Replace(source, @"(def measure[\s\S]*?: Nat :=) sorry", "$1 state.remaining.toNat");
-    var invariant = new Regex("case invariant => sorry[^\\n]*");
-    source = invariant.Replace(source, """
+    source = ReceiverMeasure.Replace(source, "$1 state.remaining.toNat");
+    source = InvariantCase.Replace(source, """
         case invariant =>
               intro remaining count first second
               have left := (remainingRead.load_word (index := 0) rfl).symm.trans
@@ -58,7 +58,7 @@ foreach (var methodName in new[] { "Drain", "Clear" })
               change state.count + state.remaining = count + remaining
               rw [left, right]
         """, 1);
-    source = invariant.Replace(source, """
+    source = InvariantCase.Replace(source, """
         case invariant =>
                 intro remaining count first second
                 have previous := invariantHeld remaining count first second
@@ -134,3 +134,18 @@ if (unfinished.Code == 0 || !unfinished.Output.Contains("Unapproved proof axioms
     throw new InvalidOperationException("The do/while outline failed before its open obligations:\n" +
         unfinished.Output);
 Console.WriteLine("PASS do/while receiver outline elaborates and rejects unfilled proof obligations");
+
+partial class Program
+{
+    [GeneratedRegex(@"^import Extracted\.[^\n]+")]
+    private static partial Regex ReceiverImport { get; }
+
+    [GeneratedRegex(@"(def invariant[\s\S]*?: Prop :=) sorry")]
+    private static partial Regex ReceiverInvariant { get; }
+
+    [GeneratedRegex(@"(def measure[\s\S]*?: Nat :=) sorry")]
+    private static partial Regex ReceiverMeasure { get; }
+
+    [GeneratedRegex(@"case invariant => sorry[^\n]*")]
+    private static partial Regex InvariantCase { get; }
+}

@@ -10,6 +10,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include WordArrayOutlines.cs
+#:include OutlinePatterns.cs
 
 using System.Reflection;
 using System.Buffers.Binary;
@@ -448,7 +449,7 @@ int[] RejectedLines(string dll, string proof, string name, bool existingArtifact
     }
     if (failure is null || File.Exists(Path.Combine(root, name, "verified.json")))
         throw new InvalidOperationException($"{name} passed verification");
-    return Regex.Matches(failure, @"Proof\.lean:(\d+):\d+: error").Select(m => int.Parse(m.Groups[1].Value)).Distinct().ToArray();
+    return LoopProofError.Matches(failure).Select(m => int.Parse(m.Groups[1].Value)).Distinct().ToArray();
 }
 
 static string WrongResult(string contract, uint witness) => $$"""
@@ -842,3 +843,9 @@ delegate void FillWordsDelegate(ref ulong destination, ulong value, int count);
 delegate uint CopyUntilZeroDelegate(ReadOnlySpan<uint> values, ref uint output);
 delegate bool AllZeroDelegate(ReadOnlySpan<uint> values);
 delegate ulong SumDelegate(ReadOnlySpan<ulong> values);
+
+partial class Program
+{
+    [GeneratedRegex(@"Proof\.lean:(\d+):\d+: error")]
+    private static partial Regex LoopProofError { get; }
+}

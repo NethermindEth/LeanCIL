@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 partial class Program
 {
     static void VerifyWordReaderOutline(string extraction, string proof, bool expected)
@@ -15,7 +13,7 @@ partial class Program
 
     static string FillWordReaderSpecification(string source, bool skip)
     {
-        source = Regex.Replace(source, @"(def Precondition[\s\S]*?: Prop :=) sorry", """
+        source = OutlinePrecondition.Replace(source, """
             $1
               0 < (WordReader.Remaining.of initial wordReader).toNat ∧
               (WordReader.Position.of initial wordReader).toNat +
@@ -24,7 +22,7 @@ partial class Program
             """);
         if (skip) source = source.Replace("0 < (WordReader.Remaining", "1 < (WordReader.Remaining",
             StringComparison.Ordinal);
-        source = Regex.Replace(source, @"(def Postcondition[\s\S]*?: Prop :=) sorry", """
+        source = OutlinePostcondition.Replace(source, """
             $1
               values1Elements[(WordReader.Position.of initial wordReader).toNat]? = some result ∧
               (WordReader.Position.of final wordReader).toNat =

@@ -85,7 +85,7 @@ string[] command = [.. cli, "workspace", assembly, method, "--profile", "scalar"
     "--theorem", "WorkspaceProof.selectedMethod", "--assume-initialized", initializedType];
 
 // The module a proof imports for its method, as the workspace command prints it.
-string KeyOf(string output) => Regex.Match(output, @"import Extracted\.([A-Za-z0-9_]+)") is { Success: true } match
+string KeyOf(string output) => WorkspaceImport.Match(output) is { Success: true } match
     ? match.Groups[1].Value : throw new InvalidOperationException("The workspace named no module: " + output);
 // Lake builds imports exactly as the language server's setup-file does for a file outside any library.
 (int Code, string Output) CheckProof(string file)
@@ -106,7 +106,7 @@ int CodeLength(string key)
     try
     {
         var printed = Run(["lake", "lean", probe], package);
-        return int.Parse(Regex.Match(printed, @"^(\d+)\s*$", RegexOptions.Multiline).Groups[1].Value);
+        return int.Parse(InstructionCount.Match(printed).Groups[1].Value);
     }
     finally { File.Delete(probe); }
 }
@@ -139,8 +139,8 @@ if (!created.Contains("Editor checking is not a certificate", StringComparison.O
 void RequirePinned(string owner)
 {
     var frameworkPackage = Path.GetFullPath(Path.Combine(owner, ".lake", "leancil-framework"));
-    var required = Regex.Match(File.ReadAllText(Path.Combine(frameworkPackage, "lakefile.toml")),
-        "^srcDir = \"([^\"]+)\"$", RegexOptions.Multiline).Groups[1].Value;
+    var required = WorkspaceSource.Match(
+        File.ReadAllText(Path.Combine(frameworkPackage, "lakefile.toml"))).Groups[1].Value;
     var pins = Directory.EnumerateFiles(Path.GetDirectoryName(required)!, Path.GetFileName(required) + ".pin-*")
         .Select(File.ReadAllText).ToArray();
     var cached = Sha256Pattern.IsMatch(Path.GetFileName(required)) &&
@@ -463,8 +463,8 @@ try
         throw new InvalidOperationException("A standalone workspace created a git repository.");
     // The package requires the certified library where it is, so a second framework build on disk, or a copy
     // of its sources, would show up as package files.
-    var certified = Regex.Match(File.ReadAllText(Path.Combine(standalone, ".lake", "leancil-framework",
-        "lakefile.toml")), "^srcDir = \"([^\"]+)\"$", RegexOptions.Multiline).Groups[1].Value;
+    var certified = WorkspaceSource.Match(File.ReadAllText(Path.Combine(standalone, ".lake", "leancil-framework",
+        "lakefile.toml"))).Groups[1].Value;
     var packageFiles = Directory.EnumerateFiles(standalone, "*", SearchOption.AllDirectories).ToArray();
     const long largestScratchPackage = 16 * 1024 * 1024;
     if (!File.Exists(Path.Combine(certified, ".lake", "build", "lib", "lean", "CIL.olean")) ||
@@ -782,3 +782,15 @@ finally
 // An edit that moves later bodies leaves their generated evidence unchanged, which the refreshes above rely on.
 Run(["dotnet", "run", "--file", At("Tests/IncrementalEvidence.cs")], streamOutput: true,
     progress: "Incremental evidence of unedited methods");
+
+partial class Program
+{
+    [GeneratedRegex(@"import Extracted\.([A-Za-z0-9_]+)")]
+    private static partial Regex WorkspaceImport { get; }
+
+    [GeneratedRegex(@"^(\d+)\s*$", RegexOptions.Multiline)]
+    private static partial Regex InstructionCount { get; }
+
+    [GeneratedRegex("^srcDir = \"([^\"]+)\"$", RegexOptions.Multiline)]
+    private static partial Regex WorkspaceSource { get; }
+}

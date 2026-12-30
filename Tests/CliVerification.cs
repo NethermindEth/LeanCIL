@@ -266,8 +266,7 @@ var rejectedGoalsText = rejectedGoals.Stderr.ReplaceLineEndings("\n");
 if (!rejected.Stderr.ReplaceLineEndings("\n").Contains(GoalsHint) || rejectedGoals.Code != 1 ||
     rejectedGoals.Stdout.Length != 0 || !rejectedGoalsText.Contains("  Stage: proof checking\n") ||
     rejectedGoalsText.Contains(GoalsHint) || !rejectedGoalsText.Contains("  Goals (2):\n") ||
-    !Regex.IsMatch(rejectedGoalsText, @"^    Examples/Proofs/Add\.lean:\d+:\d+: failing tactic$",
-        RegexOptions.Multiline) ||
+    !RejectedAddGoal.IsMatch(rejectedGoalsText) ||
     !rejectedGoalsText.Contains("      ⊢ Except.map Prod.snd") || rejectedGoalsText.Contains(": info: ") ||
     !rejectedGoalsText.Contains("  Lean messages (2): artifacts/CliVerification/proof-messages.txt\n") ||
     !File.ReadAllText(Path.Combine(output, "proof-messages.txt")).Contains("depends on axioms"))
@@ -720,14 +719,14 @@ if (refusedOutline.Code == 0 || !refusedOutline.Output.Contains("Unapproved proo
         refusedOutline.Output);
 // `--goals` prints the goal at each hole, once each in source order and without the proof's warnings, and
 // ends the run at the proof check: the kernel replay and audit that refuse the file never start.
-var holes = Regex.Matches(outlineText.ReplaceLineEndings("\n"), @"(?<=:= |=> |^\s+)sorry\b", RegexOptions.Multiline)
-    .Select(hole => outlineText.ReplaceLineEndings("\n")[..hole.Index].Split('\n'))
+var normalizedOutline = outlineText.ReplaceLineEndings("\n");
+var holes = OutlineGoalHole.Matches(normalizedOutline)
+    .Select(hole => normalizedOutline[..hole.Index].Split('\n'))
     .Select(before => (Line: before.Length, Column: before[^1].Length)).ToArray();
 var outlineGoals = Execute([.. cli, "verify", outlined, "--proof", addOutline, "--goals"],
     environment: TraceEnvironment(goalsTrace));
 var outlineGoalsText = WithoutStageProgress(outlineGoals.Stderr.ReplaceLineEndings("\n"));
-var reportedHoles = Regex.Matches(outlineGoalsText, @"^    \S*AddProof\.lean:(\d+):(\d+): sorry$",
-        RegexOptions.Multiline)
+var reportedHoles = ReportedAddGoal.Matches(outlineGoalsText)
     .Select(goal => (Line: int.Parse(goal.Groups[1].Value), Column: int.Parse(goal.Groups[2].Value))).ToArray();
 if (outlineGoals.Code != 1 || outlineGoals.Stdout.Length != 0 || holes.Length != 3 ||
     !reportedHoles.SequenceEqual(holes) || !outlineGoalsText.Contains("  Stage: open goals\n") ||
@@ -946,9 +945,9 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
     }
     static string[] MissingUsageOptions(string helpText, string parserSource, params string[] excluded)
     {
-        var documented = Regex.Matches(helpText, @"--[a-z][a-z0-9-]*").Select(m => m.Value)
+        var documented = HelpOption.Matches(helpText).Select(m => m.Value)
             .ToHashSet(StringComparer.Ordinal);
-        return [.. Regex.Matches(parserSource, @"""(--[a-z][a-z0-9-]*)""").Select(m => m.Groups[1].Value)
+        return [.. ParserOption.Matches(parserSource).Select(m => m.Groups[1].Value)
             .Distinct(StringComparer.Ordinal).Except(excluded, StringComparer.Ordinal)
             .Where(option => !documented.Contains(option)).Order(StringComparer.Ordinal)];
     }
@@ -1101,10 +1100,9 @@ static JsonNode? Normalized(JsonNode? node, (string Path, string Name)[] paths) 
 
 static string Named(string text, (string Path, string Name)[] paths) =>
     // A longer path first, since a proof inside the output directory starts with the output's path.
-    System.Text.RegularExpressions.Regex.Replace(paths.Select(path => (Full: Path.GetFullPath(path.Path), path.Name))
+    DigestInText.Replace(paths.Select(path => (Full: Path.GetFullPath(path.Path), path.Name))
         .OrderByDescending(path => path.Full.Length).Aggregate(text, (current, path) =>
-            current.Replace(path.Full, path.Name).Replace(path.Full.Replace('\\', '/'), path.Name)),
-        @"\b[0-9a-f]{64}\b", "<sha256>");
+            current.Replace(path.Full, path.Name).Replace(path.Full.Replace('\\', '/'), path.Name)), "<sha256>");
 
 // A test edit that no longer applies would test the unedited proof.
 static string Edited(string text, string original, string replacement) =>
@@ -1122,11 +1120,35 @@ static void RequireSourceLocations(string stderr, string location)
     if (!text.Contains("Lean errors (", StringComparison.Ordinal) || headers.Length == 0 ||
         !headers.Any(header => header.TrimStart().StartsWith(location, StringComparison.Ordinal)) ||
         headers.Distinct().Count() != headers.Length ||
-        System.Text.RegularExpressions.Regex.IsMatch(text, @"proof-[0-9a-f]{32}") ||
+        TemporaryProofName.IsMatch(text) ||
         text.Contains("LeanCILProof", StringComparison.Ordinal) ||
         text.Contains("leancil-consumer-", StringComparison.Ordinal) ||
         text.Contains(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) ||
         text.Contains("Command failed", StringComparison.Ordinal))
         throw new InvalidOperationException(
             $"A failed proof did not cite {location} once, or named a temporary copy:\n{stderr}");
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"^    Examples/Proofs/Add\.lean:\d+:\d+: failing tactic$", RegexOptions.Multiline)]
+    private static partial Regex RejectedAddGoal { get; }
+
+    [GeneratedRegex(@"(?<=:= |=> |^\s+)sorry\b", RegexOptions.Multiline)]
+    private static partial Regex OutlineGoalHole { get; }
+
+    [GeneratedRegex(@"^    \S*AddProof\.lean:(\d+):(\d+): sorry$", RegexOptions.Multiline)]
+    private static partial Regex ReportedAddGoal { get; }
+
+    [GeneratedRegex(@"--[a-z][a-z0-9-]*")]
+    private static partial Regex HelpOption { get; }
+
+    [GeneratedRegex(@"""(--[a-z][a-z0-9-]*)""")]
+    private static partial Regex ParserOption { get; }
+
+    [GeneratedRegex(@"\b[0-9a-f]{64}\b")]
+    private static partial Regex DigestInText { get; }
+
+    [GeneratedRegex(@"proof-[0-9a-f]{32}")]
+    private static partial Regex TemporaryProofName { get; }
 }

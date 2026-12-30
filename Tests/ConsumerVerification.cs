@@ -6,6 +6,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ConsumerTraceDirectory.cs
+#:include ModuleBuilds.cs
 #:include ConsumerBatchOutcomes.cs
 #:include ../scripts/Consumer/ConsumerVerification.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
@@ -207,8 +208,6 @@ string NewStageOutput(HashSet<string> previous, string stage) => string.Join('\n
     .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
     .Where(item => item.GetProperty("stage").GetString() == stage)
     .Select(item => File.ReadAllText(Path.Combine(testTrace, item.GetProperty("transcript").GetString()!))));
-static bool BuiltModule(string output, string module) =>
-    System.Text.RegularExpressions.Regex.IsMatch(output, @"\bBuilt " + System.Text.RegularExpressions.Regex.Escape(module) + @"(\s|$)");
 try
 {
     Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);

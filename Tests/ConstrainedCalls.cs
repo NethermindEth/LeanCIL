@@ -29,15 +29,14 @@ RequireLeanFixtures("CIL.Extraction.Translation", "CIL.SymbolicExecution", "Test
 // are covered by the complete positive extraction, not recomputed for each mutation.
 static string Narrowed(string source, out string control)
 {
-    var obligations = Regex.Matches(source,
-        @"(?m)^theorem method\d+_constrained_validated : [^\r\n]+\r?$");
+    var obligations = ConstrainedObligation.Matches(source);
     var methodCount = DefinedMethods(source).Length;
     if (methodCount == 0 || obligations.Count != methodCount)
         throw new Exception("Unexpected constrained obligation count");
     var declarations = GeneratedTheorem.Replace(source, "");
     declarations = AxiomsCommand.Replace(declarations, "");
     declarations = ResolutionFactsCommand.Replace(declarations, "");
-    var names = obligations.Select(match => Regex.Match(match.Value, @"theorem (\w+)").Groups[1].Value).ToArray();
+    var names = obligations.Select(match => match.Groups["name"].Value).ToArray();
     var narrowed = declarations.Replace("end Extracted", string.Join("\n", obligations.Zip(names).Select(pair =>
         pair.First.Value + "\n#print axioms " + pair.Second)) + "\nend Extracted", StringComparison.Ordinal);
     control = CheckedEvidenceControl(source, narrowed, names, 0);
@@ -119,7 +118,7 @@ foreach (var (name, type, expected) in new[]
     if (name == "ClosedBoth")
     {
         var forgedOwner = Path.Combine(root, name + "-wrong-interface.lean");
-        var overrides = Regex.Match(narrowed, @"overrides := \[\(\d+, \.apply \([^\r\n]+?\.primitive \.int32\)\)\]");
+        var overrides = Int32Override.Match(narrowed);
         if (!overrides.Success) throw new Exception("Missing closed interface override mutation target");
         File.WriteAllText(forgedOwner, narrowed.Replace(overrides.Value,
             overrides.Value.Replace(".primitive .int32", ".primitive .int64", StringComparison.Ordinal),
@@ -327,9 +326,9 @@ Console.WriteLine("PASS recursive flag rejection");
 var flagsOutput = Path.Combine(root, "Flags-TraceThenCount");
 Run(["dotnet", ExtractorPath, "extract", assembly, "ConstantFlags::TraceThenCount(ulong)", flagsOutput]);
 var flags = File.ReadAllText(Path.Combine(flagsOutput, "Extracted.lean"));
-var offCaller = Regex.Match(flags, @"(?m)^def method(\d+)Signature : String := ""[^""]+Trace\\u003CExamples\.StepOff");
-var offGetter = Regex.Match(flags, @"(?m)^def method(\d+)Signature : String := ""[^""]+StepOff::get_IsActive");
-var onGetter = Regex.Match(flags, @"(?m)^def method(\d+)Signature : String := ""[^""]+StepOn::get_IsActive");
+var offCaller = OffCallerSignature.Match(flags);
+var offGetter = OffGetterSignature.Match(flags);
+var onGetter = OnGetterSignature.Match(flags);
 if (!offCaller.Success || !offGetter.Success || !onGetter.Success)
     throw new Exception("Missing constant flag mutation targets");
 var (callerIndex, offIndex, onIndex) =
@@ -338,26 +337,28 @@ var offMethod = int.Parse(offIndex, System.Globalization.CultureInfo.InvariantCu
 flags = SeparateClosedBody(flags, offMethod);
 var offCalls = DirectLinks(flags, offMethod)
     .Where(call => call.Method.ToString(System.Globalization.CultureInfo.InvariantCulture) == callerIndex).ToArray();
-var callerStates = Regex.Match(flags, $@"(?m)^def method{callerIndex}FeatureStates : [^\r\n]+");
-var offBody = Regex.Match(flags, $@"(?m)^def method{offIndex}Closed : [^\r\n]+");
-var offStates = Regex.Match(flags, $@"(?m)^def method{offIndex}FeatureStates : [^\r\n]+");
+string FlagDefinition(string name) => FlagDefinitionLine.Matches(flags)
+    .FirstOrDefault(match => match.Groups["name"].Value == name)?.Value ?? "";
+var callerStates = FlagDefinition($"method{callerIndex}FeatureStates");
+var offBody = FlagDefinition($"method{offIndex}Closed");
+var offStates = FlagDefinition($"method{offIndex}FeatureStates");
 const string offWord = "stack := [some (BitVec.ofInt 32 (0))]";
+const string onWord = "stack := [some (BitVec.ofInt 32 (1))]";
 const string offLoad = "{ offset := 0, opcode := 22, operand := .none }";
-if (offCalls.Length != 1 ||
-    !callerStates.Value.Contains(offWord, StringComparison.Ordinal) ||
-    !offBody.Value.Contains(offLoad, StringComparison.Ordinal) ||
-    !offStates.Value.Contains(offWord, StringComparison.Ordinal))
+var firstWord = callerStates.IndexOf(offWord, StringComparison.Ordinal);
+if (offCalls.Length != 1 || firstWord < 0 || !offBody.Contains(offLoad, StringComparison.Ordinal) ||
+    !offStates.Contains(offWord, StringComparison.Ordinal))
     throw new Exception("Missing constant flag mutation sites");
+var forgedStates = callerStates[..firstWord] + onWord + callerStates[(firstWord + offWord.Length)..];
 foreach (var (mutation, forgedSource, obligation) in new[]
 {
     ("swapped-callee", ForgeLink(flags, offCalls[0].Method, offCalls[0].Pc, $".direct {onIndex}"), callerIndex),
-    ("forged-word", flags.Replace(callerStates.Value, new Regex(Regex.Escape(offWord)).Replace(
-        callerStates.Value, "stack := [some (BitVec.ofInt 32 (1))]", 1), StringComparison.Ordinal), callerIndex),
-    ("callee-word", flags.Replace(offBody.Value, offBody.Value.Replace(offLoad,
+    ("forged-word", flags.Replace(callerStates, forgedStates, StringComparison.Ordinal), callerIndex),
+    ("callee-word", flags.Replace(offBody, offBody.Replace(offLoad,
         "{ offset := 0, opcode := 21, operand := .none }", StringComparison.Ordinal), StringComparison.Ordinal),
         offIndex),
-    ("callee-certificate", flags.Replace(offStates.Value, offStates.Value.Replace(offWord,
-        "stack := [some (BitVec.ofInt 32 (1))]", StringComparison.Ordinal), StringComparison.Ordinal), offIndex)
+    ("callee-certificate", flags.Replace(offStates, offStates.Replace(offWord, onWord, StringComparison.Ordinal),
+        StringComparison.Ordinal), offIndex)
 })
 {
     var forged = Path.Combine(root, "Flags-" + mutation + ".lean");
@@ -457,14 +458,14 @@ foreach (var (name, type) in new[]
 // The emitted call must name the resolved instance: another method, a hidden override or a changed
 // method type argument each leave the caller's constrained obligation unprovable.
 var (spendDefault, spendOverride) = (defaultNarrowed["SpendDefault"], defaultNarrowed["SpendOverride"]);
-Match SpendSite(string source, string allowance) => ConstrainedLayoutPattern.SpendSite().Matches(source)
+Match SpendSite(string source, string allowance) => ConstrainedLayoutPattern.SpendSite.Matches(source)
     .FirstOrDefault(match => match.Groups["owner"].Value == allowance) ?? Match.Empty;
 var defaultSite = SpendSite(spendDefault, "Examples.Allowance");
 var overrideSite = SpendSite(spendOverride, "Examples.DoublingAllowance");
-var hiddenOverride = ConstrainedLayoutPattern.Override().Matches(spendOverride)
+var hiddenOverride = ConstrainedLayoutPattern.Override.Matches(spendOverride)
     .FirstOrDefault(match => overrideSite.Success && match.Groups["token"].Value == overrideSite.Groups["token"].Value)
     ?? Match.Empty;
-var defaultBody = ConstrainedLayoutPattern.DefaultBody().Match(spendDefault);
+var defaultBody = ConstrainedLayoutPattern.DefaultBody.Match(spendDefault);
 var defaultCalls = defaultBody.Success
     ? DirectLinks(spendDefault,
         int.Parse(defaultBody.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
@@ -523,8 +524,8 @@ static string InEntry(string source, string identity, string from, string to)
 }
 var most = mostSpecificSources["Most"];
 var mostEntry = most.IndexOf("\"Examples.IScaleMost\" .interfaceType, valueType :=", StringComparison.Ordinal);
-var mostOverride = Regex.Match(most[mostEntry..], @"overrides := \[\(\d+, [^\]]+\]");
-var examplesPin = Regex.Match(most, @"assembly := assembly\d+");
+var mostOverride = DispatchOverride.Match(most[mostEntry..]);
+var examplesPin = AssemblyPin.Match(most);
 if (!mostOverride.Success || !examplesPin.Success) throw new Exception("Missing most specific mutation targets");
 foreach (var (mutation, forgedSource) in new[]
 {
@@ -811,13 +812,42 @@ static partial class ConstrainedLayoutPattern
     const string Target = """target := \.managed (?<token>\d+), typeArguments := """;
 
     [GeneratedRegex($"""{Target}\[{Price}, {Argument}\], ownerArgumentCount := 1""")]
-    internal static partial Regex SpendSite();
+    internal static partial Regex SpendSite { get; }
 
     [GeneratedRegex("""overrides := \[\((?<token>\d+), [^\]\r\n]+?DoublingAllowance"\) \d+\)\)\]""")]
-    internal static partial Regex Override();
+    internal static partial Regex Override { get; }
 
     const string Definition = """def method(\d+)Original : Extraction\.RawMethod := """;
 
     [GeneratedRegex($$"""{{Definition}}\{ token := \d+, owner := "[^"]+::Examples\.IAllowance\\u00601["]""")]
-    internal static partial Regex DefaultBody();
+    internal static partial Regex DefaultBody { get; }
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"(?m)^theorem (?<name>method\d+_constrained_validated) : [^\r\n]+\r?$")]
+    private static partial Regex ConstrainedObligation { get; }
+
+    [GeneratedRegex(@"overrides := \[\(\d+, \.apply \([^\r\n]+?\.primitive \.int32\)\)\]")]
+    private static partial Regex Int32Override { get; }
+
+    const string FlagSignature = @"(?m)^def method(\d+)Signature : String := ""[^""]+";
+
+    [GeneratedRegex(FlagSignature + @"Trace\\u003CExamples\.StepOff")]
+    private static partial Regex OffCallerSignature { get; }
+
+    [GeneratedRegex(FlagSignature + "StepOff::get_IsActive")]
+    private static partial Regex OffGetterSignature { get; }
+
+    [GeneratedRegex(FlagSignature + "StepOn::get_IsActive")]
+    private static partial Regex OnGetterSignature { get; }
+
+    [GeneratedRegex(@"(?m)^def (?<name>method\d+(?:Closed|FeatureStates)) : [^\r\n]+")]
+    private static partial Regex FlagDefinitionLine { get; }
+
+    [GeneratedRegex(@"overrides := \[\(\d+, [^\]]+\]")]
+    private static partial Regex DispatchOverride { get; }
+
+    [GeneratedRegex(@"assembly := assembly\d+")]
+    private static partial Regex AssemblyPin { get; }
 }

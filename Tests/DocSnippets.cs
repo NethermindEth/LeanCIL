@@ -268,7 +268,7 @@ Console.WriteLine($"PASS {commandCount} documented commands of {walkthroughs.Len
 return 0;
 
 // The words of a documented command, without the quotes a shell would remove.
-static string[] Words(string command) => [.. DocCommands.Word().Matches(command)
+static string[] Words(string command) => [.. DocCommands.Word.Matches(command)
     .Select(match => match.Value.Trim('"', '\''))];
 
 // Copies the example source a command names into the workspace, once: a project directory's own sources, or
@@ -296,5 +296,5 @@ static partial class DocCommands
     [System.Text.RegularExpressions.GeneratedRegex("""
         "[^"]*"|'[^']*'|\S+
         """, System.Text.RegularExpressions.RegexOptions.IgnorePatternWhitespace)]
-    internal static partial System.Text.RegularExpressions.Regex Word();
+    internal static partial System.Text.RegularExpressions.Regex Word { get; }
 }

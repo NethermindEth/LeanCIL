@@ -104,9 +104,7 @@ foreach (var (name, selector, inputs) in new (string, string, int[][])[]
     File.WriteAllText(forged, narrowed.Replace("method0Reachable method0.code",
         $"method0Reachable (method0.code.set {code.IndexOf(store)} .nop)", StringComparison.Ordinal));
     rejected.Add(forged, $"PASS {name}: forged span receiver rejected by the feature certificate",
-        diagnostic => Regex.IsMatch(diagnostic,
-            @"Extraction\.FeatureFlowValid rawLayouts\.toArray \(Extraction\.evidenceConstants methodEvidence\)\s+" +
-                @"\(Extraction\.linkIndex method\d+\)\s+method\d+Closed"), "is false");
+        diagnostic => SpanFeatureFailure.IsMatch(diagnostic), "is false");
 }
 
 // The proved value comes from the assembly's RVA blob through ldtoken.
@@ -304,4 +302,11 @@ static uint ShiftSectionRawData(string source, string target, string fieldName)
         (section.VirtualAddress - section.PointerToRawData) % 8 != 8 - shift)
         throw new InvalidOperationException("Shifted section still agrees with its virtual address modulo 8");
     return (uint)rva;
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"Extraction\.FeatureFlowValid rawLayouts\.toArray " +
+        @"\(Extraction\.evidenceConstants methodEvidence\)\s+\(Extraction\.linkIndex method\d+\)\s+method\d+Closed")]
+    private static partial Regex SpanFeatureFailure { get; }
 }

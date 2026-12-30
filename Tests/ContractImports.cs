@@ -12,9 +12,11 @@
 #:include GeneratedEvidence.cs
 #:include DeepImportChecks.cs
 #:include ContractSidecars.cs
+#:include ModuleBuilds.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -147,8 +149,7 @@ void CheckInterfaceReuse()
         record.GetProperty("transcript").GetString()!));
     JsonElement[] builds = records.Where(record => record.GetProperty("stage").GetString() ==
         "Compiling published contract interfaces").ToArray();
-    int compiled = builds.Sum(record => System.Text.RegularExpressions.Regex.Matches(Transcript(record),
-        @"\bBuilt " + interfaceModule + @"(?:\s|$)").Count);
+    int compiled = builds.Sum(record => BuiltModules(Transcript(record)).Count(name => name == interfaceModule));
     int replayed = records.Where(record => record.GetProperty("exitCode").GetInt32() == 0 &&
             record.GetProperty("stage").GetString()!.Contains("kernel replay", StringComparison.OrdinalIgnoreCase))
         .SelectMany(record => Transcript(record).Split('\n').Where(line => line.StartsWith('{')))
@@ -916,10 +917,10 @@ string platformEvidence = NarrowEvidence(File.ReadAllText(Path.Combine(platformO
 string MathDefinition(string name) => $"0x{Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(name))})], kind := ";
 if (!platformEvidence.Contains(MathDefinition("BitOperations"), StringComparison.Ordinal))
     throw new InvalidOperationException("The platform table does not describe System.Runtime through BitOperations.");
-System.Text.RegularExpressions.Regex mathEntry = new(
-    @"(,\s*)?\{ assembly := \{(?:[^{}]|\{[^{}]*\})*\}, parts := \[[^\]]*" + System.Text.RegularExpressions.Regex.Escape(MathDefinition("Math")) +
-    @"[^}]*\}(,\s*)?");
-if (mathEntry.Matches(platformEvidence).Count != 1)
+string mathSuffix = MathDefinition("Math");
+var mathEntries = PlatformDefinition.Matches(platformEvidence)
+    .Where(entry => entry.Groups["parts"].Value.EndsWith(mathSuffix, StringComparison.Ordinal)).ToArray();
+if (mathEntries.Length != 1)
     throw new InvalidOperationException("Expected one System.Math platform definition.");
 string controlPath = Path.Combine(directory, "PlatformCalls-control.lean");
 File.WriteAllText(controlPath, platformEvidence);
@@ -927,8 +928,10 @@ var control = Execute(["lake", "env", "lean", controlPath], cwd: FixturePackage(
 if (control.Code != 0)
     throw new InvalidOperationException("The unmodified platform call evidence was rejected: " + control.Output);
 string forgedPath = Path.Combine(directory, "PlatformCalls-without-math.lean");
-File.WriteAllText(forgedPath, mathEntry.Replace(platformEvidence,
-    match => match.Groups[1].Success && match.Groups[2].Success ? match.Groups[2].Value : "", 1));
+var mathEntry = mathEntries[0];
+// Remove one adjacent comma, preferring the preceding one when the entry has both.
+int removed = mathEntry.Length + (mathEntry.Groups["before"].Success ? 0 : mathEntry.Groups["after"].Length);
+File.WriteAllText(forgedPath, platformEvidence.Remove(mathEntry.Index, removed));
 var forged = Execute(["lake", "env", "lean", forgedPath], cwd: FixturePackage());
 if (forged.Code == 0 ||
     !forged.Output.Contains("the decoded method does not match its body bytes or metadata", StringComparison.Ordinal))
@@ -1177,4 +1180,11 @@ void CheckBlockersAdmission()
                 File.ReadAllText(report));
     }
     Console.WriteLine("PASS blockers admits exactly what extract accepts with contract imports");
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"(?<before>,\s*)?\{ assembly := \{(?:[^{}]|\{[^{}]*\})*\}, " +
+        @"parts := \[(?<parts>[^\]]*\], kind := )[^}]*\}(?=(?<after>,\s*)?)")]
+    private static partial Regex PlatformDefinition { get; }
 }

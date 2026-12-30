@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 partial class Program
 {
+    [GeneratedRegex(@"Extracted\.olean: sha256 before=([0-9a-fA-F]{64}), after=([0-9a-fA-F]{64})")]
+    private static partial Regex ExtractedHashes { get; }
+
     static void CheckConsumerCertificateReuse(string[] args)
     {
         var measureOnly = args.Contains("--measure", StringComparer.Ordinal);
@@ -68,9 +72,8 @@ partial class Program
             if (!measureOnly && certificates.Length != (expectedBuild ? 1 : 0))
                 throw new InvalidOperationException("Redundant or missing certificate preparation: " + label);
             var certificateBuild = string.Join('\n', certificates.Select(Transcript));
-            var built = System.Text.RegularExpressions.Regex.IsMatch(certificateBuild, @"\bBuilt Extracted(?:\s|$)");
-            var auditBuilt = System.Text.RegularExpressions.Regex.IsMatch(certificateBuild,
-                @"\bBuilt ExtractionAudit(?:\s|$)");
+            var built = BuiltModule(certificateBuild, "Extracted");
+            var auditBuilt = BuiltModule(certificateBuild, "ExtractionAudit");
             var replay = stages.Where(stage => stage.GetProperty("stage").GetString() is
                 "Kernel replay of consumer proof and dependencies" or "Joint kernel replay of consumer proof and dependencies")
                 .ToArray();
@@ -266,8 +269,7 @@ partial class Program
             File.WriteAllText(Path.Combine(directory, "integrity-" + preparation + ".log"), replaced.Output);
             File.Copy(results, Path.Combine(directory, "integrity-" + preparation + "-results.json"));
             var rows = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(results))!;
-            var hashes = System.Text.RegularExpressions.Regex.Match(replaced.Output,
-                @"Extracted\.olean: sha256 before=([0-9a-fA-F]{64}), after=([0-9a-fA-F]{64})");
+            var hashes = ExtractedHashes.Match(replaced.Output);
             var independentOutcomes = rows.Length == 2 &&
                 rows[0].GetProperty("stage").GetString() == "extraction integrity" &&
                 rows[0].GetProperty("status").GetString() == "failed" &&

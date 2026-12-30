@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include PreparedLeanFixtures.cs
 #:include GeneratedEvidence.cs
+#:include MethodDefinitions.cs
 #:include RejectedEvidence.cs
 #:include PinnedMetadata.cs
 
@@ -72,9 +73,7 @@ var runtime = Assembly.Load(File.ReadAllBytes(assembly)).GetType("Examples.Gener
 
 string ChangeDefinition(string source, string name, Func<string, string> change)
 {
-    var matches = Regex.Matches(source, @"(?m)^def " + Regex.Escape(name) + @" : [^\r\n]+\r?$");
-    if (matches.Count != 1) throw new InvalidOperationException("Missing unique definition: " + name);
-    var match = matches[0];
+    var match = UniqueDefinition(source, name);
     var replacement = change(match.Value);
     if (replacement == match.Value) throw new InvalidOperationException("Mutation did not change " + name);
     return source[..match.Index] + replacement + source[(match.Index + match.Length)..];
@@ -217,8 +216,7 @@ foreach (var (name, selector, arguments, values, result) in spanEntries)
 }
 
 // Forged call targets must fail instantiation itself, not a later obligation.
-Dictionary<string, string> Identities(string source) => Regex.Matches(source,
-        @"(?m)^def (externalIdentity\d+)Bytes : ByteArray := ⟨#\[([0-9, ]*)\]⟩")
+Dictionary<string, string> Identities(string source) => ExternalIdentityBytes.Matches(source)
     .ToDictionary(match => match.Groups[1].Value, match => System.Text.Encoding.UTF8.GetString(
         match.Groups[2].Value.Split(", ").Select(byte.Parse).ToArray()));
 string Target(string source, string text) =>
@@ -299,8 +297,7 @@ foreach (var (name, fixture, definition, change) in targetCases)
         "Examples.GenericOwners::TableFirst(method System.UInt32 *(System.UInt32)[],System.UInt32)", table,
         "--type-argument", "System.UInt64"]);
     var tableSource = File.ReadAllText(Path.Combine(table, "Extracted.lean"));
-    var target = Regex.Match(tableSource,
-        @"identity := (\{ owner := ""[^""]*::Examples\.OwnerHelper\\u00601"", [^}]*\})");
+    var target = OwnerHelperIdentity.Match(tableSource);
     if (!target.Success) throw new InvalidOperationException("Closed generic address was not catalogued");
     var tablePath = Path.Combine(root, "TableFirst.lean");
     File.WriteAllText(tablePath, tableSource + $$"""
@@ -327,3 +324,12 @@ foreach (var (name, fixture, definition, change) in targetCases)
 }
 evidence.Check();
 rejected.Check();
+
+partial class Program
+{
+    [GeneratedRegex(@"(?m)^def (externalIdentity\d+)Bytes : ByteArray := ⟨#\[([0-9, ]*)\]⟩")]
+    private static partial Regex ExternalIdentityBytes { get; }
+
+    [GeneratedRegex(@"identity := (\{ owner := ""[^""]*::Examples\.OwnerHelper\\u00601"", [^}]*\})")]
+    private static partial Regex OwnerHelperIdentity { get; }
+}

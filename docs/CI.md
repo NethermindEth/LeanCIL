@@ -27,6 +27,11 @@ the suite helper tests run in `select`.
 
 ## Suite selection
 
+The selection job runs `dotnet run --file Tests/GeneratedRegexes.cs` on every verification
+run. Declare patterns in `Extractor/`, `scripts/` and `Tests/` as `[GeneratedRegex]`
+static partial properties. The check uses the SDK's C# parser to distinguish calls and
+constructors from comments and string fixtures.
+
 Pushes to `main` and manual runs execute every automatic verification suite (the scaling
 microbenchmark suites `lookups`, `stepping`, `scaling` and `excluded` run in
 `.github/workflows/benchmarks.yml`, and `exceptionlint` runs in

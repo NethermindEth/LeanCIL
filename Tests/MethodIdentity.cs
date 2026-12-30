@@ -6,8 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
-
-using System.Text.RegularExpressions;
+#:include MethodDefinitions.cs
 
 // One proof file, unedited, must verify against two builds whose extraction numbering differs:
 // the second declares the helpers in the other order and adds a helper that renumbers both.
@@ -51,8 +50,7 @@ Dictionary<string, int> Indices(string assembly, string name)
     var folder = Path.Combine(root, name + "-Extraction");
     Run(Extract("extract", assembly, "Identity", Selector, folder));
     var extracted = File.ReadAllText(Path.Combine(folder, "Extracted.lean"));
-    return Regex.Matches(extracted, @"(?m)^def method(\d+)Signature : String := ""([^""]+)""")
-        .ToDictionary(m => m.Groups[2].Value, m => int.Parse(m.Groups[1].Value));
+    return MethodSignatures(extracted).ToDictionary(method => method.Signature, method => method.Index);
 }
 var before = Indices(original, "Original");
 var after = Indices(reordered, "Reordered");

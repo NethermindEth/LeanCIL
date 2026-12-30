@@ -71,7 +71,7 @@ Run(Extract("extract", At("Examples/Assembly/bin/Examples.dll"), "Examples",
     "Examples.IntegerMath::AbsInt64(long)", extraction));
 var compiled = File.ReadAllText(Path.Combine(extraction, "Extracted.lean"));
 Check("CompiledHelper", compiled, true);
-var identityBytes = Regex.Match(compiled, @"def externalIdentity0Bytes : ByteArray := ⟨#\[([^\]]+)\]⟩");
+var identityBytes = FirstIdentityBytes.Match(compiled);
 if (!identityBytes.Success) throw new InvalidOperationException("Missing compiled helper identity.");
 var bytes = identityBytes.Groups[1].Value.Split(", ").Select(byte.Parse).ToArray();
 var original = Encoding.UTF8.GetString(bytes);
@@ -81,6 +81,15 @@ var changedBytes = string.Join(", ", Encoding.UTF8.GetBytes(forged));
 var changed = compiled.Remove(identityBytes.Index, identityBytes.Length).Insert(identityBytes.Index,
     "def externalIdentity0Bytes : ByteArray := ⟨#[" + changedBytes + "]⟩");
 // Give the changed bytes a valid UTF-8 proof so rejection must come from scalar call matching.
-changed = Regex.Replace(changed, @"theorem externalIdentity0Bytes_valid[^\r\n]+",
+changed = FirstIdentityTheorem.Replace(changed,
     "theorem externalIdentity0Bytes_valid : externalIdentity0Bytes.IsValidUTF8 := by decide +kernel");
 Check("ChangedHelper", changed, false, "Extraction.ScalarFlowValid");
+
+partial class Program
+{
+    [GeneratedRegex(@"def externalIdentity0Bytes : ByteArray := ⟨#\[([^\]]+)\]⟩")]
+    private static partial Regex FirstIdentityBytes { get; }
+
+    [GeneratedRegex(@"theorem externalIdentity0Bytes_valid[^\r\n]+")]
+    private static partial Regex FirstIdentityTheorem { get; }
+}
