@@ -14,6 +14,8 @@
 #:include ContractSidecars.cs
 #:include ModuleBuilds.cs
 
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -261,6 +263,98 @@ void CheckInterfaceReuse()
     Reset();
 }
 
+// Cecil interns equal member references. Copy the row after writing so the call tokens stay distinct.
+void DuplicateMemberRow()
+{
+    int[] rows;
+    using (var module = ModuleDefinition.ReadModule(app))
+    {
+        var entry = module.GetType("ImportFixture.Application").Methods.Single(method => method.Name == "Entry");
+        rows = entry.Body.Instructions.Where(site => site.OpCode == OpCodes.Call)
+            .Select(site => (int)((MethodReference)site.Operand).MetadataToken.RID).ToArray();
+    }
+    if (rows.Length != 2 || rows[0] == rows[1])
+        throw new InvalidOperationException("Expected two distinct call tokens.");
+    var image = File.ReadAllBytes(app);
+    using var pe = new PEReader(new MemoryStream(image));
+    var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+    var start = pe.PEHeaders.MetadataStartOffset + reader.GetTableMetadataOffset(TableIndex.MemberRef);
+    var width = reader.GetTableRowSize(TableIndex.MemberRef);
+    Span<byte> Row(int row) => image.AsSpan(start + (row - 1) * width, width);
+    Row(rows[0]).CopyTo(Row(rows[1]));
+    File.WriteAllBytes(app, image);
+}
+
+void CheckImportUses()
+{
+    Reset();
+    File.Delete(sidecar);
+    var manifest = Path.Combine(directory, "import-uses.json");
+    string[] extract = Command("Entry", false, "--external-effects", manifest);
+    static MethodDefinition Method(ModuleDefinition module, string name) =>
+        module.GetType("ImportFixture.Application").Methods.Single(method => method.Name == name);
+
+    void Calls(bool first, bool deadTail, bool other)
+    {
+        using var module = ModuleDefinition.ReadModule(originalApp);
+        var body = Method(module, "Entry").Body;
+        var add = (MethodReference)body.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        var twice = Method(module, "Mixed").Body.Instructions.Select(site => site.Operand)
+            .OfType<MethodReference>().Single(target => target.Name == "Twice");
+        var assembly = ((AssemblyNameReference)add.DeclaringType.Scope).FullName;
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new
+        {
+            schema = 1, opaqueTypes = Array.Empty<string>(),
+            calls = new[] { new { assembly, signature = add.FullName } }
+        }));
+        body.Instructions.Clear();
+        var il = body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        if (first) il.Emit(OpCodes.Call, add);
+        if (deadTail)
+        {
+            il.Emit(OpCodes.Ret);
+            il.Emit(OpCodes.Ldarg_0);
+        }
+        il.Emit(OpCodes.Call, other ? twice : add);
+        il.Emit(OpCodes.Ret);
+        module.Write(app);
+    }
+
+    void Accept(params int[] positions)
+    {
+        Run(extract);
+        Run([.. cli, "check", output]);
+        var source = Path.Combine(output, "Extracted.lean");
+        var links = DirectLinks(File.ReadAllText(source), 1);
+        if (!links.Select(link => link.Pc).Order().SequenceEqual(positions))
+            throw new InvalidOperationException("The imported call positions differ from the reached uses.");
+        Run([interfaceVerification.LeanExecutable, source],
+            leanPath: interfaceVerification.SessionLeanPath(interfaceLibrary),
+            streamOutput: true, progress: "Checking links for imported calls");
+    }
+
+    Calls(first: true, deadTail: false, other: false);
+    Accept(1, 2);
+    Calls(first: true, deadTail: false, other: true);
+    DuplicateMemberRow();
+    Accept(1, 2);
+    Calls(first: false, deadTail: true, other: false);
+    Accept();
+    Calls(first: true, deadTail: true, other: true);
+    Accept(1);
+    const string unlinked = "Unreachable use of an imported member has no call link: System.UInt64 " +
+        "ImportFixture.Library::AddOne(System.UInt64)";
+    DuplicateMemberRow();
+    Reject(extract, unlinked);
+    Calls(first: true, deadTail: true, other: false);
+    Reject(extract, unlinked);
+    Save();
+    Reject(Command(), unlinked);
+    Reset();
+    Console.WriteLine("PASS imported call links agree with Lean for shared and distinct tokens");
+}
+
 void CheckExternalEffects(string proofRoot)
 {
     Reset();
@@ -425,6 +519,8 @@ if (args.Contains("--interface-reuse-only", StringComparer.Ordinal))
     return;
 }
 
+CheckImportUses();
+if (args is ["--import-uses-only"]) return;
 Reset();
 File.Delete(sidecar);
 Reject(Command(includeImport: false), "Next: supply --import");

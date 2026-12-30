@@ -248,8 +248,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var slot = InstructionPrefixes.IsStaticVirtualSlot(resolved) ? "staticVirtualInterfaceSlot := true, " : "";
         var target = extracted
             ? $".managed {resolved!.MetadataToken.ToUInt32()}"
-            : ".external " + ExternalIdentities.Reference(imports?.Identity(instruction) ??
-                (LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition)),
+            : ".external " + ExternalIdentities.Reference(imports?.Identity(instruction) ?? ExternalName(definition),
                 reachable.Contains(instruction));
         return $$"""
             { method := {{method.ToLean()}}, name := {{Quote(name)}}, target := {{target}},
@@ -270,9 +269,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var definition = reference is GenericInstanceMethod generic ? generic.ElementMethod : reference;
         var arguments = reference is GenericInstanceMethod instance ? instance.GenericArguments.ToArray() :
             reference is MethodDefinition specialized ? MethodSpecialization.Arguments(specialized).ToArray() : [];
-        // A pinned referenced callee is extracted like a same-assembly one, so its call is managed.
-        var extracted = definition.DeclaringType.Scope is ModuleDefinition ||
-            PinnedAssemblies.Active?.ModuleOf(definition.DeclaringType) is not null;
+        var extracted = ManagedTarget(definition);
         var owners = !extracted ? [] :
             reference.DeclaringType is GenericInstanceType owner
             ? owner.GenericArguments.ToArray() : reference is MethodDefinition closed
@@ -306,6 +303,20 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         ValueList<string> methodArguments = [.. arguments[..^owners.Length].Select(Type)];
         return (new(ownerType, MetadataName.OfText(name), reference.HasThis, genericArity, returnType, parameters,
             methodArguments), name, owners.Length, extracted, typeArguments);
+    }
+
+    // A pinned referenced callee is extracted like a same-assembly one, so its call is managed.
+    static bool ManagedTarget(MethodReference definition) => definition.DeclaringType.Scope is ModuleDefinition ||
+        PinnedAssemblies.Active?.ModuleOf(definition.DeclaringType) is not null;
+
+    static string ExternalName(MethodReference definition) =>
+        LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition);
+
+    /// <summary>Whether an unlinked operand names a slot in this body's import table.</summary>
+    internal static bool NamesImport(MethodReference target, IReadOnlySet<string> imports)
+    {
+        var definition = target.GetElementMethod();
+        return !ManagedTarget(definition) && imports.Contains(ExternalName(definition));
     }
 
     // An open owner spells caller parameters by position, so the certificate can instantiate it;
@@ -452,7 +463,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 return $".type ({term})";
             case MethodReference callee:
                 var called = (MethodReference)original.Operand;
-                bool monitor = imports?.MonitorOperand(admitted, called) == true;
+                bool monitor = imports?.MonitorOperand(admittedInstruction) == true;
                 return $".call {Call(callee, called, admittedInstruction, reachable, monitor)}";
             case Mono.Cecil.CallSite site when instruction.OpCode.Code == Code.Calli:
                 return $".indirectCall ({Type(site.ReturnType)}) "+
