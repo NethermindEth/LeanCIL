@@ -14,7 +14,7 @@ internal sealed class ExternalEffects
 
     /// <summary>A reached call, with the signature read from its MemberRef.</summary>
     internal sealed record Target(string Assembly, string Signature, ContractMethodSignature Metadata,
-        bool Interface = false)
+        bool Interface = false, bool Monitor = false)
     {
         internal Descriptor Describe(int slot, string identity, string? contract) =>
             new(slot, identity, Assembly, Signature, contract, Interface ? "interface" : null);
@@ -34,6 +34,7 @@ internal sealed class ExternalEffects
     readonly string? path;
     readonly string? sha256;
     readonly string[] interfaceEffects;
+    internal bool HasMonitor { get; private set; }
 
     ExternalEffects(string? path, string? sha256, InterfaceAssumptions interfaces)
     {
@@ -86,8 +87,9 @@ internal sealed class ExternalEffects
         var parsed = MethodSelector.Parse(call.Signature);
         if (parsed.Return is null)
             throw new InvalidDataException("External effect requires a full signature including the return type.");
-        ValidateShape(parsed);
         bool instance = call.Kind == "interface";
+        if (!instance && MonitorEffects.Selects(call.Assembly, parsed)) HasMonitor = true;
+        else ValidateShape(parsed);
         var key = (parsed.Type, parsed.Method);
         if (!byMember.TryGetValue(key, out var calls)) byMember.Add(key, calls = []);
         if (calls.Any(other => other.Assembly == call.Assembly && other.Signature.Return == parsed.Return &&
@@ -145,14 +147,19 @@ internal sealed class ExternalEffects
         bool primitiveOwner = ContractMethodMetadata.PrimitiveName(owner.FullName) &&
             RuntimeModels.ExactScope(owner, PlatformAssemblies.SystemRuntime);
         bool validOwner = !primitiveOwner && (!instance || !owner.IsValueType);
-        if (!direct || !ordinary || generic || !result || !validOwner ||
-            reference.Parameters.Any(parameter => !ContractMethodMetadata.Primitive(parameter.ParameterType)))
+        bool monitor = !instance && MonitorEffects.Matches(reference);
+        bool parameters = monitor ||
+            reference.Parameters.All(parameter => ContractMethodMetadata.Primitive(parameter.ParameterType));
+        if (!direct || !ordinary || generic || !result || !validOwner || !parameters)
             throw new InvalidDataException("Unsupported external effect call: " + reference.FullName);
+        ContractType Parameter(ParameterDefinition parameter) =>
+            monitor && parameter.Index == 0 ? new("object", TypeTests.RuntimeScope, "System.Object") :
+                ContractType.Read(parameter.ParameterType);
         var signature = new ContractMethodSignature(ContractType.Read(owner), reference.Name, [],
             ContractType.Read(reference.ReturnType),
-            [.. reference.Parameters.Select(parameter => ContractType.Read(parameter.ParameterType))],
+            [.. reference.Parameters.Select(Parameter)],
             [.. reference.Parameters.Select(parameter => (int)parameter.Attributes)]);
-        return new(assembly.FullName, reference.FullName, signature, instance);
+        return new(assembly.FullName, reference.FullName, signature, instance, monitor);
     }
 
     sealed record Evidence(

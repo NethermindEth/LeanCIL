@@ -1,6 +1,6 @@
 {
   "workflowRun": "52636440738",
-  "source": "Suite seconds in run 52636440738 on Lean 4.37.1, including verified-output measurement. Setup is median residual job time. Manual suites retain their last estimates.",
+  "source": "Suite seconds in run 52636440738 on Lean 4.37.1, including verified-output measurement. Setup is median residual job time. Manual suites retain their last estimates. The provisional monitor estimate uses outcomes, which also verifies compiled code and its mutants.",
   "setupSeconds": 89,
   "librarySeconds": 739,
   "seconds": {
@@ -68,6 +68,7 @@
     "lookups": 1105,
     "loops": 329,
     "math": 201,
+    "monitor": 49,
     "names": 23,
     "narrow": 53,
     "native": 118,

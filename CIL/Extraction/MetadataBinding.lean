@@ -974,7 +974,24 @@ private def MetadataEnv.undescribedOwner (env : MetadataEnv) (token missing : Na
   let (assembly, _, _) ← typeRefQualified env 0 resolveFuel missing
   return !env.platform.definitions.any (·.assembly == assembly)
 
-/-- Resolve the token through the selected import, or through the ordinary metadata environment. -/
+/-- Monitor is a platform class. The selected member must name its exact namespace and
+    simple name in a MemberRef with the runtime object and optional Boolean byref. -/
+private def MetadataEnv.monitorMethodSite (env : MetadataEnv) (token : Nat)
+    (operation : MonitorOperation) : Except MetadataError MethodSite := do
+  if metadataTableOf token != Table.memberRef then throw (.unresolvedMember token)
+  let site ← env.methodSite token
+  let .named owner := site.owner | throw (.unresolvedMember token)
+  if owner.pinned || owner.parts != [bytesOf "System.Threading", bytesOf "Monitor"] then
+    throw (.unresolvedMember token)
+  let _ ← env.platform.requireNamed token owner (· == .classType)
+  let parameters : List ResolvedType := match operation with
+    | .enter => [.primitive 0x1C, .byref (.primitive 0x02)]
+    | .exit => [.primitive 0x1C]
+  if site.parameters != parameters then throw (.operandMismatch token)
+  return site
+
+/-- Resolve a selected Monitor call against the platform class, other imports against their
+    opaque owners and ordinary calls against the metadata environment. -/
 def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : CallSite)
     (slot : Option ImportSlot) : Except MetadataError MethodSite :=
   match slot, call.target with
@@ -984,6 +1001,8 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
             else importSignatureMatches binding call) ||
           binding.parameterCount != call.parameterCount || binding.returnsValue != call.returnsValue then
         throw (.operandMismatch token)
+      if let some operation := binding.monitorOperation? then
+        return ← env.monitorMethodSite token operation
       env.importMethodSite token frame identity binding.interfaceDispatch
     | some _, _ => throw (.unresolvedMember token)
     | none, .external identity =>
@@ -1130,10 +1149,29 @@ def checkSite (opcode : Nat) (facts : TokenFacts) : RawOperand → Bool
 
 /-! ## Locals -/
 
+/-- A lock temporary requires a static call to the selected import in this decoded body. -/
+private def hasMonitorCall (calls : List (Nat × ImportSlot)) (code : List RawInstruction) : Bool :=
+  calls.any fun (pc, slot) =>
+    slot.monitorOperation?.isSome &&
+      match code[pc]? with
+      | some ⟨_, 0x28, .call site⟩ =>
+        site.target == .external slot.identity && importSignatureMatches slot site
+      | _ => false
+
+/-- A selected Monitor call can keep its root object in a local with an exact
+    ELEMENT_TYPE_OBJECT signature from System.Runtime. Other local types are unchanged. -/
+private def Frame.admitsLocal (frame : Frame) (type : ResolvedType) (claimed : TypeExpr)
+    (monitor : Bool) : Bool :=
+  frame.admits type claimed ||
+    ((type matches .primitive 0x1C) && claimed == .object runtimeScope "System.Object" &&
+      monitor && frame.admitsParameter type claimed)
+
 /-- Check the local variable types against the standalone signature the header names, for a
-    method with `arity` generic parameters whose owner has `ownerArity`. -/
+    method with `arity` generic parameters whose owner has `ownerArity`. Only a body with a
+    checked Monitor import may request the root object local. -/
 def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeExpr)
-    (ownerArity : Nat := 0) : Except MetadataError Unit := do
+    (ownerArity : Nat := 0) (calls : List (Nat × ImportSlot) := [])
+    (code : List RawInstruction := []) : Except MetadataError Unit := do
   if signature == 0 then
     if locals.isEmpty then return () else throw (.localMismatch 0)
   if metadataTableOf signature != Table.standAloneSig then throw (.unsupportedTable signature)
@@ -1142,10 +1180,11 @@ def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeE
   let blob ← index.blob (← index.signatureOf Table.standAloneSig signature)
   let types ← env.resolveAll 0 (← decodeLocalSig blob)
   if types.length != locals.length then throw (.localMismatch (min types.length locals.length))
+  let monitor := hasMonitorCall calls code
   let rec compare : Nat → List ResolvedType → List TypeExpr → Except MetadataError Unit
     | _, [], _ | _, _, [] => .ok ()
     | position, type :: types, claimed :: locals =>
-      if !hasModifier resolveFuel type && frame.admits type claimed then
+      if !hasModifier resolveFuel type && frame.admitsLocal type claimed monitor then
         compare (position + 1) types locals
       else .error (.localMismatch position)
   compare 0 types locals

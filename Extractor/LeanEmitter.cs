@@ -125,8 +125,6 @@ internal static class LeanEmitter
             .Select(instruction => StaticIdentity.Of(
                 StaticData.FieldOf(instruction, methods[0].Module, profile.Architecture)))
             .Distinct().OrderBy(identity => identity.Identity, StringComparer.Ordinal).ToArray();
-    internal static InitialValue Initial(TypeReference type, ModuleDefinition module, string architecture = "scalar",
-        MetadataValidation.LayoutContext? layouts = null) => Kind(type, module, architecture, layouts).Initial();
     static TypeReference[] LayoutTypes(MethodDefinition[] methods, MetadataValidation.LayoutContext metadata)
     {
         var types = methods
@@ -341,20 +339,19 @@ internal static class LeanEmitter
             var featureCertificate = Reachability.Certify(m, profile, boundSites);
             var reachable = featureCertificate.Keys.ToHashSet();
             if (foldedThrows is not null) Throws.CollectFoldedSites(m, reachable, boundSites, foldedThrows);
-            var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites);
+            var monitor = importResolution?.UsesMonitor(m) == true;
+            var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites, monitor);
             var parameterIndices = ParameterStorage.Analyze(m, reachable);
             var dispatch = scalarCertificate.Dispatch;
             LocalKind KindOf(TypeReference type, int? local = null) => dispatch.Kind(type, local) ??
-                Kind(type, m.Module, profile.Architecture, layoutContext);
+                (monitor && MonitorEffects.IsGate(type) ? new LocalKind.Object() :
+                    Kind(type, m.Module, profile.Architecture, layoutContext));
             ParameterHome[] homes = [.. parameterIndices.Select(index =>
                 new ParameterHome(index, KindOf(MethodArguments.Type(m, index))))];
-            InitialValue[] locals = [.. m.Body.Variables.Select(variable => m.Body.InitLocals
-                ? dispatch.Kind(variable.VariableType, variable.Index) is not null ? InitialValue.NullRef :
-                    Initial(variable.VariableType, m.Module, profile.Architecture, layoutContext)
-                : InitialValue.Unmodeled)];
-
             LocalKind[] kinds =
                 [.. m.Body.Variables.Select(variable => KindOf(variable.VariableType, variable.Index))];
+            InitialValue[] locals = [.. kinds.Select(kind =>
+                m.Body.InitLocals ? kind.Initial() : InitialValue.Unmodeled)];
             hasVector128Local[n] = kinds.Any(kind => kind is LocalKind.Vector { Bits: 128 });
             StaticSite[] sites = [.. m.Body.Instructions.Select((i, pc) => (i, pc))
                 .Where(s => reachable.Contains(s.i) && IsStaticSite(s.i))
@@ -393,7 +390,7 @@ internal static class LeanEmitter
             inputs?.Append(lean, inputStart, lean.Length - inputStart);
             layoutEvidence.EmitMethod(lean, m, n, reachable, parameterIndices);
             inputStart = lean.Length;
-            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence, dispatch);
+            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence, dispatch, monitor);
             var staticInput = "";
             if (sites.Length != 0)
             {

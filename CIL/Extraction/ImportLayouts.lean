@@ -11,13 +11,14 @@ correctly, and the slot's signature to match its arity and return shape.
 
 namespace CIL.Extraction
 
-/-- One slot's layouts are valid, and either it has no typed signature and no layouts, or
-    its supported signature agrees with the slot's arity and return shape. -/
+/-- One slot's layouts are valid. A typed slot must have an ordinary import signature or an
+    exact Monitor effect, with matching arity and return shape. An untyped slot has no layouts. -/
 def ImportSlotLayoutsValid (slot : ImportSlot) (architecture : Architecture) : Prop :=
   slot.layouts.Valid architecture ∧
     match slot.signature with
     | none => slot.layouts = {}
-    | some signature => signature.supported slot.layouts.actual = true ∧
+    | some signature =>
+      (signature.supported slot.layouts.actual || slot.monitorOperation?.isSome) = true ∧
       signature.parameters.length = slot.parameterCount ∧
       (signature.returnType != .void) = slot.returnsValue
 

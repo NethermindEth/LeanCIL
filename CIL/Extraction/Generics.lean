@@ -622,7 +622,8 @@ def checkedReceiverMatches (callee : RawMethod) : Instruction → Bool
   | .callvirt .. => callee.objectReceiver && !callee.isVirtual
   | _ => true
 
-/-- Legacy slots accept only primitive signatures; new families require exact typed metadata. -/
+/-- A typed import matches every declared type. Only an exact Monitor slot can take a root
+    object as a static argument. -/
 def importSignatureMatches (slot : ImportSlot) (site : CallSite) : Bool :=
   site.parameterTypes.length == site.parameterCount &&
   (site.returnType != .void) == site.returnsValue &&
@@ -633,7 +634,11 @@ def importSignatureMatches (slot : ImportSlot) (site : CallSite) : Bool :=
   | some signature =>
     signature.owner == site.declaringType && signature.name == site.name &&
     signature.arguments == site.typeArguments && signature.returnType == site.returnType &&
-    signature.parameters == site.parameterTypes && signature.supported slot.layouts.actual
+    signature.parameters == site.parameterTypes &&
+      (signature.supported slot.layouts.actual ||
+        (slot.monitorOperation?.isSome && !site.hasThis && site.method.genericArity == 0 &&
+          site.method.methodArguments.isEmpty && site.ownerArgumentCount == 0 &&
+          site.declared == site.method.signature 0))
 
 /-- An interface slot carries no published signature: its member is nongeneric, is declared by
     the opaque object type of its receiver, and returns and takes only what an import may carry. -/

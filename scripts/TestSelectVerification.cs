@@ -184,6 +184,10 @@ Test("test entry points", () =>
     }
     Equal(Select(["Tests/PublicProofSurface.lean"]), ["core", "docs"]);
     Equal(Select(["Tests/Loops.cs"]), ["loops"]);
+    Equal(Select(["Tests/Monitor.cs"]), ["monitor"]);
+    foreach (string file in new[] { "Monitor.csproj", "MonitorCalls.cs", "external-effects.json", "MonitorModel.lean",
+        "LockSafety.lean", "MissingRelease.lean", "InvalidExit.lean", "EnterWithFlag.lean" })
+        Equal(Select(["Examples/Monitor/" + file]), ["monitor"]);
     Equal(Select(["Tests/LoopVariants/CountCallsDiscarded.lean.in"]), ["loops"]);
     foreach (var source in new[] { "Counterexample", "RefuteIdle", "RefuteRent" })
         Equal(Select([$"Tests/ItemPool/{source}.lean.in"]), ["pool"]);

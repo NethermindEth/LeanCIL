@@ -33,7 +33,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     // Closed instantiations share their definition's bytes; the first method to use a body names them.
     internal ExternalIdentityEvidence ExternalIdentities { get; } = new();
     readonly MetadataSlices? metadata = pinned is null ? null : new(pinned);
-    readonly Dictionary<MethodReference, string> declaredSignatures = new();
+    readonly Dictionary<(MethodReference Member, bool Monitor), string> declaredSignatures = new();
     readonly List<TypeReference> statedTypes = [];
     int platformAt;
     int methodParameterCount;
@@ -109,7 +109,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     }
 
     // The kernel sees an `in` reference as the reference it is; the extractor compares the modifier exactly.
-    string Parameter(TypeReference type) => Type(InReferences.Parameter(type));
+    string Parameter(TypeReference type, bool monitor = false) =>
+        monitor && MonitorEffects.IsGate(type) ? ObjectType(type) : Type(InReferences.Parameter(type));
 
     // The kernel sees an `init` accessor as the void method it is and a closed `ref readonly` return as the
     // reference it is; the signature string keeps the modifier.
@@ -221,25 +222,26 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     }
 
     // The member in the untouched body retains its blob even when the call graph specializes its operand.
-    string DeclaredSignature(MethodReference original)
+    string DeclaredSignature(MethodReference original, bool monitor)
     {
         var member = original.GetElementMethod();
-        if (declaredSignatures.TryGetValue(member, out var signature)) return signature;
+        if (declaredSignatures.TryGetValue((member, monitor), out var signature)) return signature;
         var convention = (byte)member.CallingConvention |
             (member.HasThis ? 0x20 : 0) | (member.ExplicitThis ? 0x40 : 0);
-        string DeclaredType(TypeReference type) => Type(type, true, true);
+        string DeclaredType(TypeReference type) =>
+            monitor && MonitorEffects.IsGate(type) ? ObjectType(type) : Type(type, true, true);
         signature = $$"""
             { convention := {{convention}}, returnType := {{DeclaredType(member.ReturnType)}},
             parameters := {{List(member.Parameters.Select(parameter => DeclaredType(parameter.ParameterType)))}} }
             """.ReplaceLineEndings(" ");
-        declaredSignatures.Add(member, signature);
+        declaredSignatures.Add((member, monitor), signature);
         return signature;
     }
 
     string Call(MethodReference reference, MethodReference original, Instruction instruction,
-        IReadOnlySet<Instruction> reachable)
+        IReadOnlySet<Instruction> reachable, bool monitor)
     {
-        var (method, name, owners, extracted, typeArguments) = MethodOperand(reference);
+        var (method, name, owners, extracted, typeArguments) = MethodOperand(reference, monitor);
         var definition = reference is GenericInstanceMethod generic ? generic.ElementMethod : reference;
         var resolved = extracted ? definition.Resolve() ??
             throw new InvalidDataException("Unresolved pinned method: " + definition.FullName) : null;
@@ -254,7 +256,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             typeArguments := {{typeArguments}}, ownerArgumentCount := {{owners}},
             {{slot}}parameterCount := {{reference.Parameters.Count}},
             returnsValue := {{Bool(Returned(reference).FullName != "System.Void")}},
-            declared := {{DeclaredSignature(original)}} }
+            declared := {{DeclaredSignature(original, monitor)}} }
             """.ReplaceLineEndings(" ");
     }
 
@@ -263,7 +265,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     /// callee is extracted, and the Lean list of its type arguments, method arguments first.
     /// </summary>
     (MethodRef Method, string Name, int Owners, bool Extracted, string TypeArguments) MethodOperand(
-        MethodReference reference)
+        MethodReference reference, bool monitor)
     {
         var definition = reference is GenericInstanceMethod generic ? generic.ElementMethod : reference;
         var arguments = reference is GenericInstanceMethod instance ? instance.GenericArguments.ToArray() :
@@ -299,7 +301,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var ownerType = Type(declaringType, true);
         var typeArguments = List(arguments.Select(Type));
         var returnType = Type(Returned(signature));
-        ValueList<string> parameters = [.. CallReturnType.Parameters(signature).Select(Parameter)];
+        ValueList<string> parameters =
+            [.. CallReturnType.Parameters(signature).Select(type => Parameter(type, monitor))];
         ValueList<string> methodArguments = [.. arguments[..^owners.Length].Select(Type)];
         return (new(ownerType, MetadataName.OfText(name), reference.HasThis, genericArity, returnType, parameters,
             methodArguments), name, owners.Length, extracted, typeArguments);
@@ -422,8 +425,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     string ArrayElement(TypeReference type) => ReferenceArrays.Element(type) ? ObjectType(type) : Type(type);
 
     string Operand(MethodDefinition method, InstructionIndex instructions, Instruction instruction,
-        Instruction original, Instruction admittedInstruction, IReadOnlySet<Instruction> reachable,
-        Dictionary<Instruction, string>? typeOperands = null)
+        Instruction original, MethodDefinition admitted, Instruction admittedInstruction,
+        IReadOnlySet<Instruction> reachable, Dictionary<Instruction, string>? typeOperands = null)
     {
         switch (instruction.Operand)
         {
@@ -442,7 +445,9 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 typeOperands?.Add(admittedInstruction, term);
                 return $".type ({term})";
             case MethodReference callee:
-                return $".call {Call(callee, (MethodReference)original.Operand, admittedInstruction, reachable)}";
+                var called = (MethodReference)original.Operand;
+                bool monitor = imports?.MonitorOperand(admitted, called) == true;
+                return $".call {Call(callee, called, admittedInstruction, reachable, monitor)}";
             case Mono.Cecil.CallSite site when instruction.OpCode.Code == Code.Calli:
                 return $".indirectCall ({Type(site.ReturnType)}) "+
                     $"{List(site.Parameters.Select(parameter => Type(parameter.ParameterType)))} "+
@@ -496,8 +501,9 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             (open.Length == 0 ? "" : $", interfaces := {List(open)}") + " }";
     }
 
-    string Locals(MethodDefinition method) =>
-        List(method.Body.Variables.Select(local => LocalType(local.VariableType)));
+    string Locals(MethodDefinition method, bool monitor) =>
+        List(method.Body.Variables.Select(local => monitor && MonitorEffects.IsGate(local.VariableType)
+            ? ObjectType(local.VariableType) : LocalType(local.VariableType)));
 
     string Method(MethodDefinition method, MethodDefinition original, MethodDefinition admitted,
         IReadOnlySet<Instruction> reachable, string staticInput, Dictionary<Instruction, string>? typeOperands = null)
@@ -516,7 +522,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             if (instruction.Offset != selected.Offset || instruction.OpCode.Value != selected.OpCode.Value)
                 throw new InvalidDataException("Specialization instruction mapping changed an offset or opcode.");
             var operand = Operand(method, instructions, instruction, original.Body.Instructions[index],
-                selected, reachable, typeOperands);
+                admitted, selected, reachable, typeOperands);
             return $"{{ offset := {instruction.Offset}, opcode := {InstructionOperands.RawOpcode(instruction)}, " +
                 $"operand := {operand} }}";
         });
@@ -531,8 +537,9 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             ? List(ObjectTypes.StructFields(admitted.DeclaringType, layouts.Metadata).Select(entry =>
                 $"({entry.Index}, {Type(entry.Type)}, {layouts.Metadata.Size(entry.Type)})"))
             : "[]";
-        var (parameters, returnType) = SignatureTypes(method);
-        var locals = Locals(method);
+        bool monitor = imports?.UsesMonitor(admitted) == true;
+        var (parameters, returnType) = SignatureTypes(method, monitor);
+        var locals = Locals(method, monitor);
         var handlers = Handlers(method);
         // Lines break only after a comma, so the emitted definition stays on one line.
         return $$"""
@@ -580,10 +587,10 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     }
 
     // The generic context is set here, so a type-level parameter is numbered by this method, not the last one.
-    (string Parameters, string ReturnType) SignatureTypes(MethodDefinition method)
+    (string Parameters, string ReturnType) SignatureTypes(MethodDefinition method, bool monitor)
     {
         methodParameterCount = method.GenericParameters.Count;
-        return (List(method.Parameters.Select(parameter => Parameter(parameter.ParameterType))),
+        return (List(method.Parameters.Select(parameter => Parameter(parameter.ParameterType, monitor))),
             Type(MethodReturns.Runtime(method.ReturnType)));
     }
 
@@ -595,7 +602,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         var receiver = method.HasThis
             ? $"receiver := some .{(ObjectReceiver(method) ? "object" : "reference")}, " : "";
-        var (parameters, returnType) = SignatureTypes(method);
+        var (parameters, returnType) = SignatureTypes(method, imports?.UsesMonitor(method) == true);
         var initLocals = method.Body.InitLocals ? "" : ", initLocals := false";
         return $"{{ {receiver}parameters := {parameters}, returnType := {returnType}{initLocals} }}";
     }
@@ -826,8 +833,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             var site = admitted.Body.Instructions[index];
             // An external identity is a materialized name at a reachable site and a literal at an unreachable
             // one. The literal spelling names the operand, so two sites share a token only if it agrees.
-            var key = Operand(original, instructions, instruction, instruction, site, EmptySet);
-            var operand = Operand(original, instructions, instruction, instruction, site, reachable);
+            var key = Operand(original, instructions, instruction, instruction, admitted, site, EmptySet);
+            var operand = Operand(original, instructions, instruction, instruction, admitted, site, reachable);
             var known = positions.GetValueOrDefault(token, -1);
             if (known < 0)
             {

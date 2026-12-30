@@ -94,6 +94,46 @@ theorem binds_root_object_parameters :
   := by decide +kernel
 #print axioms binds_root_object_parameters
 
+/-- The signed .NET 11 assembly containing the Monitor reference type. -/
+private def threading : AssemblyName := { runtimeAssembly with name := name!"System.Threading" }
+
+/-- Both types have the display name System.Threading.Monitor, with different name columns. -/
+private def monitorTypes : PlatformTable := platform_table%
+  [⟨threading, [bytesOf "System.Threading", bytesOf "Monitor"], .classType⟩,
+   ⟨threading, [bytesOf "System", bytesOf "Threading.Monitor"], .classType⟩]
+
+/-- Bind an Exit call to a real MemberRef with the given namespace and simple name. -/
+private def monitorExit (namespace_ name : String) : Except MetadataError TokenFacts := do
+  let (slice, token) := build (do
+    let publisher ← blob runtimePublisher
+    let _ ← row Table.assemblyRef [11, 0, 0, 0, 0, publisher, ← string "System.Runtime", 0, 0]
+    let _ ← row Table.assemblyRef [11, 0, 0, 0, 0, publisher, ← string "System.Threading", 0, 0]
+    modify fun builder => { builder with corlib := 1 }
+    let _ ← row Table.typeRef [2 * 4 + 2, ← string name, ← string namespace_]
+    row Table.memberRef [1 * 8 + 1, ← string "Exit", ← blob [0, 1, 1, 0x1C]]) (bytesOf "T")
+  let env := MetadataEnv.ofSlices [← slice.index] (platform := monitorTypes)
+  let scope := (assemblyScope? threading).getD ""
+  let identity := scope ++ "::System.Void System.Threading.Monitor::Exit(System.Object)"
+  let owner := TypeExpr.atom scope "System.Threading.Monitor" .classType
+  let parameters := [TypeExpr.object runtimeScope "System.Object"]
+  let method : MethodRef :=
+    { owner, name := name!"Exit", hasThis := false,
+      genericArity := 0, returnType := .void, parameters }
+  let site : CallSite :=
+    { method, name := "Exit", declared := method.signature 0, target := .external identity,
+      typeArguments := [], parameterCount := 1, returnsValue := false }
+  let slot : ImportSlot :=
+    { identity, closureDigest := "", hasThis := false, returnsValue := false, parameterCount := 1,
+      signature := some ⟨owner, "Exit", [], .void, parameters⟩ }
+  checkCallOperand env (← env.frame 0 0) token site (some slot)
+
+/-- A platform class with the same display name cannot stand in for Monitor. -/
+theorem monitor_owner_columns :
+    (monitorExit "System.Threading" "Monitor").isOk &&
+    (monitorExit "System" "Threading.Monitor" matches .error (.unresolvedMember _)) := by
+  decide +kernel
+#print axioms monitor_owner_columns
+
 /-- An absent instantiation is valid for Min. A present instantiation must have positive arity. -/
 private def minCall : CallSite :=
   memberCall (.atom runtimeScope "System.Math" .classType) name!"Min" "Min"
