@@ -71,7 +71,9 @@ partial class Program
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract[]? assumes = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        GateImportAssurance? importAssurance = null);
 
     [JsonConverter(typeof(JsonStringEnumConverter<ContractKind>))]
     enum ContractKind
@@ -590,6 +592,7 @@ partial class Program
             Console.WriteLine($"COMPOSED {row.id}: every assumed contract is proved by another row");
         foreach (var row in composed.Where(row => row.status == VerifiedAssuming))
             Console.WriteLine($"ASSUMING {row.id}: verified only under contracts assumed without proof");
+        PrintImportSummary(composed);
         Console.WriteLine(problems.Count == 0
             ? $"Results: all {plan.selected.Length} planned rows passed, from {files.Length} results files."
             : $"Results: {problems.Count} problems for {plan.selected.Length} planned rows in {files.Length} files.");
@@ -794,13 +797,39 @@ partial class Program
                 ["variants"] = JsonSerializer.SerializeToNode(results, Json),
                 ["requests"] = run.Reports,
             }));
-        else Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
-            "variant profiles." + (options.CheckOnly ? " No verification certificate." : "") +
-            (results.Count(result => result.status == VerifiedAssuming) is > 0 and var assuming
-                ? $" {assuming} verified assuming unproved contracts." : "") +
-            (results.Count(result => result.status == VerifiedComposed) is > 0 and var composed
-                ? $" {composed} verified by composing proved contracts." : ""));
+        else
+        {
+            PrintImportSummary(results);
+            Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
+                "variant profiles." + (options.CheckOnly ? " No verification certificate." : ""));
+        }
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>A caller can rely on both published contracts and unproved assumptions.</summary>
+    static void PrintImportSummary(GateResult[] rows)
+    {
+        int none = 0, published = 0, assuming = 0, composed = 0, unknown = 0;
+        foreach (var row in rows)
+        {
+            if (row.status == VerifiedAssuming) assuming++;
+            else if (row.status == VerifiedComposed) composed++;
+            else if (row.status != "verified") continue;
+            if (row.importAssurance is not { } imports) unknown++;
+            else if (imports.published.Length > 0)
+            {
+                published++;
+                Console.WriteLine($"PUBLISHED {row.id}: conditional on {string.Join(", ", imports.published)}");
+            }
+            else if (imports.assumed.Length == 0) none++;
+        }
+        if (none + published + assuming + composed + unknown == 0) return;
+        Console.WriteLine("Contract imports:" +
+            (none > 0 ? $" {none} with no contract imports." : "") +
+            (published > 0 ? $" {published} conditional on published contracts." : "") +
+            (assuming > 0 ? $" {assuming} verified assuming unproved contracts." : "") +
+            (composed > 0 ? $" {composed} verified by composing proved contracts." : "") +
+            (unknown > 0 ? $" {unknown} with unknown import information." : ""));
     }
 
     /// <summary>
@@ -1416,7 +1445,8 @@ partial class Program
             status == "verified" && row.Variant == "production" && report is not null
                 ? ProvedContract(proof.output, report) : null,
             passed && !mismatch && !checkOnly ? row.Pin : null,
-            status == "verified" ? report?.statementIdentity?.nonVacuity : null);
+            status == "verified" ? report?.statementIdentity?.nonVacuity : null,
+            status is "verified" or VerifiedAssuming ? ImportAssurance(report) : null);
     }
 
     /// <summary>The exact extraction the theorem was checked against, including its contract sources.</summary>
@@ -1533,10 +1563,22 @@ partial class Program
             .Select(row => row.proves!).ToLookup(proof => (proof.implementationSha256, proof.token));
         bool Covered(GateContract assumed) => !assumed.dispatched &&
             proved[(assumed.implementationSha256, assumed.token)].Any(proof => Discharges(proof, assumed));
-        return [.. rows.Select(row => row.status is VerifiedAssuming or VerifiedComposed
-            ? row with { status = row.assumes is { Length: > 0 } && row.assumes.All(Covered)
-                ? VerifiedComposed : VerifiedAssuming }
-            : row)];
+        return [.. rows.Select(row =>
+        {
+            var status = row.status;
+            if (status is VerifiedAssuming or VerifiedComposed)
+                status = row.assumes is { Length: > 0 } && row.assumes.All(Covered)
+                    ? VerifiedComposed : VerifiedAssuming;
+            // Shard summaries may predate this field or have seen a different set of proofs.
+            var assurance = row.importAssurance;
+            if (assurance is not { published: not null, assumed: not null } ||
+                status is not ("verified" or VerifiedAssuming or VerifiedComposed) ||
+                (assurance.assumed.Length == 0) != (status == "verified"))
+                assurance = null;
+            else if (assurance.locallyComposed != (status == VerifiedComposed))
+                assurance = assurance with { locallyComposed = status == VerifiedComposed };
+            return row with { status = status, importAssurance = assurance };
+        })];
     }
 
     /// <summary>

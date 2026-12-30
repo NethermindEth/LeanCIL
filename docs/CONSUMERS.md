@@ -302,9 +302,23 @@ assemblies' methods and other rows prove them, the row is `verified-composed` in
 names the contract it proves of its entry. Both include the audited `closureDigest` and the
 `libraryKey` for the library and toolchain used to check it (see
 [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods)).
-The JSON
-document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
+The JSON document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
 and `requests` as `verify-batch --format json` prints them. The exit code is `0` only when every variant passed.
+
+Each successful proof row in `variants` and `--results` records `importAssurance` from the
+caller's checked report. A `verified` caller can still depend on a published contract.
+
+| Field | Meaning |
+| --- | --- |
+| `published` | Identities of the published contracts the caller depends on. Their implementations still require independent verification. |
+| `assumed` | Distinct identities of assumed contracts, including interface obligations and assumptions inherited from published contracts. |
+| `locallyComposed` | `true` when matching proofs in the results discharge all the caller's local assumptions. The `assumed` list retains their identities. |
+
+Two empty lists mean the proof uses no contract imports. Runtime and initialization premises
+still apply. An absent `importAssurance` gives no import information. Check-only, failed,
+rejected and unchanged rows omit it. The text summary counts proof rows by category. A caller
+that uses a published contract with inherited assumptions appears under both `PUBLISHED` and
+`ASSUMING`. See [full verification](FULL_VERIFICATION.md) to recheck imported implementations.
 
 Selection makes no verification claim about omitted variants, and a selection that matches
 nothing is an error, except under `--plan`. `--changed` ignores a path under a
@@ -380,6 +394,9 @@ a `problems` array of diagnostic strings and a `results` object in the same form
 `--results`. Check `passed` and the exit code before relying on the report. The merged
 `results.rows` follow plan order and carry the verdicts after composition across groups.
 The report retains failed rows for diagnosis and omits missing, duplicate and foreign rows.
+The results check recomputes `locallyComposed` with the available proofs. A missing callee
+leaves its caller conditional even when the saved row reported a successful composition.
+The summary counts proofs without `importAssurance` as unknown.
 
 Each group can export and restore [portable support](#portable-support-across-machines) like any
 run. Restore only support that a trusted run exported, such as a run of the same repository on a
