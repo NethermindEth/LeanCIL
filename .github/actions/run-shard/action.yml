@@ -22,6 +22,9 @@ inputs:
   output:
     description: Directory for this job's results.json.
     required: true
+  proof-root:
+    description: Consumer-relative directory of a pinned Lake package to resolve before the build hook.
+    default: ''
   build:
     description: Consumer-relative path to a trusted C# file that builds the worker inputs.
     default: ''
@@ -57,6 +60,7 @@ runs:
         CONSUMER_ROOT: ${{ inputs.consumer }}
         LIBRARY: ${{ inputs.library }}
         MANIFEST: ${{ inputs.manifest-sha256 }}
+        PROOF_ROOT: ${{ inputs.proof-root }}
         HOOK: ${{ inputs.build }}
       run: dotnet run --file scripts/ConsumerWorkflow.cs -- build
     - name: Verify the assigned group

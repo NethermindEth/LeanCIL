@@ -19,7 +19,9 @@ switch (args)
     case ["before-plan"]:
         return ConsumerHooks.Run(root, Input("HOOK"), "before-plan");
     case ["build"]:
-        return ConsumerHooks.Build(root, Optional("HOOK"), Input("LIBRARY"), Input("MANIFEST"));
+        var package = Optional("PROOF_ROOT") is { Length: > 0 } path
+            ? new ConsumerHooks.Package(path, Input("LEANCIL_ROOT"), Input("LEANCIL_REVISION")) : null;
+        return ConsumerHooks.Build(root, Optional("HOOK"), Input("LIBRARY"), Input("MANIFEST"), package);
     case ["after-group"]:
         return ConsumerHooks.CheckGroup(root, Input("HOOK"), Input("LEANCIL_RESULTS"));
 }

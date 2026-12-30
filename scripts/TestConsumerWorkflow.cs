@@ -103,6 +103,11 @@ Expect(prepare >= 0 && prepare < planStep &&
 Expect(workerAction.Contains("HOOK: ${{ inputs.build }}") &&
     workerAction.Contains("dotnet run --file scripts/ConsumerWorkflow.cs -- build"),
     "the worker authenticates the library before running the consumer build");
+Expect(workflow[run..].Contains("proof-root: ${{ inputs.proof-root }}") &&
+    workerAction.Contains("PROOF_ROOT: ${{ inputs.proof-root }}") &&
+    workerAction.IndexOf("-- build", StringComparison.Ordinal) <
+        workerAction.IndexOf("-- run", StringComparison.Ordinal),
+    "workers receive the package path before running the assigned group or audit");
 int upload = workflow.IndexOf("path: ${{ runner.temp }}/report/results.json", StringComparison.Ordinal);
 int hook = workflow.IndexOf("if: success() && matrix.group != 'audit' && inputs.after-group != ''",
     StringComparison.Ordinal);
@@ -176,6 +181,90 @@ var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashDa
 RejectHook(() => ConsumerHooks.Build(consumer, script, library, new string('0', 64)), "incorrect manifest digest");
 Expect(ConsumerHooks.Build(consumer, "", library, digest) == 0 && !File.Exists(Path.Combine(consumer, "build")),
     "no build on rejection or an empty input");
+
+// Exercise the worker with a substitute resolver. No toolchain or network access is needed.
+void CheckPackage()
+{
+    const string relative = "my proofs";
+    var directory = Directory.CreateDirectory(Path.Combine(consumer, relative)).FullName;
+    var package = new ConsumerHooks.Package(relative, root, revision);
+    var marker = Path.Combine(consumer, "build");
+    var manifest = Path.Combine(directory, "lake-manifest.json");
+    var toolchain = Path.Combine(directory, "lean-toolchain");
+    var configuration = Path.Combine(directory, "lakefile.toml");
+    var libraryManifest = Path.Combine(library, "cache-manifest.json");
+    var expected = File.ReadAllText(Path.Combine(root, "lean-toolchain")).Trim();
+    int calls = 0;
+    int Unexpected(ProcessStartInfo _) => throw new InvalidOperationException("Unexpected package resolution.");
+    int Resolve(ProcessStartInfo start)
+    {
+        if (start.FileName != "lake" || start.UseShellExecute || start.WorkingDirectory != directory ||
+            start.Environment["ELAN_TOOLCHAIN"] != expected || File.Exists(marker) ||
+            !start.ArgumentList.SequenceEqual(["env", "lean", "--version"]))
+            throw new InvalidOperationException("Unexpected resolver invocation.");
+        calls++;
+        return 0;
+    }
+    void Reject(string reason) => RejectHook(() =>
+        ConsumerHooks.Build(consumer, script, library, digest, package, Unexpected), reason);
+    foreach (var path in new[] { "../proofs", directory, "a\nb", "my proofs/../my proofs" })
+        RejectHook(() => ConsumerHooks.Build(consumer, "", library, digest,
+            package with { RelativePath = path }, Unexpected), "invalid proof-root");
+    File.WriteAllText(toolchain, expected + "\r\n");
+    Reject("missing manifest");
+    File.WriteAllText(manifest, "{");
+    Reject("malformed manifest");
+    object Pin(string name, string rev, string type = "git") => new { name, rev, type, url = "local" };
+    string Lock(params object[] packages) => JsonSerializer.Serialize(new
+    {
+        lakeDir = ".lake", packagesDir = ".lake/packages", packages
+    });
+    var verifier = Pin("leancil", revision);
+    var pins = Lock(verifier, Pin("helper", new string('a', 40)));
+    File.WriteAllText(manifest, pins);
+    Reject("missing Lake configuration");
+    File.WriteAllText(configuration, "name = \"caller\"\n");
+    foreach (var invalid in new[]
+    {
+        Lock(), Lock(Pin("leancil", new string('b', 40))), Lock(verifier, verifier),
+        Lock(verifier, Pin("helper", "main")), Lock(verifier, Pin("helper", revision, "path")),
+        pins.Replace(".lake/packages", "../deps")
+    })
+    {
+        File.WriteAllText(manifest, invalid);
+        Reject("wrong or unpinned package dependencies");
+    }
+    File.WriteAllText(manifest, pins);
+    File.Delete(toolchain);
+    Reject("missing toolchain");
+    File.WriteAllText(toolchain, "another version");
+    Reject("different toolchain");
+    File.WriteAllText(toolchain, expected + "\r\n");
+    RejectHook(() => ConsumerHooks.Build(consumer, script, library, new string('0', 64), package, Unexpected),
+        "authenticate library before package resolution");
+    Expect(ConsumerHooks.Build(consumer, script, library, digest, package, _ => 17) == 17 && !File.Exists(marker),
+        "failed package resolution stops the build");
+    foreach (var file in new[] { manifest, toolchain, configuration, libraryManifest })
+    {
+        var original = File.ReadAllBytes(file);
+        RejectHook(() => ConsumerHooks.Build(consumer, script, library, digest, package, start =>
+        {
+            File.AppendAllText(file, "\n");
+            return Resolve(start);
+        }), "changed " + Path.GetFileName(file));
+        File.WriteAllBytes(file, original);
+    }
+    calls = 0;
+    Expect(ConsumerHooks.Build(consumer, "", library, digest, package, Resolve) == 0 &&
+        calls == 1 && !File.Exists(marker), "pinned package without a build hook");
+    Expect(ConsumerHooks.Build(directory, "", library, digest, package with { RelativePath = "." }, Resolve) == 0 &&
+        calls == 2, "package at the checkout root");
+    File.Move(configuration, Path.Combine(directory, "lakefile.lean"));
+    Expect(ConsumerHooks.Build(consumer, script, library, digest, package, Resolve) == 0 &&
+        calls == 3 && File.Exists(marker), "optional build hook runs after package resolution");
+    File.Delete(marker);
+}
+CheckPackage();
 Expect(ConsumerHooks.Build(consumer, script, library, digest) == 0 && File.Exists(Path.Combine(consumer, "build")),
     "authenticated worker build");
 var resultPath = Path.Combine(scratch, "group results.json");
