@@ -467,6 +467,9 @@ missing file fails at `proof selection`. If you omit `--proof` or supply a valid
 a missing extraction directory fails at `extraction integrity`. In either case `--format json`
 prints the failure on stdout without creating a missing extraction directory. If you omit
 `--proof` and the extraction is missing, the `rerun` command also omits `--proof`.
+When option parsing fails before `verify` reads `verification.json`, the rerun leaves
+unspecified proof, root and theorem options implicit so the saved selections still apply.
+Explicit selections override saved values even if they follow the rejected option.
 
 The package must meet these requirements:
 
@@ -1005,7 +1008,8 @@ so lines follow completion order. The exit code is `0` only when every request m
 expectation.
 
 - Only the last request for an output writes its `verification.json` and determines which of
-  `verified.json` and `failed.json` remain. A failed selection removes a stale certificate.
+  `verified.json` and `failed.json` remain. Paths to the same directory count as one output,
+  including paths with a trailing separator. A failed selection removes a stale certificate.
 - Each `--results` entry has `output`, `proof`, `theorem`, `expect`, `status`, `stage`, `error`,
   `axioms`, `libraryBuild`, `failure` and `elapsedSeconds`. `failure`, and the `failed.json` of
   each failed or rejected output, hold the report described in

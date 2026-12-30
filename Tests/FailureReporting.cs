@@ -199,6 +199,44 @@ void Rerun(JsonElement report, string output, string proof, string? proofRoot)
         throw new InvalidOperationException("Unexpected rerun command: " + report.GetProperty("rerun"));
 }
 
+string[] RetryRejected(string output)
+{
+    var rejected = Execute([.. cli, "verify", output, "--format", "json", "--unknown"]);
+    var arguments = JsonSerializer.Deserialize<JsonElement>(rejected.Stdout);
+    var retry = arguments.GetProperty("rerun").EnumerateArray().Skip(1).Select(arg => arg.GetString()!).ToArray();
+    if (rejected.Code != 1 || Text(arguments, "stage") != "arguments" ||
+        retry.Contains("--proof") || retry.Contains("--theorem") || retry.Contains("--proof-root"))
+        throw new InvalidOperationException("Rejected options changed the implicit proof selection:\n" + arguments);
+    return retry;
+}
+
+void CheckSavedSelection(string output, string settings)
+{
+    const string theorem = "ExampleProof.saved";
+    var proof = Proof("Saved", AddHolds.Replace("theorem correctness", "theorem saved", StringComparison.Ordinal) +
+        "\n#print axioms saved\n");
+    Run([.. cli, "verify", output, "--proof", proof, "--proof-root", package, "--theorem", theorem]);
+    var saved = File.ReadAllText(settings);
+    var replay = Execute([.. cli, .. RetryRejected(output)]);
+    var report = JsonSerializer.Deserialize<JsonElement>(replay.Stdout);
+    if (replay.Code != 0 || Text(report, "result") != "verified" || Text(report, "theorem") != theorem ||
+        Text(report, "proof") != proof || File.ReadAllText(settings) != saved)
+        throw new InvalidOperationException("Rerun changed the saved proof or theorem:\n" + replay.Output);
+    var absent = Path.Combine(package, "Proofs", "Absent.lean");
+    string[] selection = ["--proof", absent, "--theorem", "ExampleProof.other", "--proof-root", package];
+    var rejected = Execute([.. cli, "verify", output, "--format", "json", "--unknown", .. selection]);
+    var arguments = JsonSerializer.Deserialize<JsonElement>(rejected.Stdout);
+    var retry = arguments.GetProperty("rerun").EnumerateArray().Skip(1).Select(arg => arg.GetString()!).ToArray();
+    if (rejected.Code != 1 || Text(arguments, "stage") != "arguments" ||
+        !retry.SequenceEqual(["verify", output, .. selection, "--format", "json"]))
+        throw new InvalidOperationException("Rejected options lost an explicit selection:\n" + arguments);
+    var explicitRetry = Execute([.. cli, .. retry]);
+    if (explicitRetry.Code != 1 || File.ReadAllText(settings) != saved ||
+        Text(JsonSerializer.Deserialize<JsonElement>(explicitRetry.Stdout), "stage") != "proof selection")
+        throw new InvalidOperationException("Rerun ignored a missing explicit proof:\n" + explicitRetry.Output);
+    Console.WriteLine("PASS rerunning a rejected option preserves the saved proof, root and theorem");
+}
+
 void CheckDirectSelection(string existing)
 {
     var missing = Path.Combine(root, "NoExtraction");
@@ -239,11 +277,16 @@ void CheckDirectSelection(string existing)
         Check(missing, proof, "extraction integrity", "stale-input", "Extraction directory not found: ");
     MissingExtraction(null);
     MissingExtraction(added);
+    var replay = Execute([.. cli, .. RetryRejected(missing)]);
+    if (replay.Code != 1 || Directory.Exists(missing) ||
+        Text(JsonSerializer.Deserialize<JsonElement>(replay.Stdout), "stage") != "extraction integrity")
+        throw new InvalidOperationException("Rerun lost the missing extraction:\n" + replay.Output);
     var expected = MissingProof(missing);
 
     var certificate = Path.Combine(existing, "verified.json");
     var messages = Path.Combine(existing, "proof-messages.txt");
     var settings = Path.Combine(existing, "verification.json");
+    CheckSavedSelection(existing, settings);
     File.Delete(settings);
     File.WriteAllText(certificate, "stale success");
     File.WriteAllText(messages, "stale messages");
@@ -397,7 +440,7 @@ void CheckMissingOutputs()
     var paths = new (string Output, string Proof, string? FailedAt)[]
     {
         (missing, absent, selection), (typo, added, "extraction integrity"),
-        (failedLast, added, null), (verifiedLast, absent, selection),
+        (failedLast, added, null), (verifiedLast + Path.DirectorySeparatorChar, absent, selection),
         (failedLast, absent, selection), (verifiedLast, added, null)
     };
     var input = Path.Combine(root, "MissingOutputs.json");

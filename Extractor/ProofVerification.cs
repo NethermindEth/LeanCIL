@@ -212,8 +212,12 @@ partial class Program
         var settings = new string?[count];
         var outputs = manifest.requests.Select(request => Path.GetFullPath(request.output, directory)).ToArray();
         var proofs = manifest.requests.Select(request => Path.GetFullPath(request.proof, directory)).ToArray();
-        var lastForOutput = Enumerable.Range(0, count).GroupBy(i => outputs[i], OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).Select(group => group.Max()).ToHashSet();
+        // Early failures and verified requests share one certificate, including through directory aliases.
+        var locations = new string[count];
+        for (var i = 0; i < count; i++)
+            locations[i] = Directory.Exists(outputs[i]) ? ResolvedPath(outputs[i]) : outputs[i];
+        var lastForOutput = Enumerable.Range(0, count).GroupBy(i => locations[i], CollidingLocationComparer)
+            .Select(group => group.Max()).ToHashSet();
         for (var i = 0; i < count; i++)
         {
             var request = manifest.requests[i];
@@ -344,8 +348,8 @@ partial class Program
             }
         }
         // A last request rejected before verification leaves no certificate for its output, as in sequential runs.
-        foreach (var i in lastForOutput.Where(i => assemblies[i] is null && Directory.Exists(outputs[i])))
-            File.Delete(Path.Combine(outputs[i], "verified.json"));
+        foreach (var i in lastForOutput.Where(i => assemblies[i] is null))
+            if (Directory.Exists(outputs[i])) File.Delete(Path.Combine(outputs[i], "verified.json"));
 
         var results = new List<BatchResult>();
         var reports = new JsonArray();
@@ -509,8 +513,19 @@ partial class Program
         Exception Rejected(ArgumentException error)
         {
             if (!json) return error;
-            var failure = FailureReports.Classify("arguments", error.Message, null,
-                theorem ?? "ExampleProof.correctness", proof ?? Path.Combine(output, "Proof.lean"), output, proofRoot);
+            // The offending option can precede a selection that overrides the saved proof.
+            for (var index = 1; index + 1 < args.Length; index++)
+            {
+                var value = args[index + 1];
+                if (string.IsNullOrWhiteSpace(value) || value.StartsWith("--", StringComparison.Ordinal)) continue;
+                switch (args[index])
+                {
+                    case "--proof": proof ??= Path.GetFullPath(value); break;
+                    case "--proof-root": proofRoot ??= Path.GetFullPath(value); break;
+                    case "--theorem": theorem ??= value; break;
+                }
+            }
+            var failure = FailureReports.Classify("arguments", error.Message, null, theorem, proof, output, proofRoot);
             Console.Write(VerifyReports.Serialize(VerifyReports.Result("failed", failure, failure.theorem,
                 failure.proof, output, proofRoot, "arguments", null, null, [],
                 traceRequested: args.Contains("--trace"), proofChecked: false,
@@ -725,8 +740,7 @@ partial class Program
             // error keeps its own stage and report.
             if (stage is not ("proof checking" or OpenGoalsStage) && OpenGoalCount() is > 0 and var open)
                 (stage, error) = (OpenGoalsStage, OpenGoals(open));
-            var failed = FailureReports.Failed(stage, error, theorem ?? "ExampleProof.correctness",
-                proof, output, proofRoot);
+            var failed = FailureReports.Failed(stage, error, theorem, proof, output, proofRoot);
             failed = failed with { binding = deepRun?.Attempt?.Failure(stage, error.Message) };
             FailureReports.Write(output, failed);
             var (proofMessages, steps, openGoals) = Observed(verification?.ProofMessages, trace, goals);
