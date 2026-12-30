@@ -462,6 +462,15 @@ For proofs split across your own Lean modules, pass the Lake package root:
 leancil verify artifacts/Add --proof proofs/Add.lean --proof-root . --theorem MyProof.correctness
 ```
 
+`artifacts/Add` must be an existing extraction directory. An explicit `--proof` naming a
+missing file fails at `proof selection`. If you omit `--proof` or supply a valid proof,
+a missing extraction directory fails at `extraction integrity`. In either case `--format json`
+prints the failure on stdout without creating a missing extraction directory. If you omit
+`--proof` and the extraction is missing, the `rerun` command also omits `--proof`.
+When option parsing fails before `verify` reads `verification.json`, the rerun leaves
+unspecified proof, root and theorem options implicit so the saved selections still apply.
+Explicit selections override saved values even if they follow the rejected option.
+
 The package must meet these requirements:
 
 - It depends on `leancil`, uses the bundled Lean toolchain and has a resolved
@@ -979,8 +988,10 @@ Paths are relative to the manifest. Each `output` is an extraction directory wri
 `leancil extract` and must lie outside the consumer sources (for example under `artifacts/`).
 A request's optional `expect` is `verified` (the default) or `rejected`; a `rejected` request
 names in `refutes` the index, from 0, of a `verified` request of the same manifest. Unknown manifest
-properties are rejected. `verify-batch` does not extract again: an output whose assembly changed
-is reported as a stale input.
+properties are rejected. `verify-batch` uses existing extractions. An assembly change or
+missing extraction directory fails at `extraction integrity` as a stale input. If proof selection
+fails first, the report retains that failure. The command leaves missing output directories
+absent and reports the other requests independently.
 
 | Option | Meaning |
 | --- | --- |
@@ -996,11 +1007,16 @@ as soon as its outcome is final (an unchanged-result cache hit, or the end of it
 so lines follow completion order. The exit code is `0` only when every request met its
 expectation.
 
-- Only the last request for an output writes its `verification.json` and `verified.json`.
+- Only the last request for an output writes its `verification.json` and determines which of
+  `verified.json` and `failed.json` remain. Paths to the same directory count as one output,
+  including paths with a trailing separator. A failed selection removes a stale certificate.
 - Each `--results` entry has `output`, `proof`, `theorem`, `expect`, `status`, `stage`, `error`,
   `axioms`, `libraryBuild`, `failure` and `elapsedSeconds`. `failure`, and the `failed.json` of
   each failed or rejected output, hold the report described in
-  [failure reports](CLI.md#failure-reports).
+  [failure reports](CLI.md#failure-reports). In `verify --proof-root`, `verify-batch` and `gates`,
+  a missing proof such as `Proofs/Absent.lean` still identifies the requested module
+  `Proofs.Absent`. If the path does not name a `.lean` file under the proof root, `module` is
+  `null`. The report keeps the original failure stage and message.
 - `elapsedSeconds` is the time from the start of batch verification until that request's result
   is known, including shared preparation and waiting for earlier workspaces and excluding later
   workspace cleanup. Requests that share work can finish together, so do not sum these times as

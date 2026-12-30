@@ -165,6 +165,8 @@ File.Copy(aliasing, staleAssembly, true);
 outputs["Stale"] = Extraction("Stale", staleAssembly);
 var extractedSha = Sha(staleAssembly);
 File.Copy(arithmetic, staleAssembly, true);
+foreach (var name in new[] { "Short", "Outside" })
+    outputs[name] = Directory.CreateDirectory(Path.Combine(root, "Out", name)).FullName;
 // Stale results from an earlier run must be replaced, whichever way this one goes.
 foreach (var output in outputs.Values)
 {
@@ -197,9 +199,108 @@ void Rerun(JsonElement report, string output, string proof, string? proofRoot)
         throw new InvalidOperationException("Unexpected rerun command: " + report.GetProperty("rerun"));
 }
 
+string[] RetryRejected(string output)
+{
+    var rejected = Execute([.. cli, "verify", output, "--format", "json", "--unknown"]);
+    var arguments = JsonSerializer.Deserialize<JsonElement>(rejected.Stdout);
+    var retry = arguments.GetProperty("rerun").EnumerateArray().Skip(1).Select(arg => arg.GetString()!).ToArray();
+    if (rejected.Code != 1 || Text(arguments, "stage") != "arguments" ||
+        retry.Contains("--proof") || retry.Contains("--theorem") || retry.Contains("--proof-root"))
+        throw new InvalidOperationException("Rejected options changed the implicit proof selection:\n" + arguments);
+    return retry;
+}
+
+void CheckSavedSelection(string output, string settings)
+{
+    const string theorem = "ExampleProof.saved";
+    var proof = Proof("Saved", AddHolds.Replace("theorem correctness", "theorem saved", StringComparison.Ordinal) +
+        "\n#print axioms saved\n");
+    Run([.. cli, "verify", output, "--proof", proof, "--proof-root", package, "--theorem", theorem]);
+    var saved = File.ReadAllText(settings);
+    var replay = Execute([.. cli, .. RetryRejected(output)]);
+    var report = JsonSerializer.Deserialize<JsonElement>(replay.Stdout);
+    if (replay.Code != 0 || Text(report, "result") != "verified" || Text(report, "theorem") != theorem ||
+        Text(report, "proof") != proof || File.ReadAllText(settings) != saved)
+        throw new InvalidOperationException("Rerun changed the saved proof or theorem:\n" + replay.Output);
+    var absent = Path.Combine(package, "Proofs", "Absent.lean");
+    string[] selection = ["--proof", absent, "--theorem", "ExampleProof.other", "--proof-root", package];
+    var rejected = Execute([.. cli, "verify", output, "--format", "json", "--unknown", .. selection]);
+    var arguments = JsonSerializer.Deserialize<JsonElement>(rejected.Stdout);
+    var retry = arguments.GetProperty("rerun").EnumerateArray().Skip(1).Select(arg => arg.GetString()!).ToArray();
+    if (rejected.Code != 1 || Text(arguments, "stage") != "arguments" ||
+        !retry.SequenceEqual(["verify", output, .. selection, "--format", "json"]))
+        throw new InvalidOperationException("Rejected options lost an explicit selection:\n" + arguments);
+    var explicitRetry = Execute([.. cli, .. retry]);
+    if (explicitRetry.Code != 1 || File.ReadAllText(settings) != saved ||
+        Text(JsonSerializer.Deserialize<JsonElement>(explicitRetry.Stdout), "stage") != "proof selection")
+        throw new InvalidOperationException("Rerun ignored a missing explicit proof:\n" + explicitRetry.Output);
+    Console.WriteLine("PASS rerunning a rejected option preserves the saved proof, root and theorem");
+}
+
+void CheckDirectSelection(string existing)
+{
+    var missing = Path.Combine(root, "NoExtraction");
+    var absent = Path.Combine(package, "Proofs", "Absent.lean");
+    string Check(string output, string? proof, string stage, string kind, string reason)
+    {
+        string[] options = proof is null ? [] : ["--proof", proof, "--proof-root", package];
+        string[] command = [.. cli, "verify", output, .. options];
+        var run = Execute([.. command, "--format", "json"]);
+        if (run.Code != 1 || string.IsNullOrWhiteSpace(run.Stdout) || Directory.Exists(missing))
+            throw new InvalidOperationException("Expected a failure without creating an extraction:\n" + run.Output);
+        var report = JsonSerializer.Deserialize<JsonElement>(run.Stdout);
+        var diagnostic = report.GetProperty("failures").EnumerateArray().Single();
+        var message = Text(diagnostic, "message")!;
+        var expectedProof = proof ?? Path.Combine(output, "Proof.lean");
+        if (Text(report, "result") != "failed" || Text(report, "stage") != stage ||
+            Text(report, "output") != output || Text(report, "proof") != expectedProof ||
+            Text(diagnostic, "kind") != kind || !message.StartsWith(reason, StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected direct verification failure:\n" + report);
+        if (output == missing)
+        {
+            var rerun = report.GetProperty("rerun").EnumerateArray().Skip(1).Select(arg => arg.GetString()!);
+            var repeated = Execute([.. cli, .. rerun]);
+            if (repeated.Code != 1 || repeated.Stdout != run.Stdout || Directory.Exists(missing))
+                throw new InvalidOperationException("Rerun changed the failure:\n" + repeated.Output);
+            var plain = Execute(command);
+            if (plain.Code != 1 || Directory.Exists(missing) ||
+                !plain.Output.Contains("Invalid: " + message, StringComparison.Ordinal) ||
+                !plain.Output.Contains("Stage: " + stage, StringComparison.Ordinal) ||
+                proof is null && plain.Output.Contains("verification.json", StringComparison.Ordinal))
+                throw new InvalidOperationException("Unexpected text diagnostic:\n" + plain.Output);
+        }
+        return message;
+    }
+    string MissingProof(string output) =>
+        Check(output, absent, "proof selection", "invalid-request", "Proof file not found: ");
+    void MissingExtraction(string? proof) =>
+        Check(missing, proof, "extraction integrity", "stale-input", "Extraction directory not found: ");
+    MissingExtraction(null);
+    MissingExtraction(added);
+    var replay = Execute([.. cli, .. RetryRejected(missing)]);
+    if (replay.Code != 1 || Directory.Exists(missing) ||
+        Text(JsonSerializer.Deserialize<JsonElement>(replay.Stdout), "stage") != "extraction integrity")
+        throw new InvalidOperationException("Rerun lost the missing extraction:\n" + replay.Output);
+    var expected = MissingProof(missing);
+
+    var certificate = Path.Combine(existing, "verified.json");
+    var messages = Path.Combine(existing, "proof-messages.txt");
+    var settings = Path.Combine(existing, "verification.json");
+    CheckSavedSelection(existing, settings);
+    File.Delete(settings);
+    File.WriteAllText(certificate, "stale success");
+    File.WriteAllText(messages, "stale messages");
+    File.WriteAllText(Path.Combine(existing, "failed.json"), "stale failure");
+    if (MissingProof(existing) != expected || File.Exists(certificate) || File.Exists(messages) ||
+        File.Exists(settings) || Text(Failure(existing), "message") != expected)
+        throw new InvalidOperationException("Proof selection did not replace the extraction's stale reports.");
+    Console.WriteLine("PASS verify reports the missing proof or extraction and removes stale certificates");
+}
+
 // A single verification outside a consumer package locates the obligation in the user's proof, not the temporary copy.
 var single = Path.Combine(root, "Out", "Single");
 Run([.. cli, "extract", arithmetic, Selector, single]);
+CheckDirectSelection(single);
 File.WriteAllText(Path.Combine(single, "verified.json"), "stale success");
 var singleProof = Path.Combine(root, "Single.lean");
 File.WriteAllText(singleProof, Contracts.Replace("namespace Client", "namespace ExampleProof").Replace("end Client", "") +
@@ -254,17 +355,22 @@ var manifest = Path.Combine(root, "Batch.json");
 var resultsPath = Path.Combine(root, "BatchResults.json");
 var cases = new (string Name, string Proof)[]
 {
-    ("Unsolved", unsolved), ("Heartbeat", heartbeat), ("Refuted", refuted), ("Added", added), ("Aliased", added), ("Stale", added)
+    ("Unsolved", unsolved), ("Heartbeat", heartbeat), ("Refuted", refuted), ("Added", added),
+    ("Aliased", added), ("Stale", added), ("Short", Path.Combine(package, "a")),
+    ("Outside", Path.Combine(root, "Outside.lean"))
 };
 File.WriteAllText(manifest, JsonSerializer.Serialize(new
 {
     schema = 1, proofRoot = package,
     requests = cases.Select(item => new { output = outputs[item.Name], proof = item.Proof, theorem = "ExampleProof.correctness" }).ToArray()
 }));
-var batch = Execute([.. cli, "verify-batch", manifest, "--results", resultsPath]);
+var batch = Execute([.. cli, "verify-batch", manifest, "--results", resultsPath, "--format", "json"]);
 var results = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(resultsPath))!;
 var statuses = results.Select(item => item.GetProperty("status").GetString()).ToArray();
-if (batch.Code != 1 || !statuses.SequenceEqual(["failed", "failed", "verified", "verified", "failed", "failed"]))
+var requests = JsonSerializer.Deserialize<JsonElement>(batch.Stdout).GetProperty("requests");
+string[] expectedStatuses = ["failed", "failed", "verified", "verified", "failed", "failed", "failed", "failed"];
+if (batch.Code != 1 || !statuses.SequenceEqual(expectedStatuses) ||
+    !requests.EnumerateArray().Select(request => Text(request, "status")).SequenceEqual(expectedStatuses))
     throw new InvalidOperationException("Unexpected batch outcomes: " + string.Join(", ", statuses) + "\n" + batch.Output);
 for (var i = 0; i < cases.Length; i++)
 {
@@ -282,7 +388,19 @@ for (var i = 0; i < cases.Length; i++)
     Rerun(failure, output, cases[i].Proof, package);
     if (cases[i].Name != "Refuted" && File.Exists(Path.Combine(output, "verified.json")))
         throw new InvalidOperationException($"{cases[i].Name}: a failure left the stale certificate");
+    if (cases[i].Name is "Short" or "Outside")
+    {
+        var invalid = requests[i].GetProperty("report");
+        var diagnostic = invalid.GetProperty("failures").EnumerateArray().Single();
+        if (Text(invalid, "stage") != "proof selection" || Text(failure, "stage") != "proof selection" ||
+            Text(diagnostic, "kind") != "invalid-request" || Text(failure, "kind") != "invalid-request" ||
+            Text(diagnostic, "module") is not null || Text(failure, "module") is not null ||
+            Text(diagnostic, "message") != Text(results[i], "error") ||
+            !Text(diagnostic, "message")!.Contains("Proof file not found: ", StringComparison.Ordinal))
+            throw new InvalidOperationException("The batch lost the original proof selection error:\n" + invalid);
+    }
 }
+Console.WriteLine("PASS short and outside-root proof paths preserve batch failures and clear stale certificates");
 Located("arithmetic bug", results[0].GetProperty("failure"), "unsolved-goal", unsolved);
 Located("heartbeat limit", results[1].GetProperty("failure"), "resource-limit", heartbeat, "heartbeats");
 Located("aliasing precondition", results[4].GetProperty("failure"), "unsolved-goal", added);
@@ -307,6 +425,68 @@ if (Text(stale, "kind") != "stale-input" || Text(stale, "stage") != "extraction 
     !stale.GetProperty("message").GetString()!.Contains("assembly has changed since extraction", StringComparison.Ordinal))
     throw new InvalidOperationException("Unexpected stale assembly report:\n" + stale);
 Console.WriteLine("PASS a replaced assembly is a stale input naming the extracted method and its recorded assembly");
+
+void CheckMissingOutputs()
+{
+    var absent = Path.Combine(package, "Absent.lean");
+    var missing = Path.Combine(root, "NoOutput");
+    var typo = Path.Combine(root, "MissingExtraction");
+    var failedLast = Extraction("FailedLast", arithmetic);
+    var verifiedLast = Extraction("VerifiedLast", arithmetic);
+    File.WriteAllText(Path.Combine(failedLast, "verified.json"), "stale success");
+    File.WriteAllText(Path.Combine(verifiedLast, "failed.json"), "stale failure");
+
+    const string selection = "proof selection";
+    var paths = new (string Output, string Proof, string? FailedAt)[]
+    {
+        (missing, absent, selection), (typo, added, "extraction integrity"),
+        (failedLast, added, null), (verifiedLast + Path.DirectorySeparatorChar, absent, selection),
+        (failedLast, absent, selection), (verifiedLast, added, null)
+    };
+    var input = Path.Combine(root, "MissingOutputs.json");
+    var resultsFile = Path.Combine(root, "MissingOutputResults.json");
+    File.WriteAllText(input, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = package,
+        requests = paths.Select(path => new { output = path.Output, proof = path.Proof,
+            theorem = "ExampleProof.correctness" })
+    }));
+    var run = Execute([.. cli, "verify-batch", input, "--format", "json", "--results", resultsFile]);
+    if (run.Code != 1 || !File.Exists(resultsFile) || string.IsNullOrWhiteSpace(run.Stdout) ||
+        Directory.Exists(missing) || Directory.Exists(typo))
+        throw new InvalidOperationException("Missing extraction changed the batch output:\n" + run.Output);
+    var printed = JsonSerializer.Deserialize<JsonElement>(run.Stdout).GetProperty("requests");
+    var saved = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllBytes(resultsFile))!;
+    if (printed.GetArrayLength() != paths.Length || saved.Length != paths.Length)
+        throw new InvalidOperationException("The batch lost a request:\n" + run.Output);
+    for (var index = 0; index < paths.Length; index++)
+    {
+        var (output, proof, stage) = paths[index];
+        var status = stage is null ? "verified" : "failed";
+        var report = printed[index].GetProperty("report");
+        if (Text(printed[index], "status") != status || Text(saved[index], "status") != status ||
+            Text(report, "proof") != proof || Text(saved[index], "output") != output)
+            throw new InvalidOperationException($"Unexpected batch result at {index}:\n{report}");
+        if (stage is null) continue;
+        var failure = saved[index].GetProperty("failure");
+        var diagnostic = report.GetProperty("failures").EnumerateArray().Single();
+        var kind = stage == selection ? "invalid-request" : "stale-input";
+        var reason = stage == selection ? "Proof file not found: " : "Extraction directory not found: ";
+        if (Text(report, "stage") != stage || Text(saved[index], "stage") != stage ||
+            Text(diagnostic, "kind") != kind || Text(failure, "kind") != kind ||
+            Text(failure, "stage") != stage || Text(diagnostic, "message") != Text(failure, "message") ||
+            !Text(failure, "message")!.StartsWith(reason, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Lost the original failure at {index}:\n{report}");
+    }
+    var keptFailure = !File.Exists(Path.Combine(failedLast, "verified.json")) &&
+        Text(Failure(failedLast), "proof") == absent;
+    var keptCertificate = File.Exists(Path.Combine(verifiedLast, "verified.json")) &&
+        !File.Exists(Path.Combine(verifiedLast, "failed.json"));
+    if (!keptFailure || !keptCertificate)
+        throw new InvalidOperationException("The final request did not own its output's reports.");
+    Console.WriteLine("PASS missing extractions preserve batch results and the last request's files");
+}
+CheckMissingOutputs();
 
 // SameText returns true on the CLR from every memory; with no object bound to its literal the model stops as
 // unsupported, which proves the negation of the contract but is no counterexample, so the audit refuses it.

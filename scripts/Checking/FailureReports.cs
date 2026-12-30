@@ -21,9 +21,9 @@ internal static partial class FailureReports
 
     internal sealed record Method(string entry, string assembly, string assemblySha256);
     internal sealed record Diagnostic(string kind, string? resource, string? module, string? file, int? line, int? column, string message);
-    internal sealed record Report(int schema, string kind, string? resource, string stage, string theorem, string module,
-        string proof, string output, Method? method, string? file, int? line, int? column, Diagnostic[] diagnostics,
-        string message, string[] rerun,
+    internal sealed record Report(int schema, string kind, string? resource, string stage, string theorem,
+        string? module, string proof, string output, Method? method, string? file, int? line, int? column,
+        Diagnostic[] diagnostics, string message, string[] rerun,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindingFailure? binding = null);
 
     /// <summary>A failed attempt can identify a rejected check or an incomplete check.</summary>
@@ -89,13 +89,17 @@ internal static partial class FailureReports
     internal static bool IsProcessInitFailure(string message, IReadOnlyCollection<string>? hidden = null) =>
         ProcessInitFailures.IsFailureMessage(message, hidden);
 
-    internal static Report Failed(string stage, Exception error, string theorem, string proof, string output, string? proofRoot) =>
+    internal static Report Failed(string stage, Exception error, string? theorem, string? proof,
+        string output, string? proofRoot) =>
         Classify(stage, error.Message, error.Data[LeanDiagnostics.HiddenModulesKey] as string[], theorem, proof, output,
             proofRoot, error.Data[SourceCopies.Key] as SourceCopies);
 
-    internal static Report Classify(string stage, string message, IReadOnlyCollection<string>? hidden, string theorem,
-        string proof, string output, string? proofRoot, SourceCopies? copies = null)
+    internal static Report Classify(string stage, string message, IReadOnlyCollection<string>? hidden, string? theorem,
+        string? proof, string output, string? proofRoot, SourceCopies? copies = null)
     {
+        var rerun = Rerun(theorem, proof, output, proofRoot);
+        theorem ??= "ExampleProof.correctness";
+        proof ??= Path.Combine(output, "Proof.lean");
         var module = ModuleOf(proof, proofRoot);
         // Internal errors lead: after one, a tactic ran on a default value and no later diagnostic is reliable.
         var internalErrors = LeanOutput.InternalErrors(message, hidden).Distinct().Select(error =>
@@ -135,7 +139,7 @@ internal static partial class FailureReports
             };
         var first = diagnostics.FirstOrDefault();
         return new(1, requestKind, requestResource, stage, theorem, module, proof, output, MethodOf(output),
-            first?.file, first?.line, first?.column, diagnostics, message, Rerun(theorem, proof, output, proofRoot));
+            first?.file, first?.line, first?.column, diagnostics, message, rerun);
     }
 
     /// <summary>
@@ -173,8 +177,17 @@ internal static partial class FailureReports
         return copies?.Position(file, line, column) ?? (file, line, column);
     }
 
-    static string ModuleOf(string proof, string? proofRoot) => proofRoot is null ? "Proof"
-        : Path.GetRelativePath(proofRoot, proof).Replace('\\', '/')[..^".lean".Length].Replace('/', '.');
+    // Proof selection can fail before the requested file exists or even names a Lean source.
+    static string? ModuleOf(string proof, string? proofRoot)
+    {
+        if (proofRoot is null) return "Proof";
+        const string suffix = ".lean";
+        var relative = Path.GetRelativePath(proofRoot, proof).Replace('\\', '/');
+        if (Path.IsPathRooted(relative) || relative.StartsWith("../", StringComparison.Ordinal) ||
+            !relative.EndsWith(suffix, StringComparison.Ordinal) || Path.GetFileName(relative).Length <= suffix.Length)
+            return null;
+        return relative[..^suffix.Length].Replace('/', '.');
+    }
 
     internal static Method? MethodOf(string output)
     {
@@ -190,8 +203,10 @@ internal static partial class FailureReports
         }
     }
 
-    internal static string[] Rerun(string theorem, string proof, string output, string? proofRoot) =>
-        ["leancil", "verify", output, "--proof", proof, "--theorem", theorem, .. proofRoot is null ? Array.Empty<string>() : ["--proof-root", proofRoot]];
+    internal static string[] Rerun(string? theorem, string? proof, string output, string? proofRoot) =>
+        ["leancil", "verify", output, .. proof is null ? Array.Empty<string>() : ["--proof", proof],
+            .. theorem is null ? Array.Empty<string>() : ["--theorem", theorem],
+            .. proofRoot is null ? Array.Empty<string>() : ["--proof-root", proofRoot]];
 
     internal static void Write(string output, Report report)
     {
