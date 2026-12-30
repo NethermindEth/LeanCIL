@@ -298,17 +298,69 @@ void CheckImportUses()
         module.Write(app);
     }
 
-    void Accept(int[] positions, int callee = 1)
+    string Accept(int[] positions, int callee = 1, string[]? command = null)
     {
-        Run(extract);
+        Run(command ?? extract);
         Run([.. cli, "check", output]);
         var source = Path.Combine(output, "Extracted.lean");
-        var links = DirectLinks(File.ReadAllText(source), callee);
+        var text = File.ReadAllText(source);
+        var links = DirectLinks(text, callee);
         if (links.Any(link => link.Method != 0) || !links.Select(link => link.Pc).Order().SequenceEqual(positions))
             throw new InvalidOperationException("The imported call positions differ from the reached uses.");
         Run([interfaceVerification.LeanExecutable, source],
             leanPath: interfaceVerification.SessionLeanPath(interfaceLibrary),
             streamOutput: true, progress: "Checking links for imported calls");
+        return text;
+    }
+
+    void DeadGenericCall(bool linkOther, Action<MethodDefinition, GenericInstanceMethod>? edit = null)
+    {
+        using var module = ModuleDefinition.ReadModule(originalApp);
+        var method = Method(module, "Generic");
+        var generic = method.Body;
+        var call = generic.Instructions.Single(site => site.OpCode == OpCodes.Call);
+        var target = (GenericInstanceMethod)call.Operand;
+        edit?.Invoke(method, target);
+        if (linkOther)
+        {
+            var tail = Method(module, "Entry").Body.GetILProcessor();
+            tail.Emit(OpCodes.Ldarg_0);
+            tail.Emit(OpCodes.Call, target);
+            tail.Emit(OpCodes.Ret);
+        }
+        else
+        {
+            generic.Instructions.Insert(0, Instruction.Create(OpCodes.Ldarg_0));
+            generic.Instructions.Insert(1, Instruction.Create(OpCodes.Ret));
+        }
+        module.Write(app);
+    }
+
+    void CheckMethodSpec(string source)
+    {
+        var control = NarrowEvidence(source, "method0_body_validated");
+        var path = Path.Combine(directory, "DeadMethodSpec.lean");
+        var leanPath = interfaceVerification.SessionLeanPath(interfaceLibrary);
+        File.WriteAllText(path, control);
+        Run([interfaceVerification.LeanExecutable, path], leanPath: leanPath);
+
+        void RejectChange(string before, string after)
+        {
+            var changed = control.Replace(before, after, StringComparison.Ordinal);
+            if (changed == control) throw new InvalidOperationException("Missing dead call evidence: " + before);
+            File.WriteAllText(path, changed);
+            var result = Execute([interfaceVerification.LeanExecutable, path], leanPath: leanPath);
+            const string mismatch = "the decoded method does not match its body bytes or metadata";
+            if (result.Code == 0 || !result.Output.Contains(mismatch, StringComparison.Ordinal))
+                throw new InvalidOperationException("Expected dead MethodSpec rejection: " + result.Output);
+        }
+
+        using var module = ModuleDefinition.ReadModule(app);
+        uint Token(string method) => Method(module, method).Body.Instructions.Select(site => site.Operand)
+            .OfType<GenericInstanceMethod>().Single().MetadataToken.ToUInt32();
+        RejectChange($"({Token("Generic")}, .call", $"({Token("GenericOverload")}, .call");
+        RejectChange("ImportFixture.Lib, Version=", "ImportFixture.Bad, Version=");
+        RejectChange("typeArguments := [.primitive .uint64]", "typeArguments := [.primitive .uint32]");
     }
 
     Calls(first: true, deadTail: false, other: false);
@@ -318,6 +370,50 @@ void CheckImportUses()
     Accept([1, 2]);
     Calls(first: false, deadTail: true, other: false);
     Accept([]);
+
+    DeadGenericCall(linkOther: false);
+    CheckMethodSpec(Accept([], command: Command("Generic", false)));
+    DeadGenericCall(linkOther: true);
+    Accept([1]);
+    Reject(Command("Generic", false), "External managed dependency");
+
+    const string unsupported = "Unsupported unreachable external generic call";
+    DeadGenericCall(false, (method, call) => call.GenericArguments[0] = method.Module.TypeSystem.String);
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (_, call) => call.ElementMethod.HasThis = true);
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (method, call) =>
+    {
+        var owner = new GenericInstanceType(call.DeclaringType);
+        owner.GenericArguments.Add(method.Module.TypeSystem.UInt64);
+        call.ElementMethod.DeclaringType = owner;
+    });
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (method, call) =>
+    {
+        var modifier = new TypeReference("System.Runtime.InteropServices", "InAttribute", method.Module,
+            method.Module.TypeSystem.CoreLibrary);
+        call.ElementMethod.ReturnType =
+            new RequiredModifierType(modifier, new ByReferenceType(method.Module.TypeSystem.UInt64));
+    });
+    Reject(Command("Generic", false), "Custom modifiers are unsupported");
+    DeadGenericCall(false, (method, call) =>
+    {
+        var site = method.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Call);
+        method.Body.GetILProcessor().InsertBefore(site, Instruction.Create(OpCodes.Ldnull));
+        call.ElementMethod.Parameters.Add(new ParameterDefinition(call.DeclaringType));
+    });
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (method, call) =>
+    {
+        method.GenericParameters.Add(new GenericParameter("T", method));
+        call.GenericArguments[0] = method.GenericParameters[0];
+    });
+    Reject(Command("Generic", false, "--type-argument", "System.UInt64"), unsupported);
+    DeadGenericCall(false, (_, call) =>
+        ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0));
+    Reject(Command("Generic", false, "--reference", library), "Pinned assembly does not match its reference");
+    Console.WriteLine("PASS an unlinked MethodSpec binds its token, scope and arguments without a live import");
 
     // Only Entry links AddOne. Unrelated has its own empty import table.
     using (var module = ModuleDefinition.ReadModule(originalApp))

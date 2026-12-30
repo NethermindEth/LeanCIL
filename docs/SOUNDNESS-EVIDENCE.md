@@ -383,6 +383,13 @@ What `MetadataResolution` and `MetadataBinding` check:
   recomputed from the bytes.
   A call to a generic member requires a `MethodSpec` with exactly as many arguments as the
   member declares. A call to a nongeneric member names the member directly.
+  An unreachable static generic call can name a member in an assembly with no carried or
+  platform definitions. Extraction admits a nongeneric owner, closed integer arguments,
+  integer parameters and an integer or void result. Method parameters can stand for the
+  integers in the open signature. Lean follows the `MethodSpec` to its `MemberRef` and requires the
+  missing `TypeRef` to be that member's owner. It checks the scoped open signature and closed
+  integer arguments against the same identity format as a typed contract. The instruction keeps
+  a hole and gains no import link. A live call still needs its own model, definition or import.
   At each live modelled call, the runtime model entry also checks the member's open declaration.
   An open declaration distinguishes an owner's `!0` from a method's `!!0` even when both
   instantiate to the same type. The generic vector lane reader must return its method parameter.

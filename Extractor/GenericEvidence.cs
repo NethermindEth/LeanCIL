@@ -246,10 +246,11 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var resolved = extracted ? definition.Resolve() ??
             throw new InvalidDataException("Unresolved pinned method: " + definition.FullName) : null;
         var slot = InstructionPrefixes.IsStaticVirtualSlot(resolved) ? "staticVirtualInterfaceSlot := true, " : "";
+        bool live = reachable.Contains(instruction);
         var target = extracted
             ? $".managed {resolved!.MetadataToken.ToUInt32()}"
-            : ".external " + ExternalIdentities.Reference(imports?.Identity(instruction) ?? ExternalName(definition),
-                reachable.Contains(instruction));
+            : ".external " + ExternalIdentities.Reference(imports?.Identity(instruction) ??
+                ExternalName(reference, live), live);
         return $$"""
             { method := {{method.ToLean()}}, name := {{Quote(name)}}, target := {{target}},
             typeArguments := {{typeArguments}}, ownerArgumentCount := {{owners}},
@@ -309,14 +310,23 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     static bool ManagedTarget(MethodReference definition) => definition.DeclaringType.Scope is ModuleDefinition ||
         PinnedAssemblies.Active?.ModuleOf(definition.DeclaringType) is not null;
 
-    static string ExternalName(MethodReference definition) =>
-        LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition);
+    static string ExternalName(MethodReference reference, bool live)
+    {
+        if (!live && reference is GenericInstanceMethod generic &&
+            reference.DeclaringType.Scope is AssemblyNameReference scope &&
+            PinnedAssemblies.Active is { } pins && !pins.IsPlatform(scope))
+        {
+            pins.RejectMismatch(scope);
+            return ContractMethodMetadata.UnlinkedIdentity(generic);
+        }
+        var definition = reference.GetElementMethod();
+        return LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition);
+    }
 
     /// <summary>The external identity emitted without a call link, or null for a managed operand.</summary>
     internal static string? UnlinkedExternalName(MethodReference target)
     {
-        var definition = target.GetElementMethod();
-        return ManagedTarget(definition) ? null : ExternalName(definition);
+        return ManagedTarget(target.GetElementMethod()) ? null : ExternalName(target, live: false);
     }
 
     // An open owner spells caller parameters by position, so the certificate can instantiate it;

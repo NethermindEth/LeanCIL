@@ -497,27 +497,6 @@ internal sealed class ImportResolution : IDisposable
         sites.TryGetValue(instruction, out int slot) ? bindings[slot].Identity :
         callerSites.TryGetValue(instruction, out int index) ? callerBindings[index].Identity : null;
 
-    /// <summary>Whether an unlinked call names an import linked in the same body.</summary>
-    internal bool NamesLinkedImport(MethodReference target, IReadOnlySet<string> linked, FeatureProfile profile)
-    {
-        if (GenericEvidence.UnlinkedExternalName(target) is not { } name) return false;
-        if (linked.Contains(name)) return true;
-        // A typed import identifies the closed MethodSpec. A dead call must never load a sidecar.
-        if (target is not GenericInstanceMethod || target.DeclaringType.Scope is not AssemblyNameReference scope ||
-            !librariesByIdentity.TryGetValue(scope.FullName, out var library) || library.Interface.FormatVersion != 2)
-            return false;
-        try
-        {
-            var selection = ContractMethodMetadata.ResolveImported(target, library.Module, profile.Architecture);
-            return linked.Contains(selection.Identity);
-        }
-        catch (InvalidDataException)
-        {
-            // A signature outside the typed contract format cannot name a certified instantiation.
-            return false;
-        }
-    }
-
     /// <summary>
     /// Binds an unprefixed `callvirt` to one slot for its contract, effect or both. Each called member of the
     /// opaque receiver must have an explicit selection.

@@ -1181,15 +1181,22 @@ internal static class MetadataValidation
                 Check(method, null, () => throw new InvalidDataException(
                     "Unsupported type: System.Object requires a selected Monitor call in this method."), named: true);
             // BodyImports.checkUses requires a direct link at every use of an identity linked in this body.
-            if (imports is { SlotCount: > 0 } && reachable.Count < method.Body.Instructions.Count)
+            if (reachable.Count < method.Body.Instructions.Count)
             {
-                var linked = reachable.Select(imports.Identity).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                if (linked.Count == 0) return;
+                var linked = imports is { SlotCount: > 0 }
+                    ? reachable.Select(imports.Identity).OfType<string>().ToHashSet(StringComparer.Ordinal) : null;
+                // Body decoding checks the original MethodSpec before substituting the caller's arguments.
+                var original = MethodSpecialization.Definition(method).Body.Instructions;
                 foreach (var instruction in method.Body.Instructions)
-                    if (!reachable.Contains(instruction) && instruction.Operand is MethodReference target &&
-                        imports.NamesLinkedImport(target, linked, profile))
-                        Check(method, instruction, () => throw new InvalidDataException(
-                            $"Unreachable use of an imported member has no call link: {target.FullName}"));
+                    if (!reachable.Contains(instruction) && instruction.Operand is MethodReference target)
+                        Check(method, instruction, () =>
+                        {
+                            var source = (MethodReference)original[instructions.Position(instruction)].Operand;
+                            var name = GenericEvidence.UnlinkedExternalName(source);
+                            if (name is not null && linked?.Contains(name) == true)
+                                throw new InvalidDataException(
+                                    $"Unreachable use of an imported member has no call link: {target.FullName}");
+                        });
             }
         }
         Visit(entry);

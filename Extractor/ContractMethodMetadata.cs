@@ -250,18 +250,47 @@ internal static class ContractMethodMetadata
             return new(definition, definition, definition, [], definition.Module.Assembly.Name.FullName + "::" + definition.FullName);
         MethodReference reference = Closed(definition, arguments);
         MethodDefinition closed = new MethodSpecialization(definition.Module, architecture).Instantiate(reference);
+        var identity = GenericIdentity(definition, arguments, entry, closed.Name, closed.ReturnType,
+            closed.Parameters.Select(parameter => parameter.ParameterType));
+        return new(definition, closed, reference, arguments, identity);
+    }
+
+    /// <summary>The closed identity of a dead static MethodSpec whose owner has no carried definition.</summary>
+    internal static string UnlinkedIdentity(GenericInstanceMethod method)
+    {
+        var member = method.ElementMethod;
+        var arguments = method.GenericArguments;
+        RejectModifiers(method);
+        bool Scalar(TypeReference type) => Primitive(type) ||
+            type is GenericParameter { Type: GenericParameterType.Method } parameter &&
+            (uint)parameter.Position < (uint)arguments.Count;
+        bool scalarSignature = (member.ReturnType.MetadataType == MetadataType.Void || Scalar(member.ReturnType)) &&
+            member.Parameters.All(parameter => Scalar(parameter.ParameterType));
+        if (member.HasThis || member.ExplicitThis || member.CallingConvention != MethodCallingConvention.Generic ||
+            member.DeclaringType is TypeSpecification || member.DeclaringType.HasGenericParameters ||
+            arguments.Count == 0 || arguments.Count != member.GenericParameters.Count ||
+            !arguments.All(Primitive) || !scalarSignature)
+            throw new InvalidDataException("Unsupported unreachable external generic call: " + method.FullName);
+        var name = member.Name + "<" + string.Join(",", arguments.Select(argument => argument.FullName)) + ">";
+        return GenericIdentity(member, arguments, false, name, CallReturnType.Resolve(method),
+            CallReturnType.Parameters(method));
+    }
+
+    static string GenericIdentity(MethodReference definition, IEnumerable<TypeReference> arguments, bool entry,
+        string name, TypeReference result, IEnumerable<TypeReference> parameters)
+    {
         // Scalar certificates read the closed return and parameter types from the identity.
         // Keep definition and scoped argument keys before the parameter list.
         string definitionKey = Convert.ToHexString(Encoding.UTF8.GetBytes(DefinitionKey(definition, entry)));
-        StringBuilder identity = new(definition.Module.Assembly.Name.FullName + "::" + closed.ReturnType.FullName + " " +
-            closed.DeclaringType.FullName + "::" + closed.Name + "|definition|" + definitionKey + "|arguments|");
+        StringBuilder identity = new(LayoutEvidence.Scope(definition.DeclaringType) + "::" + result.FullName + " " +
+            definition.DeclaringType.FullName + "::" + name + "|definition|" + definitionKey + "|arguments|");
         foreach (TypeReference argument in arguments)
         {
             string scoped = OpenType(argument);
             identity.Append(Part(scoped));
         }
-        identity.Append('(').AppendJoin(',', closed.Parameters.Select(parameter => parameter.ParameterType.FullName)).Append(')');
-        return new(definition, closed, reference, arguments, identity.ToString());
+        identity.Append('(').AppendJoin(',', parameters.Select(parameter => parameter.FullName)).Append(')');
+        return identity.ToString();
     }
 
     // The closed reference a call site would spell: the owner closed over the trailing arguments.
@@ -335,7 +364,7 @@ internal static class ContractMethodMetadata
         catch (InvalidDataException) { return false; }
     }
 
-    static string DefinitionKey(MethodDefinition definition, bool entry)
+    static string DefinitionKey(MethodReference definition, bool entry)
     {
         Func<TypeReference, string> parameterKey = entry ? EntryParameter : OpenParameter;
         Func<TypeReference, string> returnKey = entry ? EntryReturn : OpenReturn;
