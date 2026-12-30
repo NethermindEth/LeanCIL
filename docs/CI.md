@@ -271,6 +271,49 @@ assembly mutation tests rebuild their changed inputs. The
 [coverage page](VALIDATION-COVERAGE.md#preparation-and-shared-infrastructure) describes the
 fixture identity.
 
+## Suite and fixture timings
+
+The group runner writes `verification-suites.json` after each suite. Each entry gives the suite,
+`startedAtUtc`, `exitCode` and `durationSeconds`. Wall time covers preparation, execution and log
+collection, including failures. A process that could not start has a null exit code. A job stopped
+during a suite retains its earlier entries.
+
+The `stage-timings.json` report for each job and the combined `all-stage-timings.json` report
+include the following measurements. The Markdown reports and job summaries give the same counts
+and timings.
+
+| Field | Interpretation |
+| --- | --- |
+| `suiteGroups` | Each group's results and the path to its run file. A missing duration means the runner supplied no wall time. |
+| `fixtures` | Each scheduled file-based fixture, its decision, `lookupSeconds`, any separate `buildSeconds` and the trace file and line. |
+| `fixtureCounts` | Counts and accumulated lookup and build seconds per suite and artifact. |
+| `stages`, `records` | Inclusive stage totals and individual events, including nested commands. |
+
+The `artifact` column identifies each attempt by its download directory. A dot denotes results
+from the current job or the root of a local report. A `shared` decision uses an authenticated
+fixture. A `source` decision schedules a separate `dotnet build`. An `inline` decision builds
+from source within `dotnet run`, which measures the build and execution together. A `failed`
+lookup stops preparation. The counts cover the suite entry script and explicitly scheduled
+file-based builds, including concurrent child fixtures. Nested `dotnet run` calls such as the
+source diagnostics check, runner validation and intentional mutation builds contribute no
+preparation decisions.
+
+`timedBuilds` counts source decisions with a completed build command in the same trace, including
+failed builds. Each decision includes retries until that script's next preparation. Missing
+commands leave the build time unknown. Lookup time includes the identity
+checks and any SDK probe. Both measurements fall within suite wall time, and builds can overlap
+each other. Do not add them to wall time or treat shared counts as time saved. Shared fixture
+production and transfer run outside the suite.
+
+To summarize downloaded job artifacts, keep each attempt in its own directory under `collected`.
+The command reads the available traces and run files independently, so an interrupted job can
+still supply completed stages or fixture decisions.
+
+```sh
+dotnet run --file scripts/SummarizeVerification.cs -- --root collected \
+  --output all-stage-timings.json --markdown all-stage-timings.md
+```
+
 ## Proof cost
 
 On a pull request the `Proof cost report` job compares the head's measurements with rows published by

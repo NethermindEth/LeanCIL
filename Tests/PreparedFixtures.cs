@@ -6,6 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ../scripts/CI/VerificationTimings.cs
 
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -44,9 +45,59 @@ void Rejected(Action action)
     catch (InvalidOperationException) { return; }
     throw new Exception("Changed prepared fixture was accepted");
 }
+
+void CheckFixtureTimings()
+{
+    var trace = Path.Combine(directory, "trace");
+    var saved = Environment.GetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY");
+    try
+    {
+        var inline = Path.Combine(directory, "inline-trace");
+        Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", inline);
+        RegisterInlineFixture(relative);
+        var direct = FixtureCommand(relative, ["inline"], prepared: false);
+        if (Run(direct).Trim() != "prepared:inline" || Run(direct).Trim() != "prepared:inline" ||
+            VerificationTimings.Fixtures(VerificationTimings.Collect(inline)) is not
+                [{ Decision: "shared", BuildSeconds: null }])
+            throw new Exception("An inline shared fixture must retain arguments and record just one decision");
+
+        Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);
+        var local = Path.Combine(sourceDirectory, "Local.cs");
+        File.Copy(source, local);
+        var fallback = Path.GetRelativePath(Root, local).Replace('\\', '/');
+        RunFixturesConcurrently([(relative, "Shared"), (fallback, "Local"),
+            (relative, "Shared again"), (fallback, "Local again")]);
+        if (PreparedFixtureCommand(relative, []) is null || PreparedFixtureCommand(fallback, []) is not null)
+            throw new Exception("Execution changed the fixture selection");
+        var entryPath = Path.Combine(sourceDirectory, "Entry.cs");
+        File.Copy(source, entryPath);
+        var entry = Path.GetRelativePath(Root, entryPath).Replace('\\', '/');
+        RegisterInlineFixture(entry);
+        var command = FixtureCommand(entry, ["one"], prepared: false);
+        if (!ReusePreparedFixture(command, Root).SequenceEqual(command) ||
+            !ReusePreparedFixture(command, Root).SequenceEqual(command))
+            throw new Exception("An inline entry changed the source fallback command");
+        File.AppendAllText(manifest, " ");
+        Rejected(() => SelectFixture(relative, []));
+        var decisions = VerificationTimings.Fixtures(VerificationTimings.Collect(trace));
+        if (decisions is not [{ Decision: "shared", BuildSeconds: null }, { Decision: "source", BuildSeconds: > 0 },
+                { Decision: "inline", BuildSeconds: null }, { Decision: "failed", BuildSeconds: null }] ||
+            decisions[0].Script != relative || decisions[1].Script != fallback ||
+            decisions[2].Script != entry || decisions[0].LookupSeconds <= 0)
+            throw new Exception("Repeated probes or failed authentication changed the recorded build decisions");
+        Console.WriteLine("PASS one preparation per script, separate source build timing and failed authentication");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", saved);
+        Set(prepared);
+    }
+}
+
 try
 {
     Set(prepared);
+    CheckFixtureTimings();
     var command = PreparedFixtureCommand(relative, ["one", "two"])!;
     if (Run(command).Trim() != "prepared:one,two" ||
         Run(["dotnet", "run", "--file", source, "--", "nested"]).Trim() != "prepared:nested")

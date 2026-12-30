@@ -380,7 +380,10 @@ jobs:
 
       - name: Summarize verification timings
         if: always()
-        run: dotnet run --file scripts/SummarizeVerification.cs -- --root artifacts/verification-traces --output artifacts/stage-timings.json --markdown artifacts/stage-timings.md --github-summary
+        run: >-
+          dotnet run --file scripts/SummarizeVerification.cs -- --root artifacts/verification-traces
+          --runs artifacts/verification-suites.json --output artifacts/stage-timings.json
+          --markdown artifacts/stage-timings.md --github-summary
 
       - name: Upload verification results
         if: always()

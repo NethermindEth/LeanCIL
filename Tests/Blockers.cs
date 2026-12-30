@@ -14,12 +14,12 @@ Run(["dotnet", "run", "--file", At("Tests/SourceDiagnostics.cs"), "--", "--admis
 
 const string holeCorpus = "Tests/HoleCorpus.cs";
 string[] holeArguments = ["--admission-report", At("artifacts/SelfAdmission/blockers.json")];
-var holeCommand = PreparedFixtureCommand(holeCorpus, holeArguments);
+var holeCommand = SelectFixture(holeCorpus, holeArguments);
 if (holeCommand is null)
 {
     // Build before admission. The project reference can replace the extractor whose hash the report records.
     Run(["dotnet", "build", holeCorpus, "-c", "Release",
-        "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"]);
+        "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"], progress: "Building " + holeCorpus);
     holeCommand = FixtureCommand(holeCorpus, holeArguments, prepared: true);
 }
 
