@@ -526,18 +526,41 @@ def cacheFieldCandidate : RawOperand → Bool
   | .field (.apply ..) _ _ _ true => true
   | _ => false
 
+/-- Roslyn's volatile integer is a mutable static FieldDef with a single required modifier.
+    The modifier must be a top-level TypeRef scoped directly to System.Runtime. -/
+private def volatileField (env : MetadataEnv) (frame : Frame) (token : Nat)
+    (declared : ResolvedType) (claimed : TypeExpr) : Except MetadataError Bool := do
+  let .modified true marker (.primitive 0x08) := declared | return false
+  unless metadataTableOf token == Table.field && frame.corlib == some runtimeScopeBytes &&
+      marker.assembly == some runtimeAssembly &&
+      marker.parts == [compilerServicesNamespace, bytesOf "IsVolatile"] &&
+      claimed == .modified true runtimeScope "System.Runtime.CompilerServices.IsVolatile"
+        (.primitive .int32) do return false
+  let index ← env.slice 0 token
+  let field ← index.field token
+  -- Static with a valid access mask and no other flags.
+  unless 0x10 ≤ field.flags && field.flags ≤ 0x16 do return false
+  let blob ← index.blob field.signature
+  let .modified true reference (.primitive 0x08) ← decodeFieldSig blob | return false
+  unless metadataTableOf reference == Table.typeRef do return false
+  -- FIELD, CMOD_REQD and I4 surround the shortest encoding of the TypeDefOrRef.
+  let coded := tokenRow reference * 4 + 1
+  let width := if coded < 0x80 then 1 else if coded < 0x4000 then 2 else 4
+  let scope := (← index.typeRef reference).scope
+  return blob.length == 3 + width && metadataTableOf scope == Table.assemblyRef
+
 /-- Check the field's owner, position, type, static flag and metadata name.
-    The body decoder may defer the ban on generic statics until it checks every use. -/
+    Only the body decoder can check every use of a generic cache or volatile field. -/
 def checkFieldOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (owner : TypeExpr)
     (index : Nat) (fieldType : TypeExpr) (name : MetadataName) (isStatic : Bool)
-    (deferCache : Bool := false) :
+    (deferUses : Bool := false) :
     Except MetadataError TokenFacts := do
   if metadataTableOf token != Table.field && metadataTableOf token != Table.memberRef then
     throw (.unsupportedTable token)
   let site ← env.fieldSite token
   if !name.spells site.name then throw (.operandMismatch token)
   if isStatic && site.owner.arguments.isSome &&
-      !(deferCache && site.definition.isSome &&
+      !(deferUses && site.definition.isSome &&
         cacheFieldCandidate (.field owner index fieldType name isStatic)) then
     throw (.instantiatedStaticField token)
   let classOwner := match owner with
@@ -549,8 +572,11 @@ def checkFieldOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (owner :
   if isStaticFact.any (· != isStatic) then throw (.operandMismatch token)
   if index != expected then throw (.fieldIndexMismatch token index expected)
   if !(frame.admits site.owner owner) then throw (.operandMismatch token)
-  let heldAdmitted := if classOwner && !isStatic then frame.admitsHeld held fieldType
-    else frame.admits held fieldType
+  let heldAdmitted ← if held matches .modified .. then
+      if deferUses && isStatic then volatileField env frame token site.declared fieldType
+      else pure false
+    else if classOwner && !isStatic then pure (frame.admitsHeld held fieldType)
+    else pure (frame.admits held fieldType)
   if !heldAdmitted then throw (.operandMismatch token)
   .ok { staticField := isStaticFact }
 

@@ -331,6 +331,87 @@ CheckPrefixBody("DeadPrefixMembers", true, null, method => [.. VolatileField(met
 CheckPrefixBody("LiveVolatileField", false, "volatile.", method => VolatileField(method, true));
 CheckPrefixBody("LiveVirtualMethod", false, "no.", VirtualMethod);
 CheckPrefixBody("WrongVolatileField", true, "Field does not match ldsfld", method => VolatileField(method, false));
+
+// Roslyn supplies the FieldDef and modreq(IsVolatile). Only the method body needs unreachable CIL.
+static FieldDefinition Signal(MethodDefinition method) => method.DeclaringType.Fields.Single(f => f.Name == "Signal");
+static Instruction[] ReadSignal(FieldReference field) =>
+    [VolatilePrefix(), Instruction.Create(OpCodes.Ldsfld, field), Instruction.Create(OpCodes.Pop)];
+static Instruction[] WriteSignal(FieldReference field) =>
+    [Instruction.Create(OpCodes.Ldc_I4_1), VolatilePrefix(), Instruction.Create(OpCodes.Stsfld, field)];
+CheckPrefixBody("DeadVolatileInteger", true, null, method =>
+    [.. ReadSignal(Signal(method)), .. WriteSignal(Signal(method))]);
+CheckPrefixBody("LiveVolatileRead", false, "volatile.", method => ReadSignal(Signal(method)));
+CheckPrefixBody("LiveVolatileWrite", false, "volatile.", method => WriteSignal(Signal(method)));
+CheckPrefixBody("DeadCallbackField", true, null, method =>
+    [Instruction.Create(OpCodes.Ldsfld, method.DeclaringType.Fields.Single(f => f.Name == "Callback")),
+        Instruction.Create(OpCodes.Pop)]);
+
+const string modifiedAccess = "Unsupported modified field access";
+foreach (var opcode in new[] { OpCodes.Ldsfld, OpCodes.Stsfld, OpCodes.Ldsflda, OpCodes.Ldtoken })
+    CheckPrefixBody("BareVolatile" + opcode.Code, true, modifiedAccess, method =>
+        [.. ReadSignal(Signal(method)), Instruction.Create(opcode, Signal(method))]);
+CheckPrefixBody("VolatileMemberRef", true, modifiedAccess, method =>
+{
+    var field = Signal(method);
+    return ReadSignal(new FieldReference(field.Name, field.FieldType, field.DeclaringType));
+});
+CheckPrefixBody("VolatileGenericOwner", true, modifiedAccess, method =>
+{
+    var owner = new TypeDefinition("Examples", "Flags`1", Mono.Cecil.TypeAttributes.Public,
+        method.Module.TypeSystem.Object);
+    owner.GenericParameters.Add(new GenericParameter("T", owner));
+    method.Module.Types.Add(owner);
+    var signal = Signal(method);
+    var field = new FieldDefinition(signal.Name, signal.Attributes, signal.FieldType);
+    owner.Fields.Add(field);
+    return ReadSignal(field);
+});
+void RejectSignal(string name, Action<FieldDefinition, RequiredModifierType> mutate) =>
+    CheckPrefixBody(name, true, modifiedAccess, method =>
+    {
+        var field = Signal(method);
+        mutate(field, (RequiredModifierType)field.FieldType);
+        return ReadSignal(field);
+    });
+RejectSignal("VolatileInstance", (field, _) => field.IsStatic = false);
+RejectSignal("VolatileReadonly", (field, _) => field.IsInitOnly = true);
+RejectSignal("VolatileLiteral", (field, _) => field.IsLiteral = true);
+RejectSignal("VolatileLong", (field, modifier) =>
+    field.FieldType = new RequiredModifierType(modifier.ModifierType, field.Module.TypeSystem.Int64));
+RejectSignal("VolatileOptional", (field, modifier) =>
+    field.FieldType = new OptionalModifierType(modifier.ModifierType, modifier.ElementType));
+RejectSignal("VolatileRepeated", (field, modifier) =>
+    field.FieldType = new RequiredModifierType(modifier.ModifierType, modifier));
+RejectSignal("VolatileWrongName", (_, modifier) => modifier.ModifierType.Name = "Other");
+RejectSignal("VolatileFlattened", (_, modifier) =>
+{
+    var marker = modifier.ModifierType;
+    marker.Name = marker.FullName;
+    marker.Namespace = "";
+});
+RejectSignal("VolatileWrongScope", (field, modifier) =>
+{
+    var scope = new AssemblyNameReference("System.Runtime", new Version(11, 0, 0, 0));
+    field.Module.AssemblyReferences.Add(scope);
+    modifier.ModifierType.Scope = scope;
+});
+RejectSignal("VolatileOlderMarker", (field, modifier) =>
+{
+    var runtime = (AssemblyNameReference)modifier.ModifierType.Scope;
+    var older = new AssemblyNameReference(runtime.Name, new Version(10, 0, 0, 0))
+    {
+        PublicKeyToken = runtime.PublicKeyToken
+    };
+    field.Module.AssemblyReferences.Add(older);
+    modifier.ModifierType.Scope = older;
+});
+RejectSignal("VolatileLocalMarker", (field, modifier) =>
+{
+    var marker = new TypeDefinition(modifier.ModifierType.Namespace, modifier.ModifierType.Name,
+        Mono.Cecil.TypeAttributes.Public, field.Module.TypeSystem.Object);
+    field.Module.Types.Add(marker);
+    modifier.ModifierType = marker;
+});
 CheckPrefixBody("PrefixHandlerEntry", true, "a boundary after a prefix", method =>
 {
     var access = Access(VolatilePrefix());

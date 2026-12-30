@@ -188,6 +188,91 @@ theorem branch_to_a_prefix_decodes :
         instr 5 0x2A]) [] = true := by decide +kernel
 #print axioms branch_to_a_prefix_decodes
 
+/-! ## A static volatile Int32 FieldDef -/
+
+/-- The field and the TypeRef of its required modifier. TypeRef 2 has coded index 9. -/
+private structure SignalRows where
+  flags : Nat := 0x16
+  signature : List Nat := [0x06, 0x1F, 9, 0x08]
+  space : String := "System.Runtime.CompilerServices"
+  marker : String := "IsVolatile"
+  scope : Nat := 6
+
+/-- Program.Signal in T, with a second System.Runtime reference carrying a different key. -/
+private def signalWorld (rows : SignalRows) : Step Nat := do
+  let runtime ← string "System.Runtime"
+  let key ← blob [0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A]
+  let _ ← row Table.assemblyRef [11, 0, 0, 0, 0, key, runtime, 0, 0]
+  let _ ← row Table.assemblyRef [11, 0, 0, 0, 0, 0, runtime, 0, 0]
+  modify fun builder => { builder with corlib := 1 }
+  let _ ← row Table.typeRef [6, ← string "Object", ← string "System"]
+  let _ ← row Table.typeRef [rows.scope, ← string rows.marker, ← string rows.space]
+  let _ ← row Table.typeDef [0, ← string "<Module>", 0, 0, 1, 1]
+  let owner ← row Table.typeDef [1, ← string "Program", 0, 5, 1, 1]
+  let field ← row Table.field [rows.flags, ← string "Signal", ← blob rows.signature]
+  link linkDeclaring field 0 owner
+  let main ← row Table.methodDef [0x2050, 0, 0x96, ← string "Main", ← blob [0, 0, 1], 1]
+  link linkDeclaring main 0 owner
+  return field
+
+/-- The operand preserves the modifier independently of the field's own name and owner. -/
+private def signal (held : TypeExpr := .modified true runtimeScope
+    "System.Runtime.CompilerServices.IsVolatile" int32) (index : Nat := 0)
+    (name : MetadataName := name!"Signal") : RawOperand :=
+  .field (.atom ownScope "Program" .classType) index held name true
+
+/-- Decode the actual IL bytes, including each occurrence of the same field token. -/
+private def signalUses (rows : SignalRows := {}) (operand : RawOperand := signal)
+    (code : List Nat := [0xFE, 0x13, 0x7E, 1, 0, 0, 4, 0xFE, 0x13, 0x80, 1, 0, 0, 4]) :
+    Option (List (Nat × Nat)) :=
+  let (slice, field) := build (signalWorld rows) (bytesOf "T")
+  let bytes := (4 * (code.length + 1) + 2) :: 0x2A :: code
+  let main := method 8 false [] []
+  let body := evidenceOf bytes [(field, operand)] { own := slice, others := [] } main
+  (checkBody body main []).toOption.map (·.statics)
+
+/-- The decoder records both accesses, and refuses a bare use even after a valid one. -/
+theorem volatile_field_needs_every_prefix :
+    signalUses = some [(2, 0x04000001), (4, 0x04000001)] ∧
+    signalUses (code := []) = none ∧
+    [0x7E, 0x80, 0x7F, 0xD0].all (fun opcode =>
+      (signalUses (code := [0xFE, 0x13, 0x7E, 1, 0, 0, 4, opcode, 1, 0, 0, 4])).isNone) = true ∧
+    signalUses (code := [0xFE, 0x13, 0x7F, 1, 0, 0, 4]) = none := by decide +kernel
+#print axioms volatile_field_needs_every_prefix
+
+/-- Flags, modifier shape, name columns and assembly identity are read from the physical rows. -/
+theorem volatile_field_rejects_forged_rows :
+    ([{ flags := 6 }, { flags := 0x36 }, { flags := 0x56 }, { flags := 0x17 },
+      { signature := [0x06, 0x20, 9, 0x08] }, { signature := [0x06, 0x1F, 9, 0x0A] },
+      { signature := [0x06, 0x1F, 0x80, 9, 0x08] }, { signature := [0x06, 0x1F, 9, 0x08, 0] },
+      { signature := [0x06, 0x1F, 9, 0x1F, 9, 0x08] }, { signature := [0x06, 0x08] },
+      { signature := [0x06, 0x1F, 8, 0x08] }, { scope := 7 }, { scope := 2 },
+      { space := "", marker := "System.Runtime.CompilerServices.IsVolatile" },
+      { marker := "Other" }, { scope := 10 }] : List SignalRows).all
+      (fun rows => (signalUses rows).isNone) = true := by decide +kernel
+#print axioms volatile_field_rejects_forged_rows
+
+/-- The held type and the name and position of the field cannot be replaced in the operand. -/
+theorem volatile_field_rejects_forged_operand :
+    [signal int32, signal (index := 1), signal (name := name!"Other"),
+      signal (.modified false runtimeScope "System.Runtime.CompilerServices.IsVolatile" int32),
+      signal (.modified true ownScope "System.Runtime.CompilerServices.IsVolatile" int32),
+      signal (.spelledModified runtimeScope
+        "System.Int32 modreq(System.Runtime.CompilerServices.IsVolatile)")].all
+      (fun operand => (signalUses (operand := operand)).isNone) = true := by decide +kernel
+#print axioms volatile_field_rejects_forged_operand
+
+/-- The required modifier on the in-parameter of a function pointer belongs to the parameter.
+    A load of the field containing that pointer needs no volatile prefix. -/
+theorem callback_field_with_in_parameter :
+    signalUses
+      { signature := [6, 0x1B, 0, 1, 1, 0x1F, 9, 0x10, 8],
+        space := "System.Runtime.InteropServices", marker := "InAttribute" }
+      (signal (.functionPointer .void (.signatureParameter (.spelledModified runtimeScope
+        "System.Int32& modreq(System.Runtime.InteropServices.InAttribute)") .void) 0 false false))
+      [0x7E, 1, 0, 0, 4, 0x26] = some [(1, 0x04000001)] := by decide +kernel
+#print axioms callback_field_with_in_parameter
+
 /-! ## The test encoder agrees with the hand-written bytes -/
 
 /-- The encoder writes the bytes written out by hand above, and the metadata it writes makes the

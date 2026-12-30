@@ -585,7 +585,7 @@ private def checkTable (env : MetadataEnv) (frame : Frame)
     let checked := match operand with
       | .call site => checkCallOperand env frame token site (callImportSlot imports site)
       | .field owner index held name true =>
-        checkFieldOperand env frame token owner index held name true (deferCache := true)
+        checkFieldOperand env frame token owner index held name true (deferUses := true)
       | _ => checkEntryIn env frame token operand
     let facts <- checked.mapError BodyError.metadata
     checkTable env frame imports rest (table.insert token (operand, facts))
@@ -749,6 +749,21 @@ def checkCacheFields (entries : List (Nat × RawOperand)) (statics : List (Nat �
     if sites.isEmpty || !sites.all (cacheFieldAt code roles handlers) then
       throw (.metadata (.instantiatedStaticField token))
 
+/-- Every occurrence of a modified static field must be a volatile load or store.
+    The prefix check separately requires an opcode-tagged hole for each instruction. -/
+private def checkVolatileFields (entries : List (Nat × RawOperand)) (statics : List (Nat × Nat))
+    (code : List RawInstruction) : Except BodyError Unit := do
+  let modified := entries.filterMap fun (token, operand) =>
+    if operand matches .field _ _ (.modified ..) _ true then some token else none
+  if modified.isEmpty then return ()
+  let instructions := code.toArray
+  for token in modified do
+    let sites := statics.filterMap fun (pc, used) => if used == token then some pc else none
+    let prefixed := fun (pc : Nat) => 0 < pc &&
+      (instructions[pc - 1]? matches some ⟨_, 0xFE13, .none⟩) &&
+      (instructions[pc]?.any fun site => site.opcode == 0x7E || site.opcode == 0x80)
+    if sites.isEmpty || !sites.all prefixed then throw (.metadata (.operandMismatch token))
+
 /-- Decode the complete instruction stream under the checked header and operand table, then the
     exception section after it, whose clauses must pass `checkRegions`. -/
 private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : BodyEvidence)
@@ -766,6 +781,7 @@ private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : Body
   let handlers ← decodeSection tokens starts code.length raw.length header sectionBytes
   (checkRegions instructions handlers).mapError BodyError.regions
   checkCacheFields body.tokens.operands statics instructions handlers
+  checkVolatileFields body.tokens.operands statics instructions
   .ok { maxStack := header.maxStack, initLocals := header.initLocals,
         localSignature := header.localSignature, code := instructions, statics := statics,
         handlers := handlers }

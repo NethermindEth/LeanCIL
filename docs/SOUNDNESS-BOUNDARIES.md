@@ -11,7 +11,7 @@ when the definition changes.
 
 | Owner | Guarantee | Required input or limit | Evidence |
 | --- | --- | --- | --- |
-| [`RawInstruction`](../CIL/Extraction/Generics.lean) | Records the byte offset, opcode and operand with branch targets as instruction indices | The decoder needs body bytes and token evidence | [Body decoding](SOUNDNESS-EVIDENCE.md#method-body-decoding) |
+| [`RawInstruction`](../CIL/Extraction/Generics.lean) | Records the byte offset, opcode and operand with branch targets as instruction indices | The decoder needs body bytes and token evidence. A C# `static volatile int` requires a [checked FieldDef](../CIL/Extraction/MetadataBinding.lean) and [a volatile prefix at every load or store](../CIL/Extraction/BodyDecoding.lean). Both instructions must be unreachable. | [Body decoding](SOUNDNESS-EVIDENCE.md#method-body-decoding) |
 | [`Instruction`](../CIL/Instructions.lean) | Names a case of the executable CIL instruction set | A represented opcode may fault or be unreachable | [Opcode coverage](OPCODES.md) |
 | [`TranslationValid`](../CIL/Extraction/Translation.lean) | Checks the emitted program against supplied evidence. Full correspondence with raw CIL requires further proof. | The ordinary check takes raw rows, assembly pins and platform definitions as inputs | [Checked relations](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
 | [`MethodEvidenceValid.code_eq`](../CIL/Extraction/Translation.lean) | The whole instruction list equals the decoding of the closed body | Uses the validated record and its links. An unlinked external MethodSpec on an undescribed owner still requires its closed identity | [Decoding checks](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
