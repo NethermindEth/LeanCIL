@@ -638,6 +638,33 @@ A clean build gives no assurance about the emitted CIL or a proof. Run
 [`leancil extract`](CLI.md#extract) on the built assembly to check the actual instructions,
 then verify the proof for that extraction.
 
+### Matching warnings to compiled methods
+
+Each warning carries the selected method's XML ID in `Diagnostic.Properties["documentationId"]`,
+including warnings inside nested lambdas. The SDK's default `ErrorLog` format records this
+value under `properties.customProperties.documentationId` on each result.
+
+1. Capture the diagnostics and DLL from the same fresh build. Keep each configuration and
+   target framework separate. A documentation ID identifies a declaration across builds,
+   so it cannot establish that a saved diagnostic log belongs to a particular DLL.
+2. Run [`leancil blockers`](CLI.md#report-extraction-blockers) on that DLL with the intended
+   method selectors and profiles. Check `assemblySha256`, `mvid` and `extractorSha256` against
+   the build and tool you used. A PDB is optional. Admission requires a .NET 11 Release
+   assembly. Debug builds can produce warnings but their entries are `notChecked`.
+3. Match `documentationId` exactly on `admitted` or `blocked` entries. Keep each MethodDef
+   token (`methodToken`), ordered `typeArguments` and `profileSha256` separate. Generic
+   specializations share the definition's ID and token. The report's `resolvedProfiles`
+   maps each digest to the full profile as recorded in an extraction. The digest covers
+   the result of `JsonSerializer.SerializeToUtf8Bytes(profile)` with default settings and
+   the original field order, including the resolved flags for an `@file`.
+
+An ambiguous or unsupported XML ID is `null`, for example when two methods differ only
+in return type, the calling convention is vararg, or a lambda has no source declaration. Leave those entries
+unmatched. All three identity fields are `null` for `notChecked`. Discard a match if
+the diagnostic log's origin is uncertain or the assembly, tool, selected arguments,
+profile, references, imports or assumptions change. Rerun admission for the new inputs.
+Only verification checks a proof.
+
 ## Proof-authoring workspace
 
 `leancil workspace` generates one method's extraction into the proof's Lake package so the proof

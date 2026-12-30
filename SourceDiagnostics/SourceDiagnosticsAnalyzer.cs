@@ -61,21 +61,23 @@ public sealed class SourceDiagnosticsAnalyzer : DiagnosticAnalyzer
             block.CancellationToken.ThrowIfCancellationRequested();
             if (block.OwningSymbol is not IMethodSymbol method || method.GetDocumentationCommentId() is not { } id ||
                 !targets.Contains(id)) return;
-            block.RegisterOperationAction(CheckConversion, OperationKind.Conversion);
-            block.RegisterOperationAction(CheckLambda, OperationKind.AnonymousFunction);
-            block.RegisterOperationAction(CheckCatch, OperationKind.CatchClause);
+            // Keep the selected method's identity even when an operation belongs to a nested lambda.
+            var properties = ImmutableDictionary<string, string?>.Empty.Add("documentationId", id);
+            block.RegisterOperationAction(op => CheckConversion(op, properties), OperationKind.Conversion);
+            block.RegisterOperationAction(op => CheckLambda(op, properties), OperationKind.AnonymousFunction);
+            block.RegisterOperationAction(op => CheckCatch(op, properties), OperationKind.CatchClause);
         });
     }
 
-    static void CheckConversion(OperationAnalysisContext context)
+    static void CheckConversion(OperationAnalysisContext context, ImmutableDictionary<string, string?> properties)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
         var conversion = (IConversionOperation)context.Operation;
         if (conversion.GetConversion().IsBoxing)
-            context.ReportDiagnostic(Diagnostic.Create(Boxing, conversion.Syntax.GetLocation()));
+            context.ReportDiagnostic(Diagnostic.Create(Boxing, conversion.Syntax.GetLocation(), properties));
     }
 
-    static void CheckLambda(OperationAnalysisContext context)
+    static void CheckLambda(OperationAnalysisContext context, ImmutableDictionary<string, string?> properties)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
         if (context.Operation.Syntax is not LambdaExpressionSyntax lambda) return;
@@ -87,15 +89,15 @@ public sealed class SourceDiagnosticsAnalyzer : DiagnosticAnalyzer
             context.CancellationToken.ThrowIfCancellationRequested();
             // A nested lambda can capture a variable declared by this lambda.
             if (flow.VariablesDeclared.Contains(captured, SymbolEqualityComparer.Default)) continue;
-            context.ReportDiagnostic(Diagnostic.Create(Capture, lambda.ArrowToken.GetLocation()));
+            context.ReportDiagnostic(Diagnostic.Create(Capture, lambda.ArrowToken.GetLocation(), properties));
             return;
         }
     }
 
-    static void CheckCatch(OperationAnalysisContext context)
+    static void CheckCatch(OperationAnalysisContext context, ImmutableDictionary<string, string?> properties)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
         if (context.Operation.Syntax is CatchClauseSyntax { Filter: { } filter })
-            context.ReportDiagnostic(Diagnostic.Create(Filter, filter.WhenKeyword.GetLocation()));
+            context.ReportDiagnostic(Diagnostic.Create(Filter, filter.WhenKeyword.GetLocation(), properties));
     }
 }
