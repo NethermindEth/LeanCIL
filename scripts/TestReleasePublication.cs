@@ -8,6 +8,7 @@
 #:include Checking/DeepCheckInputs.cs
 #:include CI/ReleasePublication.cs
 
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 
@@ -268,15 +269,61 @@ async Task ChangedTag()
     catch (InvalidDataException error) when (error.Message.Contains("different library source key")) { checks++; }
 }
 
+static void WriteTool(string path, (string Name, byte[] Bytes)[] entries)
+{
+    using var output = File.Create(path);
+    using var package = new ZipArchive(output, ZipArchiveMode.Create);
+    foreach (var (name, bytes) in entries)
+    {
+        using var entry = package.CreateEntry(name).Open();
+        entry.Write(bytes);
+    }
+}
+
+FileInfo[] CheckTool(ReleasePlan plan, string assets, string packages)
+{
+    const string root = "tools/net11.0/any/";
+    var command = (root + "Nethermind.LeanCIL.dll", Array.Empty<byte>());
+    var pins = ReleaseRuntimes.Select(ReleaseDescriptorName).Select(name =>
+        (Name: root + "verification/" + name, Bytes: File.ReadAllBytes(Path.Combine(assets, name)))).ToArray();
+    var libraries = plan.CheckLibraries(assets);
+    var tool = Path.Combine(packages, $"Nethermind.LeanCIL.{plan.Version}.nupkg");
+    void RejectTool((string Name, byte[] Bytes)[] entries)
+    {
+        WriteTool(tool, entries);
+        Reject(() => libraries.WithTool(packages));
+    }
+
+    File.WriteAllText(tool, "tool");
+    Reject(() => libraries.WithTool(packages));
+    var first = pins[0];
+    var rest = pins[1..];
+    var changed = first.Bytes.ToArray();
+    changed[0] ^= 1;
+    RejectTool(pins);
+    RejectTool([command, command, .. pins]);
+    RejectTool([command, .. rest]);
+    RejectTool([command, .. pins, first]);
+    RejectTool([command, .. pins, (first.Name.ToUpperInvariant(), first.Bytes)]);
+    RejectTool([command, .. pins, (root + "verification/" + ReleaseDescriptorName("linux-arm64"), first.Bytes)]);
+    RejectTool([command, (root + ReleaseDescriptorName(ReleaseRuntimes[0]), first.Bytes), .. rest]);
+    RejectTool([command, (first.Name, changed), .. rest]);
+    RejectTool([command, (first.Name, [.. first.Bytes, (byte)'\n']), .. rest]);
+    WriteTool(tool, [command, .. pins]);
+    var files = libraries.WithTool(packages);
+    Check(files.Length == 2 * pins.Length + 1 && files[pins.Length].FullName == tool &&
+        files.TakeLast(pins.Length).All(file => file.Extension == ".json"), "Descriptor order");
+    return files;
+}
+
 await ChangedTag();
 var scratch = Directory.CreateTempSubdirectory("LeanCIL release ");
 try
 {
     var assets = scratch.CreateSubdirectory("release").FullName;
-    var packages = scratch.CreateSubdirectory("packages").FullName;
-    File.WriteAllText(Path.Combine(packages, "Nethermind.LeanCIL.1.2.3.nupkg"), "tool");
-    foreach (var plan in new[] { main, tag })
+    foreach (var plan in new[] { manual, main, tag })
     {
+        var packages = scratch.CreateSubdirectory("packages-" + plan.Version).FullName;
         foreach (var runtime in ReleaseRuntimes)
         {
             var name = ReleaseAssetName(runtime, key);
@@ -287,20 +334,22 @@ try
             var descriptor = Path.Combine(assets, ReleaseDescriptorName(runtime));
             File.WriteAllText(descriptor, JsonSerializer.Serialize(asset, Json));
         }
-        var files = plan.CheckedFiles(assets, packages);
-        Check(files.Length == 7 && files.TakeLast(3).All(file => file.Extension == ".json"), "Descriptor order");
-        await CheckPublication(plan, files);
-        await CheckPublication(plan, files, existing: true);
-        await CheckPublication(plan, files, broken: true);
-        await Recovery(plan, files, maintainer: !plan.MainPush);
+        var files = CheckTool(plan, assets, packages);
+        if (plan.Publish)
+        {
+            await CheckPublication(plan, files);
+            await CheckPublication(plan, files, existing: true);
+            await CheckPublication(plan, files, broken: true);
+            await Recovery(plan, files, maintainer: !plan.MainPush);
+        }
     }
-    Reject(() => main.CheckedFiles(assets));
+    Reject(() => main.CheckLibraries(assets));
     var extra = Path.Combine(assets, "extra");
     File.WriteAllText(extra, "extra");
-    Reject(() => tag.CheckedFiles(assets));
+    Reject(() => tag.CheckLibraries(assets));
     File.Delete(extra);
     File.WriteAllText(Path.Combine(assets, ReleaseAssetName("win-x64", key)), "win-arm");
-    Reject(() => tag.CheckedFiles(assets));
+    Reject(() => tag.CheckLibraries(assets));
 }
 finally { scratch.Delete(recursive: true); }
 

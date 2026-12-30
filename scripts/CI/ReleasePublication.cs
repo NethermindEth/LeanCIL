@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -43,17 +44,17 @@ partial class Program
             "publish-needed=" + (needed ? "true" : "false")
         ];
 
-        /// <summary>Only the three descriptor/archive pairs and the packed tool may enter a release.</summary>
-        public FileInfo[] CheckedFiles(string directory, string? packages = null)
+        /// <summary>Keep the exact descriptor bytes validated against each archive before packing.</summary>
+        public CheckedLibraries CheckLibraries(string directory)
         {
             var root = new DirectoryInfo(directory);
-            var files = new List<FileInfo>();
-            var descriptors = new List<FileInfo>();
+            var archives = new List<FileInfo>();
+            var descriptors = new List<(FileInfo File, byte[] Bytes)>();
             foreach (var runtime in ReleaseRuntimes)
             {
                 var descriptor = new FileInfo(Path.Combine(directory, ReleaseDescriptorName(runtime)));
-                var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(
-                    File.ReadAllText(descriptor.FullName), Json);
+                var bytes = File.ReadAllBytes(descriptor.FullName);
+                var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(bytes, Json);
                 if (asset?.Tag != Tag || asset.LibraryKey == null ||
                     !ReleaseKeyPattern.IsMatch(asset.LibraryKey) ||
                     !ValidReleaseAsset(asset, asset.LibraryKey, runtime))
@@ -61,20 +62,53 @@ partial class Program
                 var archive = new FileInfo(Path.Combine(directory, asset.Archive));
                 if (archive.Length != asset.ArchiveBytes || Sha(archive.FullName) != asset.ArchiveSha256)
                     throw new InvalidDataException("Release archive does not match descriptor for " + runtime);
-                files.Add(archive);
-                descriptors.Add(descriptor);
+                archives.Add(archive);
+                descriptors.Add((descriptor, bytes));
             }
-            if (root.GetFileSystemInfos().Length != files.Count + descriptors.Count)
+            if (root.GetFileSystemInfos().Length != archives.Count + descriptors.Count)
                 throw new InvalidDataException("Unexpected files in the release directory.");
-            if (packages != null)
+            return new(archives, descriptors);
+        }
+    }
+
+    sealed record CheckedLibraries(List<FileInfo> Archives, List<(FileInfo File, byte[] Bytes)> Descriptors)
+    {
+        /// <summary>The installed CLI reads its pinned descriptors from its own verification directory.</summary>
+        public FileInfo[] WithTool(string packages)
+        {
+            var tools = new DirectoryInfo(packages).GetFiles("*.nupkg");
+            if (tools is not [var tool] || !tool.Name.StartsWith("Nethermind.LeanCIL.", StringComparison.Ordinal))
+                throw new InvalidDataException("Expected one LeanCIL tool package.");
+            using var package = ZipFile.OpenRead(tool.FullName);
+            var commands = package.Entries.Where(entry =>
+                entry.FullName.Split('/') is ["tools", { Length: > 0 }, "any", "Nethermind.LeanCIL.dll"]).ToArray();
+            if (commands is not [var command]) throw new InvalidDataException("Expected one packaged LeanCIL command.");
+            var root = command.FullName[..^command.Name.Length] + "verification/";
+            var expected = Descriptors.ToDictionary(item => root + item.File.Name, item => item.Bytes,
+                StringComparer.Ordinal);
+            foreach (var entry in package.Entries)
             {
-                var tools = new DirectoryInfo(packages).GetFiles("*.nupkg");
-                if (tools.Length != 1 || !tools[0].Name.StartsWith("Nethermind.LeanCIL.", StringComparison.Ordinal))
-                    throw new InvalidDataException("Expected one LeanCIL tool package.");
-                files.Add(tools[0]);
+                var name = Path.GetFileName(entry.FullName.Replace('\\', '/'));
+                if (!name.StartsWith("certified-library-release.", StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!expected.Remove(entry.FullName, out var bytes))
+                    throw new InvalidDataException("Unexpected or duplicate packaged descriptor " + entry.FullName);
+                if (!DescriptorMatches(entry, bytes))
+                    throw new InvalidDataException("Packaged descriptor differs from the release: " + entry.FullName);
             }
+            if (expected.Count != 0)
+                throw new InvalidDataException("Missing packaged descriptors: " + string.Join(", ", expected.Keys));
             // A main push skips rebuilding when all three descriptors are present. Upload them last.
-            return [.. files, .. descriptors];
+            return [.. Archives, tool, .. Descriptors.Select(item => item.File)];
+        }
+
+        static bool DescriptorMatches(ZipArchiveEntry entry, byte[] expected)
+        {
+            if (entry.Length != expected.Length) return false;
+            using var stream = entry.Open();
+            var actual = new byte[expected.Length];
+            stream.ReadExactly(actual);
+            return stream.ReadByte() == -1 && actual.AsSpan().SequenceEqual(expected);
         }
     }
 

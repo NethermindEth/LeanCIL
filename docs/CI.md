@@ -602,7 +602,11 @@ A main push skips the build if all three platform descriptors
 are already uploaded for its [source key](performance/LibraryDistribution.md). Otherwise each
 platform installs the pinned Lean toolchain, certifies `CIL` and `StrictBinding`, packages the library
 and verifies the roundtrip with `Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each
-archive against its descriptor and packs one tool with all three descriptors.
+archive against its descriptor and packs one tool. After packing and again before
+publication, it checks that the tool contains exactly those three descriptors in the
+`verification` directory beside `Nethermind.LeanCIL.dll`. Each packaged descriptor must
+match its validated release file byte for byte. Manual runs apply the same check before
+uploading the workflow bundle.
 
 A manual run on a branch uploads only the workflow bundle and platform artifacts. The release
 step uses a contents write token only on a release tag or a push to `main`. New releases stay in
