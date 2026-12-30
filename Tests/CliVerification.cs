@@ -954,6 +954,8 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
     var importNames = SourceSlice("Extractor/ImportOptions.cs", "internal static bool Names(", "internal void Add(");
     var extractCheckLoop = SourceSlice("Extractor/Program.cs",
         "for (var index = 1; index < args.Length; index++)", "var recordedCheck =");
+    // Only extract selects effects. Both check and verify replay the recorded selection.
+    string[] effectOptions = ["--external-effects", "--assume-interface-effect"];
     var batchOptions = SourceSlice("Extractor/ProofVerification.cs", "static BatchOptions ParseBatchOptions(");
     var parsers = new (string Command, string Source, string[] Excluded)[]
     {
@@ -961,7 +963,7 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
         ("lint-exceptions", SourceSlice("Extractor/ExceptionLint.cs", "internal static int Run(",
             "string output ="), []),
         ("extract", extractCheckLoop + "\n" + importNames, ["--assembly-path", "--format"]),
-        ("check", extractCheckLoop + "\n" + importNames, ["--reference"]),
+        ("check", extractCheckLoop + "\n" + importNames, ["--reference", .. effectOptions]),
         ("export-contracts", SourceSlice("scripts/Consumer/ContractExport.cs",
             "internal static void ExportContracts(", "ContractExportManifest manifest ="), []),
         ("workspace", SourceSlice("scripts/Consumer/ProofWorkspace.cs",
@@ -994,6 +996,11 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
             throw new InvalidOperationException(
                 $"`leancil --help` for `{command}` omits accepted options: {string.Join(", ", missing)}");
     }
+    foreach (var option in effectOptions)
+        if (!HelpText("extract").Contains(option, StringComparison.Ordinal) ||
+            HelpText("check").Contains(option, StringComparison.Ordinal) ||
+            HelpText("verify").Contains(option, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Only extract should advertise {option}.");
     if (!HelpText("check").Contains("leancil check assembly.dll ", StringComparison.Ordinal))
         throw new InvalidOperationException("`leancil --help` omits the positional re-extraction form of `check`.");
     if (!MissingUsageOptions(HelpText("gates"), "case \"--undocumented\": break;")
