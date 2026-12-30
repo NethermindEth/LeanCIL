@@ -231,15 +231,28 @@ if (changedModule.Code != 0 || !JsonDocument.Parse(changedModule.Stdout).RootEle
     .EnumerateArray().Select(id => id.GetString()).SequenceEqual(["caller/scalar/production"]))
     throw new InvalidOperationException("A module change selected the wrong entries: " + changedModule.Output);
 Console.WriteLine("PASS an empty assumptions path clears the default for just that entry");
+
+void CheckCallerImports(JsonElement row, bool discharged)
+{
+    var imports = row.GetProperty("importAssurance");
+    if (imports.GetProperty("published").GetArrayLength() != 0 ||
+        imports.GetProperty("assumed").EnumerateArray().Single().GetString() != addOne ||
+        imports.GetProperty("locallyComposed").GetBoolean() != discharged ||
+        row.GetProperty("status").GetString() != (discharged ? VerifiedComposed : VerifiedAssuming))
+        throw new InvalidOperationException("Incorrect coverage of the local assumption: " + row);
+}
+
 Gates(callerGate);
-RunGates(Path.Combine(root, "Alone", "results.json"), [VerifiedAssuming],
+var alone = RunGates(Path.Combine(root, "Alone", "results.json"), [VerifiedAssuming],
     "ASSUMING caller/scalar/production", "1 verified assuming unproved contracts");
+CheckCallerImports(alone.Single(), discharged: false);
 Console.WriteLine("PASS a gate that assumes an unproved contract is verified-assuming");
 
 Gates(callerGate, calleeGate);
 var results = Path.Combine(root, "Composed", "results.json");
 var composed = RunGates(results, [VerifiedComposed, "verified"],
-    "COMPOSED caller/scalar/production", "1 verified by composing proved contracts");
+    "COMPOSED caller/scalar/production", "1 verified by composing proved contracts", "1 with no contract imports");
+CheckCallerImports(composed[0], discharged: true);
 var proves = composed[1].GetProperty("proves");
 if (proves.GetProperty("identity").GetString() != addOne ||
     proves.GetProperty("contract").GetString() != "ImportFixture.addOne" ||
@@ -272,6 +285,16 @@ foreach (var group in JsonDocument.Parse(planned.Stdout).RootElement.GetProperty
 var across = Execute([.. cli, "gates", gates, "--require-results", split, "--plan", plan]);
 if (across.Code != 0 || !across.Output.Contains("COMPOSED caller/scalar/production", StringComparison.Ordinal))
     throw new InvalidOperationException("The results check did not compose rows across files: " + across.Output);
+void CheckMergedCaller(string directory, bool discharged)
+{
+    var run = Execute([.. cli, "gates", gates, "--require-results", directory, "--plan", plan, "--format", "json"]);
+    if (run.Code != (discharged ? 0 : 1))
+        throw new InvalidOperationException("Unexpected results check exit: " + run.Output);
+    var rows = JsonDocument.Parse(run.Stdout).RootElement.GetProperty("results").GetProperty("rows");
+    CheckCallerImports(rows.EnumerateArray().Single(row => row.GetProperty("gate").GetString() == "caller"),
+        discharged);
+}
+CheckMergedCaller(split, discharged: true);
 Console.WriteLine("PASS the results check composes a caller and callee proved in separate results files");
 
 // Results can already say composed. Recheck their evidence after collecting only unique rows from this plan.
@@ -300,6 +323,7 @@ foreach (var field in new[] { "libraryKey", "closureDigest" })
 }
 CheckUncovered("duplicate-callee", rows => rows.Add(rows[1]!.DeepClone()), "DUPLICATE callee/scalar/production");
 CheckUncovered("missing-callee", rows => rows.RemoveAt(1), "MISSING callee/scalar/production");
+CheckMergedCaller(Path.Combine(root, "missing-callee"), discharged: false);
 Console.WriteLine("PASS composition needs unique rows and matching library and contract digests");
 
 // The same contract proved of another method discharges nothing.

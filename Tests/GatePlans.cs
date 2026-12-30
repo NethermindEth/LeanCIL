@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include ../scripts/Verification/Verification.cs
+#:include ../Extractor/GateImportAssurance.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
@@ -240,6 +241,7 @@ void CheckReport(string? problem = null, string[]? omitted = null, string status
         JsonNode.DeepEquals(merged["manifest"], saved["manifest"]) &&
         JsonNode.DeepEquals(merged["revision"], saved["revision"]) &&
         rows.Select(row => row!["id"]!.GetValue<string>()).SequenceEqual(all.Except(omitted ?? [])) &&
+        rows.All(row => !row!.AsObject().ContainsKey("importAssurance")) &&
         rows.All(row => row!["status"]!.GetValue<string>() == status), "Unexpected merged results: " + run.Output);
 }
 var failing = Require();
@@ -253,6 +255,8 @@ foreach (var file in Directory.GetFiles(results, "*.json", SearchOption.AllDirec
     foreach (var row in document["rows"]!.AsArray())
     {
         row!["status"] = "verified";
+        if (row["id"]!.GetValue<string>() == all[0])
+            row["importAssurance"] = new JsonObject { ["published"] = new JsonArray() };
         if (row["gate"]!.GetValue<string>() == "second") secondResult = file;
     }
     File.WriteAllText(file, document.ToJsonString());
@@ -274,8 +278,43 @@ File.WriteAllText(secondResult!, group.ToJsonString());
 CheckReport("FAILED second/scalar/production (missing or different execution witness");
 pinned["nonVacuity"]!["axioms"] = new JsonArray();
 File.WriteAllText(secondResult!, group.ToJsonString());
-Expect(Require().Code == 0, "Every planned row passing did not satisfy the plan:\n" + Require().Output);
+var legacy = Require();
+Expect(legacy.Code == 0 && legacy.Output.Contains($"{all.Length} with unknown import information") &&
+    !legacy.Output.Contains("with no contract imports"),
+    "Results without proof reports must keep import information unknown:\n" + legacy.Output);
 CheckReport();
+
+// Use the same premise and assumption builders as the verifier for an interface-only caller.
+const string member = "Limits::System.Int32 Limits.ILimits::get_MaxSize()";
+var extraction = JsonSerializer.SerializeToElement(new
+{
+    methods = new[] { "SizeLimit" },
+    interfaceContracts = new[] { new
+    {
+        slot = 0, identity = member, member = "get_MaxSize", contractConstant = "Limits.maxSize", contractKind = "method"
+    } }
+});
+var caller = new Report(1, "", "", "SizeLimit.correctness", [], "", new(), BindingSection.Default,
+    contractImports: ContractImportAssumptions(extraction), imports: PublishedImports(extraction),
+    interfaceContracts: InterfaceContractAssumptions(extraction), assumedContracts: AssumedContractsOrNull(extraction));
+var assurance = ImportAssurance(caller);
+Expect(assurance is { published: [], assumed: [member], locallyComposed: false } &&
+    ImportAssurance(caller with { assumedContracts = null }) is null &&
+    ImportAssurance(caller with { contractImports = [] }) is null,
+    "A checked interface contract contributes a premise and an unproved assumption");
+var exampleFile = Path.Combine(results, "job-1", "results.json");
+var savedExample = File.ReadAllText(exampleFile);
+var example = JsonNode.Parse(savedExample)!;
+var conditional = example["rows"]!.AsArray().First(row => row!["gate"]!.GetValue<string>() != "second")!;
+conditional["status"] = "verified-assuming";
+conditional["importAssurance"] = JsonSerializer.SerializeToNode(assurance);
+File.WriteAllText(exampleFile, example.ToJsonString());
+var gathered = Require();
+Expect(gathered.Code == 0 && gathered.Output.Contains("1 verified assuming unproved contracts") &&
+    gathered.Output.Contains($"{all.Length - 1} with unknown import information"),
+    "The interface caller should be counted as conditional:\n" + gathered.Output);
+File.WriteAllText(exampleFile, savedExample);
+
 var second = Path.Combine(results, "job-2", "results.json");
 var secondText = File.ReadAllText(second);
 File.Delete(second);

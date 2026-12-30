@@ -447,6 +447,13 @@ foreach (var row in all)
     var statement = variant is "production" or "unchanged-reordered" ? null
         : variant == "witness-accepted" ? "independent" : "same";
     var status = rejected ? "rejected" : variant == "unchanged-reordered" ? "unchanged" : "verified";
+    var hasImports = row.TryGetProperty("importAssurance", out var imports);
+    Expect(status == "verified"
+            ? hasImports && imports.GetProperty("published").GetArrayLength() == 0 &&
+                imports.GetProperty("assumed").GetArrayLength() == 0 &&
+                !imports.GetProperty("locallyComposed").GetBoolean()
+            : !hasImports,
+        "Only a proved variant can report that it has no contract imports", row);
     Expect(Text(row, "status") == status &&
         Text(row, "build") == (Text(row, "gate") == "first" ? "built" : null) &&
         Text(row, "extraction") == "extracted" &&
@@ -533,7 +540,8 @@ Expect(filtered.Length == 1 && Text(filtered[0], "status") == "checked" &&
 var named = Gates(0, "--method", "Second", "--profile", "plain", "--check");
 var namedIdentity = JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(named.Single(), "output")!, "identity.json")))
     .RootElement.EnumerateObject().Single(property => property.Name == "profile").Value;
-Expect(Text(named.Single(), "profile") == "plain" && namedIdentity.EnumerateObject().Any(property =>
+Expect(!named.Single().TryGetProperty("importAssurance", out _) &&
+    Text(named.Single(), "profile") == "plain" && namedIdentity.EnumerateObject().Any(property =>
         property.Name.Equals("name", StringComparison.OrdinalIgnoreCase) && property.Value.GetString() == "plain-file"),
     "A named profile did not extract with its file", named.Single());
 var json = Execute([.. cli, "gates", manifest, "--method", "Second", "--profile", "scalar", "--check",
@@ -953,8 +961,14 @@ var importRow = Row(JsonDocument.Parse(File.ReadAllText(importResults)).RootElem
     .EnumerateArray().ToArray(), "production", gate: "import-caller");
 var importReport = JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(importRow, "output")!, "verified.json")))
     .RootElement;
+var published = importReport.GetProperty("imports")[0];
+var assurance = importRow.GetProperty("importAssurance");
 Expect(Text(importRow, "status") == "verified" &&
-    importReport.GetProperty("imports")[0].GetProperty("acceptedVia").GetString() == "published-certification",
+    Text(published, "acceptedVia") == "published-certification" &&
+    assurance.GetProperty("published").EnumerateArray().Single().GetString() == Text(published, "identity") &&
+    assurance.GetProperty("assumed").GetArrayLength() == 0 && !assurance.GetProperty("locallyComposed").GetBoolean() &&
+    importRun.Output.Contains("PUBLISHED import-caller/scalar/production", StringComparison.Ordinal) &&
+    importRun.Output.Contains("1 conditional on published contracts", StringComparison.Ordinal),
     "A gate's caller did not verify conditionally on its imported contract", importRow);
 var importPlan = Execute([.. cli, "gates", importManifest, "--plan", "1", "--changed", importSidecar,
     "--format", "json"]);
@@ -974,9 +988,32 @@ var mispinned = Execute([.. cli, "gates", importManifest, "--results", importRes
 var mispinnedRow = Row(JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
     .EnumerateArray().ToArray(), "production", gate: "import-caller");
 Expect(mispinned.Code != 0 && Text(mispinnedRow, "stage") == "extraction" &&
+    !mispinnedRow.TryGetProperty("importAssurance", out _) &&
     Text(mispinnedRow, "error")!.Contains("Import implementation SHA-256 mismatch", StringComparison.Ordinal),
     "A gate's independent implementation pin did not reach extraction", mispinnedRow);
 Console.WriteLine("PASS a gate's contract imports reach extraction, select it when changed and verify its caller");
+
+// A published contract can depend on a second contract that its publisher assumes.
+const string inherited = "Helper::System.UInt64 Helper.Ops::Read(System.UInt64)";
+importContract["exports"]![0]!["assumedDependencies"] = JsonSerializer.SerializeToNode(new[]
+{
+    new { assemblyIdentity = "Helper", identity = inherited, assumption = "Read preserves its argument." }
+});
+BindContractInterface(importContract);
+File.WriteAllText(importSidecar, importContract.ToJsonString());
+ImportManifest(Sha(importLibrary));
+var mixed = Execute([.. cli, "gates", importManifest, "--results", importResults]);
+Expect(mixed.Code == 0, "The published caller with an inherited assumption failed:\n" + mixed.Output);
+var mixedRow = JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
+    .EnumerateArray().Single();
+var mixedImports = mixedRow.GetProperty("importAssurance");
+Expect(Text(mixedRow, "status") == "verified-assuming" &&
+    mixed.Output.Contains("PUBLISHED import-caller/scalar/production", StringComparison.Ordinal) &&
+    mixed.Output.Contains("ASSUMING import-caller/scalar/production", StringComparison.Ordinal) &&
+    mixedImports.GetProperty("published").EnumerateArray().Single().GetString() == Text(published, "identity") &&
+    mixedImports.GetProperty("assumed").EnumerateArray().Single().GetString() == inherited &&
+    !mixedImports.GetProperty("locallyComposed").GetBoolean(),
+    "The caller must report both the published contract and its inherited assumption", mixedRow);
 
 // A gate names referenced assemblies as `extract --reference` does; their bodies join its extraction.
 File.WriteAllText(Path.Combine(package, "ReferenceEntry.lean"), """
