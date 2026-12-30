@@ -1,6 +1,7 @@
-import CIL.Safety.ResumableImports
+import CIL.Extraction.KernelEquation
+import CIL.Safety.ResumableContracts
 
-/-! Nested imported calls and deterministic fault injection across a `finally` handler. -/
+/-! Nested imported calls, world invariants and fault injection across a `finally` handler. -/
 
 namespace Tests.ResumableImports
 open CIL CIL.Safety CIL.Safety.Resumable
@@ -45,13 +46,86 @@ theorem resumes_once :
     | _ => false) = true := by decide +kernel
 #print axioms resumes_once
 
+/-- A successful run returns the outer sum and records the expected number of requests. -/
+private def sumReturned (expected : Nat) (_ : Safety.Memory) (count : Nat)
+    (values : List Value) : Prop :=
+  if count == expected && (values matches [.scalar (.i32 13)]) then True else False
+
+/-- Starting past the blocking count lets both imports complete immediately. -/
+theorem immediate_return :
+    Resumable.Ensures program [slot] 0 handler [] .empty 2 (sumReturned 4) := by
+  refine ⟨8, of_eq_true ?_⟩
+  cil_kernel_rfl
+#print axioms immediate_return
+
+/-- The pending second increment fails even a trivial postcondition. -/
+theorem blocked :
+    ¬ Resumable.Returns paused (fun _ _ _ => True) := by
+  apply of_eq_false
+  cil_kernel_rfl
+#print axioms blocked
+
+/-- One retry from the updated world completes the same invocation. -/
+theorem delayed_return :
+    Resumable.Ensures program [slot] 0 handler [] .empty 0 (sumReturned 3) (retries := 1) := by
+  refine ⟨8, of_eq_true ?_⟩
+  cil_kernel_rfl
+#print axioms delayed_return
+
+/-- Count each attempted request without ever answering one. -/
+private def waitForever : Handler Nat := fun _ count => (count + 1, none)
+
+/-- Every retry preserves a positive counter, even when the handler never makes progress. -/
+theorem positive_after_retries (attempts count : Nat) (execution : Execution)
+    (positive : 0 < count) : 0 < (resumeMany waitForever attempts count execution).1 := by
+  have kept : Handler.Preserves waitForever (fun world => 0 < world) :=
+    fun _ _ _ => Nat.zero_lt_succ _
+  exact resumeMany_preserves kept attempts count execution positive
+#print axioms positive_after_retries
+
+/-- An arbitrary pending call stays pending through every finite number of attempts. -/
+theorem permanently_blocked (attempts count : Nat) (call : Request)
+    (continuation : Response → Execution) :
+    ¬ Resumable.Returns (resumeMany waitForever attempts count (.request call continuation))
+      (fun _ _ _ => True) := by
+  induction attempts generalizing count with
+  | zero => exact fun impossible => impossible
+  | succ attempts ih => exact ih (count + 1)
+#print axioms permanently_blocked
+
+/-- Updating the counter while blocking violates an invariant that requires zero. -/
+theorem block_breaks_invariant : ¬ Handler.Preserves waitForever (fun count => count = 0) := by
+  intro kept
+  have unchanged := invoke_preserves kept program [slot] 8 0 [] .empty 0 rfl
+  have changed : (resume waitForever 0 (Resumable.invoke program [slot] 8 0 [] .empty)).1 ≠ 0 :=
+    by decide +kernel
+  exact changed unchanged
+#print axioms block_breaks_invariant
+
+/-- Retry the pending increment with an exception instead of a return value. -/
+private def raised :=
+  resume (fun call _ => ((), some (.raised call.memory (.thrown .nullReference)))) () paused.2
+
 /-- The exception is located in the child, not at the outer call instruction. -/
 theorem resume_fault :
-    (match (resume (fun call _ => ((), some (.raised call.memory (.thrown .nullReference))))
-        () paused.2).2 with
+    (match raised.2 with
     | .done (.error fault) => fault.location == ⟨1, 2, .thrown .nullReference⟩
     | _ => false) = true := by decide +kernel
 #print axioms resume_fault
+
+/-- Uncaught exceptions cannot witness a normal return. -/
+theorem exception_fails_post : ¬ Resumable.Returns raised (fun _ _ _ => True) := by
+  apply of_eq_false
+  cil_kernel_rfl
+#print axioms exception_fails_post
+
+/-- Exhausting fuel does not satisfy a postcondition, even with no imports selected. -/
+theorem exhausted_fails_post :
+    ¬ Resumable.Returns (resume handler 0 (Resumable.invoke program [] 0 0 [] .empty))
+      (fun _ _ _ => True) := by
+  apply of_eq_false
+  cil_kernel_rfl
+#print axioms exhausted_fails_post
 
 /-- The caller cannot consume a response of the wrong width. -/
 theorem wrong_width :

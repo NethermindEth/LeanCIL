@@ -286,12 +286,34 @@ to retry just that request. A retry does not restart the caller or replenish its
 A raised response carries no exception object. It can run a `finally` handler, but reaching
 a typed `catch` produces `unsupported` even when the exception class matches exactly.
 
-The handler supplies a model, not evidence that the imported implementation satisfies its
-contract. The program and slot table must come from the same validated translation: the
-runner checks call shape, not provenance or the handler's memory footprint. Existing
-`HoldsGiven` obligations remain. A pending request is not a return or a termination proof.
-With an empty table, `CIL.Safety.Resumable.invoke_empty` proves agreement with ordinary
-execution at the same fuel, including fault memory.
+### Postconditions and world invariants
+
+Use `CIL.Safety.Resumable.Ensures program imports method handler arguments initial world post`
+to prove that some finite fuel suffices for this input. The handler must reach a normal
+return satisfying `post finalMemory finalWorld values`. A pending call, uncaught exception,
+unsupported operation or exhausted fuel fails `CIL.Safety.Resumable.Returns`, even for a
+postcondition that accepts every result.
+
+By default the first block stops the run. Supply `(retries := 1)` to allow one retry from
+the updated world. For a saved computation, use
+`CIL.Safety.Resumable.resumeMany handler attempts world execution`. Zero attempts leave
+the computation untouched. Each attempt runs until completion or the next block.
+
+Prove `CIL.Safety.Resumable.Handler.Preserves handler invariant` for every request and
+every initial world satisfying the invariant. This includes the world left by a handler
+that raises or blocks. Given that proof and the initial invariant,
+`CIL.Safety.Resumable.invoke_preserves` covers the first attempt and
+`CIL.Safety.Resumable.resumeMany_preserves` covers any finite sequence of retries.
+With an empty import table, `CIL.Safety.Resumable.invoke_empty` rules out requests.
+`CIL.Safety.Resumable.resume_invoke_empty` preserves the world and the full ordinary
+outcome at equal fuel, including the complete fault state.
+
+The consumer supplies the handler, its memory behavior and the initial world. Use the
+program and slots from the same validated translation. A proof about this model leaves
+CLR behavior and scheduling fairness unproved. An invariant alone gives no termination
+guarantee. For separately selected import contracts, retain
+`CIL.Safety.HoldsGiven Extracted.program Extracted.ImportsHold claim`. The linked
+implementation still has to satisfy each contract.
 
 ## Assumed contracts
 
