@@ -670,7 +670,8 @@ partial class Program
                     " satisfies " + contract.contractConstant + ". " + contract.deploymentObligation);
             if (report.externalEffects is { } effects)
             {
-                Console.WriteLine("  External effects manifest SHA-256: " + effects.sha256);
+                if (effects.sha256 is { } digest)
+                    Console.WriteLine("  External effects manifest SHA-256: " + digest);
                 foreach (var binding in effects.bindings)
                     Console.WriteLine($"  External effect at slot {binding.GetProperty("slot")}: " +
                         binding.GetProperty("identity").GetString());

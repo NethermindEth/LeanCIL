@@ -20,13 +20,15 @@ structure ImportSlot where
   returnsValue : Bool
   signature : Option Extraction.ImportSignature := none
   layouts : Extraction.ImportLayoutCatalog := {}
-  /-- The slot stands for every implementation of an instance member, which a `callvirt` reaches
-      after its receiver null check; its contract is assumed, not published. -/
+  /-- A `callvirt` reaches this interface member after its receiver null check.
+      Any contract on the member is assumed for every implementation. -/
   interfaceDispatch : Bool := false
 
   /-- The definition token a call site names, for a method of an extracted assembly whose
       assumed contract stands in for its body; `none` for a method of another assembly. -/
   token : Option Nat := none
+  /-- The caller selected this interface member for a resumable handler. -/
+  interfaceEffect : Bool := false
   deriving DecidableEq, Repr
 
 end CIL

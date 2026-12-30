@@ -263,7 +263,7 @@ per worker, a handler per worker and an optional wake rule per worker. Each work
 a stable `Fin count` index and keeps its own CIL memory, stack and remaining fuel. Check
 that externally supplied indices are in range before constructing them. Put shared
 resources in the world. A worker runs ordinary instructions without interleaving until
-it reaches a supported direct static import or a terminal outcome.
+it reaches a direct static import, a selected interface effect or a terminal outcome.
 
 Choose an index from `state.enabled` and call `state.step? index`. For a new request the
 handler receives the call and the current world. Returning `(nextWorld, none)` records a
@@ -289,7 +289,7 @@ thread scheduling behavior.
 
 ## Selecting external effects
 
-Use `--external-effects effects.json` to handle a static call outside the extracted program
+Use `--external-effects effects.json` to handle a call outside the extracted program
 with a Lean [resumable handler](#resuming-an-imported-call). Supply the full assembly
 identity from the caller's reference and the complete method signature, including the
 return type. For example, a client that calls `Client.Storage.Read` can use this manifest.
@@ -314,8 +314,8 @@ leancil check extracted
 ```
 
 List one or more distinct calls. `kind` defaults to `static` and `opaqueTypes` must be
-empty. The caller must use an unprefixed `call` to a nongeneric method on a nongeneric
-type. Parameters and results can be integer primitives, including `bool`, `char` and native
+empty. For a static effect the caller must use an unprefixed `call` to a nongeneric method
+on a nongeneric type. Parameters and results can be integer primitives, including `bool`, `char` and native
 integers. A method may also return `void`. Builtin models and bodies pinned by `--reference`
 take precedence. A valid selection that the caller never reaches adds no import slot.
 
@@ -336,15 +336,44 @@ assembly or extractor changes, `verify` recomputes the reached calls using the s
 pinned manifest. For a reached effect, `verified.json` includes the digest and bindings
 without the manifest path. Run `extract` again to change the selection.
 
+### Selecting interface effects
+
+For an unprefixed `callvirt` to a nongeneric interface member, put `"kind": "interface"`
+on a manifest entry with the same full identity and signature requirements. For example,
+the following entry selects an instance method that takes two integers.
+
+```json
+{
+  "kind": "interface",
+  "assembly": "Spec, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+  "signature": "System.Int32 Spec.ILimits::Scale(System.Int32,System.Int64)"
+}
+```
+
+Alternatively, pass `--assume-interface-effect 'Spec.ILimits::Scale(int,long)'` to
+`extract`. Repeat the option for additional members. The
+[interface selector rules](#assumed-interface-contracts) apply, including qualification
+by assembly when needed. Selecting the same member twice is an error. Both forms produce
+the same checked slot. The extraction records command-line selectors for replay and only
+records a manifest path and digest when a file was supplied.
+
+An effect can stand alone or share its slot with an assumed interface contract. A selected
+contract keeps its empty-footprint check, proof premise and deployment obligation. A
+contract alone cannot suspend the call. A selected interface effect only admits an opaque
+receiver parameter when the caller reaches the member. It does not grant access to
+receiver fields or supply an implementation.
+
 ## Resuming an imported call
 
 For a checked extraction, use `CIL.Safety.Resumable.invoke` with `Extracted.program` and
 its own `Extracted.imports`, followed by fuel, entry index, arguments and memory. The result
 is either `.done` with the ordinary return or fault state, or `.request` with a checked call
-and its continuation. Slot zero starts at `program.length`. Only direct static calls to
-external import slots without `tail.` or `constrained.` suspend. Primitive arguments and
-results must have the declared stack width. Narrow results use the same conversion as a
-managed `ret`. Managed bodies and builtin models still run normally.
+and its continuation. Slot zero starts at `program.length`. Direct static calls to external
+import slots without `tail.` or `constrained.` can suspend. A selected interface call checks
+its receiver first. Null throws `NullReferenceException` without a request. Otherwise the
+handler receives the object reference followed by the arguments in declaration order.
+Primitive arguments and results must have the declared stack width. Narrow results use
+the same conversion as a managed `ret`. Managed bodies and builtin models run normally.
 
 For deterministic tests, `CIL.Safety.Resumable.advance? execution answer` handles **one**
 request. Inspect the slot, site and arguments in `answer`. Return `none` for an unexpected
@@ -476,13 +505,13 @@ The admitted shape is narrow:
   constrained-call resolution it has without the options.
 - Values of the type are admitted only as parameters. A local, field, return value or array
   element of the type remains unsupported.
-- Every member a method calls on such a type needs a contract; the extraction fails at the first
-  call of a member without one.
+- Each called member needs a contract, a [selected effect](#selecting-interface-effects)
+  or both.
 - A contract must be a `MethodContract` whose footprint is empty for every input, for members
   that change no memory the caller can see. `ExtractedImports.lean` checks this by `rfl`, so
   verification fails for a contract whose footprint is not definitionally `[]`.
 
-Each member gets an import slot after the published imports' slots. The `callvirt` checks its
+Each assumed member gets a slot after the published imports. The `callvirt` checks its
 receiver: a null receiver throws `NullReferenceException` before any implementation runs.
 Otherwise it calls the slot, whose behavior is exactly what `Extracted.ImportsHold` assumes. The
 caller theorem has the conditional form of the previous section, and the audit rebuilds the
