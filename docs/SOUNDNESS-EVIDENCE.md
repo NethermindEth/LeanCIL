@@ -716,6 +716,13 @@ contracts. A false or unsatisfiable imported contract can make a caller theorem 
 scenario under supplied responses, not whether the implementation satisfies the contract.
 The handler chooses the returned memory and cannot supply an exception object for a typed catch.
 
+[Scheduling resumable executions](CONTRACT-INTERFACES.md#scheduling-resumable-executions)
+exposes choices only at those imports. `Schedule.enabled_iff` characterizes the choices
+that can advance. `Schedule.step_preserves` proves that other workers retain their
+continuations and results. `Schedule.replay_recorded` reproduces a successful replay from
+its initial snapshot and recorded choices. These guarantees concern the supplied model.
+They establish no shared-heap memory ordering, fairness or progress on the CLR.
+
 Every supplied interface module is kernel-replayed. The canonical contract-closure audit includes
 definition values, theorem/inductive types, constructors and computational recursor rules. It
 rejects custom axioms, sorry, unsafe/partial declarations, free variables and missing opaque

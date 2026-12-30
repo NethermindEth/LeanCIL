@@ -68,6 +68,7 @@ import Tests.ImportedLayouts
 import Tests.ImportEvidence
 import Tests.Imports
 import Tests.ResumableImports
+import Tests.ResumableSchedules
 import Tests.InstructionEquations
 import Tests.InterpreterEquations
 import Tests.InvocationCertificates
