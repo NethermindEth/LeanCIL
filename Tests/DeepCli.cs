@@ -781,17 +781,17 @@ void CheckLayoutContent()
                 public static int Outside;
             }
             public static class Cells {
-                public struct Left { public int Code; }
+                public readonly struct Left { public readonly int Code; }
                 public struct Right { public int Code; }
             }
             public enum Tone : ushort { Low, High }
             [StructLayout(LayoutKind.Sequential, Pack = {{(changed ? 8 : 1)}})]
-            public struct Packed {
-                public short Flag;
-                public uint Count;
-                public Cells.Left First;
-                public Cells.Right Second;
-                public Tone Mode;
+            public readonly struct Packed {
+                public readonly short Flag;
+                public readonly uint Count;
+                public readonly Cells.Left First;
+                public readonly Cells.Right Second;
+                public readonly Tone Mode;
             }
             [System.Runtime.CompilerServices.InlineArray(513)]
             public struct Buffer { private int first; }
