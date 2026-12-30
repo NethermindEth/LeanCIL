@@ -407,8 +407,8 @@ internal static partial class Blockers
     {
         if (error is GenericEvidence.UndecodedInstruction undecoded)
             return new(undecoded.Method, undecoded.Refusal.At, error, [entry]);
-        if (error.Data[typeof(GenericEvidence.UnboundField)] is GenericEvidence.UnboundField field)
-            return new(field.Method, field.At, error, [entry]);
+        if (error.Data[typeof(GenericEvidence.UnboundOperand)] is GenericEvidence.UnboundOperand operand)
+            return new(operand.Method, operand.At, error, [entry]);
         return new(entry, null, error, [entry], MessageInMethod: false);
     }
 

@@ -11,6 +11,7 @@
 
 using System.Text.Json;
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 
 // A caller proved from contracts it assumes of an interface in an assembly outside the extraction.
 string fixture = At("Tests/InterfaceContracts");
@@ -88,10 +89,90 @@ Run(SelectScope($"[{spec.Name},{spec.Version}]"));
 Run([.. cli, "check", scoped]);
 Console.WriteLine("PASS only the named assembly supplies the opaque receiver and its assumed members");
 
+const string adjusted = "AdjustedLimit(InterfaceFixture.ILimits)";
+const string scale = "InterfaceFixture.ILimits::Scale(System.Int32,System.Int64)";
+
+void CheckUnreachableInterfaceCalls()
+{
+    string destination = Path.Combine(directory, "unreachable");
+    string[] Append(string name, Action<ModuleDefinition, ILProcessor, MethodReference> emit)
+    {
+        using var module = ModuleDefinition.ReadModule(app);
+        var methods = module.GetType("InterfaceFixture.Rules").Methods;
+        var body = methods.Single(member => member.Name == "AdjustedLimit").Body;
+        var getter = methods.Single(member => member.Name == "SizeLimit").Body.Instructions
+            .Select(site => site.Operand).OfType<MethodReference>().Single(member => member.Name == "get_MaxSize");
+        var il = body.GetILProcessor();
+        emit(module, il, getter);
+        il.Emit(OpCodes.Ret);
+        var changed = Path.Combine(directory, name + ".dll");
+        module.Write(changed);
+        return [.. cli, "extract", changed, "InterfaceFixture.Rules::" + adjusted, destination, effectOption,
+            $"[{spec.Name},{spec.Version}]" + scale];
+    }
+
+    static void Call(ILProcessor il, MethodReference member)
+    {
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Callvirt, member);
+    }
+
+    Run(Append("DeadGetter", (_, il, getter) => Call(il, getter)));
+    Run([.. cli, "check", destination]);
+    var effects = ReadJson(destination, "identity.json").GetProperty("externalEffects");
+    var only = effects.GetProperty("bindings").EnumerateArray().Single();
+    if (only.GetProperty("signature").GetString() != "System.Int32 " + scale)
+        throw new InvalidOperationException("A dead getter changed the linked interface effect.");
+    var checkedBody = Path.Combine(destination, "CheckedBody.lean");
+    File.WriteAllText(checkedBody, File.ReadAllText(Path.Combine(destination, "Extracted.lean")) + """
+
+        #guard Extracted.method0Links.length == 1
+        #guard Extracted.method0.code.reverse[1]? == some (.unadmitted 0x6f)
+        """);
+    Run(["lake", "env", "lean", checkedBody], cwd: FixturePackage(), streamOutput: true,
+        progress: "Checking an unlinked getter on an opaque interface");
+
+    Reject(Extract(method, destination, effectOption, enabledMember),
+        "No assumed interface contract names System.Int32 " + sizeMember);
+    Reject(Append("WrongType", (module, il, getter) =>
+    {
+        var owner = new TypeReference("InterfaceFixture", "IOther", module, getter.DeclaringType.Scope);
+        Call(il, new MethodReference(getter.Name, getter.ReturnType, owner) { HasThis = true });
+    }), "Unreachable callvirt has no receiver definition");
+    Reject(Append("WrongAssembly", (module, il, getter) =>
+    {
+        var other = new AssemblyNameReference("InterfaceFixture.Other", new Version(1, 0, 0, 0));
+        module.AssemblyReferences.Add(other);
+        var owner = new TypeReference("InterfaceFixture", "ILimits", module, other);
+        Call(il, new MethodReference(getter.Name, getter.ReturnType, owner) { HasThis = true });
+    }), "Unreachable callvirt has no receiver definition");
+    Reject(Append("WrongDispatch", (_, il, getter) =>
+    {
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Call, getter);
+    }), "Unsupported unreachable interface call");
+    Reject(Append("WrongSignature", (_, il, getter) =>
+    {
+        Call(il, new MethodReference("Self", getter.DeclaringType, getter.DeclaringType) { HasThis = true });
+    }), "Unsupported unreachable interface call");
+    Reject(Append("OtherGeneric", (module, il, getter) =>
+    {
+        var owner = new TypeReference("InterfaceFixture", "Library", module, getter.DeclaringType.Scope);
+        var open = new MethodReference("Identity", module.TypeSystem.Void, owner);
+        var parameter = new GenericParameter("T", open);
+        open.GenericParameters.Add(parameter);
+        open.ReturnType = parameter;
+        open.Parameters.Add(new ParameterDefinition(parameter));
+        var closed = new GenericInstanceMethod(open);
+        closed.GenericArguments.Add(getter.ReturnType);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Call, closed);
+    }), "Unreachable call has no definition in an assumed interface assembly");
+    Console.WriteLine("PASS a dead interface member keeps its checked owner and adds no call link");
+}
+
 void CheckInterfaceEffects()
 {
-    const string adjusted = "AdjustedLimit(InterfaceFixture.ILimits)";
-    const string scale = "InterfaceFixture.ILimits::Scale(System.Int32,System.Int64)";
     string selected = Path.Combine(directory, "selected");
     string fromFile = Path.Combine(directory, "manifest");
     string manifest = Path.Combine(directory, "effects.json");
@@ -184,6 +265,7 @@ void CheckContractEffects()
     Console.WriteLine("PASS interface effects share the assumed contract slots and retain their proof obligations");
 }
 
+CheckUnreachableInterfaceCalls();
 CheckInterfaceEffects();
 CheckContractEffects();
 

@@ -545,13 +545,21 @@ The admitted shape is narrow:
   constrained-call resolution it has without the options.
 - Values of the type are admitted only as parameters. A local, field, return value or array
   element of the type remains unsupported.
-- Each called member needs a contract, a [selected effect](#selecting-interface-effects)
-  or both.
+- Each reachable member needs a contract, a [selected effect](#selecting-interface-effects)
+  or both. An unreachable `callvirt` can name a different member on the same opaque
+  interface. Lean checks the owner and member signature against the metadata. The call
+  has no link and cannot execute. The extractor accepts integer parameters and an integer
+  or `void` result for this case.
 - A contract must be a `MethodContract` whose footprint is empty for every input, for members
   that change no memory the caller can see. `ExtractedImports.lean` checks this by `rfl`, so
   verification fails for a contract whose footprint is not definitionally `[]`.
 
-Each assumed member gets a slot after the published imports. The `callvirt` checks its
+An interface assumption applies only to its exact type and assembly. Once the platform
+table describes an interface, Lean requires a definition for every unlinked call owner in
+that assembly. The extractor rejects an unreachable call to another undescribed type,
+including a generic method on that type.
+
+Each reached member gets a slot after the published imports. The `callvirt` checks its
 receiver: a null receiver throws `NullReferenceException` before any implementation runs.
 Otherwise it calls the slot, whose behavior is exactly what `Extracted.ImportsHold` assumes. The
 caller theorem has the conditional form of the previous section, and the audit rebuilds the
