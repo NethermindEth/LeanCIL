@@ -74,6 +74,14 @@ partial class Program
 
     sealed record CheckedLibraries(List<FileInfo> Archives, List<(FileInfo File, byte[] Bytes)> Descriptors)
     {
+        public static string VerificationRoot(ZipArchive package)
+        {
+            var commands = package.Entries.Where(entry =>
+                entry.FullName.Split('/') is ["tools", { Length: > 0 }, "any", "Nethermind.LeanCIL.dll"]).ToArray();
+            if (commands is not [var command]) throw new InvalidDataException("Expected one packaged LeanCIL command.");
+            return command.FullName[..^command.Name.Length] + "verification/";
+        }
+
         /// <summary>The installed CLI reads its pinned descriptors from its own verification directory.</summary>
         public FileInfo[] WithTool(string packages)
         {
@@ -81,10 +89,7 @@ partial class Program
             if (tools is not [var tool] || !tool.Name.StartsWith("Nethermind.LeanCIL.", StringComparison.Ordinal))
                 throw new InvalidDataException("Expected one LeanCIL tool package.");
             using var package = ZipFile.OpenRead(tool.FullName);
-            var commands = package.Entries.Where(entry =>
-                entry.FullName.Split('/') is ["tools", { Length: > 0 }, "any", "Nethermind.LeanCIL.dll"]).ToArray();
-            if (commands is not [var command]) throw new InvalidDataException("Expected one packaged LeanCIL command.");
-            var root = command.FullName[..^command.Name.Length] + "verification/";
+            var root = VerificationRoot(package);
             var expected = Descriptors.ToDictionary(item => root + item.File.Name, item => item.Bytes,
                 StringComparer.Ordinal);
             foreach (var entry in package.Entries)

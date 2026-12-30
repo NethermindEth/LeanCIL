@@ -7,10 +7,13 @@
 #:include Checking/BindingImage.cs
 #:include Checking/DeepCheckInputs.cs
 #:include CI/ReleasePublication.cs
+#:include CI/PublishedRelease.cs
 
 using System.IO.Compression;
 using System.Net;
+using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 
 var key = new string('b', 64);
 var commit = new string('c', 40);
@@ -359,10 +362,147 @@ FileInfo[] CheckTool(ReleasePlan plan, string assets, string packages)
     return files;
 }
 
+// Simulate the download and every child command without installing the tool or invoking Lean.
+async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", int expectedCalls = 4)
+{
+    const string root = "tools/net11.0/any/";
+    var pin = File.ReadAllText(At("lean-toolchain")).Trim();
+    var runtime = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+    var manifest = Path.Combine(directory, "cache-manifest.json");
+    File.WriteAllText(manifest, "fixture manifest");
+    var version = fault == "version" ? "2.0.0" : plan.Version;
+    var asset = new CertifiedReleaseAsset(1, fault == "tag" ? "v2.0.0" : plan.Tag, runtime, key,
+        ReleaseAssetName(runtime, key), 900, archiveKey, Sha(manifest));
+    var tool = Path.Combine(directory, "tool.nupkg");
+    WriteTool(tool,
+    [
+        ("Nethermind.LeanCIL.nuspec", Encoding.UTF8.GetBytes($"""
+            <package xmlns="urn:fixture"><metadata>
+              <id>Nethermind.LeanCIL</id><version>{version}</version>
+            </metadata></package>
+            """)),
+        (root + "Nethermind.LeanCIL.dll", []),
+        (root + "verification/lean-toolchain", Encoding.UTF8.GetBytes(fault == "toolchain" ? "other" : pin + "\r\n")),
+        (root + "verification/" + ReleaseDescriptorName(runtime), JsonSerializer.SerializeToUtf8Bytes(asset, Json))
+    ]);
+    var bytes = File.ReadAllBytes(tool);
+    Task<byte[]> Download(Uri uri)
+    {
+        Check(uri.AbsoluteUri == "https://github.com/NethermindEth/LeanCIL/releases/download/" +
+            plan.Tag + "/" + plan.PackageName, "Unexpected first-use download");
+        return Task.FromResult(bytes);
+    }
+    string? cli = null, assembly = null, cache = null;
+    var calls = 0;
+    void ExecuteFirstUse(System.Diagnostics.ProcessStartInfo start)
+    {
+        var args = start.ArgumentList;
+        var env = start.Environment;
+        var localCache = env["LEANCIL_CACHE_DIR"]!;
+        cache ??= localCache;
+        var workingDirectory = start.FileName == "dotnet" ? Root : Path.GetDirectoryName(cache);
+        Check(start.WorkingDirectory == workingDirectory, "Wrong working directory for " + args[0]);
+        Check(!start.UseShellExecute && cache == localCache && env["ELAN_TOOLCHAIN"] == pin &&
+            !env.ContainsKey("LEANCIL_CERTIFIED_LIBRARY") && !env.ContainsKey("LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR"),
+            "Unexpected inherited input");
+        switch (++calls)
+        {
+            case 1:
+                Check(start.FileName == "dotnet" && args is ["tool", "install", "Nethermind.LeanCIL",
+                    "--version", _, "--tool-path", _, "--configfile", _] && args[4] == plan.Version,
+                    "Unexpected tool install");
+                var sources = XElement.Load(args[8]).Element("packageSources")!;
+                var feed = (string)sources.Elements("add").Single().Attribute("value")!;
+                Check(sources.Elements().First().Name == "clear" &&
+                    File.ReadAllBytes(Directory.GetFiles(feed).Single()).SequenceEqual(bytes) &&
+                    !Directory.Exists(env["NUGET_PACKAGES"]) && !Directory.Exists(args[6]),
+                    "Install must use the pinned package in an isolated feed");
+                cli = Path.Combine(args[6], OperatingSystem.IsWindows() ? "leancil.exe" : "leancil");
+                break;
+            case 2:
+                Check(start.FileName == "dotnet" && args[0] == "build" && args[1] == At("Examples/Assembly"),
+                    "Expected the example assembly");
+                var output = Directory.CreateDirectory(args[args.IndexOf("--output") + 1]);
+                assembly = Path.Combine(output.FullName, "Examples.dll");
+                File.WriteAllText(assembly, "example");
+                break;
+            case 3:
+                Check(start.FileName == cli && args is ["extract", _, "Arithmetic::Add(ulong,ulong)", _] &&
+                    args[1] == assembly, "Expected the installed extractor");
+                Directory.CreateDirectory(args[3]);
+                File.WriteAllText(Path.Combine(args[3], "identity.json"), "identity");
+                if (fault == "populated") File.WriteAllText(Path.Combine(cache, "other"), "existing library");
+                break;
+            case 4:
+                Check(start.FileName == cli && args is ["verify", _, "--proof", _] &&
+                    args[3] == Path.Combine(start.WorkingDirectory, "Add.lean") &&
+                    Sha(args[3]) == Sha(At("Examples/Proofs/Add.lean")) &&
+                    !Directory.EnumerateFileSystemEntries(cache).Any(), "Expected a first verification");
+                var library = Directory.CreateDirectory(Path.Combine(cache, key)).FullName;
+                var installed = Path.Combine(library, "cache-manifest.json");
+                File.Copy(manifest, installed);
+                if (fault == "manifest") File.AppendAllText(installed, "changed");
+                var report = new Report(CertificateSchema, Sha(assembly!), Sha(Path.Combine(args[1], "identity.json")),
+                    fault == "theorem" ? "Other" : "ExampleProof.correctness", [], "audit",
+                    new() { ["proof:" + args[3]] = Sha(args[3]) }, BindingSection.Default, key,
+                    fault == "fallback" ? "fresh" : "release", "extraction");
+                report = fault switch
+                {
+                    "assembly" => report with { assemblySha256 = archiveKey },
+                    "identity" => report with { identitySha256 = archiveKey },
+                    "proof" => report with { inputs = new() { ["proof:" + args[3]] = archiveKey } },
+                    "library key" => report with { libraryKey = archiveKey },
+                    _ => report
+                };
+                File.WriteAllText(Path.Combine(args[1], "verified.json"), JsonSerializer.Serialize(report));
+                File.WriteAllLines(Path.Combine(env["LEANCIL_TRACE_DIRECTORY"]!, "trace.jsonl"),
+                [
+                    JsonSerializer.Serialize(new { stage = "Opening certified Lean verification library",
+                        durationSeconds = 12, exitCode = 0 }),
+                    JsonSerializer.Serialize(new { stage = "Joint kernel replay of reused Lean verification library",
+                        durationSeconds = 3, exitCode = fault == "replay" ? 1 : 0 })
+                ]);
+                break;
+            default: throw new Exception("Unexpected first-use command");
+        }
+    }
+    try
+    {
+        var result = await PublishedRelease.Check(plan.Tag, fault == "digest" ? key : Sha(tool), Download,
+            ExecuteFirstUse);
+        Check(fault == "" && calls == expectedCalls && result.packageBytes == bytes.Length &&
+            result.archiveBytes == 900 && result.libraryReplaySeconds == 3 && result.libraryOpenSeconds == 12,
+            "Wrong first-use result for " + fault);
+    }
+    catch (InvalidDataException) when (fault != "" && calls == expectedCalls) { checks++; }
+    Check(!Directory.Exists(cache), "First-use workspace retained");
+}
+
 await ChangedTag();
 var scratch = Directory.CreateTempSubdirectory("LeanCIL release ");
 try
 {
+    foreach (var (ci, actions) in new[] { ("true", ""), ("", "TRUE") })
+    {
+        try { PublishedRelease.RequireLocal(ci, actions); throw new Exception("Ignored CI source-only policy"); }
+        catch (InvalidOperationException) { checks++; }
+    }
+    Dictionary<string, string?> environment = new(StringComparer.Ordinal)
+    {
+        ["LeAnCiL_Certified_Library"] = "stale", ["leancil_cache_dir"] = "old",
+        ["NUGET_FALLBACK_PACKAGES"] = "fallback", ["PATH"] = "keep"
+    };
+    PublishedRelease.ClearOverrides(environment);
+    Check(environment.Count == 1 && environment["PATH"] == "keep", "Inherited mixed-case overrides");
+    await CheckFirstUse(tag, scratch.FullName);
+    await CheckFirstUse(ReleasePlan.For(key, "refs/tags/v1.2.3-rc.1", "push", null), scratch.FullName);
+    await CheckFirstUse(main, scratch.FullName);
+    foreach (var fault in new[] { "tag", "version", "digest", "toolchain" })
+        await CheckFirstUse(tag, scratch.FullName, fault, 0);
+    await CheckFirstUse(tag, scratch.FullName, "populated", 3);
+    foreach (var fault in new[] { "fallback", "theorem", "manifest", "replay",
+        "assembly", "identity", "proof", "library key" })
+        await CheckFirstUse(tag, scratch.FullName, fault);
     var assets = scratch.CreateSubdirectory("release").FullName;
     foreach (var plan in new[] { manual, main, tag })
     {

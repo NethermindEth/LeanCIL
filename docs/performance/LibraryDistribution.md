@@ -71,6 +71,39 @@ descriptors and a single cross-platform `.nupkg` tool package under that prerele
 commands prepare files and neither publish a release nor upload a package. A build without
 descriptors builds the library locally.
 
+## Check first use of a published package
+
+Run this check locally from a compatible LeanCIL checkout. Choose a public
+[`NethermindEth/LeanCIL` release](https://github.com/NethermindEth/LeanCIL/releases) with a
+`vMAJOR.MINOR.PATCH` tag (optionally with a prerelease suffix such as `-rc.1`) or a
+`certified-library-` tag followed by 12 lowercase hex digits.
+Obtain the tool package's 64-character lowercase SHA-256 from a trusted source independent
+of the download. Install the pinned .NET SDK and the release's Lean toolchain before timing.
+
+```sh
+dotnet run --file scripts/CheckPublishedRelease.cs -- RELEASE_TAG TRUSTED_PACKAGE_SHA256
+```
+
+Before installation, the command checks the downloaded `.nupkg` against that digest, the
+requested package ID and version, the checkout's `lean-toolchain` and the release descriptor
+for the current runtime. It installs the package from a private local feed and builds the
+example assembly. The installed tool runs `extract` and `verify` for `Arithmetic.Add` in a
+temporary directory with an empty LeanCIL cache. The check requires a certificate
+for `ExampleProof.correctness` bound to the example assembly, extraction and proof, a downloaded
+library matching the packaged key and manifest digest, and a successful kernel replay trace.
+A source build or a cache hit fails the check. The command refuses to run when `CI` or
+`GITHUB_ACTIONS` is `true`, since the verifier builds from source there.
+
+Save stdout for the JSON report. Child process output goes to stderr. The report identifies
+the runtime, toolchain, package and archive sizes, and elapsed seconds for each command.
+`packageDownloadSeconds` measures the tool package transfer. `verifySeconds` includes
+`libraryOpenSeconds`, which combines the library download, authentication, unpacking, kernel
+replay and installation. `libraryReplaySeconds` measures successful replay commands within
+that interval. The verifier does not time the library transfer separately. `totalSeconds`
+runs from the package request through the end of verification. Any toolchain acquisition by
+elan also counts toward that total. The command removes its temporary installation, NuGet
+packages, library cache, traces and example outputs on exit.
+
 ## Measuring
 
 Use the pinned SDK to pack a prepared library and restore it to a new directory.
