@@ -421,9 +421,14 @@ These regressions cover joint replay:
   hashes and unchanged Lake import hashes, removes its stale certificate, and fails even when proof
   rejection was expected. The unrelated request verifies. The artifact snapshot check also compares
   direct and transitive import changes and handles missing or malformed traces.
-- The component-reuse and support-union fixtures skip their framework-only warmup verification
-  when `LEANCIL_CERTIFIED_LIBRARY` is supplied. Their batches authenticate that library and
-  verify every request with success caching disabled.
+- The component-reuse fixture verifies `Second` alone in an isolated cache, edits only the
+  proof and verifies four callers together. Certificate preparation builds all four
+  `Extracted` modules and builds each shared component once. The four proof builds must leave
+  those modules unchanged. Each caller gets an independent replay.
+- The support-union fixture and the component fixture's `--measure` mode skip their
+  framework warmup when `LEANCIL_CERTIFIED_LIBRARY` is supplied. Their batches authenticate
+  that library with success caching disabled, except when `--configuration-reuse` enables
+  caching for the component batches after warmup.
 
 ### Fold discovery
 

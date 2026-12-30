@@ -11,7 +11,7 @@ partial class Program
         var compileCheck = args.Contains("--compile-check", StringComparer.Ordinal);
         var cli = new[] { "dotnet", args.FirstOrDefault(argument =>
             argument is not ("--measure" or "--configuration-reuse" or "--compile-check")) ?? ExtractorPath };
-        var directory = At("artifacts/ConsumerComponents-" + Guid.NewGuid().ToString("N"));
+        var directory = At("artifacts/Components-" + Guid.NewGuid().ToString("N")[..16]);
         var assemblyRoot = Path.Combine(directory, "Assembly");
         var package = Path.Combine(directory, "Package");
         Directory.CreateDirectory(assemblyRoot);
@@ -109,14 +109,39 @@ partial class Program
             throw new Exception("A component lost the extraction's recursion depth.");
         var saved = new[] { "LEANCIL_DISABLE_SUCCESS_CACHE", "LEANCIL_TRACE_DIRECTORY", "LEANCIL_CACHE_DIR" }
             .ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        var cache = Path.Combine(directory, "Cache");
+        var supplied = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LEANCIL_CERTIFIED_LIBRARY"));
         try
         {
-            Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", configurationReuse ? "false" : "true");
-            if (configurationReuse)
-                Environment.SetEnvironmentVariable("LEANCIL_CACHE_DIR", Path.Combine(directory, "Cache"));
-            // A supplied library is already prepared; the batch authenticates it and verifies every request.
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LEANCIL_CERTIFIED_LIBRARY")))
+            // A measurement warmup must not seed a proof receipt for the timed batch.
+            Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", measure ? "true" : "false");
+            if (!measure || configurationReuse)
+            {
+                // Keep the library available without importing any earlier consumer receipts.
+                if (!supplied)
+                {
+                    using var setup = new Program();
+                    var (key, _) = setup.LibraryIdentity(CommonInputs(libraryOnly: true));
+                    var library = Path.Combine(LibraryCacheRoot, key);
+                    if (Directory.Exists(library)) CopyTree(library, Path.Combine(cache, key));
+                }
+                Environment.SetEnvironmentVariable("LEANCIL_CACHE_DIR", cache);
+            }
+            if (!measure)
+            {
+                // The second request starts with a monolithic extraction. The first supplies shared components.
+                Run([.. cli, "verify", requests[1].output, "--proof", proof, "--proof-root", package]);
+                if (!Directory.Exists(SuccessCacheRoot) ||
+                    !Directory.EnumerateFiles(SuccessCacheRoot, "Extracted.olean", SearchOption.AllDirectories).Any() ||
+                    Directory.EnumerateFiles(SuccessCacheRoot, "LeanCILComponent_*.olean",
+                        SearchOption.AllDirectories).Any())
+                    throw new Exception("Expected a cached monolithic extraction before the shared batch.");
+                File.AppendAllText(proof, "\n-- Recheck this proof in the shared batch.\n");
+            }
+            else if (!supplied)
                 Run([.. cli, "verify", requests[0].output, "--proof", proof, "--proof-root", package]);
+            if (measure && configurationReuse)
+                Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", "false");
             var trace = ConsumerTraceDirectory.Create(directory, "Trace");
             Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);
             var manifest = Path.Combine(directory, "batch.json");
@@ -135,8 +160,24 @@ partial class Program
                 "Joint kernel replay of consumer proof and dependencies").ToArray();
             var replayed = replays.SelectMany(stage => Transcript(stage).Split('\n').Where(line => line.StartsWith('{')))
                 .Select(line => JsonSerializer.Deserialize<JsonElement>(line).GetProperty("module").GetString()).ToArray();
-            var builds = certificates.SelectMany(stage => BuiltModules(Transcript(stage)))
-                .Where(name => ComponentModuleName.IsMatch(name)).ToArray();
+            var certificateModules = certificates.SelectMany(stage => BuiltModules(Transcript(stage))).ToArray();
+            var builds = certificateModules.Where(name => ComponentModuleName.IsMatch(name)).ToArray();
+            if (!measure)
+            {
+                if (certificates.Length != requests.Length ||
+                    certificateModules.Count(name => name == "Extracted") != requests.Length)
+                    throw new Exception("Expected a fresh certificate build for every extraction in the shared batch.");
+                var proofs = stages.Where(stage => stage.GetProperty("stage").GetString() ==
+                    "Building fresh consumer proof and dependencies").ToArray();
+                if (proofs.Length != requests.Length)
+                    throw new Exception("The changed proof did not rebuild for every extraction.");
+                foreach (var stage in proofs)
+                    foreach (var module in BuiltModules(Transcript(stage)))
+                        if (module == "Extracted" || ComponentModuleName.IsMatch(module))
+                            throw new Exception($"Lake rebuilt {module} during proof checking.");
+                Console.WriteLine("PASS switching from a monolithic extraction to shared components keeps " +
+                    "the checked modules fixed during proof builds");
+            }
             if (!measure && (reused.Any(module => builds.Count(name => name == module) != 1 ||
                     replayed.Count(name => name == module) != 1) || replayed.Count(name => name == "Extracted") != 4 ||
                     replayed.Contains("ExtractionAudit")))
@@ -187,6 +228,7 @@ partial class Program
         finally
         {
             foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+            if (Directory.Exists(cache)) DeleteTree(cache);
         }
     }
 
