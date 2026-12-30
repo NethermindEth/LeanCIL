@@ -13,6 +13,8 @@ if (args is ["--suite", var suite])
     if (File.Exists(Path.Combine(cache, "visited"))) return 4;
     File.WriteAllText(Path.Combine(cache, "visited"), suite);
     Console.Error.WriteLine("stderr " + suite);
+    if (suite == "reports")
+        File.AppendAllText(Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY")!, "\n## Child report\n");
     if (suite == "throws")
     {
         Console.SetError(TextWriter.Null);
@@ -55,14 +57,27 @@ foreach (var name in new[] { "fails", "passes", "outlines-control" })
 // Proof cost attributes an output to the member running when it was written, so order and starts matter.
 var runs = System.Text.Json.JsonSerializer.Deserialize<VerificationGroupRunner.SuiteRun[]>(
     File.ReadAllText(Path.Combine(directory, VerificationGroupRunner.SuiteRunsFile)), VerificationGroupRunner.Json)!;
+foreach (var (index, run) in runs.Index())
+{
+    var reported = FormattableString.Invariant($"| {run.DurationSeconds:F1} |");
+    if (run.DurationSeconds is not > 0 || !rows[index + 2].EndsWith(reported, StringComparison.Ordinal))
+        throw new InvalidOperationException("Passed and failed suites must retain their reported wall times");
+}
 if (!runs.Select(run => (run.Suite, run.ExitCode)).SequenceEqual(
         [("fails", 3), ("passes", 0), ("outlines-control", 0)]) ||
     !runs.Zip(runs.Skip(1)).All(pair => pair.First.StartedAtUtc < pair.Second.StartedAtUtc) ||
     File.GetLastWriteTimeUtc(Path.Combine(directory, "suite-caches", "passes", "visited")) is var written &&
         (written < runs[1].StartedAtUtc || written >= runs[2].StartedAtUtc))
     throw new InvalidOperationException("Each member's start must bracket what it wrote");
-if (await VerificationGroupRunner.Run(command, ["other"], directory) != 0)
+Environment.SetEnvironmentVariable("GITHUB_STEP_SUMMARY", summary);
+if (await VerificationGroupRunner.Run(command, ["other", "reports"], directory) != 0)
     throw new InvalidOperationException("A passing group must pass");
+Environment.SetEnvironmentVariable("GITHUB_STEP_SUMMARY", null);
+var interleaved = File.ReadAllLines(summary);
+File.Delete(summary);
+if (!interleaved.Contains("## Child report") || interleaved[^3] != "| Suite | Result | Seconds |" ||
+    !interleaved[^1].StartsWith("| reports | passed |", StringComparison.Ordinal))
+    throw new InvalidOperationException("A child report must not take the next suite's result row");
 Console.SetOut(printed);
 var throwing = await VerificationGroupRunner.Run(command, ["throws"], directory);
 Console.SetOut(console);

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -117,6 +119,30 @@ partial class Program
         return supported ? inputs : null;
     }
 
+    // Only the suite runner registers inline entries. Retries and subsequent executions recheck without recounting.
+    static readonly ConcurrentDictionary<string, string> InlineFixtures = new(StringComparer.Ordinal);
+
+    static void RegisterInlineFixture(string script) => InlineFixtures.TryAdd(Path.GetFullPath(script, Root), script);
+
+    /// <summary>Record a scheduled fixture's lookup independently of any source build.</summary>
+    static string[]? SelectFixture(string script, string[] arguments, bool inline = false)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var clock = Stopwatch.StartNew();
+        var decision = "failed";
+        try
+        {
+            var command = PreparedFixtureCommand(script, arguments);
+            decision = command is not null ? "shared" : inline ? "inline" : "source";
+            return command;
+        }
+        finally
+        {
+            Trace("Selecting fixture build", started, Root, clock.Elapsed, decision == "failed" ? 1 : 0, "",
+                [decision, script]);
+        }
+    }
+
     // The workflow pins this manifest's digest separately from its downloadable artifact.
     static string[]? PreparedFixtureCommand(string script, string[] arguments)
     {
@@ -161,9 +187,12 @@ partial class Program
             ["-c", "Release", EnforceStyle, GenerateDocumentation] or
             ["-c", "Release", EnforceStyle, GenerateDocumentation, RejectUnusedImports])) return command;
         var arguments = separator < 0 ? [] : command[(separator + 1)..];
+        var script = Path.GetFullPath(command[3], cwd);
+        var prepared = InlineFixtures.TryRemove(script, out var entry)
+            ? SelectFixture(entry, arguments, inline: true)
+            : PreparedFixtureCommand(script, arguments);
         // Nested fixtures share the parent's Release configuration but still rebuild changed sources.
-        return PreparedFixtureCommand(Path.GetFullPath(command[3], cwd), arguments) ??
-            (options.Length == 0 ? FixtureCommand(command[3], arguments, prepared: false) : command);
+        return prepared ?? (options.Length == 0 ? FixtureCommand(command[3], arguments, prepared: false) : command);
     }
 
     /// <summary>Memory a child process of a concurrent check reserves unless its check reserves more.</summary>
@@ -229,7 +258,7 @@ partial class Program
     static void RunFixturesConcurrently(IReadOnlyList<(string Script, string Progress)> fixtures)
     {
         var unbuilt = fixtures.Select(fixture => fixture.Script).Distinct(StringComparer.Ordinal)
-            .Where(script => PreparedFixtureCommand(script, []) is null).ToArray();
+            .Where(script => SelectFixture(script, []) is null).ToArray();
         if (unbuilt.Length > 0)
             ReservingMemory(1L << 30, () => Concurrently(unbuilt, script =>
                 Run(["dotnet", "build", script, "-c", "Release", EnforceStyle, GenerateDocumentation],

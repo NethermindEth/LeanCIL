@@ -116,8 +116,12 @@ foreach (ExportSuite entry in ExportVerificationSuites.Plan())
         projects.AddRange(entry.Inputs.Where(path => path.EndsWith(".cs", StringComparison.Ordinal) &&
             File.ReadLines(At(path)).FirstOrDefault() == "#!/usr/bin/env dotnet"));
 
+// Some independent suites prepare their entry script as part of dotnet run.
+var inline = independentSuites.Where(entry => suite == "all" || entry.Key == suite)
+    .Select(entry => entry.Value.Script).Except(projects, StringComparer.Ordinal);
+foreach (var script in inline) RegisterInlineFixture(script);
 var toBuild = projects.Distinct(StringComparer.Ordinal)
-    .Where(project => !project.EndsWith(".cs", StringComparison.Ordinal) || PreparedFixtureCommand(project, []) is null)
+    .Where(project => !project.EndsWith(".cs", StringComparison.Ordinal) || SelectFixture(project, []) is null)
     .ToArray();
 // Build project references (such as Extractor and Examples/Assembly) first, then precompile file-based scripts in parallel.
 var msbuildProjects = toBuild.Where(project => !project.EndsWith(".cs", StringComparison.Ordinal)).ToArray();
