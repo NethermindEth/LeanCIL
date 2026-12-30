@@ -847,6 +847,19 @@ and MSBuild files, the selected assemblies and the package's Lean sources. After
    last run. Each proof is verified against its own copy of the extraction under
    `selections/KEY/proofs/`.
 
+In a LeanCIL checkout, `watch` verifies a named theorem as a single-file proof against the
+tool's bundled framework. The proof can import its keyed extraction and symbols, the framework
+and Lean's standard libraries. Put helper declarations in the same file or use a consumer
+package with a pinned `leancil` dependency for proofs that import other project modules.
+
+While framework sources differ, the editor uses the local build and `watch` reports a named
+theorem as `failed` with the changed file. Restore the matching sources or rebuild the tool
+from the checkout before verifying again. A selection without `--theorem` still refreshes
+its editor modules and reports `unverified`.
+
+If the package configuration is invalid, `watch` clears the recorded proofs' cached results
+and certificates. After you restore the configuration, `watch` checks those proofs again.
+
 With `--goals`, each verification runs as
 [`verify --goals`](CLI.md#goals-of-an-unfinished-proof) and `watch` prints, under each proof,
 the goal at every `sorry`, before every failing tactic and left unsolved. The goals of a proof

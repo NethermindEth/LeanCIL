@@ -13,7 +13,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 string[] cli = ["dotnet", ExtractorPath];
-var root = At("artifacts/ProofWorkspace-" + Guid.NewGuid().ToString("N"));
+// Leave room for Lean's temporary module outputs below a watched proof on Windows.
+var root = At("artifacts/ProofWorkspace-" + Guid.NewGuid().ToString("N")[..8]);
 var consumer = Path.Combine(root, "Consumer");
 var package = Path.Combine(root, "Package");
 Directory.CreateDirectory(Path.Combine(package, "Client"));
@@ -438,6 +439,99 @@ Reject(["dotnet", Path.Combine(toolCopy, Path.GetFileName(ExtractorPath)), .. co
 Console.WriteLine("PASS reserved sources, other frameworks and moved dependency revisions are rejected; another " +
     "profile is a second extraction beside the first, and removing it leaves the first untouched");
 
+void CheckCheckoutTheorem(string checkout, string file, string[] open)
+{
+    var editorRoot = Path.Combine(checkout, ".lake", "leancil");
+    var records = Path.Combine(editorRoot, "selections", key, "proofs");
+    JsonElement Watch(string status, bool rechecked = true)
+    {
+        var cycle = Execute([.. cli, "watch", checkout, "--once", "--format", "json"]);
+        var result = JsonSerializer.Deserialize<JsonElement>(cycle.Stdout).GetProperty("results").EnumerateArray()
+            .Single(item => item.GetProperty("proof").GetString() == Path.GetFileName(file));
+        var certified = Directory.EnumerateFiles(records, "verified.json", SearchOption.AllDirectories).Any();
+        var success = status == "verified";
+        if ((cycle.Code == 0) != success || certified != success ||
+            result.GetProperty("status").GetString() != status ||
+            result.GetProperty("rechecked").GetBoolean() != rechecked)
+            throw new InvalidOperationException($"Expected {status} and certificate={success}: " + cycle.Output);
+        return result;
+    }
+    void RequireAdvice(string reason)
+    {
+        var message = Watch("failed").GetProperty("message").GetString();
+        var repeated = Watch("failed", rechecked: false).GetProperty("message").GetString();
+        if (message?.Contains(reason, StringComparison.Ordinal) != true || repeated != message)
+            throw new InvalidOperationException("Watch did not keep the failure advice about " + reason);
+    }
+
+    var proof = $"""
+        import Extracted.{key}
+        theorem checkoutProbe : Extracted.program.length = 1 := rfl
+        #print axioms checkoutProbe
+        """;
+    File.WriteAllText(file, proof);
+    Run([.. open, "--theorem", "checkoutProbe"]);
+    Watch("verified");
+    Watch("verified", rechecked: false);
+
+    // Even an unchanged proof must stop using the consumer root saved in a watch-owned extraction.
+    var settings = Directory.EnumerateFiles(records, "verification.json", SearchOption.AllDirectories).Single();
+    var directory = Path.GetDirectoryName(settings)!;
+    var saved = JsonSerializer.Serialize(new
+    {
+        schema = 1, proof = Path.GetRelativePath(directory, file), theorem = "checkoutProbe",
+        proofRoot = Path.GetRelativePath(directory, checkout)
+    });
+    File.WriteAllText(settings, saved);
+    var outside = Path.Combine(checkout, "verification.json");
+    File.WriteAllText(outside, saved);
+    Watch("verified");
+    if (JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(settings)).GetProperty("proofRoot")
+            .ValueKind != JsonValueKind.Null || File.ReadAllText(outside) != saved)
+        throw new InvalidOperationException("The watch settings kept a consumer root or changed unrelated settings.");
+
+    var generated = Path.Combine(editorRoot, "Extracted", key + ".lean");
+    var original = Sha(generated);
+    File.AppendAllText(generated, "\ndef forgedEditor : Nat := 0\n");
+    File.WriteAllText(file, proof + "\n#check forgedEditor\n");
+    var failed = Watch("failed");
+    if (Sha(generated) != original || !failed.GetProperty("report").GetRawText().Contains("forgedEditor"))
+        throw new InvalidOperationException("Watch trusted a forged checkout editor module.");
+    File.WriteAllText(Path.Combine(checkout, "CheckoutHelper.lean"), "def extra : Nat := 0\n");
+    File.WriteAllText(file, "import CheckoutHelper\n" + proof);
+    RequireAdvice("CheckoutHelper");
+    File.WriteAllText(file, proof);
+    Watch("verified");
+
+    const string framework = "CIL/ProfileEquivalence.lean";
+    var source = Path.Combine(checkout, framework);
+    File.AppendAllText(source, "\n-- local edit outside the proof's direct imports\n");
+    RequireAdvice(framework);
+    File.Copy(At(framework), source, true);
+    Watch("verified");
+
+    // A package error can end the cycle before watch visits any proof.
+    void RejectConfiguration(string name, string diagnostic)
+    {
+        var cycle = Execute([.. cli, "watch", checkout, "--once", "--format", "json"]);
+        if (cycle.Code == 0 || !cycle.Output.Contains(diagnostic, StringComparison.Ordinal) ||
+            File.Exists(Path.Combine(directory, "watch.json")) ||
+            File.Exists(Path.Combine(directory, "verified.json")) ||
+            File.ReadAllText(outside) != saved)
+            throw new InvalidOperationException($"Watch kept stale results after changing {name}: {cycle.Output}");
+        File.Copy(At(name), Path.Combine(checkout, name), true);
+        Watch("verified");
+    }
+    Edit(Path.Combine(checkout, "lakefile.toml"), "name = \"CIL\"",
+        "name = \"CIL\"\nmoreLeanArgs = [\"-Dpp.all=true\"]");
+    RejectConfiguration("lakefile.toml", "framework configuration in lakefile.toml differs");
+    Edit(Path.Combine(checkout, "lake-manifest.json"), ".lake/packages", ".lake/other-packages");
+    RejectConfiguration("lake-manifest.json", "framework configuration in lake-manifest.json differs");
+    File.WriteAllText(Path.Combine(checkout, "lean-toolchain"), "other-toolchain\n");
+    RejectConfiguration("lean-toolchain", "toolchains differ");
+    Console.WriteLine("PASS checkout watch verifies single-file proofs and invalidates stale certificates");
+}
+
 // The tool stays fixed while a contributor edits the framework that holds the proof.
 void CheckCheckout(string checkout, string certified, Action<string> requireUnwritten)
 {
@@ -526,6 +620,7 @@ void CheckCheckout(string checkout, string certified, Action<string> requireUnwr
     File.Delete(binding);
     Run(open);
     CheckEditor(certified);
+    CheckCheckoutTheorem(checkout, checkoutProof, open);
     requireUnwritten("returning to the certified library");
     Run([.. cli, "workspace", "--remove", key, "--proof-root", checkout]);
     if (Directory.EnumerateFiles(view, key + ".*", SearchOption.AllDirectories).Any() ||
