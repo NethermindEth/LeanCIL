@@ -2,7 +2,8 @@
   <ItemGroup Condition="'$(AssemblyName)' == 'LeanCIL.IdentityTests'">
     <ProjectReference Update="../Extractor/Extractor.csproj" Aliases="IdentityExtractor" />
   </ItemGroup>
-  <ItemGroup Condition="'$(AssemblyName)' == 'LeanCIL.GeneratedRegexes'">
+  <ItemGroup Condition="'$(AssemblyName)' == 'LeanCIL.GeneratedRegexes' Or
+                        '$(AssemblyName)' == 'LeanCIL.SourceDiagnosticTests'">
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(RoslynTargetsPath)/bincore/Microsoft.CodeAnalysis.dll" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp"
                HintPath="$(RoslynTargetsPath)/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
