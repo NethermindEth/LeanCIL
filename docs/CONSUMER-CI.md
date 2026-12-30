@@ -159,8 +159,19 @@ revision, matrix outcome, overall verdict and each catalog's selected rows, miss
 results and counts by status. Coverage is for selected rows. The summary, counts and costs
 use [the final results check](CONSUMERS.md#plan-jobs) for each catalog. A caller can become
 `verified-composed` when a different worker proves its assumption. An unmatched, failed or
-duplicate callee cannot discharge an assumption. The artifact also contains
-`audit.json` when requested and `costs/1.json`, `costs/2.json`, etc. in
+duplicate callee cannot discharge an assumption.
+
+Read the top-level `problems` array for workflow failures. Each entry has a `message`, a
+one-based `catalog` number and a `group` such as `job-1`. The supporting audit uses catalog
+`0` and group `audit`. Fields that do not apply are `null`, for example both identifiers for
+a cancelled matrix. Each catalog's own `problems` array contains the CLI's final checks,
+including `MISSING` and `FAILED` messages.
+
+A missing or malformed group, a wrong manifest or revision, or a duplicate or out-of-order
+row excludes that group from composition and fails the required check. The report retains
+other groups' rows and timings. A well-formed failed row keeps its reported status.
+The artifact includes `audit.json` when the requested audit supplied a readable result,
+even if the audit failed. It also contains `costs/1.json`, `costs/2.json`, etc. in
 [planner format](CONSUMERS.md#plan-jobs). Reuse a costs directory by placing it under the caller
 checkout and setting `costs` to that path. Timings influence scheduling only.
 

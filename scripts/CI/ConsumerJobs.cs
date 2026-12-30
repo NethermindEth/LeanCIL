@@ -10,6 +10,15 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     internal sealed record Job(int catalog, string group);
     sealed record Catalog(string path, JsonElement plan);
     sealed record Schedule(string revision, Catalog[] catalogs, Job[] include);
+    sealed record Problem(int? catalog, string? group, string message);
+    sealed record Merge(bool passed, string[] problems, JsonElement results);
+    sealed record GroupResult(string manifest, string revision, Row[] rows);
+    sealed record Row(string id, string status, double elapsedSeconds);
+    sealed record AuditResult(int count, string? error = null);
+    static readonly JsonSerializerOptions RequiredFields = new()
+    {
+        AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true
+    };
     string SchedulePath => Path.Combine(plans, "schedule.json");
 
     string Input(string relative)
@@ -177,53 +186,88 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     static string Cell(string text) => System.Net.WebUtility.HtmlEncode(text.ReplaceLineEndings(" "))
         .Replace("|", "&#124;", StringComparison.Ordinal);
 
-    /// <summary>A result must contain the requested group's rows in order, even if all other groups passed.</summary>
-    static bool Matches(JsonElement plan, JsonElement group, JsonElement results) =>
-        results.GetProperty("manifest").GetString() == plan.GetProperty("manifest").GetString() &&
-        results.GetProperty("revision").GetString() == plan.GetProperty("revision").GetString() &&
-        results.GetProperty("rows").EnumerateArray().Select(row => row.GetProperty("id").GetString())
-            .SequenceEqual(group.GetProperty("rows").EnumerateArray().Select(id => id.GetString()));
-
-    (bool Valid, JsonElement Results) Collect(int number, Catalog catalog, Func<int, string, string> fileFor)
+    static string? ReadResult<T>(string path, Func<T, byte[], string?> inspect) where T : class
     {
-        bool passed = true;
+        if (!File.Exists(path)) return "Missing results.";
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            var result = JsonSerializer.Deserialize<T>(bytes, RequiredFields);
+            if (result is not null) return inspect(result, bytes);
+        }
+        catch (JsonException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return "Could not read or copy results.";
+        }
+        return "Malformed results.";
+    }
+
+    // A result outside its assigned group cannot discharge another worker's assumptions.
+    static string? CopyGroup(string path, string directory, JsonElement plan, JsonElement group) =>
+        ReadResult<GroupResult>(path, (result, bytes) =>
+        {
+            if (result.manifest != plan.GetProperty("manifest").GetString()) return "Wrong manifest.";
+            if (result.revision != plan.GetProperty("revision").GetString()) return "Wrong revision.";
+            if (result.rows.Any(row => row is null || string.IsNullOrWhiteSpace(row.status) ||
+                    !double.IsFinite(row.elapsedSeconds) || row.elapsedSeconds < 0))
+                return "Malformed row.";
+            var ids = result.rows.Select(row => row.id).ToArray();
+            if (ids.Distinct(StringComparer.Ordinal).Count() != ids.Length) return "Duplicate row.";
+            if (!ids.SequenceEqual(group.GetProperty("rows").EnumerateArray().Select(id => id.GetString())))
+                return "Rows do not match the assigned group.";
+            Directory.CreateDirectory(directory);
+            var pending = Path.Combine(directory, "results.tmp");
+            File.WriteAllBytes(pending, bytes);
+            File.Move(pending, Path.Combine(directory, "results.json"));
+            return null;
+        });
+
+    Merge Collect(int number, Catalog catalog, Func<int, string, string> fileFor, List<Problem> problems)
+    {
         var plan = catalog.plan;
-        var directory = Directory.CreateDirectory(Path.Combine(plans, "results-" + number)).FullName;
+        var directory = Directory.CreateDirectory(Path.Combine(plans, $"results-{number}-{Guid.NewGuid():N}"));
         foreach (var group in plan.GetProperty("groups").EnumerateArray())
         {
             var id = group.GetProperty("id").GetString()!;
-            string file = fileFor(number, id);
-            if (!File.Exists(file))
-            {
-                Console.Error.WriteLine($"Missing results for catalog {number}, {id}.");
-                passed = false;
-                continue;
-            }
-            var results = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file));
-            if (!Matches(plan, group, results))
-            {
-                Console.Error.WriteLine($"Wrong results for catalog {number}, {id}.");
-                passed = false;
-                continue;
-            }
-            // A result outside its assigned group cannot discharge another worker's assumptions.
-            File.Copy(file, Path.Combine(directory, id + ".json"));
+            var error = CopyGroup(fileFor(number, id), Path.Combine(directory.FullName, id), plan, group);
+            if (error is not null) problems.Add(new(number, id, error));
         }
-        var exit = Tool(["gates", Input(catalog.path), "--require-results", directory, "--plan",
-            WritePlan(number, catalog), "--format", "json"], out var output);
-        var report = JsonSerializer.Deserialize<JsonElement>(output);
-        foreach (var problem in report.GetProperty("problems").EnumerateArray())
-            Console.Error.WriteLine(problem.GetString());
-        return (passed && exit == 0 && report.GetProperty("passed").GetBoolean(), report.GetProperty("results"));
-    }
 
-    static bool AuditPassed(string path, string output)
-    {
-        if (!File.Exists(path)) return false;
-        var audit = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
-        File.Copy(path, Path.Combine(output, "audit.json"));
-        return audit.GetProperty("count").GetInt32() > 0 &&
-            (!audit.TryGetProperty("error", out var error) || error.ValueKind == JsonValueKind.Null);
+        var planPath = WritePlan(number, catalog);
+        Merge? Check(string path)
+        {
+            var exit = Tool(["gates", Input(catalog.path), "--require-results", path, "--plan",
+                planPath, "--format", "json"], out var output);
+            try
+            {
+                var report = JsonSerializer.Deserialize<Merge>(output, RequiredFields);
+                return exit != 0 && report is not null ? report with { passed = false } : report;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        if (Check(directory.FullName) is { } merged) return merged;
+        // A malformed nested field can prevent the CLI from producing any report. Ask it to isolate
+        // unreadable groups, then compose the survivors together. A failed verdict still has a report.
+        var groups = directory.GetDirectories();
+        if (groups.Length > 0 && Check(directory.CreateSubdirectory("empty").FullName) is not null)
+        {
+            bool removed = false;
+            foreach (var group in groups.OrderBy(group => group.Name, StringComparer.Ordinal))
+            {
+                if (Check(group.FullName) is not null) continue;
+                problems.Add(new(number, group.Name, "The CLI could not read the group results."));
+                File.Delete(Path.Combine(group.FullName, "results.json"));
+                removed = true;
+            }
+            if (removed && Check(directory.FullName) is { } recovered) return recovered;
+        }
+        problems.Add(new(number, null, "The CLI could not produce a merge report."));
+        return new(false, [], JsonSerializer.SerializeToElement(new
+        {
+            manifest = plan.GetProperty("manifest"), revision, rows = Array.Empty<object>()
+        }));
     }
 
     /// <summary>Summarize all available rows, including failures. The CLI decides whether each plan passed.</summary>
@@ -231,7 +275,11 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     {
         var schedule = Read();
         bool empty = schedule.include.Length == 0;
-        bool passed = empty ? matrixResult == "skipped" && schedule.catalogs.Length > 0 : matrixResult == "success";
+        List<Problem> problems = [];
+        string expectedMatrix = empty ? "skipped" : "success";
+        if (matrixResult != expectedMatrix)
+            problems.Add(new(null, null, $"Expected matrix result '{expectedMatrix}', got '{matrixResult}'."));
+        if (schedule.catalogs.Length == 0) problems.Add(new(null, null, "No catalogs were planned."));
         var costs = Directory.CreateDirectory(Path.Combine(output, "costs")).FullName;
         List<object> reports = [];
         StringBuilder table = new("## LeanCIL verification\n\n");
@@ -248,21 +296,21 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
         var expected = schedule.include.Select(job => FileFor(job.catalog, job.group)).ToHashSet();
         if (Directory.Exists(downloads) && Directory.EnumerateFiles(downloads, "*", SearchOption.AllDirectories)
                 .Any(path => !expected.Contains(path)))
-        {
-            Console.Error.WriteLine("Unexpected file in the downloaded shard results.");
-            passed = false;
-        }
+            problems.Add(new(null, null, "Unexpected file in the downloaded shard results."));
+        bool catalogsPassed = true;
         for (var index = 0; index < schedule.catalogs.Length; index++)
         {
             int number = index + 1;
             var catalog = schedule.catalogs[index];
             var plan = catalog.plan;
-            var (valid, merged) = Collect(number, catalog, FileFor);
-            passed &= valid;
+            var report = Collect(number, catalog, FileFor, problems);
+            catalogsPassed &= report.passed;
+            foreach (var problem in report.problems) Console.Error.WriteLine(problem.ReplaceLineEndings(" "));
+            var merged = report.results;
             var selected = plan.GetProperty("selected").EnumerateArray().Select(id => id.GetString()!).ToArray();
-            if (empty)
-                passed &= selected.Length == 0 &&
-                    plan.GetProperty("selection").GetProperty("changed").GetArrayLength() > 0;
+            if (empty && (selected.Length != 0 ||
+                    plan.GetProperty("selection").GetProperty("changed").GetArrayLength() == 0))
+                problems.Add(new(number, null, "An empty matrix requires an empty changed-file selection."));
             var rows = merged.GetProperty("rows").EnumerateArray()
                 .ToDictionary(row => row.GetProperty("id").GetString()!, StringComparer.Ordinal);
             foreach (string id in selected)
@@ -273,15 +321,32 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
                 table.AppendLine($"| {number} | {Cell(id)} | {Cell(status)} | {Cell(seconds)} |");
             }
             File.WriteAllText(Path.Combine(costs, number + ".json"), JsonSerializer.Serialize(merged));
-            reports.Add(new { catalog.path, selected, results = merged, missing = selected.Except(rows.Keys),
+            reports.Add(new { catalog.path, selected, report.problems, results = merged,
+                missing = selected.Except(rows.Keys),
                 coverage = rows.Values.GroupBy(row => row.GetProperty("status").GetString()!)
                     .ToDictionary(group => group.Key, group => group.Count()) });
         }
         if (schedule.include.Contains(new(0, "audit")))
-            passed &= AuditPassed(FileFor(0, "audit"), output);
+        {
+            var error = ReadResult<AuditResult>(FileFor(0, "audit"), (audit, bytes) =>
+            {
+                File.WriteAllBytes(Path.Combine(output, "audit.json"), bytes);
+                if (audit.error is not null)
+                    return string.IsNullOrWhiteSpace(audit.error) ? "Audit failed." : audit.error;
+                return audit.count > 0 ? null : "No theorems were audited.";
+            });
+            if (error is not null) problems.Add(new(0, "audit", error));
+        }
+        foreach (var problem in problems)
+        {
+            var scope = problem.catalog is null ? "Workflow" : $"Catalog {problem.catalog}";
+            if (problem.group is not null) scope += $", group {problem.group}";
+            Console.Error.WriteLine($"{scope}: {problem.message.ReplaceLineEndings(" ")}");
+        }
+        bool passed = catalogsPassed && problems.Count == 0;
         File.AppendAllText(summary, table.ToString());
         File.WriteAllText(Path.Combine(output, "results.json"),
-            JsonSerializer.Serialize(new { revision, matrixResult, passed, catalogs = reports }));
+            JsonSerializer.Serialize(new { revision, matrixResult, passed, problems, catalogs = reports }));
         return passed ? 0 : 1;
     }
 }

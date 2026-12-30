@@ -430,6 +430,11 @@ void CheckSources()
 }
 CheckSources();
 
+static bool HasProblem(JsonNode report, int? catalog, string? group, string message) =>
+    report["problems"]!.AsArray().Any(problem =>
+        problem!["catalog"]?.GetValue<int>() == catalog && problem["group"]?.GetValue<string>() == group &&
+        problem["message"]!.GetValue<string>().Contains(message, StringComparison.Ordinal));
+
 string Check(string name, bool expected, string matrix = "success", bool multiple = false,
     string? fault = null, bool audit = false, string costs = "")
 {
@@ -440,7 +445,15 @@ string Check(string name, bool expected, string matrix = "success", bool multipl
     var matrixJobs = jobs.Plan(fixture, extra, 1, costs, "add", audit);
     if (matrixJobs.Length != 1 + (multiple ? 1 : 0) + (audit ? 1 : 0))
         throw new InvalidOperationException("Wrong matrix size: " + matrixJobs.Length);
-    var catalogs = JsonNode.Parse(File.ReadAllText(Path.Combine(plans, "schedule.json")))!["catalogs"]!.AsArray();
+    var schedulePath = Path.Combine(plans, "schedule.json");
+    var schedule = JsonNode.Parse(File.ReadAllText(schedulePath))!;
+    var catalogs = schedule["catalogs"]!.AsArray();
+    if (fault == "changed catalog")
+    {
+        // Even the empty directory fails the CLI check if the catalog and its plan no longer agree.
+        catalogs[0]!["plan"]!["manifest"] = new string('a', 64);
+        File.WriteAllText(schedulePath, schedule.ToJsonString());
+    }
     for (int index = 0; index < catalogs.Count; index++)
     {
         if (fault == "missing" && index == 0) continue;
@@ -454,10 +467,10 @@ string Check(string name, bool expected, string matrix = "success", bool multipl
             status = id.GetValue<string>().EndsWith("/subtract", StringComparison.Ordinal)
                 ? fault == "failed" ? "failed" : "rejected" : "verified"
         }).ToArray();
-        if (fault == "duplicate") rows = [.. rows, rows[0]];
+        if (index == 0 && fault == "duplicate") rows = [.. rows, rows[0]];
         File.WriteAllText(Path.Combine(directory, "results.json"), JsonSerializer.Serialize(new
         {
-            manifest = plan["manifest"], revision = fault == "stale" ? "stale" : revision, rows
+            manifest = plan["manifest"], revision = index == 0 && fault == "stale" ? "stale" : revision, rows
         }));
     }
     string output = Path.Combine(work, "merged");
@@ -465,15 +478,65 @@ string Check(string name, bool expected, string matrix = "success", bool multipl
     if (audit && fault != "missing audit")
     {
         string directory = Directory.CreateDirectory(Path.Combine(downloads, name, "row-0-audit")).FullName;
-        File.WriteAllText(Path.Combine(directory, "results.json"), JsonSerializer.Serialize(new { count = 1 }));
+        File.WriteAllText(Path.Combine(directory, "results.json"), fault switch
+        {
+            "malformed audit" => """{"count":"one"}""",
+            "empty audit" => """{"count":0}""",
+            "failed audit" => """{"count":1,"error":"Rejected axiom."}""",
+            _ => """{"count":1}"""
+        });
     }
     string summary = Path.Combine(work, "summary.md");
     int exit = jobs.Require(Path.Combine(downloads, name), "row-", output, summary, matrix);
     var report = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "results.json")))!;
-    var status = fault switch { "missing" => "MISSING", "failed" => "failed", _ => "rejected" };
+    var status = fault switch
+    {
+        "missing" or "swapped" or "duplicate" or "stale" or "changed catalog" => "MISSING",
+        "failed" => "failed",
+        _ => "rejected"
+    };
     Expect((exit == 0) == expected && report["passed"]!.GetValue<bool>() == expected &&
-        (fault is "swapped" or "duplicate" or "stale" ||
-            File.ReadAllText(summary).Contains(status, StringComparison.Ordinal)), name);
+        report["matrixResult"]!.GetValue<string>() == matrix &&
+        File.ReadAllText(summary).Contains(status, StringComparison.Ordinal), name);
+    var catalog = report["catalogs"]![0]!;
+    var problems = catalog["problems"]!.AsArray();
+    if (expected)
+        Expect(report["problems"]!.AsArray().Count == 0 && problems.Count == 0, name + " has no problems");
+    if (matrix != "success")
+        Expect(HasProblem(report, null, null, "matrix result") && problems.Count == 0, name + " reason");
+    if (fault == "extra")
+        Expect(HasProblem(report, null, null, "Unexpected file"), "unexpected file reported");
+    if (fault == "failed")
+        Expect(problems.Single()!.GetValue<string>().StartsWith("FAILED add/scalar/subtract", StringComparison.Ordinal),
+            "CLI failure retained");
+    if (fault == "changed catalog")
+        Expect(HasProblem(report, 1, null, "merge report") && problems.Count == 0 &&
+            report["catalogs"]![1]!["coverage"]!["verified"]!.GetValue<int>() == 1,
+            "unavailable CLI report leaves the other catalog intact");
+    else if (status == "MISSING")
+    {
+        var reason = fault switch
+        {
+            "swapped" => "Wrong manifest", "duplicate" => "Duplicate row",
+            "stale" => "Wrong revision", _ => "Missing results"
+        };
+        Expect(HasProblem(report, 1, "job-1", reason) && catalog["results"]!["rows"]!.AsArray().Count == 0 &&
+            problems.Any(problem => problem!.GetValue<string>() == "MISSING add/scalar/subtract"), name + " reason");
+        if (fault != "swapped")
+            Expect(report["catalogs"]![1]!["coverage"]!["verified"]!.GetValue<int>() == 1,
+                name + " keeps the regression catalog");
+    }
+    if (audit && fault is not null)
+    {
+        var reason = fault switch
+        {
+            "malformed audit" => "Malformed", "failed audit" => "Rejected axiom.",
+            "empty audit" => "No theorems", _ => "Missing"
+        };
+        Expect(HasProblem(report, 0, "audit", reason) && problems.Count == 0 &&
+            File.Exists(Path.Combine(output, "audit.json")) == (fault is "empty audit" or "failed audit"),
+            name + " reason");
+    }
     return Path.GetRelativePath(root, Path.Combine(output, "costs"));
 }
 
@@ -482,9 +545,10 @@ Check("plan again with timings", true, costs: previous);
 Check("regression manifest", true, multiple: true);
 foreach (var status in new[] { "skipped", "cancelled", "failure", "" })
     Check("matrix " + (status == "" ? "unknown" : status), false, matrix: status);
-foreach (var fault in new[] { "missing", "failed", "swapped", "duplicate", "stale", "extra" })
+foreach (var fault in new[] { "missing", "failed", "swapped", "duplicate", "stale", "extra", "changed catalog" })
     Check(fault, false, multiple: true, fault: fault);
-Check("missing supporting audit", false, audit: true, fault: "missing audit");
+foreach (var fault in new[] { "missing audit", "malformed audit", "empty audit", "failed audit" })
+    Check(fault, false, audit: true, fault: fault);
 Check("supporting audit", true, audit: true);
 
 // Each worker sees one row. Only the final check sees the evidence that can discharge the caller.
@@ -499,7 +563,7 @@ File.WriteAllText(calls, JsonSerializer.Serialize(new
         proof = name + ".lean", theorem = name + ".correct", profiles = new[] { "scalar" }
     })
 }));
-void CheckComposition(string name, bool passes, string expected)
+void CheckComposition(string name, bool passes, string expected, string? excluded = null)
 {
     var work = Path.Combine(scratch, name);
     var jobs = new ConsumerJobs(tool, root, work, revision);
@@ -507,6 +571,7 @@ void CheckComposition(string name, bool passes, string expected)
     var plan = JsonNode.Parse(File.ReadAllText(Path.Combine(work, "schedule.json")))!["catalogs"]![0]!["plan"]!;
     var digest = new string('a', 64);
     var input = Path.Combine(work, "downloads");
+    string? calleeGroup = null;
     foreach (var group in plan["groups"]!.AsArray())
     {
         string id = group!["rows"]!.AsArray().Single()!.GetValue<string>();
@@ -526,11 +591,22 @@ void CheckComposition(string name, bool passes, string expected)
             assumes = caller ? new[] { contract } : null, proves = caller ? null : contract
         };
         var directory = Directory.CreateDirectory(Path.Combine(input, "row-1-" + group["id"])).FullName;
-        File.WriteAllText(Path.Combine(directory, "results.json"), JsonSerializer.Serialize(new
+        var results = JsonSerializer.SerializeToNode(new
         {
             manifest = plan["manifest"], revision = !caller && name == "foreign callee" ? "stale" : revision,
             rows = !caller && name == "duplicate callee" ? new[] { row, row } : [row]
-        }));
+        })!;
+        if (!caller)
+        {
+            calleeGroup = group["id"]!.GetValue<string>();
+            var callee = results["rows"]![0]!;
+            if (name == "wrong row") callee["id"] = "caller/scalar/production";
+            if (name == "missing status") callee.AsObject().Remove("status");
+            if (name == "invalid timing") callee["elapsedSeconds"] = -1;
+            if (name == "malformed evidence") callee["proves"]!["token"] = "wrong type";
+        }
+        File.WriteAllText(Path.Combine(directory, "results.json"),
+            !caller && name == "truncated callee" ? "{" : results.ToJsonString());
     }
     var output = Path.Combine(work, "merged");
     var summary = Path.Combine(work, "summary.md");
@@ -544,11 +620,27 @@ void CheckComposition(string name, bool passes, string expected)
         costs["rows"]![0]!["id"]!.GetValue<string>() == "caller/scalar/production" &&
         costs["rows"]![0]!["status"]!.GetValue<string>() == expected &&
         File.ReadAllText(summary).Contains($"| caller/scalar/production | {expected} | 2.5 |"), name);
+    if (excluded is not null)
+        Expect(HasProblem(report, 1, calleeGroup, excluded) && costs["rows"]!.AsArray().Count == 1 &&
+            catalog["missing"]!.AsArray().Single()!.GetValue<string>() == "callee/scalar/production" &&
+            catalog["problems"]!.AsArray().Single()!.GetValue<string>() == "MISSING callee/scalar/production",
+            name + " excluded from composition");
+    else if (!passes)
+        Expect(costs["rows"]![1]!["status"]!.GetValue<string>() == "failed" &&
+            catalog["problems"]!.AsArray().Single()!.GetValue<string>().StartsWith("FAILED ", StringComparison.Ordinal),
+            "failed callee stays in the results");
 }
 CheckComposition("split", true, "verified-composed");
 CheckComposition("different closure", true, "verified-assuming");
-foreach (var name in new[] { "failed callee", "foreign callee", "duplicate callee" })
-    CheckComposition(name, false, "verified-assuming");
+CheckComposition("failed callee", false, "verified-assuming");
+foreach (var (name, reason) in new[]
+{
+    ("foreign callee", "Wrong revision"), ("duplicate callee", "Duplicate row"),
+    ("wrong row", "Rows do not match"), ("truncated callee", "Malformed results"),
+    ("missing status", "Malformed results"), ("invalid timing", "Malformed row"),
+    ("malformed evidence", "CLI could not read")
+})
+    CheckComposition(name, false, "verified-assuming", reason);
 
 foreach (int limit in new[] { -1, 0, 257 })
 {
