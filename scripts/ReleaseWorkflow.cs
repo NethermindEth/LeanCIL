@@ -36,7 +36,7 @@ switch (args)
     case ["pack"]:
         if (plan.Tag != Input("RELEASE_TAG") || plan.Version != Input("PACKAGE_VERSION"))
             throw new InvalidDataException("Package identity differs from the planned release.");
-        plan.CheckedFiles(assets);
+        var libraries = plan.CheckLibraries(assets);
         using (var pack = Process.Start(new ProcessStartInfo("dotnet")
         {
             ArgumentList =
@@ -48,13 +48,15 @@ switch (args)
         })!)
         {
             await pack.WaitForExitAsync();
-            return pack.ExitCode;
+            if (pack.ExitCode != 0) return pack.ExitCode;
         }
+        libraries.WithTool(packages);
+        return 0;
     case ["publish"]:
         if (!plan.Publish || plan.Tag != Input("RELEASE_TAG") || source != Input("SOURCE_KEY"))
             throw new InvalidDataException("Publication requires the planned main push or release tag.");
         using (var releases = Releases())
-            await releases.Publish(plan, Input("GITHUB_SHA"), plan.CheckedFiles(assets, packages));
+            await releases.Publish(plan, Input("GITHUB_SHA"), plan.CheckLibraries(assets).WithTool(packages));
         return 0;
     default:
         throw new ArgumentException("Expected plan, pack or publish.");
