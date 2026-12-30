@@ -313,6 +313,69 @@ void CheckImportUses()
         return text;
     }
 
+    // Loading a method address exercises the member signature without needing call arguments.
+    void DeadMember(Action<MethodReference>? edit = null)
+    {
+        using var module = ModuleDefinition.ReadModule(originalApp);
+        var body = Method(module, "Entry").Body;
+        var add = (MethodReference)body.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        edit?.Invoke(add);
+        body.Instructions.Clear();
+        var il = body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ret);
+        il.Emit(OpCodes.Ldftn, add);
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ret);
+        module.Write(app);
+    }
+
+    void CheckMemberReferences()
+    {
+        DeadMember();
+        Accept([], command: Command("Entry", false));
+        DeadMember(member =>
+            ((AssemblyNameReference)member.DeclaringType.Scope).Version = new Version(9, 0, 0, 0));
+        Reject(Command("Entry", false, "--reference", library), "Pinned assembly does not match its reference");
+
+        const string unsupported = "Unsupported unreachable external member";
+        DeadMember(member => member.HasThis = true);
+        Reject(Command("Entry", false), unsupported);
+        DeadMember(member => member.CallingConvention = MethodCallingConvention.VarArg);
+        Reject(Command("Entry", false), unsupported);
+        DeadMember(member =>
+        {
+            var owner = new GenericInstanceType(member.DeclaringType);
+            owner.GenericArguments.Add(member.Module.TypeSystem.UInt64);
+            member.DeclaringType = owner;
+        });
+        Reject(Command("Entry", false), unsupported);
+
+        const string unresolved = "Unresolved type in unreachable external signature";
+        DeadMember(member => member.Parameters[0].ParameterType = new ArrayType(member.DeclaringType));
+        Reject(Command("Entry", false), unresolved);
+        DeadMember(member => member.ReturnType = new ByReferenceType(member.DeclaringType));
+        Reject(Command("Entry", false), unresolved);
+        DeadMember(member =>
+        {
+            var other = new MethodReference("Other", member.ReturnType, member.DeclaringType);
+            other.GenericParameters.Add(new GenericParameter("T", other));
+            member.ReturnType = other.GenericParameters[0];
+        });
+        Reject(Command("Entry", false), unsupported);
+        DeadMember(member =>
+        {
+            var owner = member.DeclaringType;
+            owner.GenericParameters.Add(new GenericParameter("T", owner));
+            member.ReturnType = owner.GenericParameters[0];
+        });
+        Reject(Command("Entry", false), unresolved);
+        DeadMember(member => member.ReturnType = new FunctionPointerType { ReturnType = member.ReturnType });
+        Reject(Command("Entry", false), "Unsupported metadata signature: function pointer in a member reference");
+        Console.WriteLine("PASS dead MemberRefs check the owner, convention, pin and nested signature types");
+    }
+
     void DeadGenericCall(bool linkOther, Action<MethodDefinition, GenericInstanceMethod>? edit = null)
     {
         using var module = ModuleDefinition.ReadModule(originalApp);
@@ -370,6 +433,7 @@ void CheckImportUses()
     Accept([1, 2]);
     Calls(first: false, deadTail: true, other: false);
     Accept([]);
+    CheckMemberReferences();
 
     DeadGenericCall(linkOther: false);
     CheckMethodSpec(Accept([], command: Command("Generic", false)));

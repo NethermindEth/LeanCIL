@@ -316,12 +316,11 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
 
     static string ExternalName(MethodReference reference, bool live)
     {
-        if (!live && reference is GenericInstanceMethod generic &&
-            reference.DeclaringType.Scope is AssemblyNameReference scope &&
+        if (!live && reference.DeclaringType.Scope is AssemblyNameReference scope &&
             PinnedAssemblies.Active is { } pins && !pins.IsPlatform(scope))
         {
             pins.RejectMismatch(scope);
-            return ContractMethodMetadata.UnlinkedIdentity(generic);
+            if (reference is GenericInstanceMethod generic) return ContractMethodMetadata.UnlinkedIdentity(generic);
         }
         var definition = reference.GetElementMethod();
         return LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition);
@@ -367,6 +366,35 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         }
     }
 
+    // Only the owner can be opaque. Signature types still need the definitions read by the decoder.
+    bool DescribedSignatureType(TypeReference type, bool directParameter = false)
+    {
+        if (type is GenericParameter) return false;
+        // A function pointer has no element type. MetadataSlices rejects its signature separately.
+        if (type is FunctionPointerType) return true;
+        if (type is GenericInstanceType instance &&
+            instance.GenericArguments.Any(argument => !DescribedSignatureType(argument)))
+            return false;
+        if (type is TypeSpecification specification) return DescribedSignatureType(specification.ElementType);
+        if (type.Scope is not AssemblyNameReference scope || Pinned.Resolves(scope)) return true;
+        if (directParameter && InterfaceAssumptions.Opaque(type)) return true;
+        if (!type.IsValueType || imports is null) return false;
+        var identity = LayoutEvidence.Identity(type);
+        return imports.Bindings.Any(binding => binding.PublishedLayouts.Any(layout => layout.Identity == identity));
+    }
+
+    void CheckUnlinkedMember(MethodReference target, UnboundOperand operand)
+    {
+        if (target.HasThis || target.ExplicitThis || target.CallingConvention != MethodCallingConvention.Default ||
+            target.HasGenericParameters || target.DeclaringType is TypeSpecification)
+            throw operand.Error($"Unsupported unreachable external member: {target.FullName}\n" +
+                "  Supply a pinned reference for the declaring type or use an ordinary static member.");
+        if (!DescribedSignatureType(target.ReturnType) ||
+            target.Parameters.Any(parameter => !DescribedSignatureType(parameter.ParameterType, directParameter: true)))
+            throw operand.Error($"Unresolved type in unreachable external signature: {target.FullName}\n" +
+                "  Supply a pinned reference for the parameter or return type.");
+    }
+
     // An unreachable call has no import slot. Its token must still describe a checkable member.
     void CheckUnlinkedCalls(MethodDefinition method, IReadOnlySet<Instruction> reachable)
     {
@@ -382,6 +410,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 if (site.OpCode.Code == Code.Callvirt)
                     throw operand.Error($"Unreachable callvirt has no receiver definition: {target.FullName}\n" +
                         $"  Supply a pinned reference or an interface assumption for its owner in {scope.FullName}.");
+                if (target is not GenericInstanceMethod) CheckUnlinkedMember(target, operand);
                 unlinkedOwners.TryAdd(ReferencedAssembly(scope, target.DeclaringType.Module), operand);
                 continue;
             }

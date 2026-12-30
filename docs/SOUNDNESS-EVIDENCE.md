@@ -307,8 +307,12 @@ What `MetadataResolution` and `MetadataBinding` check:
   of an imported call is matched by scope and name, and a typed import also requires the head its
   export's signature states. An unlinked external call with no import slot names such an opaque
   owner only when its owner is the MemberRef's own TypeRef, in an assembly the extraction neither
-  pins nor carries and of which the platform table has no definition; it is checked by scope and
-  name and can only fault if it runs. A type missing from an assembly the table does describe is
+  pins nor carries and of which the platform table has no definition. Lean checks the owner's
+  scope and name. The unlinked member can only fault if it runs. An ordinary member on this
+  owner must be static with the default calling convention. Parameter and result types still
+  require definitions, including the types inside arrays and byrefs. An assumed interface
+  can appear only as a direct parameter.
+  A type missing from an assembly the table does describe is
   refused with `missingPlatformDefinition`. A call site's modified type is named by its Cecil spelling
   (`spelledModified`) and compared with the modifiers Lean reads. A `System.Runtime` primitive has only the `primitive` form: Lean
   selects it by its namespace and name columns and refuses the `System.Runtime` atom of a

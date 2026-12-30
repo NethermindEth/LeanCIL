@@ -132,6 +132,29 @@ void CheckUnreachableInterfaceCalls()
     Run(["lake", "env", "lean", checkedBody], cwd: FixturePackage(), streamOutput: true,
         progress: "Checking an unlinked getter on an opaque interface");
 
+    string[] ExternalMember(string name, Func<TypeReference, TypeReference> signature, bool result = false) =>
+        Append(name, (module, il, getter) =>
+        {
+            var other = new AssemblyNameReference("InterfaceFixture.Other", new Version(1, 0, 0, 0));
+            module.AssemblyReferences.Add(other);
+            var owner = new TypeReference("InterfaceFixture", "Library", module, other);
+            var type = signature(getter.DeclaringType);
+            var member = new MethodReference("Member", result ? type : module.TypeSystem.Void, owner);
+            if (!result) member.Parameters.Add(new ParameterDefinition(type));
+            il.Emit(OpCodes.Ldftn, member);
+            il.Emit(OpCodes.Pop);
+            il.Emit(OpCodes.Ldc_I4_0);
+        });
+
+    Run(ExternalMember("OpaqueParameter", type => type));
+    Run([.. cli, "check", destination]);
+    Run(["lake", "env", "lean", Path.Combine(destination, "Extracted.lean")], cwd: FixturePackage(),
+        streamOutput: true, progress: "Checking an unlinked static member with an opaque parameter");
+    const string unresolved = "Unresolved type in unreachable external signature";
+    Reject(ExternalMember("OpaqueResult", type => type, result: true), unresolved);
+    Reject(ExternalMember("OpaqueArray", type => new ArrayType(type)), unresolved);
+    Reject(ExternalMember("OpaqueByRef", type => new ByReferenceType(type)), unresolved);
+
     Reject(Extract(method, destination, effectOption, enabledMember),
         "No assumed interface contract names System.Int32 " + sizeMember);
     Reject(Append("WrongType", (module, il, getter) =>
