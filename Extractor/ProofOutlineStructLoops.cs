@@ -7,6 +7,10 @@ namespace Nethermind.LeanCIL;
 
 internal static partial class ProofOutline
 {
+    [GeneratedRegex(@"\A(?:(?:added|loaded|stepped|memory|written|confined|held|formed|wellFormed|changed|" +
+        @"confinedTotal|branch|normalized)\d+|(?:kept|owned)\d+Field\d+)\z")]
+    private static partial Regex ReceiverFact { get; }
+
     /// <summary>A scalar field kept across iterations of a receiver loop.</summary>
     sealed record ReceiverField(string Name, string ReadName, string OwnedName, int Offset, bool Written)
     {
@@ -297,7 +301,6 @@ internal static partial class ProofOutline
             throw Unsupported("A receiver loop path has no return or continuing head");
         }
 
-        /// <summary>A user name outside the numbered path-fact names emitted by the walk.</summary>
         void NormalizeFacts(ReceiverPath path, string condition, string indent)
         {
             if (!path.Written) return;
@@ -310,10 +313,8 @@ internal static partial class ProofOutline
             }
         }
 
-        static string SafeName(string name) => Regex.IsMatch(name,
-            @"\A(?:(?:added|loaded|stepped|memory|written|confined|held|formed|wellFormed|changed|" +
-            @"confinedTotal|branch|normalized)\d+|" +
-            @"(?:kept|owned)\d+Field\d+)\z") ? name + "Argument" : name;
+        /// <summary>A user name outside the numbered path-fact names emitted by the walk.</summary>
+        static string SafeName(string name) => ReceiverFact.IsMatch(name) ? name + "Argument" : name;
 
         void Access(ReceiverPath path, ReceiverField field, string? value, string indent)
         {

@@ -172,6 +172,12 @@ internal static partial class ProofOutline
     /// <summary>What an evaluated operation does to the walk.</summary>
     enum Event { Continue, Branch, Call, Return, Stop }
 
+    [GeneratedRegex(@"(?<![.\w])[A-Za-z_]\w*\b")]
+    private static partial Regex HeaderName { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z_][\w.]*\z")]
+    private static partial Regex IndexName { get; }
+
     sealed class LoopOutline(Extraction extraction, Specification spec, Body body,
         IReadOnlyList<(int Head, int Latch)> loops, Names names)
     {
@@ -723,8 +729,8 @@ internal static partial class ProofOutline
             }
         }
 
-        static string Variable(string name) => Regex.IsMatch(name, @"\A[A-Za-z][A-Za-z0-9_]*\z") &&
-            !Reserved.Contains(name) ? name : "argument";
+        static string Variable(string name) =>
+            VariableName.IsMatch(name) && !Reserved.Contains(name) ? name : "argument";
 
         IEnumerable<(string Name, string Type)> EntryBinders =>
             (spec.Symbolic ? new[] { ("memory", "Memory") } : [])
@@ -841,8 +847,8 @@ internal static partial class ProofOutline
             // A destructured array reaches the head only through its length.
             var candidates = spec.Parameters.Select(parameter => Indexed.Contains(parameter)
                 ? (Name: parameter.Name + "Length", Lean: "Nat") : (parameter.Name, parameter.Lean)).ToArray();
-            headerParameters[active] = candidates.Where(candidate => stack.Any(item =>
-                Regex.IsMatch(item, $@"(?<![.\w]){candidate.Name}\b"))).Select(candidate => candidate.Name).ToList();
+            headerParameters[active] = candidates.Select(candidate => candidate.Name)
+                .Where(name => stack.Any(item => Mentions(HeaderName, item, name))).ToList();
             var binders = (spec.Symbolic ? new[] { "(memory : Memory)" } : [])
                 .Concat(Grouped(candidates.Where(candidate => headerParameters[active].Contains(candidate.Name))))
                 .Concat(Writes ? [$"(written : {Footprint})"] : [])
@@ -885,11 +891,7 @@ internal static partial class ProofOutline
         }
 
         /// <summary>The word an unsigned `width`-byte field holding `term` loads as.</summary>
-        static string NarrowRead(string term, int width)
-        {
-            var operand = Regex.IsMatch(term, @"\A[\w.]+\z") ? term : $"({term})";
-            return $"({operand}.setWidth {8 * width}).setWidth 32";
-        }
+        static string NarrowRead(string term, int width) => $"({Operand(term)}.setWidth {8 * width}).setWidth 32";
 
         /// <summary>A value the outline cannot write as a term, named for the hole that meets it.</summary>
         static string Unnamed(Value value) => value switch
@@ -1412,7 +1414,7 @@ internal static partial class ProofOutline
                 return;
             }
             // The liveness hole names the loop head's memory, which a call or a store replaces.
-            if (!Regex.IsMatch(term, @"\A[A-Za-z][A-Za-z0-9_]*\z") || state.Called || state.Moved)
+            if (!VariableName.IsMatch(term) || state.Called || state.Moved)
             {
                 Hole(lean, indent, state,
                     $"the null test at {Location(state.Pc)} of an object the outline cannot name");
@@ -1760,7 +1762,7 @@ internal static partial class ProofOutline
         }
 
         /// <summary>An index term as `toNat` and `element` read it: a name, or a word ascribed its type.</summary>
-        static string IndexTerm(string term) => Regex.IsMatch(term, @"\A[A-Za-z_][\w.]*\z") ? term : $"({term} : W32)";
+        static string IndexTerm(string term) => IndexName.IsMatch(term) ? term : $"({term} : W32)";
 
         /// <summary>Load element `index` of a read-only array at the iteration's first memory, its bound left to
         /// the author's definitions; adds the facts that step `ldelem` to `facts` and returns the loaded term.
@@ -1832,7 +1834,7 @@ internal static partial class ProofOutline
         string ElementSlot(AddedReference added, List<string> facts, bool caller = false)
         {
             var name = added.Base;
-            var index = Regex.IsMatch(added.Index, @"\A[A-Za-z_][\w.]*\z") ? added.Index : $"({added.Index} : W32)";
+            var index = IndexTerm(added.Index);
             var element = $"{name}.element {added.Width} {index}.toNat";
             var lean = current!;
             var indent = currentIndent;

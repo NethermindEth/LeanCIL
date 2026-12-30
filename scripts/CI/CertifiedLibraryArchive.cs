@@ -5,8 +5,11 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 /// <summary>Transports the complete certified library without trusting archive paths or embedded digests.</summary>
-static class CertifiedLibraryArchive
+static partial class CertifiedLibraryArchive
 {
+    [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
+    private static partial Regex ProducerDigest { get; }
+
     public const string FileName = "certified-library.tar.zst";
 
     public static string Digest(string path)
@@ -17,7 +20,7 @@ static class CertifiedLibraryArchive
 
     static void RequireDigest(string path, string expected)
     {
-        if (!Regex.IsMatch(expected, "^[0-9a-f]{64}$") || Digest(path) != expected)
+        if (!ProducerDigest.IsMatch(expected) || Digest(path) != expected)
             throw new InvalidDataException("Certified library digest mismatch: " + path);
     }
 
@@ -127,8 +130,7 @@ static class CertifiedLibraryArchive
     /// <summary>Consumer workers always require a packed archive and both producer digests.</summary>
     public static void RestoreRequired(string download, string destination, string manifest, string archive)
     {
-        const string digest = @"\A[0-9a-f]{64}\z";
-        if (!Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest))
+        if (!ProducerDigest.IsMatch(manifest) || !ProducerDigest.IsMatch(archive))
             throw new InvalidDataException("Expected both producer digests.");
         Restore(download, destination, manifest, archive);
     }

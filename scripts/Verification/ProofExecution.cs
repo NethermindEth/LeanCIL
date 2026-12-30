@@ -7,6 +7,12 @@ using System.Text.RegularExpressions;
 // Binding schemas, verification reports, proof checking and observer source relocation.
 partial class Program
 {
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_.]*\z")]
+    internal static partial Regex TheoremNamePattern { get; }
+
+    [GeneratedRegex(@"^import\s+([A-Za-z_][A-Za-z0-9_.]*)", RegexOptions.Multiline)]
+    private static partial Regex SupportImportPattern { get; }
+
     // Keeps the `#check` and `#print axioms` text shape that statement display reads; no decision reads it.
     static string AuditText(AuditedTheorem audited) => (audited.statement is null ? "" : audited.statement + "\n") +
         (audited.axioms is not { Length: > 0 } axioms ? $"'{audited.name}' does not depend on any axioms"
@@ -643,7 +649,7 @@ partial class Program
         proof = Path.GetFullPath(proof);
         output = Path.GetFullPath(output);
 
-        if (!Regex.IsMatch(theorem, @"\A[A-Za-z_][A-Za-z0-9_.]*\z"))
+        if (!TheoremNamePattern.IsMatch(theorem))
             throw new ArgumentException("Invalid theorem name");
 
         Directory.CreateDirectory(output);
@@ -738,7 +744,7 @@ partial class Program
         }
         RequireReplayedImports(closureRoots ?? []);
         HashSet<string> importSourceNames = extraction.Sources.Keys.ToHashSet(StringComparer.Ordinal);
-        var support = Regex.Matches(proofSource, @"^import\s+([A-Za-z_][A-Za-z0-9_.]*)", RegexOptions.Multiline)
+        var support = SupportImportPattern.Matches(proofSource)
             .Select(m => m.Groups[1].Value)
             .Where(n => n is not ("Extracted" or "ExtractedSymbols") && !SelectionModules.Is(n) &&
                 !importSourceNames.Contains(n) && n.Split('.')[0] is not ("Init" or "Lean" or "Std")).ToArray();

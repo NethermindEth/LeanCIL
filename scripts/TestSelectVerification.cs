@@ -32,6 +32,17 @@ void Test(string name, Action action)
     Console.WriteLine("PASS " + name);
 }
 
+Test("proof path placeholders match only within a single path segment", () =>
+{
+    const string glob = "Examples/Proofs/*/A.*?*B.lean";
+    Require(VerificationSelection.MatchesProofPath(glob, "Examples/Proofs/X/A.?B.lean"), "empty matches");
+    Require(VerificationSelection.MatchesProofPath(glob, "Examples/Proofs/X/A.a?bB.lean"), "multiple matches");
+    Require(!VerificationSelection.MatchesProofPath(glob, "Examples/Proofs/X/Y/A.?B.lean"), "extra directory");
+    Require(!VerificationSelection.MatchesProofPath(glob, "Examples/Proofs/X/A.0B.lean"), "literal question mark");
+    Require(!VerificationSelection.MatchesProofPath(glob, "Examples/Proofs/X/AX?B.lean"), "literal dot");
+    Require(!VerificationSelection.MatchesProofPath("ab*bc", "abc"), "overlapping literals");
+    Require(!VerificationSelection.MatchesProofPath("A**B", "ab"), "case-sensitive literals");
+});
 Test("each Lean test is built by the test library or supplied to a suite", () =>
 {
     var files = Directory.EnumerateFiles(Path.Combine(root, "Tests"), "*.lean", SearchOption.AllDirectories)

@@ -4,8 +4,11 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 /// <summary>Reads workflow inputs and producer metadata from the repository running this workflow.</summary>
-internal sealed class ActionsApi(string repository, string token, HttpClient client)
+internal sealed partial class ActionsApi(string repository, string token, HttpClient client)
 {
+    [GeneratedRegex(@"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z")]
+    internal static partial Regex RepositoryName { get; }
+
     static readonly Uri Origin = new("https://api.github.com/");
     static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
@@ -41,7 +44,7 @@ internal sealed class ActionsApi(string repository, string token, HttpClient cli
     string Fetch(string path, bool actionsOnly, bool download = false, string? destination = null)
     {
         var prefix = $"repos/{repository}/" + (actionsOnly ? "actions/" : "");
-        if (!Regex.IsMatch(repository, @"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z") ||
+        if (!RepositoryName.IsMatch(repository) ||
             !path.StartsWith(prefix, StringComparison.Ordinal) || !Uri.TryCreate(Origin, path, out var endpoint) ||
             !endpoint.AbsolutePath.StartsWith("/" + prefix, StringComparison.Ordinal))
             throw new InvalidOperationException("Expected an API endpoint in the caller repository.");

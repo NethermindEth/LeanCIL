@@ -85,6 +85,12 @@ internal static partial class ProofOutline
     /// <summary>The comment that starts every hole the outline could not step, so it can be found.</summary>
     const string NotOutlined = "not outlined: ";
 
+    [GeneratedRegex(@"(?<![`\w])sorry(?![`\w])")]
+    private static partial Regex SorryToken { get; }
+
+    [GeneratedRegex("-- " + NotOutlined)]
+    private static partial Regex UnoutlinedPath { get; }
+
     static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
     {
         "at", "by", "do", "else", "end", "fun", "from", "have", "if", "in", "let", "match", "then", "with",
@@ -163,8 +169,8 @@ internal static partial class ProofOutline
                 string.Join(", ", loops.Select(loop => Location(method, loop.Latch))) + ", one inside another; " +
                 "new-proof chains loops in sequence only");
         source = $"import {module}\n" + source;
-        var holes = Regex.Matches(source, @"(?<![`\w])sorry(?![`\w])").Count;
-        var paths = Regex.Matches(source, "-- " + NotOutlined).Count;
+        var holes = SorryToken.Count(source);
+        var paths = UnoutlinedPath.Count(source);
         return new(method.FullName, source, holes - paths, paths);
     }
 
@@ -346,9 +352,8 @@ internal static partial class ProofOutline
                     .Select(named => (parameter.Name, Entry: $"{named.Lean}.entry {parameter.Name}"))).ToArray();
             // A binder the list does not name is `_`, so the definition elaborates without warnings.
             var binders = references ? Binders
-                : Binders.Select(binder => entries.Any(entry =>
-                    Regex.IsMatch(entry.Entry, $@"(?<![\w.]){binder.Name}(?!\w)")) || spans.Contains(binder.Name)
-                    ? binder : ("_", binder.Type));
+                : Binders.Select(binder => entries.Any(entry => MentionsParameter(entry.Entry, binder.Name))
+                    || spans.Contains(binder.Name) ? binder : ("_", binder.Type));
             lean.Wrapped("def footprint", Grouped(binders), ": List (Reference × Nat) :=");
             if (references) lean.Line($"  sorry -- caller memory the {writer} may write");
             else lean.Line("  " + string.Join(" ++ ", (entries.Length > 0 || spans.Length == 0
@@ -938,12 +943,28 @@ internal static partial class ProofOutline
         internal string Claim(string? wanted, string fallback)
         {
             // A parameter named like a generated hypothesis would be captured by the names the proof introduces.
-            var name = Regex.IsMatch(wanted ?? "", @"\A[A-Za-z][A-Za-z0-9_]*\z") && !Generated.IsMatch(wanted!)
-                ? wanted! : fallback;
+            var name = wanted is not null && VariableName.IsMatch(wanted) && !Generated.IsMatch(wanted)
+                ? wanted : fallback;
             var candidate = name;
             for (var suffix = 1; !used.Add(candidate); suffix++) candidate = name + suffix;
             return candidate;
         }
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]*\z")]
+    private static partial Regex VariableName { get; }
+
+    [GeneratedRegex(@"(?<![\w.])[A-Za-z_]\w*(?!\w)")]
+    private static partial Regex UnqualifiedName { get; }
+
+    /// <summary>A whole identifier names a parameter unless a dot qualifies it as a field.</summary>
+    internal static bool MentionsParameter(string term, string name) => Mentions(UnqualifiedName, term, name);
+
+    static bool Mentions(Regex pattern, string term, string name)
+    {
+        foreach (var match in pattern.EnumerateMatches(term))
+            if (term.AsSpan(match.Index, match.Length).SequenceEqual(name)) return true;
+        return false;
     }
 
     /// <summary>The numbered hypotheses and memories an outline's proof introduces after each store, call and

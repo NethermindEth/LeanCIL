@@ -87,6 +87,16 @@ Test("the trusted digest is the single one the prepare job printed", () =>
     Require(CertifiedLibraryDonor.Digest(Line(Digest) + Line(Other)) is null, "Conflicting digests must not donate");
     Require(CertifiedLibraryDonor.Digest("build failed\n") is null, "A log without a digest must not donate");
     Require(CertifiedLibraryDonor.Digest(Line(Digest[..63])) is null, "A truncated digest must not donate");
+    Require(CertifiedLibraryDonor.Digest(Line("a" + Digest)) is null, "An overlong digest must not donate");
+    var producer = CertifiedLibraryDonor.Library with { DigestLine = "release.+[1]: " };
+    Require(CertifiedLibraryDonor.Digest("timestamp " + producer.DigestLine + Digest + " \r\n", producer) == Digest,
+        "A custom digest prefix must match literally");
+    Require(CertifiedLibraryDonor.Digest("release 1: " + Digest, producer) is null, "Lookalike prefix");
+    var archive = CertifiedLibraryDonor.ArchiveDigestLine;
+    Require(CertifiedLibraryDonor.ArchiveDigest("timestamp " + archive + Digest + " \r\n") == Digest,
+        "Archive digest with log metadata");
+    Require(CertifiedLibraryDonor.ArchiveDigest(archive.Replace("archive", "archived") + Digest) is null,
+        "A lookalike archive prefix must not supply a digest");
 });
 Test("merged PR donors require exact trees and same-repository merge provenance", () =>
 {
@@ -173,7 +183,7 @@ Test("recent fallback admits only bounded successful main pushes from this repos
     {
         Run(1, branch: "feature"), Run(1, source: "fork/repo"), Run(1, trigger: "pull_request"),
         Run(1, status: "in_progress"), Run(1, conclusion: "failure"), Run(1, conclusion: null),
-        Run(1, head: "abc123"), Run(1, head: new string('z', 40)), Run(0)
+        Run(1, head: "abc123"), Run(1, head: new string('z', 40)), Run(1, head: new string('a', 40) + "\n"), Run(0)
     })
         Require(!CertifiedLibraryDonor.RecentMainRuns(Listing(invalid), "owner/repo", 10).Any(),
             "Ineligible main fallback was accepted: " + invalid);

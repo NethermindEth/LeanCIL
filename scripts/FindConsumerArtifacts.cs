@@ -8,11 +8,11 @@ using System.Text.RegularExpressions;
 
 static string Input(string name) => Environment.GetEnvironmentVariable(name) ?? "";
 var repository = Input("GITHUB_REPOSITORY");
-if (!Regex.IsMatch(repository, @"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z"))
+if (!ActionsApi.RepositoryName.IsMatch(repository))
     throw new InvalidDataException("Invalid caller repository.");
 var current = long.Parse(Input("GITHUB_RUN_ID"));
 var revision = Input("LEANCIL_REVISION");
-if (!Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z")) throw new InvalidDataException("Missing verifier commit.");
+if (!VerifierCommit.IsMatch(revision)) throw new InvalidDataException("Missing verifier commit.");
 var key = ConsumerArtifacts.Key(revision, File.ReadAllText("lean-toolchain"));
 using var client = ActionsApi.CreateClient();
 var actions = new ActionsApi(repository, Input("GH_TOKEN"), client);
@@ -48,3 +48,9 @@ if (sources?.Support is { } support)
         $"support-sha256={string.Join(',', support.Digests)}\n");
 }
 else if (reuse && !fresh) Console.WriteLine("No matching support from main.");
+
+partial class Program
+{
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex VerifierCommit { get; }
+}

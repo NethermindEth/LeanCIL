@@ -23,15 +23,13 @@ Directory.CreateDirectory(directory);
 var leanPath = directory + Path.PathSeparator + At(".lake/build/lib/lean");
 var checker = Path.Combine(Run(["lean", "--print-prefix"]).Trim(), "bin",
     OperatingSystem.IsWindows() ? "leanchecker.exe" : "leanchecker");
-var declaration = new Regex(@"def (externalIdentity\d+)Bytes : ByteArray := ⟨#\[([^\]]*)\]⟩" +
-    @"[\s\S]*?#print axioms \1_eq");
 var measurements = new List<object>();
 foreach (var (input, index) in args.Select((input, index) => (Path.GetFullPath(input), index)))
 {
     var baseline = File.ReadAllText(input);
     var emitter = new ExternalIdentityEvidence();
     var count = 0;
-    var updated = declaration.Replace(baseline, match =>
+    var updated = ExternalDeclaration.Replace(baseline, match =>
     {
         var bytes = match.Groups[2].Value.Split(", ", StringSplitOptions.RemoveEmptyEntries)
             .Select(byte.Parse).ToArray();
@@ -70,3 +68,10 @@ foreach (var (input, index) in args.Select((input, index) => (Path.GetFullPath(i
 }
 File.WriteAllText(Path.Combine(directory, "timings.json"),
     JsonSerializer.Serialize(measurements, new JsonSerializerOptions { WriteIndented = true }));
+
+partial class Program
+{
+    [GeneratedRegex(@"def (externalIdentity\d+)Bytes : ByteArray := ⟨#\[([^\]]*)\]⟩" +
+        @"[\s\S]*?#print axioms \1_eq")]
+    private static partial Regex ExternalDeclaration { get; }
+}

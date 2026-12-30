@@ -235,7 +235,7 @@ partial class Program
     internal static void ValidateTemplateValue(string owner, string kind, string name, TemplateValue? value,
         bool allowReserved = false)
     {
-        if (value is null || !Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*\z") ||
+        if (value is null || !SimpleIdentifierPattern.IsMatch(name) ||
             (!allowReserved && HandwrittenKeys.Contains(name)))
             throw new InvalidDataException($"{owner}: {kind} variable {name} needs an identifier name, " +
                 "other than proof or theorem, and a string or list-of-objects value.");
@@ -274,7 +274,7 @@ partial class Program
         {
             if (values is null) throw new InvalidDataException($"{owner}: a {kind} is null.");
             foreach (var (name, value) in values)
-                if (value is null || !Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*\z") ||
+                if (value is null || !SimpleIdentifierPattern.IsMatch(name) ||
                     (!handwritten && HandwrittenKeys.Contains(name)))
                     throw new InvalidDataException($"{owner}: {kind} variable {name} needs an identifier name, " +
                         "other than proof or theorem, and a string value.");
@@ -741,6 +741,9 @@ partial class Program
         }
         return Walk(ParseTemplate(text));
     }
+
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
+    private static partial Regex SimpleIdentifierPattern { get; }
 
     [GeneratedRegex(@"@end for@|@for\s[^@\r\n]*@|@([A-Za-z_][A-Za-z0-9_]*)@")]
     private static partial Regex TemplateToken { get; }

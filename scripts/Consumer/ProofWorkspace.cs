@@ -1,8 +1,12 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Nethermind.LeanCIL;
 
 partial class Program
 {
+    [GeneratedRegex(@"\A-- Generated from the portable PDB with SHA-256 [0-9a-f]+\.")]
+    private static partial Regex SymbolHeader { get; }
+
     /// <summary>A request to refresh the editor extraction of the Lake package `ProofRoot` holding `Proof`.</summary>
     sealed record WorkspaceSettings(string Assembly, string Method, string Profile, string Proof, string ProofRoot,
         string? AssemblyIdentity, string[] InitializedTypes, string? Theorem, bool CreatedPackage);
@@ -60,7 +64,7 @@ partial class Program
         if (profile.StartsWith('@')) profile = "@" + Path.GetFullPath(profile[1..]);
         var theorem = options.GetValueOrDefault("--theorem");
         if (theorem is not null &&
-            !System.Text.RegularExpressions.Regex.IsMatch(theorem, @"\A[A-Za-z_][A-Za-z0-9_.]*\z"))
+            !TheoremNamePattern.IsMatch(theorem))
             throw new ArgumentException("Invalid theorem name: " + theorem);
         proof = Path.GetFullPath(proof);
         if (!File.Exists(proof)) throw new FileNotFoundException("Proof file not found: " + proof);
@@ -285,8 +289,8 @@ partial class Program
     /// The editor's copy of PDB names: the extraction's `Symbols.lean` without the PDB hash in its first line, so
     /// a rebuild that moves no line of this method leaves the module and its importers unbuilt.
     /// </summary>
-    static string EditorSymbols(string symbols) => System.Text.RegularExpressions.Regex.Replace(symbols,
-        @"\A-- Generated from the portable PDB with SHA-256 [0-9a-f]+\.", "-- Generated from the portable PDB.");
+    static string EditorSymbols(string symbols) =>
+        SymbolHeader.Replace(symbols, "-- Generated from the portable PDB.");
 
     /// <summary>Whether the editor modules of `key` differ from the extraction in `extraction`.</summary>
     static bool EditorModulesDiffer(string editor, string key, string extraction)

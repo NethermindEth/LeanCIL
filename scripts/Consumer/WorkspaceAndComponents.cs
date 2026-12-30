@@ -4,6 +4,26 @@ using System.Text.RegularExpressions;
 // Consumer workspace snapshots, dependency cloning and extraction component splitting.
 partial class Program
 {
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_-]*\z")]
+    private static partial Regex LakePackageName { get; }
+
+    [GeneratedRegex(@"\A[0-9a-fA-F]{40}\z")]
+    private static partial Regex LakeRevision { get; }
+
+    [GeneratedRegex(@"(?m)^def method[0-9]+Signature : String := ")]
+    private static partial Regex ComponentSignature { get; }
+
+    [GeneratedRegex(@"(?m)^theorem method([0-9]+)_" +
+        @"(?:coverage|shape|declared|division|opaque|object_operands)_validated[^\r\n]*\r?\n")]
+    private static partial Regex ComponentValidation { get; }
+
+    [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*")]
+    private static partial Regex ComponentToken { get; }
+
+    [GeneratedRegex(@"(?m)^(?:@\[[^\r\n]*\]\s+)?" +
+        @"(?:def|theorem|cil_decoded_method|cil_evaluated) ([A-Za-z_][A-Za-z0-9_]*)")]
+    private static partial Regex ComponentDeclaration { get; }
+
     /// <summary>A Lake dependency of a consumer package: a git checkout pinned by a full revision.</summary>
     sealed record ConsumerDependency(string Name, string Directory, string Source, string Revision, string Url);
     ConsumerDependency[]? fullBundleDependencies { get; init; }
@@ -56,7 +76,7 @@ partial class Program
             var name = package.GetProperty("name").GetString()!;
             var revision = package.TryGetProperty("rev", out var rev) ? rev.GetString() ?? "" : "";
             if (package.GetProperty("type").GetString() != "git" ||
-                !Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_-]*\z") || !Regex.IsMatch(revision, @"\A[0-9a-fA-F]{40}\z"))
+                !LakePackageName.IsMatch(name) || !LakeRevision.IsMatch(revision))
                 throw new InvalidDataException("Consumer dependencies must be git packages pinned by a full revision in lake-manifest.json.");
             // Lake follows a linked packages directory, which several packages may share.
             var directory = Within(Path.Join(Path.GetFullPath(root), ".lake", "packages"), name);
@@ -558,7 +578,7 @@ partial class Program
 
     /// <summary>The first whole-program declaration of an extraction: its local or specialized method table.</summary>
     [GeneratedRegex(@"(?m)^def (?:localMethods|specializedMethods) :")]
-    private static partial Regex AggregateStart();
+    private static partial Regex AggregateStart { get; }
 
     // Components keep the extraction's own recursion depth, which follows its longest method;
     // a fixed depth would reject bodies the complete extraction compiles.
@@ -569,18 +589,16 @@ partial class Program
     // declaration and the aggregate certificate against the complete program.
     static ExtractionComponents SplitExtractionComponents(string source)
     {
-        var methods = Regex.Matches(source, @"(?m)^def method[0-9]+Signature : String := ");
+        var methods = ComponentSignature.Matches(source);
         // A bound package's whole-program data starts at its local methods, which precede its specialized methods.
-        var aggregate = AggregateStart().Match(source) is { Success: true } start ? start.Index : -1;
+        var aggregate = AggregateStart.Match(source) is { Success: true } start ? start.Index : -1;
         var context = ExtractionComponentContext(source);
         if (methods.Count < 2 || aggregate <= methods[^1].Index)
             return new(ContentKey(source), source, new(StringComparer.Ordinal));
-        var localValidation = new Regex(@"(?m)^theorem method([0-9]+)_" +
-            @"(?:coverage|shape|declared|division|opaque|object_operands)_validated[^\r\n]*\r?\n");
         var tail = source[aggregate..];
-        var validations = localValidation.Matches(tail).GroupBy(match => int.Parse(match.Groups[1].Value))
+        var validations = ComponentValidation.Matches(tail).GroupBy(match => int.Parse(match.Groups[1].Value))
             .ToDictionary(group => group.Key, group => string.Concat(group.Select(match => match.Value)));
-        tail = localValidation.Replace(tail, "");
+        tail = ComponentValidation.Replace(tail, "");
         var sources = new Dictionary<string, string>(StringComparer.Ordinal);
         string Component(string text)
         {
@@ -597,7 +615,7 @@ partial class Program
             var body = source[methods[index].Index..end] + validations.GetValueOrDefault(index, "");
             // Extra dependencies from literal text are conservative. Missing dependencies
             // cannot authorize a certificate: compilation and kernel replay remain mandatory.
-            var tokens = Regex.Matches(body, @"[A-Za-z_][A-Za-z0-9_]*")
+            var tokens = ComponentToken.Matches(body)
                 .Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
             var imports = tokens.Select(token => declarations.GetValueOrDefault(token, -1))
                 .Where(declaration => declaration >= 0).Distinct().Order()
@@ -606,8 +624,7 @@ partial class Program
                 "\n\n" + context + body + "\nend Extracted\n");
             modules.Add(name);
             // Decoded and evaluated definitions are declared by their commands, so components naming them import them.
-            foreach (Match declaration in Regex.Matches(body,
-                @"(?m)^(?:@\[[^\r\n]*\]\s+)?(?:def|theorem|cil_decoded_method|cil_evaluated) ([A-Za-z_][A-Za-z0-9_]*)"))
+            foreach (Match declaration in ComponentDeclaration.Matches(body))
                 declarations.Add(declaration.Groups[1].Value, modules.Count - 1);
         }
         return new(ContentKey(source), string.Join("\n", modules.Select(module => "import " + module)) +

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 // Certified consumer module fingerprints and support-cache manifests.
 partial class Program
@@ -101,7 +100,7 @@ partial class Program
                 module.Raw is null || module.Canonical is null || !module.Raw.ContainsKey(".olean") ||
                 !module.Raw.Keys.SequenceEqual(module.Canonical.Keys) || module.Raw.Keys.Any(part =>
                     part is not (".olean" or ".olean.server" or ".olean.private")) ||
-                module.Raw.Values.Concat(module.Canonical.Values).Any(hash => !Regex.IsMatch(hash, "^[0-9a-f]{64}$"))))
+                module.Raw.Values.Concat(module.Canonical.Values).Any(hash => !Sha256Pattern.IsMatch(hash))))
             throw new InvalidDataException("Invalid certified library fingerprint metadata.");
         return modules.Where(pair => manifest.Modules.TryGetValue(pair.Key, out var fingerprint) &&
                 Same(fingerprint.Raw, ConsumerModuleParts(pair.Value)))
@@ -130,7 +129,7 @@ partial class Program
             var parts = JsonSerializer.Deserialize<SortedDictionary<string, string>>(
                 File.ReadAllText(Path.Combine(directory, "fingerprints.json")));
             if (parts is null || !parts.Keys.SequenceEqual(raw.Keys) ||
-                !parts.Values.All(value => Regex.IsMatch(value, "^[0-9a-f]{64}$"))) return null;
+                !parts.Values.All(value => Sha256Pattern.IsMatch(value))) return null;
             TouchEntry(Path.Combine(SuccessCacheRoot, key));
             return parts;
         }

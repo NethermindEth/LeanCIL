@@ -156,7 +156,10 @@ internal static partial class ProofOutline
         };
     }
 
-    static string Operand(string term) => Regex.IsMatch(term, @"\A[\w.]+\z") ? term : $"({term})";
+    [GeneratedRegex(@"\A[\w.]+\z")]
+    private static partial Regex AtomicOperand { get; }
+
+    static string Operand(string term) => AtomicOperand.IsMatch(term) ? term : $"({term})";
 
     /// <summary>The fact under which a checked operation of `bits`-bit words does not overflow.</summary>
     static string Fits(string operation, bool signed, string left, string right, string symbol, int bits)

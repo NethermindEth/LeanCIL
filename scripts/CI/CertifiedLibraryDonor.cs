@@ -6,8 +6,17 @@ using System.Text.RegularExpressions;
 /// Chooses a certified library that an earlier CI run already built. Only runs whose code is
 /// trusted may donate, and the trusted digest comes from that run's job log, never the artifact.
 /// </summary>
-static class CertifiedLibraryDonor
+static partial class CertifiedLibraryDonor
 {
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex CommitPattern { get; }
+
+    [GeneratedRegex(@"([0-9a-f]{64})\s*$", RegexOptions.Multiline)]
+    private static partial Regex DigestSuffix { get; }
+
+    [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
+    private static partial Regex ArchiveHash { get; }
+
     /// <summary>A producer artifact authenticated by the digest printed in its job log.</summary>
     public sealed record Selection(long Run, long Artifact, string Digest, string? ArchiveDigest = null);
 
@@ -90,7 +99,8 @@ static class CertifiedLibraryDonor
         try
         {
             var head = run.GetProperty("head_sha").GetString() ?? "";
-            if (!IsCommit(head) || !SameRepository(run.GetProperty("head_repository"), repository)) return false;
+            if (!CommitPattern.IsMatch(head) || !SameRepository(run.GetProperty("head_repository"), repository))
+                return false;
             var trigger = run.GetProperty("event").GetString();
             if (trigger == "push")
                 return run.GetProperty("head_branch").GetString() == "main" && OnMain(head, api);
@@ -103,12 +113,12 @@ static class CertifiedLibraryDonor
             if (pull.GetProperty("base").GetProperty("ref").GetString() != "main" ||
                 !PullRepository(pull.GetProperty("base"), repository) ||
                 !PullRepository(pull.GetProperty("head"), repository) ||
-                pull.GetProperty("head").GetProperty("sha").GetString() != head || !IsCommit(baseCommit))
+                pull.GetProperty("head").GetProperty("sha").GetString() != head || !CommitPattern.IsMatch(baseCommit))
                 return false;
             // The run built the head merged into its base; the head's own commits decide its producer code.
             var mergeBase = api($"compare/{baseCommit}...{head}").GetProperty("merge_base_commit")
                 .GetProperty("sha").GetString() ?? "";
-            if (!IsCommit(mergeBase) || !OnMain(mergeBase, api)) return false;
+            if (!CommitPattern.IsMatch(mergeBase) || !OnMain(mergeBase, api)) return false;
             var trees = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             return ProducerPaths.All(path => ProducerObject(mergeBase, path, api, trees) ==
                 ProducerObject(head, path, api, trees));
@@ -121,8 +131,6 @@ static class CertifiedLibraryDonor
         }
     }
 
-    static bool IsCommit(string sha) => Regex.IsMatch(sha, "^[0-9a-f]{40}$");
-
     /// <summary>A PR side's repository, which run metadata names only by its API URL.</summary>
     static bool PullRepository(JsonElement side, string repository) =>
         string.Equals(side.GetProperty("repo").GetProperty("url").GetString(),
@@ -133,7 +141,7 @@ static class CertifiedLibraryDonor
     {
         var reference = api("git/ref/heads/main");
         var main = reference.GetProperty("object").GetProperty("sha").GetString() ?? "";
-        return reference.GetProperty("ref").GetString() == "refs/heads/main" && IsCommit(main) &&
+        return reference.GetProperty("ref").GetString() == "refs/heads/main" && CommitPattern.IsMatch(main) &&
             api($"compare/{main}...{commit}").GetProperty("status").GetString() is "identical" or "behind";
     }
 
@@ -145,7 +153,7 @@ static class CertifiedLibraryDonor
         string sha = described.GetProperty("tree").GetProperty("sha").GetString() ?? "", kind = "tree";
         foreach (var component in path.Split('/'))
         {
-            if (!Regex.IsMatch(sha, "^[0-9a-f]{40}$") || kind != "tree")
+            if (!CommitPattern.IsMatch(sha) || kind != "tree")
                 throw new FormatException("Invalid producer tree " + sha);
             if (!trees.TryGetValue(sha, out var listing)) trees[sha] = listing = api("git/trees/" + sha);
             // A truncated listing could omit the entry, which would read as absent.
@@ -157,7 +165,7 @@ static class CertifiedLibraryDonor
             sha = entry[0].GetProperty("sha").GetString() ?? "";
             kind = entry[0].GetProperty("type").GetString() ?? "";
         }
-        if (!Regex.IsMatch(sha, "^[0-9a-f]{40}$")) throw new FormatException("Invalid tree entry " + sha);
+        if (!CommitPattern.IsMatch(sha)) throw new FormatException("Invalid tree entry " + sha);
         return kind + " " + sha;
     }
 
@@ -182,7 +190,7 @@ static class CertifiedLibraryDonor
                 run.GetProperty("status").GetString() == "completed" &&
                 run.GetProperty("conclusion").GetString() == "success" &&
                 SameRepository(run.GetProperty("head_repository"), repository) &&
-                Regex.IsMatch(run.GetProperty("head_sha").GetString() ?? "", "^[0-9a-f]{40}$"))
+                CommitPattern.IsMatch(run.GetProperty("head_sha").GetString() ?? ""))
             .Select(run => run.GetProperty("id").GetInt64()).Where(id => id > 0).Distinct();
 
     /// <summary>
@@ -192,7 +200,7 @@ static class CertifiedLibraryDonor
     public static IEnumerable<long> PullAncestors(JsonElement runs, string repository, int pull, string head,
         Func<string, bool> isAncestor, int limit)
     {
-        if (pull <= 0 || !Regex.IsMatch(head, "^[0-9a-f]{40}$")) yield break;
+        if (pull <= 0 || !CommitPattern.IsMatch(head)) yield break;
         foreach (var run in runs.GetProperty("workflow_runs").EnumerateArray().Take(limit))
         {
             if (run.GetProperty("event").GetString() != "pull_request" ||
@@ -201,7 +209,7 @@ static class CertifiedLibraryDonor
                     request.GetProperty("number").GetInt32() == pull)) continue;
             var commit = run.GetProperty("head_sha").GetString() ?? "";
             var id = run.GetProperty("id").GetInt64();
-            if (id > 0 && commit != head && Regex.IsMatch(commit, "^[0-9a-f]{40}$") && isAncestor(commit))
+            if (id > 0 && commit != head && CommitPattern.IsMatch(commit) && isAncestor(commit))
                 yield return id;
         }
     }
@@ -209,7 +217,7 @@ static class CertifiedLibraryDonor
     /// <summary>Same-repository merged PR heads whose complete tree equals the push commit.</summary>
     public static IEnumerable<string> MergedHeads(string repository, string commit, Func<string, JsonElement> api)
     {
-        if (!Regex.IsMatch(commit, "^[0-9a-f]{40}$")) return [];
+        if (!CommitPattern.IsMatch(commit)) return [];
         var prefix = $"repos/{repository}/";
         var pulls = api(prefix + $"commits/{commit}/pulls?per_page=10");
         var heads = pulls.EnumerateArray().Take(10).Where(pull =>
@@ -218,10 +226,10 @@ static class CertifiedLibraryDonor
             SameRepository(pull.GetProperty("base").GetProperty("repo"), repository) &&
             SameRepository(pull.GetProperty("head").GetProperty("repo"), repository))
             .Select(pull => pull.GetProperty("head").GetProperty("sha").GetString() ?? "")
-            .Where(head => Regex.IsMatch(head, "^[0-9a-f]{40}$")).Distinct().ToArray();
+            .Where(head => CommitPattern.IsMatch(head)).Distinct().ToArray();
         if (heads.Length == 0) return [];
         var tree = api(prefix + "git/commits/" + commit).GetProperty("tree").GetProperty("sha").GetString();
-        if (tree is null || !Regex.IsMatch(tree, "^[0-9a-f]{40}$")) return [];
+        if (tree is null || !CommitPattern.IsMatch(tree)) return [];
         return heads.Where(head => api(prefix + "git/commits/" + head)
             .GetProperty("tree").GetProperty("sha").GetString() == tree).ToArray();
     }
@@ -260,18 +268,27 @@ static class CertifiedLibraryDonor
     /// <summary>The one digest a producer job printed, or null when it printed none or several.</summary>
     public static string? Digest(string log, Producer? producer = null)
     {
-        var pattern = Regex.Escape((producer ?? Library).DigestLine) + "([0-9a-f]{64})\\s*$";
-        string[] digests = Regex.Matches(log, pattern, RegexOptions.Multiline).Select(match => match.Groups[1].Value)
-            .Distinct(StringComparer.Ordinal).ToArray();
+        var prefix = (producer ?? Library).DigestLine;
+        var digests = DigestSuffix.Matches(log)
+            .Where(match => log.AsSpan(0, match.Index).EndsWith(prefix, StringComparison.Ordinal))
+            .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal).ToArray();
         return digests.Length == 1 ? digests[0] : null;
     }
 
     /// <summary>The one archive digest from the same prepare-job log, absent for legacy raw artifacts.</summary>
     public static string? ArchiveDigest(string log)
     {
-        var pattern = Regex.Escape(ArchiveDigestLine) + "([^\\r\\n]*)";
-        var digests = Regex.Matches(log, pattern).Select(match => match.Groups[1].Value.Trim())
-            .Distinct(StringComparer.Ordinal).ToArray();
-        return digests.Length == 1 && Regex.IsMatch(digests[0], "^[0-9a-f]{64}$") ? digests[0] : null;
+        string? digest = null;
+        foreach (var range in log.AsSpan().SplitAny("\r\n"))
+        {
+            var line = log.AsSpan(range);
+            var prefix = line.IndexOf(ArchiveDigestLine, StringComparison.Ordinal);
+            if (prefix < 0) continue;
+            var candidate = line[(prefix + ArchiveDigestLine.Length)..].Trim();
+            if (!ArchiveHash.IsMatch(candidate) || (digest is not null && !candidate.SequenceEqual(digest)))
+                return null;
+            digest ??= candidate.ToString();
+        }
+        return digest;
     }
 }
