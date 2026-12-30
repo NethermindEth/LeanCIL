@@ -7,6 +7,7 @@ commands and their output are in the [CLI reference](CLI.md).
 
 | Task | Section |
 | --- | --- |
+| Check selected C# methods for likely extraction problems | [C# source diagnostics](#c-source-diagnostics) |
 | Verify a proof that imports your own modules | [Consumer proof packages](#consumer-proof-packages) |
 | Verify every method, profile and proof of a project | [Run a proof catalog](#run-a-proof-catalog) |
 | Split a catalog over CI jobs and check that every job passed | [Plan jobs](#plan-jobs) |
@@ -587,6 +588,55 @@ The certificate's `statementIdentity.nonVacuity` and the result row's `nonVacuit
 the witness theorem, kind and audited axioms. Their absence gives no evidence of a feasible
 call. The scope is `oneModelExecution` and `domainCoverage` stays `notChecked`. Review which
 inputs the precondition excludes and whether all intended outcomes are covered separately.
+
+## C# source diagnostics
+
+C# projects built with the pinned .NET 11 SDK can opt into Roslyn warnings for methods
+they intend to verify. Add the following to the project file. Adjust the path to your
+LeanCIL checkout. The example selects two overloads of `Rate` in `Example.Quote`.
+
+```xml
+<ItemGroup>
+  <AdditionalFiles Include="LeanCIL.methods.txt" />
+  <ProjectReference Include="../LeanCIL/SourceDiagnostics/Nethermind.LeanCIL.SourceDiagnostics.csproj"
+                    OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                    SkipGetTargetFrameworkProperties="true"
+                    GlobalPropertiesToRemove="TargetFramework" />
+</ItemGroup>
+```
+
+Put one case-sensitive XML documentation ID per line in `LeanCIL.methods.txt` next to
+your project file. Include the `M:` prefix. For example, a constructor uses `#ctor`.
+
+```text
+M:Example.Quote.Rate(System.Int32)
+M:Example.Quote.Rate(System.Int64)
+```
+
+Run `dotnet build` with the same configuration and target framework you intend to extract.
+The compiler loads the analyzer from the project reference. It adds no runtime dependency
+or verification attributes. Editors using the same SDK compiler and analyzer configuration
+can display the warnings on the same source spans.
+
+The analyzer targets the .NET 11 compiler host. Keep both framework settings on the
+project reference so the analyzer builds for that host even when the consumer selects an
+earlier runtime with `dotnet build -f`. Hosts running on .NET Framework cannot load this
+analyzer. The analyzer skips generated code and methods without a matching ID. An empty
+list disables analysis.
+Conditional compilation determines which expressions the analyzer sees.
+
+| Warning | Source location | Suggested action |
+| --- | --- | --- |
+| `LCIL0001` | Boxing conversion | Keep the value in its concrete type. |
+| `LCIL0002` | Arrow of a lambda with a captured variable | Pass state explicitly or use a static lambda. |
+| `LCIL0003` | `when` in a catch filter | Keep the filter outside the method being verified. |
+
+These warnings predict possible extraction problems. The compiler may optimize away a
+conversion. The capture check covers lambda expressions, excluding anonymous `delegate`
+expressions. Roslyn's lambda data flow can miss indirect captures through local functions.
+A clean build gives no assurance about the emitted CIL or a proof. Run
+[`leancil extract`](CLI.md#extract) on the built assembly to check the actual instructions,
+then verify the proof for that extraction.
 
 ## Proof-authoring workspace
 

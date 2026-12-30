@@ -23,7 +23,9 @@ artifacts are kept for 14 days.
 | `verify` | `Build and verify` | 5 minutes | The [required check](#required-check) |
 
 `prepare`, `tools`, `suites` and `consumer` are skipped when selection reports that no suite is needed. In that case,
-the suite helper tests run in `select`.
+the suite helper tests run in `select`. These include `dotnet run --file Tests/SourceDiagnostics.cs`,
+which checks the optional [C# analyzer](CONSUMERS.md#c-source-diagnostics) against Debug and
+Release compilations and compares the emitted assemblies with analysis enabled and disabled.
 
 ## Suite selection
 
