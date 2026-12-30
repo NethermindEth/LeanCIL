@@ -42,7 +42,9 @@ table. Per-method comparison catches losses even when gains elsewhere leave the 
 unchanged. Reports include counts and detailed blocker diagnostics. Admission is extraction
 coverage; it is not a correctness proof.
 Each compiler/language directory also contains `not-checked.tsv`, listing the method and
-selection failure for every `N` entry; console output groups these entries by reason.
+selection failure for every `N` entry. Console output groups these entries by reason.
+When two methods have the same Cecil signature, the selector is ambiguous. Both rows
+record `N`, and the generic row includes its arity to keep the definitions distinct.
 An open generic definition is not an entry `extract` accepts, so it is `B`, with that shape as
 one of its blockers and its open body analysed behind it; closed callers can still exercise its
 specializations. Profile-dependent SIMD coverage is tested
