@@ -13,9 +13,8 @@
 #:include DeepImportChecks.cs
 #:include ContractSidecars.cs
 #:include ModuleBuilds.cs
+#:include ImportUseFixtures.cs
 
-using System.Reflection.Metadata.Ecma335;
-using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -263,28 +262,6 @@ void CheckInterfaceReuse()
     Reset();
 }
 
-// Cecil interns equal member references. Copy the row after writing so the call tokens stay distinct.
-void DuplicateMemberRow()
-{
-    int[] rows;
-    using (var module = ModuleDefinition.ReadModule(app))
-    {
-        var entry = module.GetType("ImportFixture.Application").Methods.Single(method => method.Name == "Entry");
-        rows = entry.Body.Instructions.Where(site => site.OpCode == OpCodes.Call)
-            .Select(site => (int)((MethodReference)site.Operand).MetadataToken.RID).ToArray();
-    }
-    if (rows.Length != 2 || rows[0] == rows[1])
-        throw new InvalidOperationException("Expected two distinct call tokens.");
-    var image = File.ReadAllBytes(app);
-    using var pe = new PEReader(new MemoryStream(image));
-    var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-    var start = pe.PEHeaders.MetadataStartOffset + reader.GetTableMetadataOffset(TableIndex.MemberRef);
-    var width = reader.GetTableRowSize(TableIndex.MemberRef);
-    Span<byte> Row(int row) => image.AsSpan(start + (row - 1) * width, width);
-    Row(rows[0]).CopyTo(Row(rows[1]));
-    File.WriteAllBytes(app, image);
-}
-
 void CheckImportUses()
 {
     Reset();
@@ -321,13 +298,13 @@ void CheckImportUses()
         module.Write(app);
     }
 
-    void Accept(params int[] positions)
+    void Accept(int[] positions, int callee = 1)
     {
         Run(extract);
         Run([.. cli, "check", output]);
         var source = Path.Combine(output, "Extracted.lean");
-        var links = DirectLinks(File.ReadAllText(source), 1);
-        if (!links.Select(link => link.Pc).Order().SequenceEqual(positions))
+        var links = DirectLinks(File.ReadAllText(source), callee);
+        if (links.Any(link => link.Method != 0) || !links.Select(link => link.Pc).Order().SequenceEqual(positions))
             throw new InvalidOperationException("The imported call positions differ from the reached uses.");
         Run([interfaceVerification.LeanExecutable, source],
             leanPath: interfaceVerification.SessionLeanPath(interfaceLibrary),
@@ -335,17 +312,33 @@ void CheckImportUses()
     }
 
     Calls(first: true, deadTail: false, other: false);
-    Accept(1, 2);
+    Accept([1, 2]);
     Calls(first: true, deadTail: false, other: true);
-    DuplicateMemberRow();
-    Accept(1, 2);
+    ImportUseFixtures.DuplicateCallRow(app, "ImportFixture.Application", "Entry");
+    Accept([1, 2]);
     Calls(first: false, deadTail: true, other: false);
-    Accept();
+    Accept([]);
+
+    // Only Entry links AddOne. Unrelated has its own empty import table.
+    using (var module = ModuleDefinition.ReadModule(originalApp))
+    {
+        var entry = Method(module, "Entry").Body;
+        var add = (MethodReference)entry.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        var other = Method(module, "Unrelated");
+        var calls = entry.GetILProcessor();
+        calls.InsertBefore(entry.Instructions[^1], calls.Create(OpCodes.Call, other));
+        var tail = other.Body.GetILProcessor();
+        tail.Emit(OpCodes.Ldarg_0);
+        tail.Emit(OpCodes.Call, add);
+        tail.Emit(OpCodes.Ret);
+        module.Write(app);
+    }
+    Accept([1], callee: 2);
     Calls(first: true, deadTail: true, other: true);
-    Accept(1);
+    Accept([1]);
     const string unlinked = "Unreachable use of an imported member has no call link: System.UInt64 " +
         "ImportFixture.Library::AddOne(System.UInt64)";
-    DuplicateMemberRow();
+    ImportUseFixtures.DuplicateCallRow(app, "ImportFixture.Application", "Entry");
     Reject(extract, unlinked);
     Calls(first: true, deadTail: true, other: false);
     Reject(extract, unlinked);

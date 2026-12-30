@@ -312,11 +312,11 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     static string ExternalName(MethodReference definition) =>
         LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition);
 
-    /// <summary>Whether an unlinked operand names a slot in this body's import table.</summary>
-    internal static bool NamesImport(MethodReference target, IReadOnlySet<string> imports)
+    /// <summary>The external identity emitted without a call link, or null for a managed operand.</summary>
+    internal static string? UnlinkedExternalName(MethodReference target)
     {
         var definition = target.GetElementMethod();
-        return !ManagedTarget(definition) && imports.Contains(ExternalName(definition));
+        return ManagedTarget(definition) ? null : ExternalName(definition);
     }
 
     // An open owner spells caller parameters by position, so the certificate can instantiate it;

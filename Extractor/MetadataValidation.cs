@@ -1187,7 +1187,7 @@ internal static class MetadataValidation
                 if (linked.Count == 0) return;
                 foreach (var instruction in method.Body.Instructions)
                     if (!reachable.Contains(instruction) && instruction.Operand is MethodReference target &&
-                        GenericEvidence.NamesImport(target, linked))
+                        imports.NamesLinkedImport(target, linked, profile))
                         Check(method, instruction, () => throw new InvalidDataException(
                             $"Unreachable use of an imported member has no call link: {target.FullName}"));
             }
