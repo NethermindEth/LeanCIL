@@ -28,7 +28,7 @@ switch (args)
         if (plan.MainPush)
         {
             using var releases = Releases();
-            needed = !await releases.Complete(plan.Tag);
+            needed = !await releases.Complete(plan);
             if (!needed) Console.WriteLine($"Certified libraries for {plan.Tag} are already published.");
         }
         File.AppendAllLines(Input("GITHUB_OUTPUT"), plan.Outputs(needed));

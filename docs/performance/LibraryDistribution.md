@@ -62,9 +62,11 @@ part of the installed package or pinned explicitly by the consumer via
 `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` (file or directory), so neither a mutable release asset
 nor a manifest inside its ZIP can authorize replacement bytes. On `main`,
 `.github/workflows/release-library.yml` computes the platform-independent library source key
-(`dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag`), skips rebuilding when
-`certified-library-<source-key-prefix>` already holds all three runtime descriptors, and otherwise
-certifies `linux-x64`, `win-x64` and `osx-arm64` in parallel and publishes their archives,
+(`dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag`). It skips rebuilding
+when the [release inventory](../CI.md#maintenance-and-releases) for
+`certified-library-<source-key-prefix>` lists the planned tool package and all three platforms'
+archives and descriptors as uploaded. Otherwise the workflow certifies `linux-x64`, `win-x64`
+and `osx-arm64` in parallel and publishes their archives,
 descriptors and a single cross-platform `.nupkg` tool package under that prerelease tag. These
 commands prepare files and neither publish a release nor upload a package. A build without
 descriptors builds the library locally.
