@@ -35,6 +35,9 @@ File.WriteAllText(project, """
       <Target Name="RecordWatchBuild" BeforeTargets="PrepareForBuild">
         <WriteLinesToFile File="$(MSBuildProjectDirectory)/watch-builds.txt" Lines="build" Overwrite="false" />
       </Target>
+      <Target Name="SaveWatchSource" AfterTargets="Build" Condition="Exists('watch-save.txt')">
+        <Move SourceFiles="watch-save.txt" DestinationFiles="Arith.cs" />
+      </Target>
     </Project>
     """);
 var wide = Path.Combine(consumer, "Wide.cs");
@@ -814,6 +817,14 @@ void Expect(JsonElement cycle, string file, string status, bool rechecked)
 }
 string[] Refreshed(JsonElement cycle) =>
     [.. cycle.GetProperty("refreshed").EnumerateArray().Select(module => module.GetString()!)];
+void ExpectSuperseded(JsonElement cycle)
+{
+    var results = cycle.GetProperty("results");
+    if (cycle.GetProperty("passed").GetBoolean() || cycle.GetProperty("build").GetArrayLength() != 0 ||
+        results.GetArrayLength() != 3 || results.EnumerateArray().Any(item =>
+            item.GetProperty("status").GetString() != "stale"))
+        throw new InvalidOperationException("A superseded cycle must report all three proofs stale: " + cycle);
+}
 // Every file of the first method's extraction: editor modules, Lake outputs and verification records.
 Dictionary<string, (string Hash, DateTime Time)> WideSnapshot() =>
     new[] { Path.Combine(editor, "selections", key) }
@@ -852,6 +863,12 @@ Console.WriteLine($"PASS watch verifies both proofs ({firstTime.TotalSeconds:F1}
 var wideBefore = WideSnapshot();
 if (!wideBefore.Keys.Any(path => Path.GetFileName(path) == "verified.json"))
     throw new InvalidOperationException("The first method's verification left no certificate.");
+var originalAssembly = Path.Combine(watchTemp, "original.dll");
+var originalSymbols = Path.Combine(watchTemp, "original.pdb");
+var twiceModule = Path.Combine(editor, "Extracted", twiceKey + ".lean");
+var originalTwice = Sha(twiceModule);
+File.Copy(assembly, originalAssembly);
+File.Copy(pdb, originalSymbols);
 Edit(arith, twiceBody, changedTwiceBody);
 var (edited, editedTime) = WatchOnce(passes: false);
 // Exactly the edited method's extraction is refreshed and its proof rechecked; the other one is not touched.
@@ -925,6 +942,21 @@ var (filled, _) = WatchOnce(passes: true);
 Expect(filled, "TwiceProof.lean", "verified", rechecked: true);
 Console.WriteLine("PASS watch --goals reports the goal at a proof's `sorry` each cycle, changed or not");
 
+// MSBuild saves this edit after compilation, while the old output still verifies every proof.
+const string savedTwiceBody = "x + x + 2;";
+File.WriteAllText(Path.Combine(consumer, "watch-save.txt"),
+    File.ReadAllText(arith).Replace(changedTwiceBody, savedTwiceBody, StringComparison.Ordinal));
+var (superseded, _) = WatchOnce(passes: false);
+ExpectSuperseded(superseded);
+if (Directory.EnumerateFiles(Path.Combine(editor, "selections"), "verified.json",
+        SearchOption.AllDirectories).Any())
+    throw new InvalidOperationException("A source save during the build left an earlier certificate.");
+var (settled, _) = WatchOnce(passes: true);
+Expect(settled, "TwiceProof.lean", "verified", rechecked: true);
+if (!Refreshed(settled).Contains("Extracted." + twiceKey))
+    throw new InvalidOperationException("The next build missed the saved method: " + settled);
+Console.WriteLine("PASS watch --once rejects a save during the build and verifies the next build");
+
 void ExpectBuildFailure(JsonElement cycle)
 {
     var errors = cycle.GetProperty("build").EnumerateArray().ToArray();
@@ -941,7 +973,7 @@ void ExpectBuildFailure(JsonElement cycle)
 }
 
 const string brokenBody = "x + x +;";
-Edit(arith, changedTwiceBody, brokenBody);
+Edit(arith, savedTwiceBody, brokenBody);
 var (broken, _) = WatchOnce(passes: false);
 ExpectBuildFailure(broken);
 Edit(arith, brokenBody, changedTwiceBody);
@@ -961,6 +993,9 @@ if (!Outcome(renamed, "TwiceProof.lean").GetProperty("message").GetString()!.Con
     File.Exists(Path.Combine(editor, "Extracted", twiceKey + ".lean")) || CheckProof(twiceProof).Code == 0)
     throw new InvalidOperationException("A renamed method was not reported missing: " + renamed);
 Console.WriteLine("PASS a renamed method is reported missing and its proof fails at its import in the editor");
+var renamedAssembly = Path.Combine(watchTemp, "renamed.dll");
+File.Copy(assembly, renamedAssembly);
+File.Copy(pdb, Path.ChangeExtension(renamedAssembly, ".pdb"));
 
 // The loop: a running watch notices the C# edit, rebuilds and reports without any command.
 var loop = new ProcessStartInfo(watch[0]) { RedirectStandardOutput = true, RedirectStandardError = true };
@@ -1017,6 +1052,38 @@ try
     if (BuildCount() != recoveredBuilds)
         throw new InvalidOperationException("Editing or repairing a proof rebuilt a successful C# project.");
     Console.WriteLine("PASS watch retries broken builds on proof saves and skips builds after recovery");
+
+    // Replace the build exactly once during verification, after watch has extracted every method.
+    void ReplaceDuringVerification(string replacement) => File.WriteAllText(twiceProof, $$"""
+        import Extracted.{{twiceKey}}
+        run_cmd do
+          let original : System.FilePath := {{LeanString(replacement)}}
+          if ← original.pathExists then
+            let symbols ← IO.FS.readBinFile {{LeanString(Path.ChangeExtension(replacement, ".pdb"))}}
+            IO.FS.writeBinFile {{LeanString(pdb)}} symbols
+            IO.FS.writeBinFile {{LeanString(assembly)}} (← IO.FS.readBinFile original)
+            IO.FS.removeFile original
+        theorem TwiceProof.length : Extracted.method0.code.length > 0 := by decide
+        #print axioms TwiceProof.length
+        """);
+    ReplaceDuringVerification(originalAssembly);
+    ExpectSuperseded(Next());
+    var replaced = Next();
+    Expect(replaced, "TwiceProof.lean", "verified", rechecked: true);
+    if (!replaced.GetProperty("passed").GetBoolean() || !Refreshed(replaced).Contains("Extracted." + twiceKey) ||
+        Sha(twiceModule) != originalTwice || BuildCount() != recoveredBuilds)
+        throw new InvalidOperationException("Watch lost the assembly replacement during verification: " + replaced);
+    Console.WriteLine("PASS watch notices an assembly replaced during verification without another project build");
+    ReplaceDuringVerification(renamedAssembly);
+    ExpectSuperseded(Next());
+    var missingCycle = Next();
+    Expect(missingCycle, "TwiceProof.lean", "missing", rechecked: true);
+    if (File.Exists(twiceModule) || BuildCount() != recoveredBuilds ||
+        Directory.EnumerateFiles(Path.Combine(editor, "selections", twiceKey), "verified.json",
+            SearchOption.AllDirectories).Any())
+        throw new InvalidOperationException("Watch retained the renamed method or rebuilt the project: " +
+            missingCycle);
+    Console.WriteLine("PASS watch drops the certificate and editor module of a method renamed during verification");
 }
 finally
 {

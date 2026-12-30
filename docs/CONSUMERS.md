@@ -836,8 +836,8 @@ The editing loop is:
 leancil watch . --project src/Library/Library.csproj
 ```
 
-`leancil watch` keeps every selection the package records current. It polls the projects' C#
-and MSBuild files, the selected assemblies and the package's Lean sources. After a change it:
+`leancil watch` polls the projects' C# and MSBuild files, the recorded selections, their
+assemblies and PDBs, and the package's Lean sources and configuration. After a change it
 
 1. runs `dotnet build` when a project input changed or a previous build failed;
 2. extracts each selection again into a scratch directory, replaces the modules of the methods
@@ -872,11 +872,18 @@ Each proof gets one status per cycle:
 | --- | --- |
 | `verified` | Ordinary verification passed. |
 | `failed` | Verification failed. The verify report locates each error in the Lean source and, for a stepping tactic, the C# line. |
-| `stale` | The C# build failed. Its errors are listed with their C# locations, and every proof's earlier certificate is deleted. |
+| `stale` | The C# build failed or inputs changed during the cycle. Watch clears the proofs' certificates and cached results. |
 | `missing` | The method no longer extracts (deleted or renamed). Its editor modules are removed, so the proof fails at its import. |
 | `unverified` | The selection names no `--theorem`; only the editor modules were refreshed. |
 
 A `missing` selection stays recorded until the method returns or its directory is deleted.
+When a save interrupts a build or verification, `watch` skips the remaining checks and
+retries once the inputs settle. With `--once`, a stale cycle exits with status 1.
+Replacing a selected DLL or PDB after a successful build triggers a refresh without
+rebuilding the project. Watch compares the contents of these files even if their sizes
+and timestamps are unchanged. Keep generated C# sources under `obj` or `bin` so the
+build's own writes do not trigger another build.
+
 After a failed build, `watch` waits for the next input change. Even a proof save in a
 separate directory retries the project build. Every proof stays `stale` until all projects
 build successfully, then `watch` verifies them again. Later proof-only edits in that
