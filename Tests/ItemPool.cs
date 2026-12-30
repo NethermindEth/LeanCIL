@@ -260,7 +260,7 @@ void CheckTemplateBindings(string restoredDirectory)
             CompileModule(profiled[index], "Extracted", paths[index]);
         var binding = "TemplateBindings" + index;
         var bindings = File.ReadAllText(Path.Combine(shared, binding + ".lean"));
-        if (Regex.Matches(bindings, @"theorem method\d+_template :").Count != BoundProgramLength)
+        if (TemplateTheorem.Count(bindings) != BoundProgramLength)
             throw new InvalidOperationException($"Expected a binding for each of Rent's {BoundProgramLength} methods");
         if (index == 0)
         {
@@ -333,7 +333,7 @@ Instruction Require(Instruction instruction, OpCode expected) => instruction.OpC
 void RequireFailureIn(string[] source, string[] theorems, string mutation, string refusal)
 {
     var ranges = theorems.Select(theorem => TheoremLines(source, theorem)).ToArray();
-    var lines = Regex.Matches(refusal, @"\.lean:(\d+):\d+: error").Select(match => int.Parse(match.Groups[1].Value))
+    var lines = ItemPoolError.Matches(refusal).Select(match => int.Parse(match.Groups[1].Value))
         .ToArray();
     bool Inside(int line, (int Start, int End) range) => line > range.Start && line <= range.End + 1;
     var stray = lines.Length == 0 || lines.Any(line => !ranges.Any(range => Inside(line, range)));
@@ -349,4 +349,13 @@ void RequireFailureIn(string[] source, string[] theorems, string mutation, strin
     return start < 0 || end < start
         ? throw new InvalidDataException("The pool proofs do not state " + theorem)
         : (start, end);
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"theorem method\d+_template :")]
+    private static partial Regex TemplateTheorem { get; }
+
+    [GeneratedRegex(@"\.lean:(\d+):\d+: error")]
+    private static partial Regex ItemPoolError { get; }
 }

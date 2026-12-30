@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include PreparedLeanFixtures.cs
 #:include GeneratedEvidence.cs
+#:include MethodDefinitions.cs
 #:include RejectedEvidence.cs
 
 using System.Reflection;
@@ -45,8 +46,7 @@ string Extract(string name, string selector, string dll, params string[] typeArg
 
 // The receiver an entry's closed body states, which the caller's instance records as its runtime type.
 string Receiver(string source) =>
-    Regex.Match(source, @"(?m)^def method0Closed : Extraction\.RawMethod := \{.*?receiverClass := some \((.*?)\), " +
-        "objectFieldCount").Groups[1] is { Success: true } found
+    ClosedReceiver.Match(source).Groups[1] is { Success: true } found
         ? found.Value : throw new InvalidOperationException("Closed receiver class missing");
 
 string ReceiverTheorem(string source, string receiver, string result) => $$"""
@@ -132,18 +132,17 @@ foreach (var (name, dll, receiver, result) in new[]
 
 string ChangeDefinition(string source, string name, string before, string after)
 {
-    var matches = Regex.Matches(source, @"(?m)^def " + Regex.Escape(name) + @" : [^\r\n]+\r?$");
-    if (matches.Count != 1 || !matches[0].Value.Contains(before, StringComparison.Ordinal))
+    var match = UniqueDefinition(source, name);
+    if (!match.Value.Contains(before, StringComparison.Ordinal))
         throw new InvalidOperationException($"Missing mutation target in {name}: {before}");
-    return source[..matches[0].Index] + matches[0].Value.Replace(before, after, StringComparison.Ordinal) +
-        source[(matches[0].Index + matches[0].Length)..];
+    return source[..match.Index] + match.Value.Replace(before, after, StringComparison.Ordinal) +
+        source[(match.Index + match.Length)..];
 }
 
 // The open receiver is the class applied to its own parameter, which metadata binding checks.
 const string bodyRefused = "the decoded method does not match its body bytes or metadata";
 var twiceWide = sources["TwiceWide"];
-var open = Regex.Match(twiceWide, @"receiverClass := some \(\.apply \(\.objectConstructor (?<class>""[^""]*"" " +
-    @"""Examples\.Scaler\\u00601"")\) \(\.parameter 0\)\)");
+var open = OpenReceiver.Match(twiceWide);
 if (!open.Success) throw new InvalidOperationException("Open receiver class missing");
 var openReceiver = $".apply (.objectConstructor {open.Groups["class"].Value})";
 var receiverCases = new (string Name, string After)[]
@@ -202,3 +201,14 @@ foreach (var (name, selector, arguments, expected) in new (string, string, strin
 }
 evidence.Check();
 rejected.Check();
+
+partial class Program
+{
+    [GeneratedRegex(@"(?m)^def method0Closed : Extraction\.RawMethod := \{.*?receiverClass := some \((.*?)\), " +
+        "objectFieldCount")]
+    private static partial Regex ClosedReceiver { get; }
+
+    [GeneratedRegex(@"receiverClass := some \(\.apply \(\.objectConstructor (?<class>""[^""]*"" " +
+        @"""Examples\.Scaler\\u00601"")\) \(\.parameter 0\)\)")]
+    private static partial Regex OpenReceiver { get; }
+}

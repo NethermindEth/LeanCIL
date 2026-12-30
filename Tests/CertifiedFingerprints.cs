@@ -3,6 +3,9 @@ using System.Text.RegularExpressions;
 
 partial class Program
 {
+    [GeneratedRegex(@"canonical module fingerprints \((?<reused>\d+) reused, (?<serialized>\d+) serialized\)")]
+    private static partial Regex FingerprintCounts { get; }
+
     static void CheckCertifiedFingerprints(string[] args)
     {
         if (args is ["--worker", var specification, var output])
@@ -103,8 +106,8 @@ partial class Program
                 return [];
             }
             if (result.Code != 0) throw new InvalidOperationException(name + " failed: " + result.Output);
-            var count = Regex.Match(result.Output, @"canonical module fingerprints \((\d+) reused, (\d+) serialized\)");
-            if (!count.Success || int.Parse(count.Groups[2].Value) != serialized)
+            var count = FingerprintCounts.Match(result.Output);
+            if (!count.Success || int.Parse(count.Groups["serialized"].Value) != serialized)
                 throw new InvalidOperationException(name + " serialized an unexpected module count: " + result.Output);
             var stages = Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
                 .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
@@ -112,7 +115,8 @@ partial class Program
                 "Canonical module fingerprints");
             measurements.Add(new
             {
-                name, wallSeconds = timer.Elapsed.TotalSeconds, reused = int.Parse(count.Groups[1].Value), serialized,
+                name, wallSeconds = timer.Elapsed.TotalSeconds, reused = int.Parse(count.Groups["reused"].Value),
+                serialized,
                 fingerprintSeconds = fingerprintStage.GetProperty("durationSeconds").GetDouble()
             });
             Console.WriteLine($"PASS {name}: {count.Value}");

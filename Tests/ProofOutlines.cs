@@ -8,6 +8,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include OutlinePatterns.cs
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -38,7 +39,7 @@ static string WordByteClosure(string assembly)
 {
     using var image = ModuleDefinition.ReadModule(assembly);
     var method = image.GetType(wordByteOwner).NestedTypes
-        .Where(type => Regex.IsMatch(type.Name, @"\A<>c__DisplayClass[0-9]+_[0-9]+\z"))
+        .Where(type => DisplayClassName.IsMatch(type.Name))
         .SelectMany(type => type.Methods)
         .Single(candidate => candidate.Name == wordByteMethod && !candidate.IsStatic && candidate.HasThis &&
             !candidate.ExplicitThis && candidate.CallingConvention == MethodCallingConvention.Default &&
@@ -290,7 +291,7 @@ var elaborated = outlined.AsParallel().WithDegreeOfParallelism(Environment.Proce
     Run([verification.LeanExecutable, "--root=" + extraction, "-o", Path.Combine(scratch, "Extracted.olean"),
         Path.Combine(extraction, "Extracted.lean")], leanPath: libraryPath);
     // The outline imports the keyed module the editor workspace builds, which re-exports the extraction.
-    var keyed = Regex.Match(source, @"\Aimport Extracted\.(\w+)\n");
+    var keyed = OutlineImport.Match(source);
     if (!keyed.Success) return $"The {name} outline does not import a keyed extraction module:\n{source}";
     var module = Path.Combine(scratch, "Extracted", keyed.Groups[1].Value + ".lean");
     Directory.CreateDirectory(Path.GetDirectoryName(module)!);
@@ -299,9 +300,9 @@ var elaborated = outlined.AsParallel().WithDegreeOfParallelism(Environment.Proce
         leanPath: scratch + Path.PathSeparator + libraryPath);
     var result = Execute([verification.LeanExecutable, outline],
         leanPath: scratch + Path.PathSeparator + libraryPath);
-    var messages = Regex.Matches(result.Output, @"Proof\.lean:\d+:\d+: (error|warning): (.*)")
+    var messages = OutlineMessage.Matches(result.Output)
         .Select(match => (Kind: match.Groups[1].Value, Text: match.Groups[2].Value.Trim())).ToArray();
-    var holes = Regex.Match(result.Output, @"'ExampleProof\.correctness' depends on axioms: \[[^\]]*sorryAx");
+    var holes = OutlineSorryAxiom.Match(result.Output);
     return result.Code != 0 || messages.Length == 0 || !holes.Success ||
         messages.Any(message => message.Kind == "error" || message.Text != "declaration uses `sorry`")
         ? $"The {name} outline did not elaborate with only its holes open:\n{result.Output}" : null;
@@ -316,14 +317,13 @@ if (Selected("PairLength"))
     // A body the outline does not step may write the array, so its footprint is the author's to state.
     var pairScratch = Path.Combine(outlineRoot, "PairLength");
     var pairOutline = File.ReadAllText(Path.Combine(pairScratch, "Proof.lean"));
-    var pairElement = Regex.Match(pairOutline,
-        @"@\[reducible\] def sourceElement : CIL\.ArrayElement :=\n  (?<term>(?:[^\n]*\\\n)+[^\n]*)\n");
+    var pairElement = PairElementDefinition.Match(pairOutline);
     if (!pairElement.Success ||
         !pairOutline.Contains("  sorry -- caller memory the method may write", StringComparison.Ordinal))
         throw new InvalidOperationException("The PairLength outline does not name its struct element across lines " +
             "or leaves its footprint stated:\n" + pairOutline);
-    var pairTerm = Regex.Replace(pairElement.Groups["term"].Value, @"\\\n\s*", "");
-    var widened = Regex.Replace(pairTerm, @"\d+$", digits => (int.Parse(digits.Value) + 1).ToString());
+    var pairTerm = EscapedLineBreak.Replace(pairElement.Groups["term"].Value, "");
+    var widened = ElementWidth.Replace(pairTerm, digits => (int.Parse(digits.Value) + 1).ToString());
     (int Code, string Output) ResolvedElement(string element)
     {
         var check = Path.Combine(pairScratch, "Element.lean");
@@ -454,7 +454,6 @@ if (Selected("Countdown"))
         ("(state : State home0) : Prop := sorry", "(state : State home0) : Prop := True"),
         ("(state : State home0) : Nat := sorry", "(state : State home0) : Nat := state.values.toNat"),
         ("case invariant => sorry -- invariant at the first loop head", "case invariant => trivial"),
-        (@"sorry -- Postcondition at the return at Loops\.cs:\d+", "simp_all [Postcondition]"),
         ("case invariant => sorry -- invariant again at the loop head", "case invariant => trivial"),
         ("case measure => sorry -- measure decreases over this iteration", """
         case measure =>
@@ -470,18 +469,19 @@ if (Selected("Countdown"))
     };
     var filledSource = File.ReadAllText(countdownSource);
     // The CLI reference shows this outline, so the page must change when the generator does.
-    var documented = Regex.Match(File.ReadAllText(At("docs/CLI.md")).ReplaceLineEndings("\n"),
-        "```lean extracted\n(import Extracted\\.\\w+\n.*?)```", RegexOptions.Singleline);
+    var documented = DocumentedOutline.Match(File.ReadAllText(At("docs/CLI.md")).ReplaceLineEndings("\n"));
     if (!documented.Success || documented.Groups[1].Value != filledSource)
         throw new InvalidOperationException("docs/CLI.md does not show the current Countdown outline");
+    if (CountdownReturnGoal.Count(filledSource) != 1)
+        throw new InvalidOperationException("The Countdown outline needs one return postcondition at Loops.cs");
+    filledSource = CountdownReturnGoal.Replace(filledSource, "simp_all [Postcondition]");
     foreach (var (hole, replacement) in countdownHoles)
     {
-        var pattern = hole.Contains(@"\d") ? hole : Regex.Escape(hole);
-        if (Regex.Matches(filledSource, pattern).Count != 1)
+        if (filledSource.AsSpan().Count(hole.AsSpan()) != 1)
             throw new InvalidOperationException("The Countdown outline lacks the hole " + hole);
-        filledSource = Regex.Replace(filledSource, pattern, replacement.Replace("$", "$$"));
+        filledSource = filledSource.Replace(hole, replacement, StringComparison.Ordinal);
     }
-    if (Regex.IsMatch(filledSource, @"(?<![`\w])sorry(?![`\w])"))
+    if (UnquotedSorry.IsMatch(filledSource))
         throw new InvalidOperationException("The Countdown outline has a hole the test does not fill");
     File.WriteAllText(filled, filledSource);
     var proved = Execute(Cli("verify", countdownOutline, "--proof", filled));
@@ -2116,11 +2116,11 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
     var source = File.ReadAllText(Path.Combine(outlineRoot, name, "Proof.lean"));
     foreach (var (hole, replacement) in fills)
     {
-        if (Regex.Matches(source, Regex.Escape(hole)).Count != 1)
+        if (source.AsSpan().Count(hole.AsSpan()) != 1)
             throw new InvalidOperationException($"The {name} outline lacks the hole {hole}:\n{source}");
         source = source.Replace(hole, replacement, StringComparison.Ordinal);
     }
-    if (Regex.IsMatch(source, @"(?<![`\w])sorry(?![`\w])"))
+    if (UnquotedSorry.IsMatch(source))
         throw new InvalidOperationException($"The {name} outline has a hole the test does not fill:\n{source}");
     var filledOutline = Path.Combine(outlineRoot, name, "Filled.lean");
     File.WriteAllText(filledOutline, source);
@@ -2214,7 +2214,7 @@ if (Selected("ArraySum"))
               values1.reference ≠ .null ∧ sorry
             """, StringComparison.Ordinal) ||
         // The header wraps where its text falls, so the sentence is matched across line breaks.
-        !Regex.Replace(sumOutline, @"\s+", " ").Contains("The C# parameter `values` is bound as `values1`",
+        !OutlineWhitespace.Replace(sumOutline, " ").Contains("The C# parameter `values` is bound as `values1`",
             StringComparison.Ordinal))
         throw new InvalidOperationException("The ArraySum outline does not show its null exclusion or its renamed " +
             "parameter:\n" + sumOutline);
@@ -2347,8 +2347,7 @@ if (Selected("WordByte"))
         !wordByteSource.Contains("theorem get_Bits_holds", StringComparison.Ordinal))
         throw new InvalidOperationException("The closure outline does not step its getter call:\n" + wordByteSource);
     static string Statement(string source) =>
-        Regex.Match(source.ReplaceLineEndings("\n"), @"^theorem correctness .*?:= by$",
-            RegexOptions.Singleline | RegexOptions.Multiline).Value;
+        CorrectnessStatement.Match(source.ReplaceLineEndings("\n")).Value;
     var wordByteProof = Path.Combine(wordByte, "Filled.lean");
     var filled = File.ReadAllText(At("Tests/Outlines/WordByte.lean"))
         .Replace($"«{closurePlaceholder}»", $"«{closure}»", StringComparison.Ordinal);
@@ -2361,4 +2360,40 @@ if (Selected("WordByte"))
     if (wordByteVerified.Code != 0 || !wordByteVerified.Stdout.StartsWith("Verified: ExampleProof.correctness"))
         throw new InvalidOperationException("The closure's filled outline did not verify:\n" + wordByteVerified.Output);
     Console.WriteLine("PASS the outline of LeanCIL's own byte-layout closure, filled, verifies its little-endian byte");
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"\A<>c__DisplayClass[0-9]+_[0-9]+\z")]
+    private static partial Regex DisplayClassName { get; }
+
+    [GeneratedRegex(@"\Aimport Extracted\.(\w+)\n")]
+    private static partial Regex OutlineImport { get; }
+
+    [GeneratedRegex(@"Proof\.lean:\d+:\d+: (error|warning): (.*)")]
+    private static partial Regex OutlineMessage { get; }
+
+    [GeneratedRegex(@"'ExampleProof\.correctness' depends on axioms: \[[^\]]*sorryAx")]
+    private static partial Regex OutlineSorryAxiom { get; }
+
+    [GeneratedRegex(@"@\[reducible\] def sourceElement : CIL\.ArrayElement :=\n  (?<term>(?:[^\n]*\\\n)+[^\n]*)\n")]
+    private static partial Regex PairElementDefinition { get; }
+
+    [GeneratedRegex(@"\\\n\s*")]
+    private static partial Regex EscapedLineBreak { get; }
+
+    [GeneratedRegex(@"\d+$")]
+    private static partial Regex ElementWidth { get; }
+
+    [GeneratedRegex("```lean extracted\n(import Extracted\\.\\w+\n.*?)```", RegexOptions.Singleline)]
+    private static partial Regex DocumentedOutline { get; }
+
+    [GeneratedRegex(@"sorry -- Postcondition at the return at Loops\.cs:\d+")]
+    private static partial Regex CountdownReturnGoal { get; }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex OutlineWhitespace { get; }
+
+    [GeneratedRegex(@"^theorem correctness .*?:= by$", RegexOptions.Singleline | RegexOptions.Multiline)]
+    private static partial Regex CorrectnessStatement { get; }
 }

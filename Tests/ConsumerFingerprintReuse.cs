@@ -77,11 +77,10 @@ partial class Program
                 Directory.GetDirectories(SuccessCacheRoot).Length != entriesBefore;
             if (fresh && publishedEntry)
                 throw new InvalidOperationException("Fresh normalization published a cache entry.");
-            var count = System.Text.RegularExpressions.Regex.Match(result.Output,
-                @"canonical module fingerprints \(\d+ reused, (\d+) serialized\)");
+            var count = FingerprintCounts.Match(result.Output);
             if (!measureOnly && !count.Success)
                 throw new InvalidOperationException("Missing fingerprint serialization count: " + label);
-            var serialized = count.Success ? int.Parse(count.Groups[1].Value) : modules.Count;
+            var serialized = count.Success ? int.Parse(count.Groups["serialized"].Value) : modules.Count;
             if (!measureOnly && serialized != expectedSerialized)
                 throw new InvalidOperationException($"{label}: expected {expectedSerialized} serializations, got {serialized}");
             var fingerprints = JsonSerializer.Deserialize<Dictionary<string, SortedDictionary<string, string>>>(

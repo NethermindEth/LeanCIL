@@ -44,8 +44,8 @@ partial class Program
             // The loop's outline states the null exclusion itself and leaves the rest of the precondition.
             const string nonNull = "  values1.reference ≠ .null ∧ ";
             source = name == "Sum" ? source.Replace(nonNull + "sorry", nonNull + "True", StringComparison.Ordinal)
-                : FillWordArrayDefinition(source, "Precondition", "True");
-            source = FillWordArrayDefinition(source, "Postcondition", name == "Sum"
+                : FillWordArrayDefinition(source, ArrayPrecondition, "True");
+            source = FillWordArrayDefinition(source, ArrayPostcondition, name == "Sum"
                 ? "result = values1Elements.foldl (· + ·) 0"
                 : name == "RefillRead" ? "Samples.Values.Holds final samples values1.reference ∧ " +
                     "values1Elements[index.toNat]? = some result"
@@ -55,10 +55,10 @@ partial class Program
                 : "result = BitVec.ofNat 32 values1.length");
             if (name == "Sum")
             {
-                source = FillWordArrayDefinition(source, "invariant",
+                source = FillWordArrayDefinition(source, ArrayInvariant,
                     "state.values.2.toNat ≤ values1Elements.length ∧\n" +
                     "    state.values.1 = (values1Elements.take state.values.2.toNat).foldl (· + ·) 0");
-                source = FillWordArrayDefinition(source, "measure", "values1Elements.length - state.values.2.toNat");
+                source = FillWordArrayDefinition(source, ArrayMeasure, "values1Elements.length - state.values.2.toNat");
                 source = source.Replace("sorry -- `values1` lies apart from the memory the loop writes",
                     "by simp [footprint]", StringComparison.Ordinal);
                 source = source.Replace("case invariant => sorry -- invariant at the first loop head",
@@ -82,7 +82,7 @@ partial class Program
                       simp only [measure]
                       omega
                     """.Replace("\n", "\n    ", StringComparison.Ordinal), StringComparison.Ordinal);
-                source = Regex.Replace(source, @"sorry -- Postcondition at the return at [^\n]+", """
+                source = ArrayReturnGoal.Replace(source, """
                     dsimp only [invariant] at holds
                           simp (disch := omega) only [BitVec.toInt_eq_toNat_of_lt, toInt_ofNat_of_lt] at guard
                           simp only [Postcondition, holds.2]
@@ -98,10 +98,10 @@ partial class Program
                 source = source.Replace("sorry -- Postcondition of the returned value, with `held1` the stored fields",
                     "exact ⟨by simp [numericOfWidth, BitVec.ofNat_toNat], held1⟩", StringComparison.Ordinal);
             else
-                source = Regex.Replace(source, @"sorry -- Postcondition of the returned value[^\n]*",
+                source = ArrayValueGoal.Replace(source,
                     name == "ReadAfterAllocation"
                         ? "simp [Postcondition, numericOfWidth, BitVec.ofNat_toNat]" : "simp [Postcondition]");
-            if (Regex.IsMatch(source, @"(?<![`\w])sorry(?![`\w])"))
+            if (UnquotedSorry.IsMatch(source))
                 throw new InvalidOperationException($"The filled {name} proof has an unfilled obligation:\n{source}");
             var proof = Path.Combine(root, variant + "Filled.lean");
             File.WriteAllText(proof, source);
@@ -143,8 +143,28 @@ partial class Program
             "followed by element reads; changed addition and changed indexes are rejected");
     }
 
-    static string FillWordArrayDefinition(string source, string name, string body) => Regex.Replace(source,
-        $@"(def {name}\b[\s\S]*?: (?:Prop|Nat) := )sorry", "$1" + body);
+    const string ArrayDefinitionHole = @"\b[\s\S]*?: (?:Prop|Nat) := )sorry";
+
+    [GeneratedRegex(@"(def Precondition" + ArrayDefinitionHole)]
+    private static partial Regex ArrayPrecondition { get; }
+
+    [GeneratedRegex(@"(def Postcondition" + ArrayDefinitionHole)]
+    private static partial Regex ArrayPostcondition { get; }
+
+    [GeneratedRegex(@"(def invariant" + ArrayDefinitionHole)]
+    private static partial Regex ArrayInvariant { get; }
+
+    [GeneratedRegex(@"(def measure" + ArrayDefinitionHole)]
+    private static partial Regex ArrayMeasure { get; }
+
+    [GeneratedRegex(@"sorry -- Postcondition at the return at [^\n]+")]
+    private static partial Regex ArrayReturnGoal { get; }
+
+    [GeneratedRegex(@"sorry -- Postcondition of the returned value[^\n]*")]
+    private static partial Regex ArrayValueGoal { get; }
+
+    static string FillWordArrayDefinition(string source, Regex definition, string body) =>
+        definition.Replace(source, match => match.Groups[1].Value + body);
 
     static void VerifyWordArrayOutline(string extraction, string proof, bool expected)
     {

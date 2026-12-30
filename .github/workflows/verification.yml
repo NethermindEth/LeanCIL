@@ -33,6 +33,7 @@ jobs:
           global-json-file: global.json
       - name: Test verification helpers
         run: |
+          dotnet run --file Tests/GeneratedRegexes.cs
           dotnet run --file scripts/CheckDocReferences.cs
           dotnet run --file scripts/TestCheckDocReferences.cs
           dotnet run --file scripts/TestSelectVerification.cs

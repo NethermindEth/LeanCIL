@@ -6,6 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include OutlinePatterns.cs
 
 using System.Text.RegularExpressions;
 
@@ -22,8 +23,8 @@ Run(Cli("new-proof", extraction, outline));
 var source = File.ReadAllText(outline);
 if (source.Contains("-- not outlined:", StringComparison.Ordinal))
     throw new InvalidOperationException("The interleaved struct field accesses were not outlined:\n" + source);
-source = Regex.Replace(source, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
-source = Regex.Replace(source, @"(def Postcondition[\s\S]*?: Prop :=) sorry",
+source = OutlinePrecondition.Replace(source, "$1 True");
+source = OutlinePostcondition.Replace(source,
     "$1\n  result = (value + outlineCountersSecond + 1) + (value + outlineCountersSecond) ∧\n" +
     "  Contents final outlineCounters 8 [value + outlineCountersSecond + 1] ∧\n" +
     "  Contents final (outlineCounters.element 1 8) 8 [value + outlineCountersSecond]");
@@ -34,7 +35,7 @@ Run(Cli("verify", extraction, "--proof", outline));
 var wrong = Path.Combine(root, "WrongExchangeAdd");
 Run(Extract("extract", assembly, "Examples", "OutlineCounters::WrongExchangeAdd(ulong)", wrong));
 var wrongProof = Path.Combine(root, "WrongProof.lean");
-File.WriteAllText(wrongProof, Regex.Replace(source, @"\Aimport Extracted\.\w+", "import Extracted"));
+File.WriteAllText(wrongProof, StructImport.Replace(source, "import Extracted"));
 var rejected = Execute(Cli("verify", wrong, "--proof", wrongProof));
 if (rejected.Code == 0 || !rejected.Output.Contains("Stage: proof checking", StringComparison.Ordinal) ||
     File.Exists(Path.Combine(wrong, "verified.json")))
@@ -49,8 +50,8 @@ Run(Cli("new-proof", narrow, narrowProof));
 var narrowSource = File.ReadAllText(narrowProof);
 if (narrowSource.Contains("-- not outlined:", StringComparison.Ordinal))
     throw new InvalidOperationException("Narrow field accesses were not outlined:\n" + narrowSource);
-narrowSource = Regex.Replace(narrowSource, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
-narrowSource = Regex.Replace(narrowSource, @"(def Postcondition[\s\S]*?: Prop :=) sorry",
+narrowSource = OutlinePrecondition.Replace(narrowSource, "$1 True");
+narrowSource = OutlinePostcondition.Replace(narrowSource,
     "$1\n  result = (value.setWidth 8).setWidth 32 + (value.setWidth 16).signExtend 32 ∧\n" +
     "  Contents final (narrowTotals.element 1 4) 4 [result]");
 narrowSource = narrowSource.Replace("case postcondition => sorry",
@@ -71,8 +72,8 @@ Run(Cli("new-proof", read, readProof));
 var readSource = File.ReadAllText(readProof);
 if (readSource.Contains("-- not outlined:", StringComparison.Ordinal))
     throw new InvalidOperationException("Initial narrow field contents were not outlined:\n" + readSource);
-readSource = Regex.Replace(readSource, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
-readSource = Regex.Replace(readSource, @"(def Postcondition[\s\S]*?: Prop :=) sorry",
+readSource = OutlinePrecondition.Replace(readSource, "$1 True");
+readSource = OutlinePostcondition.Replace(readSource,
     "$1\n  final = initial.enterActivation ∧ result = narrowTotalsSmall.setWidth 32 +\n" +
     "    narrowTotalsSigned.signExtend 32 + narrowTotalsCount");
 readSource = readSource.Replace("case postcondition => sorry", "case postcondition => exact ⟨rfl, rfl⟩",
@@ -92,8 +93,8 @@ foreach (var (method, expected) in new[] { ("SignedLiteral", "(-1 : W64)"),
     var literalSource = File.ReadAllText(proof);
     if (literalSource.Contains("-- not outlined:", StringComparison.Ordinal))
         throw new InvalidOperationException($"The {method} constant was not outlined:\n" + literalSource);
-    literalSource = Regex.Replace(literalSource, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
-    literalSource = Regex.Replace(literalSource, @"(def Postcondition[\s\S]*?: Prop :=) sorry",
+    literalSource = OutlinePrecondition.Replace(literalSource, "$1 True");
+    literalSource = OutlinePostcondition.Replace(literalSource,
         $"$1 result = {expected} ∧ Contents final outlineCounters 8 [{expected}]");
     literalSource = literalSource.Replace("case postcondition => sorry",
         "case postcondition => exact ⟨rfl, held1⟩", StringComparison.Ordinal);
@@ -110,8 +111,8 @@ Run(Cli("new-proof", aliases, aliasesProof));
 var aliasesSource = File.ReadAllText(aliasesProof);
 if (aliasesSource.Contains("-- not outlined:", StringComparison.Ordinal))
     throw new InvalidOperationException("Adversarial argument names were not outlined:\n" + aliasesSource);
-aliasesSource = Regex.Replace(aliasesSource, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
-aliasesSource = Regex.Replace(aliasesSource, @"(def Postcondition[\s\S]*?: Prop :=) sorry",
+aliasesSource = OutlinePrecondition.Replace(aliasesSource, "$1 True");
+aliasesSource = OutlinePostcondition.Replace(aliasesSource,
     "$1\n  result = aliasesValue + aliasesValueRead + aliasesValueOwned + aliasesForm + argument3 ∧\n" +
     "  Contents final aliases 8 [aliasesValue + aliasesValueRead + aliasesValueOwned]");
 aliasesSource = aliasesSource.Replace("case postcondition => sorry", "case postcondition => exact ⟨rfl, held2⟩",
@@ -119,3 +120,9 @@ aliasesSource = aliasesSource.Replace("case postcondition => sorry", "case postc
 File.WriteAllText(aliasesProof, aliasesSource);
 Run(Cli("verify", aliases, "--proof", aliasesProof));
 Console.WriteLine("PASS field-read, ownership, receiver-form and generated intermediate argument name collisions");
+
+partial class Program
+{
+    [GeneratedRegex(@"\Aimport Extracted\.\w+")]
+    private static partial Regex StructImport { get; }
+}

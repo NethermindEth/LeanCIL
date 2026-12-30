@@ -56,12 +56,12 @@ timer.Stop();
 var records = Directory.GetFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
     .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
 var modules = CoreExampleSignatures.Keys.SelectMany(name =>
-    Regex.Matches(File.ReadAllText(At($"Examples/Proofs/{name}.lean")), @"(?m)^import\s+(\S+)")
+    ExampleImport.Matches(File.ReadAllText(At($"Examples/Proofs/{name}.lean")))
         .Select(match => match.Groups[1].Value)).Distinct().ToArray();
 var builds = records.Where(record => record.GetProperty("command")[0].GetString() == "lake" &&
     record.GetProperty("command")[1].GetString() == "build").ToArray();
-var builtModules = builds.SelectMany(record => Regex.Matches(File.ReadAllText(Path.Combine(trace,
-        record.GetProperty("transcript").GetString()!)), @"\bBuilt ([A-Za-z_][A-Za-z0-9_.]*)")
+var builtModules = builds.SelectMany(record => ExampleBuild.Matches(File.ReadAllText(Path.Combine(trace,
+        record.GetProperty("transcript").GetString()!)))
     .Select(match => match.Groups[1].Value)).ToArray();
 var audits = records.Count(record => record.GetProperty("command").GetArrayLength() == 3 &&
     record.GetProperty("command")[0].GetString()!.Contains("leancil-audit") &&
@@ -80,3 +80,12 @@ var measurement = new
 File.WriteAllText(Path.Combine(directory, "timings.json"), JsonSerializer.Serialize(measurement, Json));
 Console.WriteLine(JsonSerializer.Serialize(measurement));
 Console.WriteLine("Measurements: " + directory);
+
+partial class Program
+{
+    [GeneratedRegex(@"(?m)^import\s+(\S+)")]
+    private static partial Regex ExampleImport { get; }
+
+    [GeneratedRegex(@"\bBuilt ([A-Za-z_][A-Za-z0-9_.]*)")]
+    private static partial Regex ExampleBuild { get; }
+}

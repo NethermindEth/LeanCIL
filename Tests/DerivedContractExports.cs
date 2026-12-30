@@ -155,9 +155,9 @@ File.WriteAllText(interfaceSource, publicText);
 // Null unless the output reports this theorem's axiom set exactly once.
 string? Axioms(string theorem)
 {
-    MatchCollection reported = Regex.Matches(rejected.Output, @"'DerivedPercentProof\." + Regex.Escape(theorem) +
-        @"' depends on axioms: \[([^\]]*)\]", RegexOptions.Singleline);
-    return reported.Count == 1 ? reported[0].Groups[1].Value : null;
+    var reported = DerivedAxioms.Matches(rejected.Output)
+        .Where(entry => entry.Groups["theorem"].Value == theorem).ToArray();
+    return reported.Length == 1 ? reported[0].Groups["axioms"].Value : null;
 }
 if (rejected.Code != 1 || Sha(sidecar) != certified ||
     Axioms("percent_exact") is not { } exact || exact.Contains("sorryAx", StringComparison.Ordinal) ||
@@ -192,3 +192,10 @@ foreach ((string selector, string proof) in new[]
     Console.WriteLine("PASS " + proof + " verifies from the derived public contract and the selected DLL");
 }
 DeleteTree(root);
+
+partial class Program
+{
+    [GeneratedRegex(@"'DerivedPercentProof\.(?<theorem>[^']+)' depends on axioms: \[(?<axioms>[^\]]*)\]",
+        RegexOptions.Singleline)]
+    private static partial Regex DerivedAxioms { get; }
+}

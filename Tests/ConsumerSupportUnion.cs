@@ -90,8 +90,8 @@ partial class Program
                     counts["Client.Dependent"] != 3 || counts["Client.Indirect"] != 3 ||
                     counts["Client.RepeatedImports"] != 2 || counts["Extracted"] != 3))
                     throw new Exception("Incorrect support replay counts: " + JsonSerializer.Serialize(counts));
-                var lateBuilds = builds.Sum(stage => System.Text.RegularExpressions.Regex.Matches(Transcript(stage),
-                    @"\bBuilt Client\.Late(?:\s|$)").Count);
+                var lateBuilds = builds.SelectMany(stage => BuiltModules(Transcript(stage)))
+                    .Count(name => name == "Client.Late");
                 if (!measureOnly && lateBuilds != 1) throw new Exception("Late support was built " + lateBuilds + " times.");
                 measurements.Add(new { order, seconds = timer.Elapsed.TotalSeconds, counts, lateBuilds,
                     buildSeconds = builds.Sum(stage => stage.GetProperty("durationSeconds").GetDouble()),

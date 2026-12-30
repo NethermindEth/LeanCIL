@@ -179,7 +179,7 @@ if (first["implementationSha256"]!.GetValue<string>() != implementation || first
     first["exports"]![0]!["kind"]!.GetValue<string>() != "method" ||
     first["certifications"]![0]!["theorem"]!.GetValue<string>() != "LeanCILExportAudit.certified" ||
     string.IsNullOrWhiteSpace(first["certifications"]![0]!["statement"]!.GetValue<string>()) ||
-    !System.Text.RegularExpressions.Regex.IsMatch(first["certifications"]![0]!["statementDigest"]!.GetValue<string>(), @"\A[0-9a-f]{64}\z"))
+    !Sha256Pattern.IsMatch(first["certifications"]![0]!["statementDigest"]!.GetValue<string>()))
     throw new InvalidOperationException("Export did not bind the actual implementation and complete certification.");
 string locator = first["fullVerificationLocator"]!.GetValue<string>();
 if (Path.IsPathRooted(locator) || locator.Contains('\\')) throw new InvalidOperationException("Bundle locator is not portable.");

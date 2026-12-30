@@ -6,8 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
-
-using System.Text.RegularExpressions;
+#:include MethodDefinitions.cs
 
 // One caller proof, unedited, must verify against a build whose helpers are reimplemented and
 // renumbered; builds with an arithmetic or an aliasing bug must provably violate the same contracts.
@@ -51,8 +50,7 @@ int Index(string assembly, string name)
     var folder = Path.Combine(root, name + "-Extraction");
     Run(Extract("extract", assembly, "Contracts", Selector, folder));
     var extracted = File.ReadAllText(Path.Combine(folder, "Extracted.lean"));
-    return int.Parse(Regex.Matches(extracted, @"(?m)^def method(\d+)Signature : String := ""([^""]+)""")
-        .Single(m => Regex.Unescape(m.Groups[2].Value) == AddTo).Groups[1].Value);
+    return MethodSignatures(extracted).Single(method => method.Signature == AddTo).Index;
 }
 if (Index(original, "Original") == Index(replaced, "Replaced"))
     throw new InvalidOperationException("The replaced build did not renumber AddTo; the suite would prove nothing.");

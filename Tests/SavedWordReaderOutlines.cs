@@ -8,6 +8,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include WordReaderOutlineSupport.cs
+#:include OutlinePatterns.cs
 
 using System.Text.RegularExpressions;
 using Mono.Cecil;
@@ -183,10 +184,10 @@ static string Fill(string source, string method)
                 exact ⟨next, consumed, by omega⟩
             """, StringComparison.Ordinal);
     }
-    source = Regex.Replace(source, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
+    source = OutlinePrecondition.Replace(source, "$1 True");
     if (method == "ReplaceRemainingWide")
     {
-        source = Regex.Replace(source, @"(def Postcondition[\s\S]*?: Prop :=) sorry", """
+        source = OutlinePostcondition.Replace(source, """
             $1
               result.toNat = (WordReader.Remaining.of initial wordReader).toNat +
                 (WordReader.Position.of initial wordReader).toNat ∧
@@ -201,10 +202,10 @@ static string Fill(string source, string method)
               · exact held3Final.2
             """, StringComparison.Ordinal);
     }
-    var parameter = Regex.Match(source, @"def Precondition \(wordReader : Reference\) \((\w+) : W32\)")
+    var parameter = WordReaderParameter.Match(source)
         .Groups[1].Value;
     if (parameter.Length == 0) throw new InvalidOperationException("Missing replacement parameter in outline");
-    source = Regex.Replace(source, @"(def Postcondition[\s\S]*?: Prop :=) sorry", """
+    source = OutlinePostcondition.Replace(source, """
         $1
           result = WordReader.Remaining.of initial wordReader +
             WordReader.Position.of initial wordReader ∧
@@ -214,4 +215,10 @@ static string Fill(string source, string method)
         $"WordReader.Remaining.Holds final wordReader {parameter}", StringComparison.Ordinal);
     return source.Replace("sorry -- Postcondition of the returned value, with `held3` the stored fields",
         "exact ⟨rfl, held3Final⟩", StringComparison.Ordinal);
+}
+
+partial class Program
+{
+    [GeneratedRegex(@"def Precondition \(wordReader : Reference\) \((\w+) : W32\)")]
+    private static partial Regex WordReaderParameter { get; }
 }

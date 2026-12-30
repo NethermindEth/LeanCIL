@@ -8,8 +8,8 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include WordReaderOutlineSupport.cs
+#:include OutlinePatterns.cs
 
-using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -39,7 +39,7 @@ var source = File.ReadAllText(outline);
 if (source.Contains("-- not outlined:", StringComparison.Ordinal))
     throw new InvalidOperationException("The cursor read was not fully outlined:\n" + source);
 source = FillWordReaderOutline(source, skip: false);
-if (Regex.IsMatch(source, @"(?<![`\w])sorry(?![`\w])"))
+if (UnquotedSorry.IsMatch(source))
     throw new InvalidOperationException("The cursor proof has unfilled obligations:\n" + source);
 File.WriteAllText(outline, source);
 
