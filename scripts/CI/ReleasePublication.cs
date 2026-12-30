@@ -23,6 +23,7 @@ partial class Program
     {
         public const string MarkerPrefix = "<!-- LeanCIL certified library ";
         public string Marker => MarkerPrefix + Source + " -->";
+        public string PackageName => $"Nethermind.LeanCIL.{Version}.nupkg";
 
         public static ReleasePlan For(string key, string reference, string trigger, string? input)
         {
@@ -98,7 +99,7 @@ partial class Program
             }
             if (expected.Count != 0)
                 throw new InvalidDataException("Missing packaged descriptors: " + string.Join(", ", expected.Keys));
-            // A main push skips rebuilding when all three descriptors are present. Upload them last.
+            // Upload the archives and tool before their descriptors on a new release.
             return [.. Archives, tool, .. Descriptors.Select(item => item.File)];
         }
 
@@ -184,11 +185,30 @@ partial class Program
             return assets;
         }
 
-        static bool Complete(IReadOnlyDictionary<string, Asset> assets) => ReleaseRuntimes.All(runtime =>
-            assets.GetValueOrDefault(ReleaseDescriptorName(runtime))?.Uploaded == true);
+        static bool ArchiveFor(string name, string runtime)
+        {
+            // Each runtime has its own library key, distinct from the source key in the release tag.
+            var stem = Path.GetFileNameWithoutExtension(name);
+            var key = stem[(stem.LastIndexOf('-') + 1)..];
+            return ReleaseKeyPattern.IsMatch(key) && name == ReleaseAssetName(runtime, key);
+        }
 
-        public async Task<bool> Complete(string tag) =>
-            await Find(tag) is long id && Complete(await Assets(id));
+        /// <summary>Return null for a complete inventory. Keep a missing upload until last during repair
+        /// so a later push can still detect an interrupted replacement of the other files.</summary>
+        static Func<FileInfo, bool>? RepairLast(ReleasePlan plan, IReadOnlyDictionary<string, Asset> assets)
+        {
+            bool Uploaded(string name) => assets.GetValueOrDefault(name)?.Uploaded == true;
+            if (ReleaseRuntimes.Any(runtime => !Uploaded(ReleaseDescriptorName(runtime))))
+                return file => file.Extension == ".json" && !Uploaded(file.Name);
+            if (!Uploaded(plan.PackageName)) return file => file.Name == plan.PackageName;
+            foreach (var runtime in ReleaseRuntimes)
+                if (!assets.Any(item => item.Value.Uploaded && ArchiveFor(item.Key, runtime)))
+                    return file => ArchiveFor(file.Name, runtime);
+            return null;
+        }
+
+        public async Task<bool> Complete(ReleasePlan plan) =>
+            await Find(plan.Tag) is long id && RepairLast(plan, await Assets(id)) is null;
 
         static string MainNotes(ReleasePlan plan, string commit) =>
             plan.Marker + "\n\n" +
@@ -284,15 +304,16 @@ partial class Program
         {
             if (!plan.Publish || !ReleaseCommitPattern.IsMatch(commit))
                 throw new InvalidDataException("Invalid release ref or commit.");
+            if (plan.MainPush && !files.Any(file => file.Name == plan.PackageName))
+                throw new InvalidDataException("Missing planned main package " + plan.PackageName);
             var (id, draft, publish) = await Destination(plan, commit);
             var assets = await Assets(id);
             if (plan.MainPush && !draft)
             {
                 // A newer push can publish this key before a failed-job rerun reuses an old plan.
-                if (Complete(assets)) return;
-                // Keep the release visibly incomplete until the existing descriptors match the rebuilt archives.
-                files = files.OrderBy(file => file.Extension == ".json" &&
-                    assets.GetValueOrDefault(file.Name)?.Uploaded != true).ToArray();
+                var repairLast = RepairLast(plan, assets);
+                if (repairLast is null) return;
+                files = files.OrderBy(repairLast).ToArray();
             }
             foreach (var file in files) await Upload(id, file, assets.GetValueOrDefault(file.Name));
             if (!publish) return;

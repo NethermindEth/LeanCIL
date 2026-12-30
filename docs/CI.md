@@ -598,11 +598,18 @@ The certified library release workflow (`.github/workflows/release-library.yml`)
 that branch. Reruns cannot cancel an active build. Manual branch checks run separately, and
 pushes and manual runs on the same version tag share a queue.
 
-A main push skips the build if all three platform descriptors
-are already uploaded for its [source key](performance/LibraryDistribution.md). Otherwise each
-platform installs the pinned Lean toolchain, certifies `CIL` and `StrictBinding`, packages the library
-and verifies the roundtrip with `Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each
-archive against its descriptor and packs one tool. After packing and again before
+A main push checks the GitHub release for its [source key](performance/LibraryDistribution.md)
+when planning and again before publication. It skips the remaining work only when GitHub
+lists the tool package for the planned version, a descriptor for each platform and a library
+archive for each platform as uploaded. Each archive name must include the runtime and a
+64-character lowercase hexadecimal library key. This check uses filenames and upload states
+only. It does not download the assets or compare archive contents with descriptors. A repair
+leaves a missing or unfinished upload until last so a later push can detect an interruption.
+
+When a build is needed, each platform installs the pinned Lean toolchain, certifies `CIL`
+and `StrictBinding`, packages the library and verifies the roundtrip with
+`Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each archive against its
+descriptor and packs one tool. After packing and again before
 publication, it checks that the tool contains exactly those three descriptors in the
 `verification` directory beside `Nethermind.LeanCIL.dll`. Each packaged descriptor must
 match its validated release file byte for byte. Manual runs apply the same check before
@@ -612,8 +619,7 @@ A manual run on a branch uploads only the workflow bundle and platform artifacts
 step uses a contents write token only on a release tag or a push to `main`. New releases stay in
 draft until all uploads succeed. An interrupted run can resume the workflow's draft. Uploads
 to an existing maintainer draft leave it unpublished. Reruns keep identical and unrelated
-assets, retry transient failures and replace incomplete uploads. An older main run skips
-publication if a later push has already published all three descriptors for the same key.
+assets, retry transient failures and replace incomplete uploads.
 Run `dotnet run --file scripts/TestMaintenance.cs` and
 `dotnet run --file scripts/TestReleasePublication.cs` to check the operations with simulated
 GitHub responses. These tests use no credentials.

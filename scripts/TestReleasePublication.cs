@@ -58,8 +58,15 @@ Check(workflow.Contains("\n  group: release-library-${{ github.ref }}" +
 Check(workflow.Contains("\n  cancel-in-progress: ${{ " + mainPush + " && github.run_attempt == '1' }}\n"),
     "Only a new push to main may cancel a running release");
 
-async Task CheckPlanning(bool complete)
+var packageName = $"Nethermind.LeanCIL.{main.Version}.nupkg";
+var archiveKey = new string('c', 64);
+string[] inventory = [packageName, .. ReleaseRuntimes.Select(ReleaseDescriptorName),
+    .. ReleaseRuntimes.Select(runtime => ReleaseAssetName(runtime, archiveKey))];
+
+async Task CheckPlanning(bool complete, string? missing = null, string? unfinished = null, string? extra = null)
 {
+    var names = inventory.Where(name => name != missing).ToList();
+    if (extra != null) names.Add(extra);
     int calls = 0;
     using var api = new GitHubReleases("owner/repo", "test", new ReleaseServer(request =>
     {
@@ -71,27 +78,39 @@ async Task CheckPlanning(bool complete)
         if (path == "/repos/owner/repo/releases/42/assets?per_page=100&page=1")
             return Data(Enumerable.Range(1, 100).Select(id => new { id, name = "item" + id, state = "uploaded" }));
         Check(path == "/repos/owner/repo/releases/42/assets?per_page=100&page=2", "Release pagination");
-        return Data(ReleaseRuntimes.Select((runtime, index) => new
+        return Data(names.Select((name, index) => new
         {
-            id = 101 + index, name = ReleaseDescriptorName(runtime),
-            state = index > 0 || complete ? "uploaded" : "starter"
+            id = 101 + index, name, state = name == unfinished ? "starter" : "uploaded"
         }));
     }));
-    Check(await api.Complete(main.Tag) == complete && calls == 3, "Incomplete release skipped or page missed");
+    Check(await api.Complete(main) == complete && calls == 3,
+        $"Wrong completeness or page count for {missing}, {unfinished}, {extra}");
 }
 
-await CheckPlanning(false);
-await CheckPlanning(true);
+await CheckPlanning(true, extra: "notes.md");
+foreach (var name in inventory)
+{
+    await CheckPlanning(false, missing: name);
+    await CheckPlanning(false, unfinished: name);
+}
+await CheckPlanning(false, missing: packageName, extra: "Nethermind.LeanCIL.1.2.3.nupkg");
+var linux = ReleaseAssetName("linux-x64", archiveKey);
+foreach (var invalid in new[] { linux + ".tmp", "old-" + linux, ReleaseAssetName("linux-arm64", archiveKey),
+    ReleaseAssetName("linux-x64", archiveKey[..^1]), ReleaseAssetName("linux-x64", archiveKey + "a"),
+    ReleaseAssetName("linux-x64", new string('z', 64)), ReleaseAssetName("linux-x64", archiveKey.ToUpperInvariant()) })
+    await CheckPlanning(false, missing: linux, extra: invalid);
 using (var absent = new GitHubReleases("owner/repo", "test", new ReleaseServer(_ => new(HttpStatusCode.NotFound))))
-    Check(!await absent.Complete(main.Tag), "Skipped a missing release");
+    Check(!await absent.Complete(main), "Skipped a missing release");
 using (var failed = new GitHubReleases("owner/repo", "test", new ReleaseServer(_ => new(HttpStatusCode.Forbidden))))
 {
-    try { await failed.Complete(main.Tag); throw new Exception("Ignored GitHub error"); }
+    try { await failed.Complete(main); throw new Exception("Ignored GitHub error"); }
     catch (HttpRequestException) { checks++; }
 }
 using (var unused = new GitHubReleases("owner/repo", "test", new ReleaseServer(_ => throw new Exception("Unexpected"))))
 {
     try { await unused.Publish(manual, commit, []); throw new Exception("Manual release"); }
+    catch (InvalidDataException) { checks++; }
+    try { await unused.Publish(main, commit, []); throw new Exception("Missing planned package"); }
     catch (InvalidDataException) { checks++; }
 }
 
@@ -164,6 +183,7 @@ async Task Recovery(ReleasePlan plan, FileInfo[] files, bool maintainer)
     const string releases = "/repos/owner/repo/releases";
     var nextCommit = new string('d', 40);
     bool failedLookup = false, lostLookup = false;
+    string? interruptReplacement = null;
     var creator = maintainer ? "maintainer" : "github-actions[bot]";
     string? notes = maintainer ? plan.Marker + " edited" : null;
     var saved = new Dictionary<string, (int Id, string? Digest)>();
@@ -211,9 +231,15 @@ async Task Recovery(ReleasePlan plan, FileInfo[] files, bool maintainer)
             published++;
             return Data(new { id = 42, tag_name = plan.Tag, draft = false });
         }
-        if (request.Method == HttpMethod.Delete && path == releases + "/assets/3")
+        if (request.Method == HttpMethod.Delete)
         {
-            Check(saved.Remove(files[2].Name), "No partial upload");
+            var name = saved.Single(pair => path == releases + "/assets/" + pair.Value.Id).Key;
+            if (name == interruptReplacement)
+            {
+                interruptReplacement = null;
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }
+            Check(saved.Remove(name), "No upload to replace");
             deleted++;
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
@@ -232,7 +258,8 @@ async Task Recovery(ReleasePlan plan, FileInfo[] files, bool maintainer)
             }
         }
         saved.Add(file.Name, (index + 1, "sha256:" + Sha(file.FullName)));
-        if (index == 3 && !maintainer) throw new HttpRequestException("Connection reset after upload");
+        if (index == 3 && !maintainer && attempts[index] == 1)
+            throw new HttpRequestException("Connection reset after upload");
         return Data(new { name = file.Name, state = "uploaded", size = bytes.Length });
     }));
     if (!maintainer)
@@ -250,6 +277,22 @@ async Task Recovery(ReleasePlan plan, FileInfo[] files, bool maintainer)
     saved[files[0].Name] = (1, "sha256:" + new string('e', 64));
     await api.Publish(plan, commit, files);
     Check(published == 1 && drafts == 1 && deleted == 1, "An earlier rerun changed a complete main release");
+
+    // A failed replacement must leave the original gap visible to the next push.
+    var descriptor = files[^1];
+    foreach (var gap in new[] { files[0], files.Single(file => file.Name == packageName) })
+    {
+        if (gap.Name == packageName) saved.Remove(gap.Name);
+        else saved[gap.Name] = (saved[gap.Name].Id, null);
+        saved[descriptor.Name] = (saved[descriptor.Name].Id, "sha256:" + new string('e', 64));
+        interruptReplacement = descriptor.Name;
+        try { await api.Publish(plan, commit, files); throw new Exception("Skipped incomplete release"); }
+        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Forbidden) { checks++; }
+        Check(!await api.Complete(plan), "Interrupted repair looks complete");
+        await api.Publish(plan, commit, files);
+        Check(await api.Complete(plan) && saved[descriptor.Name].Digest == "sha256:" + Sha(descriptor.FullName) &&
+            saved[gap.Name].Digest == "sha256:" + Sha(gap.FullName), "Incomplete release was not repaired");
+    }
 }
 
 async Task ChangedTag()
