@@ -428,6 +428,105 @@ string Assembly(JsonElement row)
 string? StatementStatus(JsonElement row) =>
     row.GetProperty("statement") is { ValueKind: JsonValueKind.Object } statement
     ? statement.GetProperty("status").GetString() : null;
+
+void CheckProjectGate()
+{
+    var library = Directory.CreateDirectory(Path.Combine(directory, "Direct library")).FullName;
+    File.WriteAllText(Path.Combine(library, "Directory.Build.props"), "<Project />");
+    var project = Path.Combine(library, "Library.csproj");
+    var source = Path.Combine(library, "Methods.cs");
+    const string projectText = """
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>net11.0</TargetFramework>
+            <AssemblyName Condition="'$(Configuration)' == 'Release'">Direct.Custom</AssemblyName>
+          </PropertyGroup>
+        </Project>
+        """;
+    File.WriteAllText(project, projectText);
+    const string implementation = """
+        public static class Methods
+        {
+            public static ulong First(ulong left, ulong right) => unchecked(left + right);
+        }
+        """;
+    File.WriteAllText(source, implementation);
+    Run(["dotnet", "build", project, "-c", "Release"]);
+    var ordinary = Path.Combine(library, "bin", "Release", "net11.0", "Direct.Custom.dll");
+    var original = Sha(ordinary);
+    var proof = Path.Combine(package, "First.lean");
+    const string theorem = "First.correctness";
+    const string method = "Methods::First(ulong,ulong)";
+    string[] Options(string selected, string signature = method) =>
+        ["--method", signature, "--proof", proof, "--theorem", selected, "--format", "json"];
+    JsonElement Direct(int exit, string selected = theorem, string signature = method)
+    {
+        var result = Execute([.. cli, "gates", project, .. Options(selected, signature)]);
+        Expect(result.Code == exit, "Unexpected direct gate exit:\n" + result.Output);
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Stdout);
+        Expect(report.GetProperty("failed").GetInt32() == exit, "Unexpected failure count", report);
+        return report.GetProperty("variants").EnumerateArray().Single();
+    }
+    var passed = Direct(0);
+    var output = Text(passed, "output")!;
+    var certificate = Path.Combine(output, "verified.json");
+    var verified = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificate));
+    Expect(Text(passed, "status") == "verified" && Text(passed, "build") == "built" &&
+        Text(passed, "extraction") == "extracted" && Text(verified, "theorem") == theorem &&
+        Path.GetFileName(Assembly(passed)) == Path.GetFileName(ordinary) && Assembly(passed) != ordinary &&
+        File.Exists(Path.Combine(output, "identity.json")), "Direct gate did not verify the Release build", passed);
+    var failed = Direct(1, "First.absent");
+    Expect(Text(failed, "status") == "failed" && Text(failed, "build") == "built" &&
+        Text(failed, "extraction") == "extracted" && !File.Exists(certificate),
+        "Missing theorem kept a certificate", failed);
+    File.WriteAllText(certificate, verified.GetRawText());
+    var absent = Direct(1, signature: "Methods::Absent(ulong,ulong)");
+    Expect(Text(absent, "stage") == "extraction" && Text(absent, "build") == "built" &&
+        !File.Exists(certificate), "Missing method kept a certificate", absent);
+
+    void BuildFailure(string diagnostic)
+    {
+        File.WriteAllText(certificate, verified.GetRawText());
+        var row = Direct(1);
+        Expect(Text(row, "stage") == "build" && Text(row, "build") == "failed" &&
+            Text(row, "error")!.Contains(diagnostic, StringComparison.Ordinal) && !File.Exists(certificate),
+            "Project failure retained an earlier result or lacked its diagnostic", row);
+    }
+    var timestamp = File.GetLastWriteTimeUtc(source);
+    File.AppendAllText(source, "\n#error Invalid implementation\n");
+    File.SetLastWriteTimeUtc(source, timestamp);
+    BuildFailure("Invalid implementation");
+    File.WriteAllText(source, implementation);
+    File.WriteAllText(project, "<Project");
+    BuildFailure("could not evaluate");
+    File.WriteAllText(project, projectText.Replace("net11.0", "net10.0"));
+    BuildFailure("net11.0");
+    File.WriteAllText(project, projectText.Replace("</Project>",
+        """<ItemGroup><ProjectReference Include="Other.csproj" /></ItemGroup></Project>"""));
+    BuildFailure("ProjectReference");
+    Expect(Sha(ordinary) == original, "A direct project gate changed the ordinary build");
+    File.WriteAllText(project, projectText);
+    Run(["dotnet", "build", project, "-c", "Release", "--no-incremental"]);
+    Expect(Sha(ordinary) == original, "The ordinary build picked up generated project sources");
+
+    void Invalid(string path, string diagnostic, params string[] options)
+    {
+        var result = Execute([.. cli, "gates", path, .. options]);
+        Expect(result.Code != 0 && result.Output.Contains(diagnostic, StringComparison.Ordinal),
+            "Missing option diagnostic " + diagnostic + ":\n" + result.Output);
+    }
+    Invalid(project, "--theorem", "--method", method, "--proof", proof);
+    Invalid(project, "--method", "--theorem", theorem, "--proof", proof);
+    Invalid(project, "--proof", "--method", method, "--theorem", theorem);
+    Invalid(project, "duplicate option", [.. Options(theorem), "--proof", proof]);
+    Invalid(project, "duplicate option", [.. Options(theorem), "--theorem", theorem]);
+    Invalid(project, "manifest", [.. Options(theorem), "--plan", "2"]);
+    Invalid(manifest, ".csproj", "--proof", proof);
+    Console.WriteLine("PASS direct project gate isolates the build and clears stale certificates on failure");
+}
+
+CheckProjectGate();
+if (args is ["--project-only"]) return;
 Manifest(controls: false);
 var bindings = Path.Combine(package, "Bindings");
 Expect(!Directory.Exists(bindings), "A catalog's sources existed before the first run");

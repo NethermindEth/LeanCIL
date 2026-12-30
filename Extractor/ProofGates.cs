@@ -43,8 +43,8 @@ partial class Program
     static readonly JsonSerializerOptions GateManifestJson =
         new() { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
-    /// <summary>One project build: the project, its merged properties and its private output tree.</summary>
-    sealed record GateBuildPlan(string Project, string AssemblyName, SortedDictionary<string, string> Properties,
+    /// <summary>A catalog names the output DLL. A direct project gate asks MSBuild for it at build time.</summary>
+    sealed record GateBuildPlan(string Project, string? AssemblyName, SortedDictionary<string, string> Properties,
         string Directory);
 
     /// <summary>
@@ -169,10 +169,10 @@ partial class Program
     sealed record LoadedGates(string Path, string Directory, string ProofRoot, string OutputRoot, List<GateRow> Rows,
         string Digest, string[] All, string[] Ignore);
 
-    /// <summary>The options of `gates` after its manifest.</summary>
+    /// <summary>The options of `gates` after the manifest or project path.</summary>
     sealed class GateOptions
     {
-        internal string? Method, Profile, Plan, RequireResults;
+        internal string? Method, Profile, Plan, RequireResults, Proof, Theorem;
         internal (string Plan, string Group)? PlanGroup;
         internal readonly List<string> Only = [], Costs = [], Verification = [];
         internal HashSet<string> Changed = null!;
@@ -186,7 +186,9 @@ partial class Program
         "       leancil gates manifest.json --plan count [--costs results.json]... [selection options] " +
         "[--format text|json]\n" +
         "       leancil gates manifest.json --plan-group plan.json group [verification options]\n" +
-        "       leancil gates manifest.json --require-results directory --plan plan.json [--format text|json]";
+        "       leancil gates manifest.json --require-results directory --plan plan.json [--format text|json]\n" +
+        "       leancil gates project.csproj --method signature --proof file.lean --theorem name " +
+        "[verification options] [--format text|json]";
 
     // Build settings the tool owns, so a manifest cannot point two builds at one output.
     static readonly HashSet<string> ReservedBuildProperties = new(StringComparer.OrdinalIgnoreCase)
@@ -210,6 +212,10 @@ partial class Program
         if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
             throw new ArgumentException(GatesUsage);
         var options = ParseGateOptions(args);
+        if (Path.GetExtension(args[0]).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+            return RunProjectGate(Path.GetFullPath(args[0]), options);
+        if (options.Proof is not null || options.Theorem is not null)
+            throw new ArgumentException("--proof and --theorem require a C# project path (.csproj).");
         var gates = LoadGates(Path.GetFullPath(args[0]), materialize: options.RequireResults is null);
         if (options.RequireResults is not null) return RequireGateResults(gates, options);
         var selected = options.PlanGroup is { } group ? PlannedRows(gates, group.Plan, group.Group)
@@ -242,6 +248,8 @@ partial class Program
             switch (option)
             {
                 case "--method" when options.Method is null: options.Method = Value(); break;
+                case "--proof" when options.Proof is null: options.Proof = Value(); break;
+                case "--theorem" when options.Theorem is null: options.Theorem = Value(); break;
                 case "--profile" when options.Profile is null: options.Profile = Value(); break;
                 case "--only": options.Only.Add(Value()); break;
                 case "--changed": options.Changed.Add(Path.GetFullPath(Value())); break;
@@ -282,6 +290,37 @@ partial class Program
         if (options.PlanGroup is not null && selects)
             throw new ArgumentException("--plan-group runs the rows of its group; it takes no selection options.");
         return options;
+    }
+
+    /// <summary>One scalar production row verified in the package containing the selected proof.</summary>
+    static int RunProjectGate(string project, GateOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(options.Method) || string.IsNullOrWhiteSpace(options.Proof) ||
+            string.IsNullOrWhiteSpace(options.Theorem))
+            throw new ArgumentException("A project gate requires --method, --proof and --theorem.");
+        if (options.Profile is not null || options.Only.Count != 0 || options.Changed.Count != 0 ||
+            options.Plan is not null || options.PlanGroup is not null || options.RequireResults is not null)
+            throw new ArgumentException("Profile selection, row filters and planning require a gate manifest.");
+        var directory = Path.GetDirectoryName(project)!;
+        var output = Path.Combine(directory, ".work", "leancil", Path.GetFileName(project));
+        var proof = Path.GetFullPath(options.Proof);
+        var package = FindProofPackage(proof) ??
+            throw new ArgumentException("Select a proof in a Lake package with lakefile.toml or lakefile.lean.");
+        var build = new GateBuildPlan(project, null, new(StringComparer.OrdinalIgnoreCase)
+            { ["Configuration"] = "Release" }, Path.Combine(output, "build"));
+        const string profile = "scalar";
+        var row = new GateRow
+        {
+            Gate = "method", Profile = profile, ExtractionProfile = profile, Variant = "production",
+            Method = options.Method, Proof = Within(package, proof), Theorem = options.Theorem,
+            Expect = "verified", Output = Path.Combine(output, "production"), Build = build, Assembly = null,
+            InitializedTypes = null, TypeArguments = null, Pin = null, ExpectedProgram = null, ProgramOf = null,
+            Statement = null, RefutationProof = null, RefutationTheorem = null, Generated = [],
+            Imports = [], ImportFiles = [], References = [], Inputs = []
+        };
+        var digest = ContentKey(JsonSerializer.Serialize(new { project, row.Method, row.Proof, row.Theorem, profile }));
+        var gates = new LoadedGates(project, directory, package, output, [row], digest, [], []);
+        return RunGateRows(gates, gates.Rows, options.Batch);
     }
 
     /// <summary>
@@ -1238,7 +1277,8 @@ partial class Program
             var plan = group.First().Build!;
             string? assembly = null, error = null;
             try { assembly = BuildGateProject(plan); }
-            catch (Exception failure) when (failure is InvalidOperationException or IOException)
+            catch (Exception failure) when (failure is InvalidOperationException or IOException ||
+                plan.AssemblyName is null && failure is InvalidDataException)
             {
                 error = failure.Message;
             }
@@ -1251,29 +1291,65 @@ partial class Program
         }
     }
 
+    /// <summary>The direct gate accepts one .NET 11 SDK project and its evaluated Release output.</summary>
+    static string ProjectAssembly(string project, string[] arguments, string output)
+    {
+        var result = Execute(["dotnet", "msbuild", project, .. arguments,
+            "-getProperty:UsingMicrosoftNETSdk,TargetFramework,TargetFrameworks,TargetFileName,TargetPath",
+            "-getItem:ProjectReference"], Path.GetDirectoryName(project), progress: "Evaluating " + project);
+        if (result.Code != 0)
+            throw new InvalidDataException("MSBuild could not evaluate the project.\n" + result.Output);
+        JsonElement evaluation;
+        try { evaluation = JsonSerializer.Deserialize<JsonElement>(result.Stdout); }
+        catch (JsonException error)
+        {
+            throw new InvalidDataException("MSBuild did not return project properties.\n" + result.Output, error);
+        }
+        var properties = evaluation.GetProperty("Properties");
+        string Property(string name) => properties.GetProperty(name).GetString()!;
+        if (!string.Equals(Property("UsingMicrosoftNETSdk"), "true", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("A direct gate requires an SDK-style C# project.");
+        if (Property("TargetFrameworks").Length != 0 || Property("TargetFramework") != "net11.0")
+            throw new InvalidDataException("A direct gate requires a single TargetFramework of net11.0.");
+        if (evaluation.GetProperty("Items").GetProperty("ProjectReference").GetArrayLength() != 0)
+            throw new InvalidDataException("Build projects with ProjectReference separately and use a gate manifest.");
+        string file = Property("TargetFileName");
+        if (file != Path.GetFileName(file) || !file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+            !GatePathComparer.Equals(Property("TargetPath"), Path.Combine(output, file)))
+            throw new InvalidDataException("Expected the project's TargetPath to name a DLL in the gate output.");
+        return file;
+    }
+
     /// <summary>
     /// Builds `plan` with `dotnet build` into its own output, intermediate and project-extension directories,
     /// and returns the assembly of the project's name in its output directory.
     /// </summary>
     static string BuildGateProject(GateBuildPlan plan)
     {
-        var output = Path.Combine(plan.Directory, "bin") + Path.DirectorySeparatorChar;
-        var intermediate = Path.Combine(plan.Directory, "obj") + Path.DirectorySeparatorChar;
         if (!File.Exists(plan.Project))
             throw new InvalidDataException("Project not found: " + CliPaths.Display(plan.Project));
-        var assembly = Path.Combine(output, plan.AssemblyName);
-        // A stale assembly from an earlier build of this key must not pass for this build's output.
-        if (Directory.Exists(output)) File.Delete(assembly);
+        var output = Path.Combine(plan.Directory, "bin") + Path.DirectorySeparatorChar;
+        var intermediate = Path.Combine(plan.Directory, "obj") + Path.DirectorySeparatorChar;
+        // The SDK's artifacts layout keeps ordinary bin/ and obj/ outside its default source globs.
+        string[] layout = plan.AssemblyName is null
+            ? ["-p:UseArtifactsOutput=true", "-p:ArtifactsPath=" + plan.Directory] : [];
         // Global properties override a project's own, so a Directory.Build.props cannot redirect the outputs.
-        Run(["dotnet", "build", plan.Project, "-nologo", "-v:q", "-p:BaseOutputPath=" + output,
+        string[] arguments = ["-nologo", "-v:q", .. layout, "-p:BaseOutputPath=" + output,
             "-p:OutputPath=" + output, "-p:OutDir=" + output, "-p:BaseIntermediateOutputPath=" + intermediate,
             "-p:IntermediateOutputPath=" + Path.Combine(intermediate, "build") + Path.DirectorySeparatorChar,
             "-p:MSBuildProjectExtensionsPath=" + intermediate,
-            .. plan.Properties.Select(pair => $"-p:{pair.Key}={pair.Value}")], Path.GetDirectoryName(plan.Project),
+            .. plan.Properties.Select(pair => $"-p:{pair.Key}={pair.Value}")];
+        var file = plan.AssemblyName ?? ProjectAssembly(plan.Project, arguments, output);
+        var assembly = Path.Combine(output, file);
+        // A stale assembly from an earlier build of this key must not pass for this build's output.
+        if (Directory.Exists(output)) File.Delete(assembly);
+        // A direct invocation may follow a source checkout that preserved old timestamps.
+        string[] rebuild = plan.AssemblyName is null ? ["--no-incremental"] : [];
+        Run(["dotnet", "build", plan.Project, .. rebuild, .. arguments], Path.GetDirectoryName(plan.Project),
             progress: "Building " + Path.GetFileName(plan.Project) + " " +
                 string.Join(' ', plan.Properties.Select(pair => pair.Key + "=" + pair.Value)));
         return File.Exists(assembly) ? assembly : throw new InvalidDataException(
-            $"The build wrote no {plan.AssemblyName} to {CliPaths.Display(output)}.");
+            $"The build wrote no {file} to {CliPaths.Display(output)}.");
     }
 
     /// <summary>Extracts every row that has an assembly; a failed extraction fails only its own row.</summary>
