@@ -503,10 +503,15 @@ For an enum field, it reads the integer storage from the physical enum definitio
 nongeneric struct field, it follows the signature token to its definition and requires exactly
 one layout with that assembly and those enclosing namespace and name columns. The selected
 layout index must match the field. Every row of the same catalog is checked in turn.
-The only supported type attribute is a single `InlineArrayAttribute`. Lean follows its
-CustomAttribute row through MemberRef and TypeRef to the exact System.Runtime AssemblyRef,
-checks the instance constructor signature and compares the positive Int32 in the attribute
-blob with the emitted repeat count. Other type attributes leave the layout uncovered.
+The audit supports one `InlineArrayAttribute` and one `IsReadOnlyAttribute` per struct.
+For each, Lean follows the CustomAttribute row through MemberRef and TypeRef to the exact
+System.Runtime AssemblyRef and checks the instance constructor signature. The inline array
+constructor takes one Int32. Its positive value must match the emitted repeat count.
+The readonly marker takes no parameters. Its blob must contain exactly the prolog and a
+zero count of named arguments. Duplicate markers and malformed payloads fail the audit.
+The same field and layout checks apply with or without the marker. This covers physical
+layout only and makes no claim about writes to fields. An attribute from another assembly
+or runtime version, or any other type attribute, leaves the layout uncovered.
 The audit compares each supported layout an import slot selected with the same rows of the
 image pinned under the recorded implementation digest. Each slot numbers its own selected
 layouts. A missing implementation pin leaves `imported-layouts` marked `not covered`.

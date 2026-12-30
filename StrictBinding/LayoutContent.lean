@@ -20,26 +20,38 @@ private def hasInterfaces (image : PreparedImage) (owner : Nat) : Except AuditEr
     if (← image.layout.cellOfRow image.view interfaceTable (index + 1) 0) == owner then return true
   return false
 
-/-- The attribute must call the instance constructor taking one Int32 on the exact runtime type. -/
-private def inlineConstructor (images : List PreparedImage) (image : PreparedImage) (coded : Nat) :
-    Except AuditError Bool := do
+/-- The two compiler attributes supported on a physical value layout. -/
+private inductive LayoutAttribute where
+  | inlineArray
+  | readOnly
+
+/-- The attribute must call the declared instance constructor on the exact runtime type. -/
+private def layoutAttribute? (images : List PreparedImage) (image : PreparedImage)
+    (identity : String) (coded : Nat) : Except AuditError (Option LayoutAttribute) := do
   -- CustomAttributeType tag 3 is MemberRef. MemberRefParent tag 1 is TypeRef.
-  unless coded % 8 == 3 do return false
+  unless coded % 8 == 3 do return none
   let member := image.layout.cellOfRow image.view Table.memberRef (coded / 8)
   let parent ← member 0
-  unless parent % 8 == 1 do return false
+  unless parent % 8 == 1 do return none
   let owner := image.layout.cellOfRow image.view Table.typeRef (parent / 8)
   let stringAt := image.layout.stringAt image.view
-  unless (← stringAt (← owner typeNameColumn)) == bytesOf "InlineArrayAttribute" do return false
   unless (← stringAt (← owner typeNamespaceColumn)) ==
-      bytesOf "System.Runtime.CompilerServices" do return false
+      bytesOf "System.Runtime.CompilerServices" do return none
+  let name ← stringAt (← owner typeNameColumn)
+  let readOnly := name == bytesOf "IsReadOnlyAttribute"
+  unless readOnly || name == bytesOf "InlineArrayAttribute" do return none
   let scope ← owner 0
-  unless scope % 4 == 2 do return false
+  unless scope % 4 == 2 do return none
   let reference ← checkedTokenOf Table.assemblyRef (scope / 4) .rowOverflow
-  unless (← checkedReferenceScope images image reference) == runtimeAssembly do return false
-  unless (← stringAt (← member 1)) == bytesOf ".ctor" do return false
-  -- HASTHIS, one parameter, VOID, I4.
-  return (← image.layout.blobAt image.view (← member 2)) == [0x20, 1, 1, 8]
+  unless (← checkedReferenceScope images image reference) == runtimeAssembly do return none
+  let constructor := (← stringAt (← member 1)) == bytesOf ".ctor"
+  let signature ← image.layout.blobAt image.view (← member 2)
+  -- Both constructors are HASTHIS and VOID. Only InlineArray takes an Int32 argument.
+  if readOnly then
+    unless constructor && signature == [0x20, 0, 1] do throw (.layoutMismatch identity)
+    return some .readOnly
+  unless constructor && signature == [0x20, 1, 1, 8] do return none
+  return some .inlineArray
 
 /-- The entire blob is the prolog, one positive signed Int32 and a zero named-argument count. -/
 def decodeInlineLength (blob : List Nat) : Option Nat := do
@@ -73,7 +85,7 @@ private def fieldStorage (images : List PreparedImage) (image : PreparedImage)
   let [(_, index)] := candidates | throw (.layoutMismatch owner)
   return some (.aggregate index)
 
-/-- A nongeneric value layout and its sole optional InlineArray attribute blob.
+/-- A nongeneric value layout with optional readonly marker and inline array length blob.
     Unmodeled attributes, interfaces, generics and unsupported fields leave coverage partial. -/
 def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
     (identity : String) (levels : List CIL.TypeLevel) :
@@ -96,12 +108,23 @@ def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
   if ← hasInterfaces image owner then return none
   let parent := owner * 32 + 3  -- HasCustomAttribute tag 3 is TypeDef.
   let mut inlineBlob : Option (List Nat) := none
+  let mut readOnly := false
+  let mut unsupported := false
   for index in [:image.layout.rowCount customAttributeTable] do
     let cell := image.layout.cellOfRow image.view customAttributeTable (index + 1)
     if (← cell 0) != parent then continue
-    unless ← inlineConstructor images image (← cell 1) do return none
-    if inlineBlob.isSome then throw (.layoutMismatch identity)
-    inlineBlob := some (← image.layout.blobAt image.view (← cell 2))
+    match ← layoutAttribute? images image identity (← cell 1) with
+    | none => unsupported := true
+    | some .inlineArray =>
+      if inlineBlob.isSome then throw (.layoutMismatch identity)
+      inlineBlob := some (← image.layout.blobAt image.view (← cell 2))
+    | some .readOnly =>
+      -- The parameterless marker contains just the prolog and a zero named-argument count.
+      let blob ← image.layout.blobAt image.view (← cell 2)
+      if readOnly || blob != [1, 0, 0, 0] then throw (.layoutMismatch identity)
+      readOnly := true
+  -- An unrelated attribute leaves coverage partial without hiding a later invalid marker.
+  if unsupported then return none
   let classes ← dataTableIndex image classLayoutTable 2 Table.typeDef
   let (packing, declaredSize) ← match classes[StrictBinding.tokenOf Table.typeDef owner]? with
     | none => pure ((-1 : Int), (-1 : Int))

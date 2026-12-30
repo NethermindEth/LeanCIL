@@ -426,12 +426,14 @@ For `layout-content`, Lean locates each supported struct by the namespace and si
 each level of its declaration in the pinned image. It checks sequential or explicit layout,
 packing, declared size, instance field order, field signatures and explicit offsets. It reads
 integer fields and enum storage, and resolves a struct field to its unique layout index by
-assembly and declaration, even when another struct has the same size. For an inline array it
-checks the runtime attribute constructor and reads the repeat count from its argument blob. The certified
+assembly and declaration, even when another struct has the same size. Lean checks the runtime
+attribute constructor and argument blob for an inline array's repeat count and for the
+parameterless `IsReadOnlyAttribute` marker on a readonly struct. The certified
 extraction uses those same raw layouts to compute sizes, alignments and offsets for its
 architecture. An empty selection, imports, missing images, or structs with unhandled fields,
-generics, other custom attributes or interfaces leave the fact `not covered`. A conflicting
-supported layout, a duplicate inline attribute or a malformed repeat count fails the audit.
+generics, attributes from other runtime versions, unknown attributes or interfaces leave
+the fact `not covered`. A conflicting supported layout, a duplicate supported attribute or
+a malformed payload fails the audit.
 
 For `imported-layouts`, pin the implementation image for every selected layout under the digest
 the import records. With no selected layouts or any missing pin, the verifier skips this check
