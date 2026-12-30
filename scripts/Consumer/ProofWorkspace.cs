@@ -114,15 +114,23 @@ partial class Program
         if (File.Exists(toolchainPath) && File.ReadAllText(toolchainPath).Trim() != toolchain)
             throw new InvalidDataException("A different lean-toolchain already pins " + package +
                 "; pass --proof-root for a Lake package on the tool's toolchain.");
-        // Lake reads a rewritten requirement on its next run, so pointing it at another library needs no update.
         var lakefile = $"name = \"{ScratchPackageName}\"\n" +
             FrameworkRequirement(package, EditorLibrary(), pin: true) + EditorLibraryDeclaration(EditorSourceDirectory);
+        WriteEditorPackage(package, lakefile);
+    }
+
+    // Lake reads a rewritten framework package on its next run, so switching libraries needs no update.
+    static void WriteEditorPackage(string package, string lakefile)
+    {
         var lakefilePath = Path.Combine(package, "lakefile.toml");
+        var toolchainPath = Path.Combine(package, "lean-toolchain");
+        var toolchain = File.ReadAllText(At("lean-toolchain"));
         if (File.Exists(lakefilePath) && File.ReadAllText(lakefilePath) == lakefile &&
+            File.Exists(toolchainPath) && File.ReadAllText(toolchainPath) == toolchain &&
             File.Exists(Path.Combine(package, "lake-manifest.json")))
             return;
-        File.Copy(At("lean-toolchain"), toolchainPath, true);
-        File.WriteAllText(lakefilePath, lakefile);
+        WriteIfChanged(toolchainPath, toolchain);
+        WriteIfChanged(lakefilePath, lakefile);
         Run(["lake", "update"], package);
     }
 
@@ -137,13 +145,13 @@ partial class Program
 
         """;
 
-    /// <summary>Relative directory of the package declaring the editor library where leancil is pinned.</summary>
-    const string PinnedEditorPackage = ".lake/leancil-editor";
+    /// <summary>The package that declares the editor library below a checkout or a pinned consumer.</summary>
+    const string EditorPackageDirectory = ".lake/leancil-editor";
     /// <summary>Lake reads these entries in place of the manifest's entries of the same names.</summary>
     const string PackageOverrides = ".lake/package-overrides.json";
-    const string PinnedEditorPackageName = "leancil_editor";
+    const string EditorPackageName = "leancil_editor";
 
-    /// <summary>Whether `root` is a LeanCIL checkout, which is the framework and builds it itself.</summary>
+    /// <summary>Whether `root` is the framework package itself.</summary>
     static bool IsCheckout(string root) => JsonSerializer.Deserialize<JsonElement>(
         File.ReadAllText(Path.Combine(root, "lake-manifest.json"))).GetProperty("name").GetString() == "leancil";
 
@@ -155,12 +163,12 @@ partial class Program
     /// </summary>
     static void PinnedProofPackage(string root)
     {
-        var editorPackage = Path.Combine(root, PinnedEditorPackage);
+        var editorPackage = Path.Combine(root, EditorPackageDirectory);
         Directory.CreateDirectory(editorPackage);
         FrameworkPackage(root, EditorLibrary(),
-            $"\n[[require]]\nname = \"{PinnedEditorPackageName}\"\npath = \"../leancil-editor\"\n", pin: true);
+            $"\n[[require]]\nname = \"{EditorPackageName}\"\npath = \"../leancil-editor\"\n", pin: true);
         WriteIfChanged(Path.Combine(editorPackage, "lakefile.toml"),
-            $"name = \"{PinnedEditorPackageName}\"\n" + EditorLibraryDeclaration("../leancil"));
+            $"name = \"{EditorPackageName}\"\n" + EditorLibraryDeclaration("../leancil"));
         WriteIfChanged(Path.Combine(editorPackage, "lean-toolchain"), File.ReadAllText(At("lean-toolchain")));
         static object Entry(string name, string directory, bool inherited) => new
         {
@@ -174,14 +182,14 @@ partial class Program
             packages = new[]
             {
                 Entry("leancil", ".lake/leancil-framework", false),
-                Entry(PinnedEditorPackageName, PinnedEditorPackage, true)
+                Entry(EditorPackageName, EditorPackageDirectory, true)
             }
         }, Json) + "\n";
         var path = Path.Combine(root, PackageOverrides);
         // Lake would apply another tool's overrides too; replacing them could change what the package builds.
         if (File.Exists(path) && !JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path))
                 .GetProperty("packages").EnumerateArray().Select(package => package.GetProperty("name").GetString())
-                .SequenceEqual(["leancil", PinnedEditorPackageName]))
+                .SequenceEqual(["leancil", EditorPackageName]))
             throw new InvalidDataException(CliPaths.Display(path) + " already holds package overrides that leancil " +
                 "workspace did not write. Remove it, then run this command again.");
         WriteIfChanged(path, overrides);
@@ -199,9 +207,13 @@ partial class Program
         return package;
     }
 
-    /// <summary>Where Lake puts the compiled editor modules of the package at `root`.</summary>
-    static string EditorBuildDirectory(string root) => IsScratchPackage(root) || IsCheckout(root)
-        ? Path.Combine(root, ".lake", "build") : Path.Combine(root, PinnedEditorPackage, ".lake", "build");
+    /// <summary>Where Lake can build a selection, including a checkout's own `lake lean` builds.</summary>
+    static IEnumerable<string> EditorBuildDirectories(string root)
+    {
+        var scratch = IsScratchPackage(root);
+        if (scratch || IsCheckout(root)) yield return Path.Combine(root, ".lake", "build");
+        if (!scratch) yield return Path.Combine(root, EditorPackageDirectory, ".lake", "build");
+    }
 
     /// <summary>
     /// Writes the selected method's extraction into the editor library of the proof's package as
@@ -212,6 +224,7 @@ partial class Program
     {
         var root = settings.ProofRoot;
         var editor = Path.Combine(LinkedEditorPackage(root, settings.CreatedPackage), EditorSourceDirectory);
+        var framework = IsCheckout(root) ? CheckoutEditorFramework(root) : null;
         var selection = new EditorSelection(settings.Assembly, settings.Method, settings.Profile,
             settings.AssemblyIdentity, settings.InitializedTypes, []);
         var extraction = ExtractEditorSelection(selection);
@@ -228,7 +241,7 @@ partial class Program
             };
             var modules = ApplyEditorExtraction(editor, key, extraction, selection);
 
-            BuildEditorModules(root, modules);
+            BuildEditorModules(root, modules, framework);
             PrintEditorExtraction(settings, editor, key, modules);
         }
         finally
@@ -377,8 +390,7 @@ partial class Program
         var selection = selections[key];
         RemoveEditorModules(editor, key);
         Directory.Delete(Path.Combine(editor, EditorSelectionsDirectory, key), true);
-        var build = EditorBuildDirectory(root);
-        if (Directory.Exists(build))
+        foreach (var build in EditorBuildDirectories(root).Where(Directory.Exists))
             foreach (var output in Directory.EnumerateFiles(build, key + ".*", SearchOption.AllDirectories)
                 .Where(path => Path.GetFileName(Path.GetDirectoryName(path)) is "Extracted" or "ExtractedSymbols"))
                 File.Delete(output);
@@ -390,23 +402,80 @@ partial class Program
         Console.WriteLine("  Other methods' modules are unchanged and nothing was rebuilt.");
     }
 
-    /// <summary>
-    /// Builds the editor modules in the package at `root`. Outside a LeanCIL checkout the package requires the
-    /// certified library by path, where Lake would rebuild a stale framework module, so the build must leave
-    /// it unwritten.
-    /// </summary>
-    static void BuildEditorModules(string root, IReadOnlyCollection<string> modules)
+    /// <summary>The framework's source and build root, first local edit and identity of the editor inputs.</summary>
+    sealed record EditorFramework(string Directory, string? EditedSource, string Key);
+
+    static EditorFramework CheckoutEditorFramework(string root)
     {
-        if (modules.Count == 0) return;
-        void Build() => Run(["lake", "build", .. modules.Select(module => "+" + module)], root,
+        RequireBundledToolchain(root);
+        var bundled = CommonInputs(libraryOnly: true);
+        var checkout = SourceInputs(root);
+        // The editor package only declares the framework roots. Other options or dependencies could make
+        // its build incompatible with the checkout's own artifacts in .lake/build.
+        foreach (var input in new[] { "lakefile.toml", "lake-manifest.json" })
+            if (checkout[input] != bundled[input])
+                throw new InvalidDataException($"The checkout's framework configuration in {input} differs " +
+                    "from the verifier's. Restore the package options and dependencies or build with Lake directly.");
+        var changed = bundled.Keys.Union(checkout.Keys).FirstOrDefault(path =>
+            checkout.GetValueOrDefault(path) != bundled.GetValueOrDefault(path));
+        var directory = changed is null ? EditorLibrary() : root;
+        return new(directory, changed, ContentKey(directory + "\n" + LibrarySourceKey(checkout)));
+    }
+
+    /// <summary>The present modules of recorded selections. A failed extraction removes its modules.</summary>
+    static string[] RecordedEditorModules(string root)
+    {
+        var editor = Path.Combine(root, EditorSourceDirectory);
+        return [.. EditorSelections(editor).Keys
+            .SelectMany(key => new[] { "Extracted." + key, "ExtractedSymbols." + key })
+            .Where(module => File.Exists(EditorModulePath(editor, module)))];
+    }
+
+    static void BuildEditorTargets(string package, IReadOnlyCollection<string> modules) =>
+        Run(["lake", "build", .. modules.Select(module => "+" + module)], package,
             progress: "Building " + string.Join(", ", modules));
-        if (!IsCheckout(root)) RequireUnwritten(EditorLibrary(), Build);
-        else Build();
+
+    /// <summary>
+    /// A checkout cannot require itself. Its editor package reads the certified library by path or builds
+    /// edited sources in the checkout's own build directory. A framework change affects every selection.
+    /// </summary>
+    static void BuildEditorModules(string root, IReadOnlyCollection<string> modules, EditorFramework? framework = null)
+    {
+        if (!IsCheckout(root))
+        {
+            if (modules.Count != 0) RequireUnwritten(EditorLibrary(), () => BuildEditorTargets(root, modules));
+            return;
+        }
+        framework ??= CheckoutEditorFramework(root);
+        var package = Path.Combine(root, EditorPackageDirectory);
+        var built = Path.Combine(package, ".lake", "framework-key");
+        var changed = !File.Exists(built) || File.ReadAllText(built) != framework.Key;
+        if (changed) modules = RecordedEditorModules(root);
+        if (modules.Count == 0) return;
+        // An interrupted switch can leave modules from both frameworks. Retry them all even after a revert.
+        if (changed && File.Exists(built)) File.Delete(built);
+        void Build()
+        {
+            var lakefile = $"name = \"{EditorPackageName}\"\nsrcDir = \"../..\"\n" +
+                FrameworkRequirement(package, framework.Directory, pin: framework.EditedSource is null) +
+                EditorLibraryDeclaration(EditorSourceDirectory) +
+                LibraryDeclarations(Path.Combine(root, "lakefile.toml"));
+            WriteEditorPackage(package, lakefile);
+            BuildEditorTargets(package, modules);
+        }
+        if (framework.EditedSource is null) RequireUnwritten(framework.Directory, Build);
+        else
+        {
+            Console.Error.WriteLine($"Building the framework in place because {framework.EditedSource} differs " +
+                "from the verifier's bundled framework.");
+            Build();
+        }
+        WriteIfChanged(built, framework.Key);
     }
 
     /// <summary>
-    /// The package whose editor library serves `root`, which is `root` itself, after the same framework,
-    /// toolchain and reserved-module checks as consumer verification.
+    /// Checks the proof root's toolchain and reserved modules. A pinned consumer must also resolve exactly
+    /// the framework bundled with the tool. A checkout can use its own edited sources for the editor.
     /// </summary>
     static string EditorPackage(string root)
     {
@@ -434,7 +503,7 @@ partial class Program
             ConsumerSnapshot(root, null, dependencies);
             return root;
         }
-        RequireBundledFramework(root, root);
+        RequireBundledToolchain(root);
         RequireNoReservedModule([root]);
         // A checkout is the framework package, so its own lakefile declares the editor library.
         if (!File.ReadAllText(Path.Combine(root, "lakefile.toml")).ReplaceLineEndings("\n").Contains(
@@ -497,6 +566,9 @@ partial class Program
         Console.WriteLine("Editor extraction: " + settings.Method + " (" + settings.Profile + ")");
         Console.WriteLine("  Import: " + string.Join(", ", modules.Select(module => "import " + module)));
         Console.WriteLine("  Modules in " + CliPaths.Display(editor));
+        if (IsCheckout(settings.ProofRoot))
+            Console.WriteLine("  Run Lake for the editor in " +
+                CliPaths.Display(Path.Combine(settings.ProofRoot, EditorPackageDirectory)) + ".");
         Console.WriteLine("  Proof: " + CliPaths.Display(settings.Proof));
         // The editor resolves no plain Extracted, so a proof still naming it, or another method, fails at its import.
         foreach (var import in SourceImport.Matches(File.ReadAllText(settings.Proof))

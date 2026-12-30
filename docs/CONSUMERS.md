@@ -777,23 +777,37 @@ the pinned checkout untouched:
 | --- | --- |
 | `.lake/leancil` | The sources of the editor library `LeanCILEditor`, `Extracted/KEY.lean` and `ExtractedSymbols/KEY.lean`. `selections/KEY/selection.json` there records the selection and its proofs. |
 | `.lake/package-overrides.json` | Written in a package that pins `leancil`. Lake applies it over the manifest, so the `leancil` requirement resolves to `.lake/leancil-framework`. |
-| `.lake/leancil-framework` | A lakefile whose source and build directories are the certified library in the [library cache](CLI.md#library-cache). It brings in `.lake/leancil-editor`, the package that declares the editor library. |
+| `.lake/leancil-framework` | The framework package for a generated or pinned consumer. Its source and build directories point into the certified [library cache](CLI.md#library-cache). |
+| `.lake/leancil-editor` | The editor package for a pinned consumer or a LeanCIL checkout. In a checkout, this package has its own `.lake/leancil-framework` requirement. |
 
-The proof package therefore compiles no framework module and holds no framework build. The
-command builds the generated modules with Lake, so the import resolves in the proof and in any
-helper module, and Lake rebuilds helpers that import an extraction when it changes. Other
-methods' modules are left as they are. A LeanCIL checkout is the framework package: its
-lakefile declares the editor library and it builds its own framework modules.
+Lake builds the generated modules and rebuilds helpers that import an extraction when it
+changes. Other methods' modules stay as they are. A generated or pinned consumer compiles no
+framework module and holds no framework build.
 
-The first `workspace` on a machine without the certified library builds it whole, as
+In a LeanCIL checkout, run the language server from `.lake/leancil-editor` to use the cached
+framework. From the checkout root, check a proof in this package with
+`lake -d .lake/leancil-editor lean /absolute/path/to/Proof.lean`. Lake commands in the root
+package itself build the checkout's own framework.
+
+`workspace` and `watch` compare the checkout's `CIL` and `StrictBinding` sources with
+the tool's library inputs. A match lets Lake read the certified library by path and compile
+only the extraction modules. When a source differs,
+`workspace` names it and Lake builds the framework in the checkout's `.lake/build`. After
+reverting the edit, run `workspace` again or keep `watch` running to return to the cache.
+When the framework changes, Lake checks all recorded extractions for a rebuild, even if the
+assembly did not change.
+Use the same Lean toolchain, framework options and dependency manifest as the tool. The editor
+package rejects configuration changes that could produce incompatible files in `.lake/build`.
+
+The first `workspace` that needs a missing certified library builds it whole, as
 `verify --proof-root` would. `workspace` caches the library in CI too, where `verify` bypasses
 the cache, because the package must require a library that stays on disk.
 
 Building in the package, `lake env lean` and the language server leave an up-to-date library
 unwritten. `workspace` and `watch` fail if their build changed any library file, and the next
 run replaces a cache entry that no longer matches its manifest. A tool with different framework
-sources has a library under another cache key; the next `workspace` or `watch` rewrites
-`.lake/leancil-framework` to name it, building it first when absent.
+sources has a library under another cache key. The next `workspace` or `watch` updates the
+framework package to point to the matching library.
 
 [`leancil workspace --remove`](CLI.md#editor-workspace) drops one method's selection.
 
