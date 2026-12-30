@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Collections.Generic;
 
 namespace Nethermind.LeanCIL;
 
@@ -22,6 +23,28 @@ internal static partial class Symbols
         }
     }
 
+    // Cecil can match a PDB before it sees an invalid document in a method's sequence points.
+    sealed class DiagnosticReader(ISymbolReader reader, string source) : ISymbolReader
+    {
+        public void Dispose() => reader.Dispose();
+        public ISymbolWriterProvider GetWriterProvider() => reader.GetWriterProvider();
+        public bool ProcessDebugHeader(ImageDebugHeader header) => reader.ProcessDebugHeader(header);
+        public Collection<CustomDebugInformation> Read(ICustomDebugInformationProvider owner) => reader.Read(owner);
+
+        public MethodDebugInformation Read(MethodDefinition method)
+        {
+            try { return reader.Read(method); }
+            catch (ArgumentNullException error) when (error.ParamName == "document")
+            {
+                throw CliDiagnostics.WithNext(new IOException(
+                    $"Unreadable portable PDB {source} for module {method.Module.Name}.\n" +
+                    $"  MethodDebugInformation row {method.MetadataToken.RID} has an invalid document reference.\n" +
+                    $"  Method: {method.FullName}", error),
+                    "Rebuild the assembly and its portable PDB together, then retry.");
+            }
+        }
+    }
+
     // `module` gains debug information when a matching PDB is read; returns where it came from. `pdbFile` reads the
     // PDB beside the assembly, so a batch of extractions can read and hash it once.
     internal static string? Read(ModuleDefinition module, string assemblyPath, out string? notice,
@@ -34,14 +57,18 @@ internal static partial class Symbols
         {
             if (entries.Any(e => e.Directory.Type == ImageDebugType.EmbeddedPortablePdb))
             {
-                module.ReadSymbols(new EmbeddedPortablePdbReaderProvider().GetSymbolReader(module, assemblyPath), true);
+                var embedded = new EmbeddedPortablePdbReaderProvider().GetSymbolReader(module, assemblyPath);
+                var source = "embedded in " + CliPaths.Display(assemblyPath);
+                module.ReadSymbols(new DiagnosticReader(embedded, source), true);
                 return "embedded";
             }
+            var path = Path.ChangeExtension(assemblyPath, ".pdb");
             if (!entries.Any(e => e.Directory.Type == ImageDebugType.CodeView) ||
-                (pdbFile ?? PdbFile.Load)(Path.ChangeExtension(assemblyPath, ".pdb")) is not { } pdb)
+                (pdbFile ?? PdbFile.Load)(path) is not { } pdb)
                 return null;
-            module.ReadSymbols(new PortablePdbReaderProvider().GetSymbolReader(module,
-                new MemoryStream(pdb.Bytes, writable: false)), true);
+            var reader = new PortablePdbReaderProvider().GetSymbolReader(module,
+                new MemoryStream(pdb.Bytes, writable: false));
+            module.ReadSymbols(new DiagnosticReader(reader, CliPaths.Display(path)), true);
             return pdb.Sha256;
         }
         catch (Exception error) when (error is SymbolsNotMatchingException or BadImageFormatException or InvalidOperationException)

@@ -513,28 +513,68 @@ for (var index = 0; index < entries.Length; index++)
 var badDirectory = Directory.CreateDirectory(Path.Combine(directory, "BrokenDocument")).FullName;
 var badAssembly = Path.Combine(badDirectory, "Fixture.dll");
 File.Copy(assembly, badAssembly, overwrite: true);
-var brokenSymbols = File.ReadAllBytes(Path.ChangeExtension(assembly, ".pdb"));
+var validSymbols = File.ReadAllBytes(Path.ChangeExtension(assembly, ".pdb"));
+var staleSymbols = validSymbols.ToArray();
+var brokenSymbols = validSymbols.ToArray();
+var token = entries[0].GetProperty("methodToken").GetInt32();
+int row = MetadataTokens.GetRowNumber((MethodDefinitionHandle)MetadataTokens.Handle(token));
 using (var provider = MetadataReaderProvider.FromPortablePdbStream(new MemoryStream(brokenSymbols)))
 {
     var reader = provider.GetMetadataReader();
-    var token = entries[0].GetProperty("methodToken").GetInt32();
-    int row = MetadataTokens.GetRowNumber((MethodDefinitionHandle)MetadataTokens.Handle(token));
+    staleSymbols[reader.DebugMetadataHeader!.IdStartOffset] ^= 1;
     const TableIndex table = TableIndex.MethodDebugInformation;
     int start = reader.GetTableMetadataOffset(table) + (row - 1) * reader.GetTableRowSize(table);
     // This small fixture has fewer than 255 documents. Its first column is the Document row number.
     brokenSymbols[start] = checked((byte)(reader.Documents.Count + 1));
 }
-File.WriteAllBytes(Path.ChangeExtension(badAssembly, ".pdb"), brokenSymbols);
 var badManifest = Path.Combine(badDirectory, "manifest.json");
-File.WriteAllText(badManifest, JsonSerializer.Serialize(new { entries = new[] { manifestEntries[0] } }));
-var direct = Execute(["dotnet", ExtractorPath, "extract", badAssembly,
-    manifestEntries[0].GetProperty("signature").GetString()!, Path.Combine(badDirectory, "Extracted")]);
-Run(["dotnet", ExtractorPath, "blockers", badAssembly, "--manifest", badManifest]);
-var brokenReport = JsonSerializer.Deserialize<JsonElement>(
-    File.ReadAllBytes(Path.Combine(badDirectory, "blockers.json")));
-Require(direct.Code != 0 && brokenReport.GetProperty("entries")[0].GetProperty("status").GetString() == "blocked" &&
-    brokenReport.GetProperty("blockers")[0].GetProperty("sites")[0].GetProperty("symbolStatus").GetString() ==
-        "unreadable", "Admission ignored a document failure in ordinary extraction: " + brokenReport);
+File.WriteAllText(badManifest, JsonSerializer.Serialize(new { entries = manifestEntries.Take(2) }));
+void CheckSymbols(byte[]? bytes, string helperStatus, bool invalidDocument = false)
+{
+    var pdb = Path.ChangeExtension(badAssembly, ".pdb");
+    if (bytes is null) File.Delete(pdb);
+    else File.WriteAllBytes(pdb, bytes);
+    var output = Path.Combine(badDirectory, invalidDocument ? "InvalidDocument" : helperStatus);
+    var direct = Execute(["dotnet", ExtractorPath, "extract", badAssembly,
+        manifestEntries[0].GetProperty("signature").GetString()!, output]);
+    Run(["dotnet", ExtractorPath, "blockers", badAssembly, "--manifest", badManifest]);
+    var result = JsonSerializer.Deserialize<JsonElement>(
+        File.ReadAllBytes(Path.Combine(badDirectory, "blockers.json")));
+    var sites = result.GetProperty("blockers").EnumerateArray()
+        .SelectMany(blocker => blocker.GetProperty("sites").EnumerateArray()).ToArray();
+    var helperSite = sites.Single(item => item.GetProperty("method").GetString() == helper &&
+        item.GetProperty("instruction").GetString() == instruction);
+    var span = helperSite.GetProperty("sourceSpan");
+    var matched = helperStatus == "matched";
+    Require(helperSite.GetProperty("symbolStatus").GetString() == helperStatus &&
+        (matched ? JsonElement.DeepEquals(span, site.GetProperty("sourceSpan")) : span.ValueKind == JsonValueKind.Null),
+        "The callee's independent CIL diagnostic lost its location or symbol status: " + result);
+    var outcome = result.GetProperty("entries")[0].GetProperty("status").GetString();
+    if (invalidDocument)
+    {
+        var failed = sites.Single(item => item.GetProperty("methodToken").GetInt32() == token);
+        Require(direct.Code == 1 && outcome == "blocked" &&
+            failed.GetProperty("symbolStatus").GetString() == "unreadable" &&
+            failed.GetProperty("sourceSpan").ValueKind == JsonValueKind.Null &&
+            direct.Output.Contains(failed.GetProperty("message").GetString()!) &&
+            direct.Output.Contains("Unreadable portable PDB") && direct.Output.Contains("Fixture.pdb") &&
+            direct.Output.Contains("module Fixture.dll") && direct.Output.Contains("Fixture::Admitted(") &&
+            direct.Output.Contains($"MethodDebugInformation row {row} has an invalid document reference") &&
+            direct.Output.Contains("Next: Rebuild the assembly") && !direct.Output.Contains("Value cannot be null"),
+            "An invalid document needs a method and PDB diagnostic: " + direct.Output + result);
+        return;
+    }
+    Require(direct.Code == 0 && outcome == "admitted" &&
+        File.Exists(Path.Combine(output, "Symbols.lean")) == matched &&
+        File.ReadAllText(Path.Combine(output, "Extracted.lean")) ==
+            File.ReadAllText(Path.Combine(directory, "extract", "0", "Extracted.lean")),
+        $"A {helperStatus} PDB changed ordinary extraction or admission: " + direct.Output + result);
+}
+CheckSymbols(validSymbols, "matched");
+CheckSymbols(null, "missing");
+CheckSymbols(staleSymbols, "stale");
+CheckSymbols(validSymbols[..3], "unreadable");
+CheckSymbols(brokenSymbols, helperStatus: "matched", invalidDocument: true);
 
 // The report groups the condition across methods; extract still names the method it stopped at.
 var classInstance = Execute(["dotnet", ExtractorPath, "extract", assembly, "Counter::Add(int)",

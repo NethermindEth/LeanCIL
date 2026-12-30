@@ -128,6 +128,11 @@ The output directory holds:
 | `identity.json` | The manifest: assembly path, identity and SHA-256, entry, profile, assumptions, references, imports and extractor hash. |
 | `Symbols.lean` | PDB names and source locations, written only when the assembly has a matching portable PDB. |
 
+Extraction can proceed without a PDB or with a PDB that fails the initial format or identity
+check. If a matching portable PDB refers to an invalid document while reading a method's
+sequence points, extraction stops. The diagnostic names the PDB, module, method and
+`MethodDebugInformation` row. Rebuild the assembly and its portable PDB together before retrying.
+
 `Extracted.lean` also holds raw metadata and an `Extracted.translation_valid` certificate.
 Verification requires this certificate to have the exact validator type for the complete emitted
 program and kernel-replays it separately from the user proof.
