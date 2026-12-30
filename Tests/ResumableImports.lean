@@ -48,7 +48,7 @@ theorem resumes_once :
 
 /-- A successful run returns the outer sum and records the expected number of requests. -/
 private def sumReturned (expected : Nat) (_ : Safety.Memory) (count : Nat)
-    (values : List Value) : Prop :=
+    (values : List Safety.Value) : Prop :=
   if count == expected && (values matches [.scalar (.i32 13)]) then True else False
 
 /-- Starting past the blocking count lets both imports complete immediately. -/
