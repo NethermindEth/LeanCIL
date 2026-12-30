@@ -36,8 +36,8 @@ within its coverage.
 | [`CIL.step`](../CIL/Semantics.lean) | Evaluates a supported instruction on stack values and returns an optional action | The calling interpreter handles frames and the surrounding execution | [Instruction rules](SOUNDNESS-EXECUTION.md#definitions-and-proved-properties) |
 | [`CIL.Safety.step`](../CIL/Safety/Execution.lean) | Steps one instruction in its checked frame | Requires a body, current arguments, frame, stack and memory | [Checked semantics](SOUNDNESS-EXECUTION.md) |
 | [`invoke`](../CIL/Safety/Execution.lean) | Enters a method in a fresh frame and produces a result or a located fault | Execution is fuel bounded and proofs state their input conditions | [Invocation proofs](SOUNDNESS-EXECUTION.md) |
-| [`ExternalEffects`](../Extractor/ExternalEffects.cs) | Checks the assembly and signature of each reached effect and replays its selection and slot binding | The handler supplies the behavior of a method whose implementation the caller does not extract | [Selecting external effects](CONTRACT-INTERFACES.md#selecting-external-effects) |
-| [`Resumable.invoke`](../CIL/Safety/ResumableImports.lean) | Checks primitive widths, interface receivers, and the [object and readable, writable flag](CONTRACT-INTERFACES.md#checking-a-c-lock) for selected Monitor calls | The handler supplies ownership and scheduling policy. Responses model the dependency and carry no exception object | [Resuming an imported call](CONTRACT-INTERFACES.md#resuming-an-imported-call) |
+| [`ExternalEffects`](../Extractor/ExternalEffects.cs) | Checks the assembly and signature of each reached effect and replays its selection and slot binding. [Integer field selection](../Extractor/AtomicEffects.cs) also requires a direct call and the caller's own mutable `Int32` FieldDef. | The handler supplies the behavior of a method whose implementation the caller does not extract | [Selecting external effects](CONTRACT-INTERFACES.md#selecting-external-effects) |
+| [`Resumable.invoke`](../CIL/Safety/ResumableImports.lean) | Checks primitive widths, interface receivers, [Monitor objects and readable, writable Enter flags](CONTRACT-INTERFACES.md#checking-a-c-lock) and [selected field operands](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands). `retryAt` rechecks retained arguments and permissions in the supplied memory. | The handler supplies the responses and scheduling policy. Responses carry no exception object. | [Resuming an imported call](CONTRACT-INTERFACES.md#resuming-an-imported-call) |
 | [`Resumable.Ensures`](../CIL/Safety/ResumableContracts.lean) | Requires a finite normal return under the selected handler and retry bound | The consumer supplies the initial world and proves any invariant across returns, raises and blocks. Imported contracts remain separate obligations. | [Postconditions and world invariants](CONTRACT-INTERFACES.md#postconditions-and-world-invariants) |
 | [`access`](../CIL/Safety/Memory.lean) | Checks formation, byte bounds, reference slots, alignment and authority | The operation specifies width, alignment and read or write intent | [Storage model](SOUNDNESS-EXECUTION.md#allocation-and-access) |
 | [`runModel`](../CIL/Safety/Execution.lean) | Checks a modeled external call | The runtime implementation must satisfy the selected model | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
@@ -82,6 +82,12 @@ each step in a static array initializer to the instruction checked by the
 [initializer decoder](../CIL/Extraction/StaticValues.lean). For a folded interpolation,
 [`newString`](../CIL/Safety/Strings.lean) allocates an opaque string. A finite heap budget
 prevents this allocation because its size is unknown.
+
+For [selected integer fields](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands),
+`ldflda`, `Request.readField` and `Request.writeField` have **Checked** operand and access
+rules. The behavior of `AtomicOperation.read` and `AtomicOperation.compareExchange` is
+**Runtime**. The [handler](CONTRACT-INTERFACES.md#reading-and-exchanging-an-integer-field)
+chooses the response and supplies any serialization guarantee.
 
 | Family | Coverage | Cases |
 | --- | --- | --- |

@@ -1771,8 +1771,9 @@ theorem checked_method_encodings {rawLayouts : List RawLayout} {layouts : Array 
     (featureAt : item.featureStates[pc]? = some (some feature))
     (stackAt : item.scalarStates[pc]? = some (some stack))
     (emittedAt : method.code[pc]? = some emitted) :
-    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted =
-      true :=
+    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted
+      (atomic := (checkedAtomicAddresses item.closed method.code item.body).any
+        (·.contains pc)) = true :=
   valid.scalar_checked rawAt roleAt featureAt stackAt emittedAt
 
 #print axioms checked_method_encodings
