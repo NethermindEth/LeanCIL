@@ -184,7 +184,7 @@ internal static partial class ExceptionLint
         return result.ToArray();
     }
 
-    static string DocumentationId(MethodDefinition method)
+    internal static string DocumentationId(MethodDefinition method)
     {
         string name = method.Name.Replace('.', '#');
         if (method.HasGenericParameters) name += "``" + method.GenericParameters.Count;

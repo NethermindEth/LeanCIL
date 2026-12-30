@@ -10,6 +10,8 @@
 using System.Reflection;
 using System.Text.Json;
 
+Run(["dotnet", "run", "--file", At("Tests/SourceDiagnostics.cs"), "--", "--admission", ExtractorPath]);
+
 const string holeCorpus = "Tests/HoleCorpus.cs";
 string[] holeArguments = ["--admission-report", At("artifacts/SelfAdmission/blockers.json")];
 var holeCommand = PreparedFixtureCommand(holeCorpus, holeArguments);
@@ -352,6 +354,9 @@ string[] expected = ["admitted", "blocked", "blocked", "admitted", "blocked", "n
     "admitted", "notChecked", "notChecked", "blocked", "blocked", "admitted", "blocked", "blocked", "blocked",
     "admitted"];
 Require(entries.Select(e => e.GetProperty("status").GetString()).SequenceEqual(expected), "Wrong entry classification");
+Require(entries[8].GetProperty("documentationId").GetString() == "M:Fixture.Size``1" &&
+    entries[8].GetProperty("typeArguments")[0].GetString() == "Pair",
+    "Generic admission must identify the original definition and keep its closed arguments");
 Require(entries[0].GetProperty("method").GetString() == "System.UInt64 Fixture::Admitted(System.UInt64,System.UInt64)" &&
     entries[0].GetProperty("reachableMethods").GetInt32() == 1 &&
     entries[0].GetProperty("decodedMethods").EnumerateArray().Select(method => method.GetString())
@@ -486,6 +491,11 @@ for (var index = 0; index < entries.Length; index++)
         extracted.Output);
     if (extracted.Code != 0) continue;
     using var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json")));
+    var profile = identity.RootElement.GetProperty("profile");
+    Require(entries[index].GetProperty("methodToken").GetInt32() ==
+        identity.RootElement.GetProperty("methods")[0].GetProperty("token").GetInt32() &&
+        entries[index].GetProperty("profileSha256").GetString() == ContentKey(JsonSerializer.Serialize(profile)),
+        $"Entry {index} selected a different token or profile from standalone extraction");
     var methods = identity.RootElement.GetProperty("methods").EnumerateArray()
         .Select(method => method.GetProperty("signature").GetString());
     Require(entries[index].GetProperty("decodedMethods").EnumerateArray()

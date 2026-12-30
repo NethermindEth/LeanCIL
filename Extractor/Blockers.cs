@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -72,13 +73,59 @@ internal static partial class Blockers
             reach.AddChain(chain);
         }
     }
+    sealed record Selection(int MethodToken, string? DocumentationId, string ProfileSha256);
+
     sealed record Outcome(string? Signature, string? Profile, string Status, string? Method, string? Reason,
         int? ReachableMethods, List<Finding> Findings)
     {
+        internal Selection? Selected { get; init; }
         internal string[] TypeArguments { get; init; } = [];
         /// <summary>The full names of the extracted methods, each defined from its decoder.</summary>
         internal string[] DecodedMethods { get; init; } = [];
         internal IReadOnlyList<Throws.Folded> FoldedThrows { get; init; } = [];
+    }
+
+    // Compiler-generated names and nested constructed types need more than the XML formatter can express.
+    static string? SourceId(MethodDefinition method)
+    {
+        static bool Supported(TypeReference type) => type switch
+        {
+            GenericInstanceType generic => generic.ElementType.DeclaringType is null &&
+                generic.GenericArguments.All(Supported),
+            FunctionPointerType => false,
+            TypeSpecification wrapper => Supported(wrapper.ElementType),
+            _ => true
+        };
+        var includesReturnType = method.Name is "op_Implicit" or "op_Explicit";
+        if (method.CallingConvention == MethodCallingConvention.VarArg ||
+            method.Name.Contains('<') || method.DeclaringType.FullName.Contains('<') ||
+            method.Name == "op_CheckedExplicit" || !method.Parameters.All(p => Supported(p.ParameterType)) ||
+            (includesReturnType && !Supported(method.ReturnType))) return null;
+        try { return ExceptionLint.DocumentationId(method); }
+        catch (InvalidDataException) { return null; }
+    }
+
+    // Compare all definitions on a selected type, including overloads absent from the manifest.
+    sealed class SourceMethods(ModuleDefinition module)
+    {
+        readonly HashSet<string> ambiguousTypes = module.GetTypes()
+            .GroupBy(type => type.FullName.Replace('/', '.'), StringComparer.Ordinal)
+            .Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        readonly Dictionary<TypeDefinition, Dictionary<MethodDefinition, string>> byType = [];
+
+        internal Selection Identify(MethodDefinition method, string digest)
+        {
+            var definition = MethodSpecialization.Definition(method);
+            var type = definition.DeclaringType;
+            if (!byType.TryGetValue(type, out var ids))
+            {
+                ids = ambiguousTypes.Contains(type.FullName.Replace('/', '.')) ? [] : type.Methods
+                    .GroupBy(SourceId).Where(group => group.Key is not null && !group.Skip(1).Any())
+                    .ToDictionary(group => group.Single(), group => group.Key!);
+                byType.Add(type, ids);
+            }
+            return new(definition.MetadataToken.ToInt32(), ids.GetValueOrDefault(definition), digest);
+        }
     }
 
     static string Option(string[] args, ref int index)
@@ -163,6 +210,9 @@ internal static partial class Blockers
         using var pinned = new PinnedAssemblies(image,
             references.Select(path => new PinnedAssemblies.Source(path)), batch);
         var module = pinned.Selected;
+        var sourceMethods = new SourceMethods(module);
+        var profileDigests = new Dictionary<string, string>(StringComparer.Ordinal);
+        var resolvedProfiles = new Dictionary<string, FeatureProfile>(StringComparer.Ordinal);
         var identity = pinned.SelectedPin.Identity;
         var mvid = module.Mvid;
         var origin = Symbols.Read(module, assemblyPath, out _, batch.ReadPdb);
@@ -201,17 +251,24 @@ internal static partial class Blockers
                 outcomes.Add(NotChecked(signature is null ? "Missing method signature." : "Missing profile."));
                 continue;
             }
-            FeatureProfile profile;
-            try
+            if (!profileDigests.TryGetValue(profileName, out var digest))
             {
-                // A file profile is relative to the manifest, so the manifest checks the same pairs from any directory.
-                profile = FeatureProfile.Select(profileName.StartsWith('@') ? "@" + Path.GetFullPath(profileName[1..], manifestDirectory) : profileName);
+                try
+                {
+                    var selected = FeatureProfile.Select(profileName.StartsWith('@')
+                        ? "@" + Path.GetFullPath(profileName[1..], manifestDirectory) : profileName);
+                    var bytes = JsonSerializer.SerializeToUtf8Bytes(selected);
+                    digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+                    profileDigests.Add(profileName, digest);
+                    resolvedProfiles.TryAdd(digest, selected);
+                }
+                catch (Exception error)
+                {
+                    outcomes.Add(NotChecked("Profile: " + error.Message));
+                    continue;
+                }
             }
-            catch (Exception error)
-            {
-                outcomes.Add(NotChecked("Profile: " + error.Message));
-                continue;
-            }
+            var profile = resolvedProfiles[digest];
 
             var blocked = new List<MetadataValidation.Blocked>();
             var admission = new EntryExtraction(pinned, assemblyPath, origin);
@@ -234,14 +291,19 @@ internal static partial class Blockers
             }
             finally { admission.RestoreOperands(); }
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
-            if (blocked.Count == 0 && Extract(batch, assemblyPath, signature, profileName, manifestDirectory,
+            if (blocked.Count == 0 && Extract(batch, assemblyPath, signature, profileName, profile,
                     expectedAssembly, typeArguments, initializedTypes, references, imports, admission) is { } rejected)
                 blocked.Add(Rejection(methods[0], rejected));
+            var entryMethod = blocked.Count == 0 ? methods[0] : blocked[0].Chain[0];
+            var selection = sourceMethods.Identify(entryMethod, digest);
             if (blocked.Count == 0)
             {
                 var decoded = admission.DecodedMethods ?? throw new InvalidDataException("Missing extraction result");
-                outcomes.Add(new(signature, profileName, "admitted", methods[0].FullName, null, methods.Length, [])
-                    { TypeArguments = typeArguments, DecodedMethods = decoded, FoldedThrows = admission.FoldedThrows });
+                outcomes.Add(new(signature, profileName, "admitted", entryMethod.FullName, null, methods.Length, [])
+                {
+                    Selected = selection, TypeArguments = typeArguments, DecodedMethods = decoded,
+                    FoldedThrows = admission.FoldedThrows
+                });
                 continue;
             }
             var entryFindings = new List<Finding>();
@@ -255,8 +317,8 @@ internal static partial class Blockers
                 finding.Add(site, chain[0], profileName, chain);
                 if (knownFindings.Add(finding)) entryFindings.Add(finding);
             }
-            outcomes.Add(new(signature, profileName, "blocked", blocked[0].Chain[0].FullName, null, null, entryFindings)
-                { TypeArguments = typeArguments });
+            outcomes.Add(new(signature, profileName, "blocked", entryMethod.FullName, null, null, entryFindings)
+                { Selected = selection, TypeArguments = typeArguments });
         }
 
         // The most widely reached blockers lead; identifiers follow that order.
@@ -282,6 +344,7 @@ internal static partial class Blockers
             mvid,
             assemblySha256 = image.Hash,
             extractorSha256 = batch.ExtractorHash,
+            resolvedProfiles,
             symbols,
             initializedTypes,
             counts = new
@@ -294,6 +357,8 @@ internal static partial class Blockers
             {
                 signature = o.Signature, typeArguments = o.TypeArguments, profile = o.Profile, status = o.Status,
                 method = o.Method, reason = o.Reason,
+                methodToken = o.Selected?.MethodToken, documentationId = o.Selected?.DocumentationId,
+                profileSha256 = o.Selected?.ProfileSha256,
                 reachableMethods = o.ReachableMethods,
                 decodedMethods = o.DecodedMethods,
                 foldedThrows = o.FoldedThrows.Select(site => new
@@ -380,16 +445,22 @@ internal static partial class Blockers
 
     // Run the ordinary extraction even if validation found no blockers.
     static Exception? Extract(Program.ExtractionBatch batch, string assemblyPath, string signature, string profileName,
-        string manifestDirectory, string? expectedAssembly, string[] typeArguments,
+        FeatureProfile resolved, string? expectedAssembly, string[] typeArguments,
         IEnumerable<string> initializedTypes, IEnumerable<string> references, ImportOptions imports,
         EntryExtraction admission)
     {
         var output = Path.Combine(Path.GetTempPath(), "leancil-blockers-" + Guid.NewGuid().ToString("N"));
-        string profile = profileName.StartsWith('@') ? "@" + Path.GetFullPath(profileName[1..], manifestDirectory) :
-            profileName;
         try
         {
-            Program.RunQuietly(["extract", assemblyPath, signature, output, profile,
+            // Extract from the resolved snapshot. The consumer may replace a profile file during the batch.
+            if (profileName.StartsWith('@'))
+            {
+                Directory.CreateDirectory(output);
+                var snapshot = Path.Combine(output, "profile.json");
+                File.WriteAllBytes(snapshot, JsonSerializer.SerializeToUtf8Bytes(resolved, JsonSerializerOptions.Web));
+                profileName = "@" + snapshot;
+            }
+            Program.RunQuietly(["extract", assemblyPath, signature, output, profileName,
                 .. expectedAssembly is null ? Array.Empty<string>() : ["--assembly", expectedAssembly],
                 .. typeArguments.SelectMany(argument => new[] { "--type-argument", argument }),
                 .. initializedTypes.SelectMany(type => new[] { "--assume-initialized", type }),
