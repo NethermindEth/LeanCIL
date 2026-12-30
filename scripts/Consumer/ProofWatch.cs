@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -39,8 +40,8 @@ partial class Program
 
     /// <summary>
     /// One proof's outcome in a cycle: `verified` or `failed` by ordinary verification, `stale` when the build
-    /// failed, `missing` when the method no longer extracts, `unverified` when it names no theorem. `Rechecked` is
-    /// false when nothing it depends on changed, so the earlier result stands. `Goals` is the proof's open
+    /// failed or inputs changed, `missing` when the method no longer extracts, `unverified` without a theorem.
+    /// `Rechecked` is false when the earlier result stands. `Goals` is the proof's open
     /// goals under `--goals`, also for a result that stands, and null when they were not read.
     /// </summary>
     sealed record WatchResult(string Status, bool Rechecked, string Method, string Profile, string Module,
@@ -55,14 +56,22 @@ partial class Program
             throw new InvalidDataException("No method extraction is recorded in " + CliPaths.Display(settings.Root) +
                 "; run leancil workspace for each proof first.");
         var inputs = WatchedInputs(settings, editor);
-        var buildPending = true;
-        var passed = WatchCycle(settings, editor, 1, ref buildPending);
-        if (settings.Once) return passed ? 0 : 1;
-        inputs = AfterCycle(inputs, settings, editor);
-        for (var cycle = 2; ; cycle++)
+        var buildPending = settings.Projects.Length > 0;
+        for (var cycle = 1; ; cycle++)
         {
+            var retry = false;
+            try
+            {
+                var outcome = WatchCycle(settings, editor, cycle, inputs, ref buildPending);
+                if (settings.Once) return outcome.Passed ? 0 : 1;
+                retry = outcome.Superseded;
+            }
+            catch (Exception error) when (cycle > 1 && error is not OutOfMemoryException)
+            {
+                Console.Error.WriteLine("Watch cycle " + cycle + " failed: " + error.Message);
+            }
             var current = WatchedInputs(settings, editor);
-            while (Same(current, inputs))
+            while (!retry && Same(current, inputs))
             {
                 Thread.Sleep(WatchPollInterval);
                 current = WatchedInputs(settings, editor);
@@ -78,32 +87,44 @@ partial class Program
             var changed = current.Keys.Union(inputs.Keys).Where(path =>
                 !current.TryGetValue(path, out var stamp) || !inputs.TryGetValue(path, out var previous) ||
                 stamp != previous).ToArray();
-            buildPending |= changed.Any(path => settings.Projects.Any(project =>
+            buildPending |= changed.Any(path => ProjectSource(path) && settings.Projects.Any(project =>
                 path.StartsWith(Path.GetDirectoryName(project)! + Path.DirectorySeparatorChar,
                     StringComparison.Ordinal)));
-            try { WatchCycle(settings, editor, cycle, ref buildPending); }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                Console.Error.WriteLine("Watch cycle " + cycle + " failed: " + error.Message);
-            }
-            inputs = AfterCycle(current, settings, editor);
+            inputs = current;
         }
     }
 
     /// <summary>
-    /// The inputs a finished cycle answered: sources as read before it, so an edit made during it starts another
-    /// cycle, and assemblies as now, so its own build does not.
+    /// A build supplies the assembly and optional symbols for this cycle. A later replacement, even one
+    /// preserving size and modification time, must wake the watcher after verification.
     /// </summary>
-    static SortedDictionary<string, string> AfterCycle(SortedDictionary<string, string> before,
-        WatchSettings settings, string editor)
+    static void ReadWatchOutputs(SortedDictionary<string, string> inputs, IEnumerable<EditorSelection> selections)
     {
-        var assemblies = EditorSelections(editor).Values.Select(selection => Path.GetFullPath(selection.Assembly))
-            .ToHashSet(StringComparer.Ordinal);
-        var after = WatchedInputs(settings, editor);
-        var inputs = new SortedDictionary<string, string>(before.Where(pair => !assemblies.Contains(pair.Key))
-            .ToDictionary(), StringComparer.Ordinal);
-        foreach (var (path, stamp) in after.Where(pair => assemblies.Contains(pair.Key))) inputs[path] = stamp;
-        return inputs;
+        foreach (var assembly in selections.Select(item => Path.GetFullPath(item.Assembly)).Distinct(LocationComparer))
+        {
+            Read(assembly);
+            Read(Path.ChangeExtension(assembly, ".pdb"));
+        }
+
+        void Read(string path)
+        {
+            if (!File.Exists(path))
+            {
+                inputs.Remove(path);
+                return;
+            }
+            try
+            {
+                const FileShare sharing = FileShare.ReadWrite | FileShare.Delete;
+                using var file = File.Open(path, FileMode.Open, FileAccess.Read, sharing);
+                inputs[path] = Convert.ToHexStringLower(SHA256.HashData(file));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // A writer can replace or lock the file between the existence check and the read.
+                inputs[path] = "unavailable";
+            }
+        }
     }
 
     static WatchSettings ParseWatchSettings(string[] args)
@@ -156,8 +177,7 @@ partial class Program
     }
 
     /// <summary>
-    /// Length and write time of every input a cycle reads: the projects' C# and MSBuild files, the selected
-    /// assemblies and the package's Lean sources and configuration.
+    /// The projects' C# and MSBuild files, the selections and their binaries, and the package sources.
     /// </summary>
     static SortedDictionary<string, string> WatchedInputs(WatchSettings settings, string editor)
     {
@@ -169,15 +189,20 @@ partial class Program
         }
         foreach (var project in settings.Projects)
             foreach (var path in ProjectSources(Path.GetDirectoryName(project)!)) Add(path);
-        foreach (var selection in EditorSelections(editor).Values) Add(selection.Assembly);
+        var selections = EditorSelections(editor);
+        foreach (var key in selections.Keys)
+            Add(Path.Combine(editor, EditorSelectionsDirectory, key, EditorSelectionFile));
+        ReadWatchOutputs(stamps, selections.Values);
         foreach (var path in ConsumerSources(settings.Root)) Add(path);
         return stamps;
     }
 
+    static bool ProjectSource(string path) => Path.GetExtension(path) is ".cs" or ".csproj" or ".props" or ".targets";
+
     static IEnumerable<string> ProjectSources(string directory)
     {
         foreach (var path in Directory.EnumerateFiles(directory))
-            if (Path.GetExtension(path) is ".cs" or ".csproj" or ".props" or ".targets") yield return path;
+            if (ProjectSource(path)) yield return path;
         foreach (var child in Directory.EnumerateDirectories(directory))
             if (Path.GetFileName(child) is not ("bin" or "obj" or ".git" or ".lake" or ".vs"))
                 foreach (var path in ProjectSources(child)) yield return path;
@@ -286,33 +311,46 @@ partial class Program
     }
 
     /// <summary>
-    /// Runs one cycle and prints its report; true when every proof verified or names no theorem. A failed build
-    /// makes every proof stale and deletes its certificate, so no result of an earlier build stays green.
+    /// A failed build or an edit during verification makes the cycle stale. Only a superseded cycle
+    /// needs another run without waiting for a new edit.
     /// </summary>
-    static bool WatchCycle(WatchSettings settings, string editor, int cycle, ref bool buildPending)
+    static (bool Passed, bool Superseded) WatchCycle(WatchSettings settings, string editor, int cycle,
+        SortedDictionary<string, string> inputs, ref bool buildPending)
     {
         var clock = Stopwatch.StartNew();
         var root = settings.Root;
         var selections = EditorSelections(editor);
         var results = new List<WatchResult>();
         var buildErrors = buildPending ? BuildProjects(settings) : [];
+        if (buildPending) ReadWatchOutputs(inputs, selections.Values);
         // A failed build must block verification on later proof saves until the projects build again.
         buildPending = buildErrors.Length > 0;
         var refreshed = new List<string>();
         var scratch = new List<string>();
+        var refreshes = new List<(string Key, EditorSelection Selection, string Extraction)>();
+        var missingModules = new List<string>();
+        bool Superseded() => !Same(inputs, WatchedInputs(settings, editor));
+
+        (bool, bool) Stale(bool superseded)
+        {
+            var message = superseded
+                ? "inputs changed during this cycle; check the latest inputs again"
+                : "the C# build failed; the proof was not checked against the last good build";
+            results.Clear();
+            foreach (var (key, selection) in selections)
+                foreach (var proof in selection.Proofs)
+                {
+                    ForgetVerification(WatchDirectory(editor, key, proof));
+                    results.Add(WatchOutcome(key, selection, proof, "stale", true, message, null));
+                }
+            PrintWatchCycle(settings, cycle, clock.Elapsed, buildErrors, refreshed, results);
+            return (false, superseded);
+        }
+
         try
         {
-            if (buildPending)
-            {
-                foreach (var (key, selection) in selections)
-                    foreach (var proof in selection.Proofs)
-                    {
-                        ForgetVerification(WatchDirectory(editor, key, proof));
-                        results.Add(WatchOutcome(key, selection, proof, "stale", true,
-                            "the C# build failed; the proof was not checked against the last good build", null));
-                    }
-                return PrintWatchCycle(settings, cycle, clock.Elapsed, buildErrors, refreshed, results);
-            }
+            if (buildPending) return Stale(false);
+            if (Superseded()) return Stale(true);
             var framework = ReadWatchConfiguration(root,
                 () => IsCheckout(root) ? CheckoutEditorFramework(root) : null);
             var checks = new List<(string Key, EditorSelection Selection, EditorProof Proof, string Extraction,
@@ -331,7 +369,7 @@ partial class Program
                     or ArgumentException or IOException)
                 {
                     // A proof of a method that no longer extracts must fail at its import, not check the old one.
-                    RemoveEditorModules(editor, key);
+                    missingModules.Add(key);
                     var missing = Rejections.Of(error) == Rejection.Selector;
                     foreach (var proof in selection.Proofs)
                     {
@@ -342,8 +380,7 @@ partial class Program
                     }
                     continue;
                 }
-                var changed = EditorModulesDiffer(editor, key, extraction);
-                if (changed) refreshed.AddRange(ApplyEditorExtraction(editor, key, extraction, selection));
+                if (EditorModulesDiffer(editor, key, extraction)) refreshes.Add((key, selection, extraction));
                 var symbols = Path.Combine(extraction, "Symbols.lean");
                 foreach (var proof in selection.Proofs)
                 {
@@ -379,16 +416,30 @@ partial class Program
                     }
                 }
             }
+            if (Superseded()) return Stale(true);
+            // A retry compares editor source text. Every replacement must reach the corresponding Lake build.
+            foreach (var key in missingModules) RemoveEditorModules(editor, key);
+            foreach (var (key, selection, extraction) in refreshes)
+                refreshed.AddRange(ApplyEditorExtraction(editor, key, extraction, selection));
             BuildEditorModules(root, refreshed, framework);
+            refreshes.Clear();
             foreach (var (key, selection, proof, extraction, state) in checks)
             {
+                if (Superseded()) return Stale(true);
                 var result = VerifyWatched(settings, editor, key, selection, proof, extraction, framework);
                 var updated = state with { Status = result.Status, Goals = result.Goals, Message = result.Message };
                 WriteIfChanged(Path.Combine(WatchDirectory(editor, key, proof), WatchStateFile),
                     JsonSerializer.Serialize(updated, Json) + "\n");
                 results.Add(result);
             }
-            return PrintWatchCycle(settings, cycle, clock.Elapsed, [], refreshed, results);
+            if (Superseded()) return Stale(true);
+            return (PrintWatchCycle(settings, cycle, clock.Elapsed, [], refreshed, results), false);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException && Superseded())
+        {
+            // A replaced assembly can fail per-proof extraction before the verifier returns a report.
+            foreach (var (key, _, _) in refreshes) RemoveEditorModules(editor, key);
+            return Stale(true);
         }
         finally
         {
