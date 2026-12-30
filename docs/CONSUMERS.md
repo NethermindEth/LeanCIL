@@ -9,6 +9,7 @@ commands and their output are in the [CLI reference](CLI.md).
 | --- | --- |
 | Check selected C# methods for likely extraction problems | [C# source diagnostics](#c-source-diagnostics) |
 | Verify a proof that imports your own modules | [Consumer proof packages](#consumer-proof-packages) |
+| Check one method of a C# project | [Run a project proof](#run-a-project-proof) |
 | Verify every method, profile and proof of a project | [Run a proof catalog](#run-a-proof-catalog) |
 | Split a catalog over CI jobs and check that every job passed | [Plan jobs](#plan-jobs) |
 | Verify a catalog on every pull request | [Reusable GitHub Actions workflow](CONSUMER-CI.md) |
@@ -23,6 +24,36 @@ commands and their output are in the [CLI reference](CLI.md).
 | Write consumer proofs with `bind_entry`, static spans and snapshot walks | [Consumer proof API conventions](#consumer-proof-api-conventions) |
 
 ## Run a proof catalog
+
+Use `gates` with a project for one method or [a manifest](#run-a-manifest) for a catalog.
+
+### Run a project proof
+
+For one method and an existing [proof package](#consumer-proof-packages), pass the project,
+method signature, proof file and theorem directly to `gates` in one command.
+
+```sh
+leancil gates Library.csproj --method "Methods::Add(ulong,ulong)" \
+  --proof Proofs/Add.lean --theorem Add.correctness --format json
+```
+
+Paths are relative to the working directory. LeanCIL uses the nearest `lakefile.toml` or
+`lakefile.lean` above the proof. The project must use the .NET SDK, declare a single
+`TargetFramework` of `net11.0`, produce a DLL and have no project references. MSBuild evaluates
+the output name in Release, including a custom `AssemblyName`.
+
+Each run builds under `.work/leancil/Library.csproj/build` beside the project, leaving the
+ordinary `bin` and `obj` directories in place. LeanCIL extracts the method with the scalar
+profile and checks the named theorem as one production row. The project directory under
+`.work/leancil` contains `requests.json` and a `production` directory for the extraction and
+`verified.json` certificate. Each run replaces that row. A build, extraction or proof failure
+reports its stage and leaves no certificate. Use separate checkouts for concurrent runs on
+the same project.
+
+The [verification options](#run-a-manifest) include `--check` for compilation alone and
+`--results` for a report. Use a manifest for custom profiles, selection, variants or planning.
+
+### Run a manifest
 
 ```text
 leancil gates manifest.json [--method name] [--profile name] [--only id-prefix]...
