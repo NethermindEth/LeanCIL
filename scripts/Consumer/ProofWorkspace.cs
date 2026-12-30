@@ -15,7 +15,11 @@ partial class Program
     /// One method extraction in the editor library, as `extract` takes it, and the proofs written against it.
     /// </summary>
     sealed record EditorSelection(string Assembly, string Method, string Profile, string? AssemblyIdentity,
-        string[] InitializedTypes, EditorProof[] Proofs);
+        string[] InitializedTypes, EditorProof[] Proofs)
+    {
+        internal string AssemblyPath => Path.GetFullPath(Assembly);
+        internal string? ProfilePath => Profile.StartsWith('@') ? Path.GetFullPath(Profile[1..]) : null;
+    }
 
     /// <summary>A proof of a selection, relative to its package, and the theorem that verifies it, if named.</summary>
     sealed record EditorProof(string Proof, string? Theorem);
@@ -228,56 +232,64 @@ partial class Program
         var selection = new EditorSelection(settings.Assembly, settings.Method, settings.Profile,
             settings.AssemblyIdentity, settings.InitializedTypes, []);
         var extraction = ExtractEditorSelection(selection);
-        try
+        var key = SelectionModules.Key(extraction.Identity);
+        var proof = new EditorProof(Path.GetRelativePath(root, settings.Proof).Replace('\\', '/'),
+            settings.Theorem);
+        var previous = ReadEditorSelection(Path.Combine(editor, EditorSelectionsDirectory, key));
+        selection = selection with
         {
-            var key = SelectionModules.Key(ExtractionIdentity.Read(extraction).Root);
-            var proof = new EditorProof(Path.GetRelativePath(root, settings.Proof).Replace('\\', '/'),
-                settings.Theorem);
-            var previous = ReadEditorSelection(Path.Combine(editor, EditorSelectionsDirectory, key));
-            selection = selection with
-            {
-                Proofs = [.. (previous?.Proofs ?? []).Where(other => other.Proof != proof.Proof).Append(proof)
-                    .OrderBy(other => other.Proof, StringComparer.Ordinal)]
-            };
-            var modules = ApplyEditorExtraction(editor, key, extraction, selection);
+            Proofs = [.. (previous?.Proofs ?? []).Where(other => other.Proof != proof.Proof).Append(proof)
+                .OrderBy(other => other.Proof, StringComparer.Ordinal)]
+        };
+        var modules = ApplyEditorExtraction(editor, key, extraction, selection);
 
-            BuildEditorModules(root, modules, framework);
-            PrintEditorExtraction(settings, editor, key, modules);
-        }
-        finally
-        {
-            Directory.Delete(extraction, true);
-        }
+        BuildEditorModules(root, modules, framework);
+        PrintEditorExtraction(settings, editor, key, modules);
     }
 
-    /// <summary>Extracts `selection` into a new scratch directory, which the caller deletes.</summary>
-    static string ExtractEditorSelection(EditorSelection selection)
+    /// <summary>
+    /// One extraction held independently of the editable modules. Symbols retain their original PDB header
+    /// for verification. Only the editor's projection normalizes that header.
+    /// </summary>
+    sealed record EditorExtraction(JsonElement Identity, string Assembly, string Source, string? Symbols)
+    {
+        internal string? Names { get; } = Symbols is null ? null : EditorSymbols(Symbols);
+        internal string? SymbolsHash => Names is null ? null : ContentKey(Names);
+        internal string SourceHash => Identity.GetProperty("generatedSha256").GetString()!;
+    }
+
+    /// <summary>Captures the selected method and its raw symbols before releasing the scratch directory.</summary>
+    static EditorExtraction ExtractEditorSelection(EditorSelection selection,
+        Nethermind.LeanCIL.Program.ExtractionBatch? batch = null)
     {
         var extraction = Path.Combine(Path.GetTempPath(), "leancil-editor-" + Guid.NewGuid().ToString("N"));
         try
         {
-            ExtractEditorSelection(selection, extraction);
-            return extraction;
+            var command = Extract("extract", selection.Assembly, selection.AssemblyIdentity, selection.Method,
+                extraction, selection.Profile);
+            var assumptions = selection.InitializedTypes.SelectMany(type => new[] { "--assume-initialized", type });
+            Nethermind.LeanCIL.Program.RunQuietly([.. command[2..], .. assumptions], batch);
+            var identity = ExtractionIdentity.Read(extraction);
+            var root = identity.Root;
+            // Workspace accepts no references, contracts or external effects. Only assemblyPath can be relative.
+            if (root.GetProperty("schema").GetInt32() != 4 || identity.Sources.Count != 0 ||
+                identity.Imports.Length != 0 || identity.Graph.Length != 0 || identity.InterfaceContracts.Length != 0 ||
+                root.GetProperty("references").GetArrayLength() != 0 ||
+                root.GetProperty("interfaceAssumptions").GetProperty("sources").GetArrayLength() != 0 ||
+                root.TryGetProperty("externalEffects", out _) || root.TryGetProperty("assumedContractsFile", out _))
+                throw new InvalidDataException("Unexpected dependencies in workspace extraction.");
+            var assembly = ExtractionIdentity.Resolve(extraction, root.GetProperty("assemblyPath").GetString()!);
+            var source = File.ReadAllText(Path.Combine(extraction, "Extracted.lean"));
+            if (!LocationComparer.Equals(assembly, selection.AssemblyPath) ||
+                ContentKey(source) != identity.GeneratedSha256)
+                throw new InvalidDataException("Workspace extraction does not match its inputs.");
+            var symbols = Path.Combine(extraction, "Symbols.lean");
+            return new(root, assembly, source, File.Exists(symbols) ? File.ReadAllText(symbols) : null);
         }
-        catch
+        finally
         {
             if (Directory.Exists(extraction)) Directory.Delete(extraction, true);
-            throw;
         }
-    }
-
-    /// <summary>
-    /// Extracts `selection` into `extraction`. Its identity records the assembly relative to that directory, so an
-    /// extraction is never copied elsewhere to be verified.
-    /// </summary>
-    static void ExtractEditorSelection(EditorSelection selection, string extraction)
-    {
-        RunExtractor([.. Extract("extract", selection.Assembly, selection.AssemblyIdentity, selection.Method,
-                extraction, selection.Profile),
-            .. selection.InitializedTypes.SelectMany(type => new[] { "--assume-initialized", type })]);
-        // The command takes no --import, so an extraction never needs contract interface modules here.
-        if (ExtractionIdentity.Read(extraction).Sources.Count > 0)
-            throw new InvalidDataException("Editor extraction unexpectedly carries contract interface modules.");
     }
 
     static EditorSelection? ReadEditorSelection(string directory) =>
@@ -302,26 +314,25 @@ partial class Program
     /// The editor's copy of PDB names: the extraction's `Symbols.lean` without the PDB hash in its first line, so
     /// a rebuild that moves no line of this method leaves the module and its importers unbuilt.
     /// </summary>
-    static string EditorSymbols(string symbols) =>
+    internal static string EditorSymbols(string symbols) =>
         SymbolHeader.Replace(symbols, "-- Generated from the portable PDB.");
 
     /// <summary>Whether the editor modules of `key` differ from the extraction in `extraction`.</summary>
-    static bool EditorModulesDiffer(string editor, string key, string extraction)
+    static bool EditorModulesDiffer(string editor, string key, EditorExtraction extraction)
     {
         var module = EditorModulePath(editor, "Extracted." + key);
         var symbolsModule = EditorModulePath(editor, "ExtractedSymbols." + key);
-        var symbols = Path.Combine(extraction, "Symbols.lean");
-        return !File.Exists(module) || File.ReadAllText(module) != File.ReadAllText(Path.Combine(extraction,
-                "Extracted.lean")) ||
-            File.Exists(symbols) != File.Exists(symbolsModule) ||
-            (File.Exists(symbols) && File.ReadAllText(symbolsModule) != EditorSymbols(File.ReadAllText(symbols)));
+        return !File.Exists(module) || File.ReadAllText(module) != extraction.Source ||
+            (extraction.Names is not null) != File.Exists(symbolsModule) ||
+            (extraction.Names is not null && File.ReadAllText(symbolsModule) != extraction.Names);
     }
 
     /// <summary>
     /// Records `selection` and the extraction in `extraction` under `key` and returns its editor modules. Unchanged
     /// bytes are not rewritten, which keeps Lake's traces, so an unchanged method rebuilds nothing.
     /// </summary>
-    static string[] ApplyEditorExtraction(string editor, string key, string extraction, EditorSelection selection)
+    static string[] ApplyEditorExtraction(string editor, string key, EditorExtraction extraction,
+        EditorSelection selection)
     {
         Directory.CreateDirectory(editor);
         // A plain module here would let a proof that names no method check against whichever method wrote it.
@@ -332,17 +343,16 @@ partial class Program
         WriteIfChanged(Path.Combine(directory, EditorSelectionFile), JsonSerializer.Serialize(selection, Json) + "\n");
         var module = EditorModulePath(editor, "Extracted." + key);
         Directory.CreateDirectory(Path.GetDirectoryName(module)!);
-        CopyIfChanged(Path.Combine(extraction, "Extracted.lean"), module);
-        var symbols = Path.Combine(extraction, "Symbols.lean");
+        WriteIfChanged(module, extraction.Source);
         var symbolsModule = EditorModulePath(editor, "ExtractedSymbols." + key);
         // Without a PDB the import fails at its source instead of loading names of an older build.
-        if (!File.Exists(symbols))
+        if (extraction.Names is null)
         {
             File.Delete(symbolsModule);
             return ["Extracted." + key];
         }
         Directory.CreateDirectory(Path.GetDirectoryName(symbolsModule)!);
-        WriteIfChanged(symbolsModule, EditorSymbols(File.ReadAllText(symbols)));
+        WriteIfChanged(symbolsModule, extraction.Names);
         return ["Extracted." + key, "ExtractedSymbols." + key];
     }
 
@@ -553,12 +563,6 @@ partial class Program
                 $"{CliPaths.Display(source)} is in the proof package or a dependency under the name Extracted or " +
                 "ExtractedSymbols, which are reserved for the extractions leancil workspace generates for the editor."),
             "Rename or remove that module or directory, then run this command again.");
-    }
-
-    // Unchanged bytes keep Lake's traces, so an unchanged method rebuilds nothing.
-    static void CopyIfChanged(string source, string destination)
-    {
-        if (!File.Exists(destination) || Sha(destination) != Sha(source)) File.Copy(source, destination, true);
     }
 
     static void PrintEditorExtraction(WorkspaceSettings settings, string editor, string key, string[] modules)

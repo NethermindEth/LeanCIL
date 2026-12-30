@@ -16,6 +16,7 @@ partial class Program
     /// <summary>The cycle's report shape; a change that removes or renames a field increments it.</summary>
     const int WatchSchema = 1;
     const string WatchStateFile = "watch.json";
+    const string UnavailableInput = "unavailable";
     static readonly JsonSerializerOptions WatchJson = new(JsonSerializerDefaults.Web);
     static readonly TimeSpan WatchPollInterval = TimeSpan.FromMilliseconds(300);
     // Editors save a burst of files; a cycle starts once the inputs stop changing for this long.
@@ -36,7 +37,7 @@ partial class Program
     /// goals of a run that asked for them, null for one that did not.
     /// </summary>
     sealed record WatchState(string Extracted, string? Symbols, SortedDictionary<string, string> Sources,
-        string Status, JsonArray? Goals = null, string? Message = null);
+        string Status, JsonArray? Goals = null, string? Message = null, string? Certificate = null);
 
     /// <summary>
     /// One proof's outcome in a cycle: `verified` or `failed` by ordinary verification, `stale` when the build
@@ -49,39 +50,50 @@ partial class Program
 
     internal static int Watch(string[] args)
     {
+        var extractor = Sha(ExtractorPath);
         var settings = ParseWatchSettings(args);
         var root = ReadWatchConfiguration(settings.Root, () => LinkedEditorPackage(settings.Root));
         var editor = Path.Combine(root, EditorSourceDirectory);
         if (EditorSelections(editor).Count == 0)
             throw new InvalidDataException("No method extraction is recorded in " + CliPaths.Display(settings.Root) +
                 "; run leancil workspace for each proof first.");
-        var inputs = WatchedInputs(settings, editor);
+        SortedDictionary<string, string> ReadInputs()
+        {
+            var current = WatchedInputs(settings, editor);
+            if (current.GetValueOrDefault(ExtractorPath) == extractor) return current;
+            // This process still executes the loaded tool. Its checks cannot certify a replacement.
+            ForgetWatchResults(editor);
+            throw new InvalidDataException("The leancil tool changed or is unavailable. Restart leancil watch.");
+        }
+        var inputs = ReadInputs();
+        var preparations = new WatchPreparations();
         var buildPending = settings.Projects.Length > 0;
         for (var cycle = 1; ; cycle++)
         {
             var retry = false;
             try
             {
-                var outcome = WatchCycle(settings, editor, cycle, inputs, ref buildPending);
+                var outcome = WatchCycle(settings, editor, cycle, inputs, preparations, ref buildPending);
                 if (settings.Once) return outcome.Passed ? 0 : 1;
                 retry = outcome.Superseded;
             }
             catch (Exception error) when (cycle > 1 && error is not OutOfMemoryException)
             {
+                preparations.Clear();
                 Console.Error.WriteLine("Watch cycle " + cycle + " failed: " + error.Message);
             }
-            var current = WatchedInputs(settings, editor);
+            var current = ReadInputs();
             while (!retry && Same(current, inputs))
             {
                 Thread.Sleep(WatchPollInterval);
-                current = WatchedInputs(settings, editor);
+                current = ReadInputs();
             }
             SortedDictionary<string, string> settled;
             do
             {
                 settled = current;
                 Thread.Sleep(WatchSettleInterval);
-                current = WatchedInputs(settings, editor);
+                current = ReadInputs();
             }
             while (!Same(current, settled));
             var changed = current.Keys.Union(inputs.Keys).Where(path =>
@@ -100,30 +112,31 @@ partial class Program
     /// </summary>
     static void ReadWatchOutputs(SortedDictionary<string, string> inputs, IEnumerable<EditorSelection> selections)
     {
-        foreach (var assembly in selections.Select(item => Path.GetFullPath(item.Assembly)).Distinct(LocationComparer))
+        // Every recorded spelling needs its own entry in the ordinal input map.
+        foreach (var assembly in selections.Select(item => item.AssemblyPath).Distinct(StringComparer.Ordinal))
         {
-            Read(assembly);
-            Read(Path.ChangeExtension(assembly, ".pdb"));
+            ReadWatchFile(inputs, assembly);
+            ReadWatchFile(inputs, Path.ChangeExtension(assembly, ".pdb"));
         }
+    }
 
-        void Read(string path)
+    static void ReadWatchFile(SortedDictionary<string, string> inputs, string path)
+    {
+        if (!File.Exists(path))
         {
-            if (!File.Exists(path))
-            {
-                inputs.Remove(path);
-                return;
-            }
-            try
-            {
-                const FileShare sharing = FileShare.ReadWrite | FileShare.Delete;
-                using var file = File.Open(path, FileMode.Open, FileAccess.Read, sharing);
-                inputs[path] = Convert.ToHexStringLower(SHA256.HashData(file));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // A writer can replace or lock the file between the existence check and the read.
-                inputs[path] = "unavailable";
-            }
+            inputs.Remove(path);
+            return;
+        }
+        try
+        {
+            const FileShare sharing = FileShare.ReadWrite | FileShare.Delete;
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, sharing);
+            inputs[path] = Convert.ToHexStringLower(SHA256.HashData(file));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A writer can replace or lock the file between the existence check and the read.
+            inputs[path] = UnavailableInput;
         }
     }
 
@@ -182,18 +195,21 @@ partial class Program
     static SortedDictionary<string, string> WatchedInputs(WatchSettings settings, string editor)
     {
         var stamps = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        void Add(string path)
-        {
-            var file = new FileInfo(path);
-            if (file.Exists) stamps[file.FullName] = file.Length + ":" + file.LastWriteTimeUtc.Ticks;
-        }
         foreach (var project in settings.Projects)
-            foreach (var path in ProjectSources(Path.GetDirectoryName(project)!)) Add(path);
+            foreach (var path in ProjectSources(Path.GetDirectoryName(project)!)) ReadWatchFile(stamps, path);
         var selections = EditorSelections(editor);
-        foreach (var key in selections.Keys)
-            Add(Path.Combine(editor, EditorSelectionsDirectory, key, EditorSelectionFile));
+        foreach (var (key, selection) in selections)
+        {
+            ReadWatchFile(stamps, Path.Combine(editor, EditorSelectionsDirectory, key, EditorSelectionFile));
+            if (selection.ProfilePath is { } profile) ReadWatchFile(stamps, profile);
+        }
+        foreach (var directory in selections.Values.Select(item => Path.GetDirectoryName(item.AssemblyPath)!)
+            .Distinct(LocationComparer).Where(Directory.Exists))
+            foreach (var path in Directory.EnumerateFiles(directory, "*.leancil.contracts"))
+                ReadWatchFile(stamps, path);
         ReadWatchOutputs(stamps, selections.Values);
-        foreach (var path in ConsumerSources(settings.Root)) Add(path);
+        ReadWatchFile(stamps, ExtractorPath);
+        foreach (var path in ConsumerSources(settings.Root)) ReadWatchFile(stamps, path);
         return stamps;
     }
 
@@ -275,6 +291,13 @@ partial class Program
         File.Delete(Path.Combine(directory, WatchStateFile));
     }
 
+    static void ForgetWatchResults(string editor)
+    {
+        foreach (var (key, selection) in EditorSelections(editor))
+            foreach (var proof in selection.Proofs)
+                ForgetVerification(WatchDirectory(editor, key, proof));
+    }
+
     /// <summary>Every selection depends on the package configuration, including on the first watch cycle.</summary>
     static T ReadWatchConfiguration<T>(string root, Func<T> read)
     {
@@ -287,10 +310,7 @@ partial class Program
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            var editor = Path.Combine(root, EditorSourceDirectory);
-            foreach (var (key, selection) in EditorSelections(editor))
-                foreach (var proof in selection.Proofs)
-                    ForgetVerification(WatchDirectory(editor, key, proof));
+            ForgetWatchResults(Path.Combine(root, EditorSourceDirectory));
             throw;
         }
     }
@@ -310,29 +330,89 @@ partial class Program
         WriteIfChanged(path, expected);
     }
 
+    /// <summary>A proof's own dependencies and any usable result saved for those dependencies.</summary>
+    sealed record WatchProof(EditorProof Proof, string Directory, SortedDictionary<string, string> Sources,
+        WatchState? Previous);
+
+    /// <summary>A request with its own extraction identity, verification settings, audit and certificate.</summary>
+    sealed record WatchCheck(string Key, EditorSelection Selection, EditorProof Proof, string Directory,
+        string? Identity, WatchState State);
+
+    static bool CurrentWatchCertificate(string directory, WatchState previous)
+    {
+        var certificate = Path.Combine(directory, "verified.json");
+        var identity = Path.Combine(directory, "identity.json");
+        var source = Path.Combine(directory, "Extracted.lean");
+        if (!File.Exists(certificate) || !File.Exists(identity) || !File.Exists(source)) return false;
+        var bytes = File.ReadAllBytes(certificate);
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != previous.Certificate) return false;
+        var report = JsonSerializer.Deserialize<JsonElement>(bytes);
+        return report.GetProperty("identitySha256").GetString() == Sha(identity) && previous.Extracted == Sha(source);
+    }
+
+    static WatchProof ReadWatchProof(WatchSettings settings, string editor, string key, EditorProof proof,
+        EditorFramework? framework, string extractor)
+    {
+        var directory = WatchDirectory(editor, key, proof);
+        var path = Path.GetFullPath(proof.Proof, settings.Root);
+        var sources = ProofSources(settings.Root, path);
+        sources["watch:extractor"] = extractor;
+        if (framework is not null && proof.Theorem is { } theorem)
+        {
+            sources["checkout:framework"] = framework.Key;
+            CheckoutWatchSettings(directory, path, theorem);
+        }
+        var state = Path.Combine(directory, WatchStateFile);
+        var previous = File.Exists(state) ? JsonSerializer.Deserialize<WatchState>(File.ReadAllText(state)) : null;
+        if (previous is not null && (!Same(previous.Sources, sources) ||
+            (settings.Goals && previous.Goals is null))) previous = null;
+        if (previous?.Status == "verified" && !CurrentWatchCertificate(directory, previous)) previous = null;
+        return new(proof, directory, sources, previous);
+    }
+
+    static bool LockedWatchInput(Exception error)
+    {
+        const int sharingViolation = 32;
+        const int lockViolation = 33;
+        return OperatingSystem.IsWindows() && error is IOException &&
+            (error.HResult & 0xffff) is sharingViolation or lockViolation;
+    }
+
     /// <summary>
     /// A failed build or an edit during verification makes the cycle stale. Only a superseded cycle
     /// needs another run without waiting for a new edit.
     /// </summary>
     static (bool Passed, bool Superseded) WatchCycle(WatchSettings settings, string editor, int cycle,
-        SortedDictionary<string, string> inputs, ref bool buildPending)
+        SortedDictionary<string, string> inputs, WatchPreparations preparations, ref bool buildPending)
     {
         var clock = Stopwatch.StartNew();
         var root = settings.Root;
         var selections = EditorSelections(editor);
+        preparations.Prune(selections.Keys);
         var results = new List<WatchResult>();
         var buildErrors = buildPending ? BuildProjects(settings) : [];
         if (buildPending) ReadWatchOutputs(inputs, selections.Values);
         // A failed build must block verification on later proof saves until the projects build again.
         buildPending = buildErrors.Length > 0;
         var refreshed = new List<string>();
-        var scratch = new List<string>();
-        var refreshes = new List<(string Key, EditorSelection Selection, string Extraction)>();
-        var missingModules = new List<string>();
+        var pendingBuild = new List<string>();
+        var checks = new List<WatchCheck>();
+        var prepared = 0;
+        var reused = 0;
         bool Superseded() => !Same(inputs, WatchedInputs(settings, editor));
+
+        void DiscardPendingModules()
+        {
+            if (pendingBuild.Count == 0) return;
+            foreach (var key in pendingBuild) RemoveEditorModules(editor, key);
+            pendingBuild.Clear();
+            refreshed.Clear();
+        }
 
         (bool, bool) Stale(bool superseded)
         {
+            DiscardPendingModules();
+            if (!superseded) preparations.Clear();
             var message = superseded
                 ? "inputs changed during this cycle; check the latest inputs again"
                 : "the C# build failed; the proof was not checked against the last good build";
@@ -350,26 +430,27 @@ partial class Program
         try
         {
             if (buildPending) return Stale(false);
-            if (Superseded()) return Stale(true);
+            if (inputs.ContainsValue(UnavailableInput) || Superseded()) return Stale(true);
             var framework = ReadWatchConfiguration(root,
                 () => IsCheckout(root) ? CheckoutEditorFramework(root) : null);
-            var checks = new List<(string Key, EditorSelection Selection, EditorProof Proof, string Extraction,
-                WatchState State)>();
             foreach (var (key, selection) in selections)
             {
-                string extraction;
+                var proofs = selection.Proofs.Select(proof =>
+                    ReadWatchProof(settings, editor, key, proof, framework, inputs[ExtractorPath])).ToArray();
+                EditorExtraction extraction;
                 try
                 {
-                    extraction = ExtractEditorSelection(selection);
-                    scratch.Add(extraction);
-                    if (SelectionModules.Key(ExtractionIdentity.Read(extraction).Root) != key)
-                        throw new InvalidDataException("The selection now extracts as another method.");
+                    extraction = preparations.Prepare(settings, key, selection, inputs, proofs, out var hit);
+                    if (hit) reused++;
+                    else prepared++;
                 }
+                catch (WatchInputsChanged) { return Stale(true); }
                 catch (Exception error) when (error is InvalidDataException or InvalidOperationException
-                    or ArgumentException or IOException)
+                    or ArgumentException or IOException or JsonException)
                 {
-                    // A proof of a method that no longer extracts must fail at its import, not check the old one.
-                    missingModules.Add(key);
+                    if (Superseded() || LockedWatchInput(error)) return Stale(true);
+                    // A proof of a method that no longer extracts must fail at its import.
+                    RemoveEditorModules(editor, key);
                     var missing = Rejections.Of(error) == Rejection.Selector;
                     foreach (var proof in selection.Proofs)
                     {
@@ -380,71 +461,83 @@ partial class Program
                     }
                     continue;
                 }
-                if (EditorModulesDiffer(editor, key, extraction)) refreshes.Add((key, selection, extraction));
-                var symbols = Path.Combine(extraction, "Symbols.lean");
-                foreach (var proof in selection.Proofs)
+                if (EditorModulesDiffer(editor, key, extraction))
                 {
-                    var directory = WatchDirectory(editor, key, proof);
-                    var path = Path.GetFullPath(proof.Proof, root);
-                    var sources = ProofSources(root, path);
-                    if (framework is not null && proof.Theorem is { } theorem)
+                    pendingBuild.Add(key);
+                    refreshed.AddRange(ApplyEditorExtraction(editor, key, extraction, selection));
+                }
+                var symbols = extraction.SymbolsHash;
+                foreach (var (proof, directory, sources, previous) in proofs)
+                {
+                    if (previous is not null && previous.Extracted == extraction.SourceHash &&
+                        previous.Symbols == symbols)
                     {
-                        // Imports through Extracted.KEY also depend on framework files outside the proof's imports.
-                        sources["checkout:framework"] = framework.Key;
-                        CheckoutWatchSettings(directory, path, theorem);
-                    }
-                    var state = new WatchState(Sha(Path.Combine(extraction, "Extracted.lean")),
-                        File.Exists(symbols) ? ContentKey(EditorSymbols(File.ReadAllText(symbols))) : null,
-                        sources, "");
-                    var statePath = Path.Combine(directory, WatchStateFile);
-                    var previous = File.Exists(statePath)
-                        ? JsonSerializer.Deserialize<WatchState>(File.ReadAllText(statePath)) : null;
-                    // A result recorded without goals does not answer a run that prints them.
-                    if (previous is not null && previous.Extracted == state.Extracted &&
-                        previous.Symbols == state.Symbols && Same(previous.Sources, state.Sources) &&
-                        (!settings.Goals || previous.Goals is not null))
                         results.Add(WatchOutcome(key, selection, proof, previous.Status, false,
-                            previous.Message, null) with
-                        {
-                            Goals = settings.Goals ? previous.Goals : null
-                        });
-                    else
-                    {
-                        // A failed editor build must not leave a certificate for earlier inputs.
-                        ForgetVerification(directory);
-                        checks.Add((key, selection, proof, extraction, state));
+                            previous.Message, null) with { Goals = settings.Goals ? previous.Goals : null });
+                        continue;
                     }
+                    ForgetVerification(directory);
+                    string? identity = null;
+                    if (proof.Theorem is not null && framework?.EditedSource is null)
+                        identity = StageWatchExtraction(directory, extraction);
+                    checks.Add(new(key, selection, proof, directory, identity,
+                        new(extraction.SourceHash, symbols, sources, "")));
                 }
             }
             if (Superseded()) return Stale(true);
-            // A retry compares editor source text. Every replacement must reach the corresponding Lake build.
-            foreach (var key in missingModules) RemoveEditorModules(editor, key);
-            foreach (var (key, selection, extraction) in refreshes)
-                refreshed.AddRange(ApplyEditorExtraction(editor, key, extraction, selection));
+            if (!settings.Once) Console.Error.WriteLine($"Watch cycle {cycle}: prepared {prepared}, reused {reused}");
             BuildEditorModules(root, refreshed, framework);
-            refreshes.Clear();
-            foreach (var (key, selection, proof, extraction, state) in checks)
+            pendingBuild.Clear();
+            // One worker shares a snapshot within a small group. An edit supersedes all later groups.
+            var pinned = framework is null && !settings.Goals && !IsScratchPackage(root);
+            for (var index = 0; index < checks.Count;)
             {
                 if (Superseded()) return Stale(true);
-                var result = VerifyWatched(settings, editor, key, selection, proof, extraction, framework);
-                var updated = state with { Status = result.Status, Goals = result.Goals, Message = result.Message };
-                WriteIfChanged(Path.Combine(WatchDirectory(editor, key, proof), WatchStateFile),
-                    JsonSerializer.Serialize(updated, Json) + "\n");
-                results.Add(result);
+                var pair = pinned && index + 1 < checks.Count &&
+                    CanShareWatchSession(root, checks[index], checks[index + 1]);
+                var group = checks.GetRange(index, pair ? 2 : 1);
+                var outcomes = VerifyWatched(settings, group, framework, cycle);
+                if (Superseded()) return Stale(true);
+                foreach (var (check, result) in group.Zip(outcomes))
+                {
+                    SaveWatchResult(check, result);
+                    results.Add(result);
+                }
+                index += group.Count;
             }
             if (Superseded()) return Stale(true);
             return (PrintWatchCycle(settings, cycle, clock.Elapsed, [], refreshed, results), false);
         }
-        catch (Exception error) when (error is not OutOfMemoryException && Superseded())
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            // A replaced assembly can fail per-proof extraction before the verifier returns a report.
-            foreach (var (key, _, _) in refreshes) RemoveEditorModules(editor, key);
-            return Stale(true);
+            if (Superseded()) return Stale(true);
+            DiscardPendingModules();
+            foreach (var check in checks) ForgetVerification(check.Directory);
+            throw;
         }
-        finally
+    }
+
+    /// <summary>Accept only the verifier's result for the private copy prepared for this request.</summary>
+    static void SaveWatchResult(WatchCheck check, WatchResult result)
+    {
+        Directory.CreateDirectory(check.Directory);
+        string? digest = null;
+        if (result.Status == "verified")
         {
-            foreach (var directory in scratch) Directory.Delete(directory, true);
+            var bytes = File.ReadAllBytes(Path.Combine(check.Directory, "verified.json"));
+            var certificate = JsonSerializer.Deserialize<JsonElement>(bytes);
+            if (certificate.GetProperty("identitySha256").GetString() != check.Identity ||
+                certificate.GetProperty("theorem").GetString() != check.Proof.Theorem ||
+                Sha(Path.Combine(check.Directory, "identity.json")) != check.Identity ||
+                Sha(Path.Combine(check.Directory, "Extracted.lean")) != check.State.Extracted)
+                throw new InvalidDataException("The verification no longer matches the watched extraction.");
+            digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
         }
+        var state = check.State with
+        {
+            Status = result.Status, Goals = result.Goals, Message = result.Message, Certificate = digest
+        };
+        WriteIfChanged(Path.Combine(check.Directory, WatchStateFile), JsonSerializer.Serialize(state, Json) + "\n");
     }
 
     static WatchResult WatchOutcome(string key, EditorSelection selection, EditorProof proof, string status,
@@ -452,12 +545,46 @@ partial class Program
         new(status, rechecked, selection.Method, selection.Profile, "Extracted." + key, proof.Proof, proof.Theorem,
             message, report);
 
-    /// <summary>Verifies one proof with ordinary `leancil verify` against a copy of the cycle's extraction.</summary>
-    static WatchResult VerifyWatched(WatchSettings settings, string editor, string key, EditorSelection selection,
-        EditorProof proof, string extraction, EditorFramework? framework)
+    /// <summary>Only distinct named proofs with separate outputs can share preparation.</summary>
+    static bool CanShareWatchSession(string root, WatchCheck first, WatchCheck second)
     {
-        var directory = WatchDirectory(editor, key, proof);
-        Directory.CreateDirectory(directory);
+        if (first.Identity is null || second.Identity is null) return false;
+        var paths = new HashSet<string>(CollidingLocationComparer);
+        return paths.Add(ResolvedPath(first.Directory)) && paths.Add(ResolvedPath(second.Directory)) &&
+            paths.Add(ResolvedPath(Path.GetFullPath(first.Proof.Proof, root))) &&
+            paths.Add(ResolvedPath(Path.GetFullPath(second.Proof.Proof, root)));
+    }
+
+    /// <summary>
+    /// Pinned proofs share the consumer session. Checkout proofs, scratch packages and goal observations use
+    /// ordinary single-file verification. The cycle determines whether these results still apply.
+    /// </summary>
+    static WatchResult[] VerifyWatched(WatchSettings settings, List<WatchCheck> checks,
+        EditorFramework? framework, int cycle)
+    {
+        void Progress(int index, bool passed)
+        {
+            if (settings.Once) return;
+            var proof = checks[index].Proof;
+            var status = passed ? "passed" : "failed";
+            Console.Error.WriteLine($"Cycle {cycle}: {proof.Proof} {proof.Theorem} {status} (pending input check)");
+        }
+        if (checks.Count == 1)
+        {
+            var result = VerifyWatchProof(settings, checks[0], framework);
+            if (result.Status != "unverified") Progress(0, result.Status == "verified");
+            return [result];
+        }
+        var requests = checks.Select(item => new BatchRequest(item.Directory,
+            Path.GetFullPath(item.Proof.Proof, settings.Root), item.Proof.Theorem!)).ToArray();
+        var reports = VerifyWatchBatch(settings.Root, requests, checks[0].State.Sources["watch:extractor"], Progress);
+        return [.. checks.Zip(reports, (check, report) => WatchOutcome(check.Key, check.Selection, check.Proof,
+            report?["result"]?.GetValue<string>() == "verified" ? "verified" : "failed", true, null, report))];
+    }
+
+    static WatchResult VerifyWatchProof(WatchSettings settings, WatchCheck check, EditorFramework? framework)
+    {
+        var (key, selection, proof, directory, _, _) = check;
         if (proof.Theorem is null)
             return WatchOutcome(key, selection, proof, "unverified", true,
                 "no --theorem was given to leancil workspace; only the editor modules were refreshed", null);
@@ -465,13 +592,6 @@ partial class Program
             return WatchOutcome(key, selection, proof, "failed", true,
                 $"The editor uses a local change in {changed}. Restore the bundled sources or rebuild leancil " +
                 "from this checkout before verifying its theorems.", null);
-        // A copy of the cycle's extraction would carry assembly paths relative to the scratch directory.
-        foreach (var name in new[] { "identity.json", "Extracted.lean", "Symbols.lean" })
-            File.Delete(Path.Combine(directory, name));
-        ExtractEditorSelection(selection, directory);
-        if (Sha(Path.Combine(directory, "Extracted.lean")) != Sha(Path.Combine(extraction, "Extracted.lean")))
-            return WatchOutcome(key, selection, proof, "failed", true,
-                "the assembly changed during the cycle; the next cycle checks the new build", null);
         var proofPath = Path.GetFullPath(proof.Proof, settings.Root);
         // Only pinned consumers have a Git dependency on leancil. A checkout is itself the framework.
         string[] root = framework is not null || IsScratchPackage(settings.Root) ? [] : ["--proof-root", settings.Root];
