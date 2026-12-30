@@ -106,8 +106,10 @@ internal static class ProofInspection
         };
     }
 
-    static JsonObject Changes(JsonObject report, JsonObject fingerprints, JsonObject earlier)
+    static (JsonObject? Changes, JsonObject? Comparison) Compare(JsonObject report, JsonObject fingerprints,
+        List<Observation>? observed, JsonObject? earlier)
     {
+        if (earlier is null) return default;
         if (!JsonNode.DeepEquals(report["theorem"], earlier["theorem"]) ||
             !JsonNode.DeepEquals(report["method"]?["entry"], earlier["method"]?["entry"]))
             throw new InvalidDataException("The reports must name the same theorem and method.");
@@ -116,39 +118,89 @@ internal static class ProofInspection
         foreach (var (field, current) in fingerprints)
             changes[field] = current is null || before[field] is null ? "unknown"
                 : JsonNode.DeepEquals(current, before[field]) ? "same" : "changed";
-        return changes;
+        return (changes, CompareGoals(Observations(earlier, before), observed));
     }
 
     readonly record struct Location(string File, int Line, int Column);
+    readonly record struct Observation(JsonObject Goal, Location At, string Kind, string Text, string Id);
 
     static Location? Position(JsonNode? source) =>
         source?["file"]?.GetValue<string>() is { } file && source["line"]?.GetValue<int>() is { } line &&
         source["column"]?.GetValue<int>() is { } column ? new(file, line, column) : null;
 
     /// <summary>Identify a goal within one proof and semantic revision, independently of checkout paths.</summary>
-    static JsonArray Obligations(JsonObject report, JsonObject fingerprints, JsonArray failures, string? selected)
+    static List<Observation>? Observations(JsonObject report, JsonObject fingerprints)
     {
+        if (report["goals"] is not JsonArray goals) return null;
         var scope = Digest(new JsonArray(report["theorem"]?.DeepClone(), report["method"]?["entry"]?.DeepClone(),
             fingerprints.DeepClone()));
-        var byLocation = failures.Select((item, index) => (At: Position(item!["source"]), Index: index))
-            .Where(item => item.At.HasValue).ToLookup(item => item.At!.Value, item => item.Index);
         var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
-        var obligations = new JsonArray();
-        foreach (var item in report["goals"]?.AsArray() ?? [])
+        var observations = new List<Observation>(goals.Count);
+        foreach (var item in goals)
         {
             if (item is not JsonObject goal || Position(goal) is not { } at ||
                 goal["goal"]?.GetValue<string>() is not { } text || goal["kind"]?.GetValue<string>() is not { } kind)
                 throw new InvalidDataException("An open goal requires its proof position, kind and goal.");
-            var key = Digest(new JsonArray(scope, at.Line, at.Column, kind, text.ReplaceLineEndings("\n"),
+            text = text.ReplaceLineEndings("\n");
+            var key = Digest(new JsonArray(scope, at.Line, at.Column, kind, text,
                 goal["method"]?["index"]?.DeepClone(), goal["cil"]?["pc"]?.DeepClone()));
             var ordinal = occurrences.GetValueOrDefault(key);
             occurrences[key] = ordinal + 1;
             var id = Digest(new JsonArray(key, ordinal));
-            if (selected is not null && id != selected) continue;
-            var result = goal.DeepClone().AsObject();
-            result["id"] = id;
+            observations.Add(new(goal, at, kind, text, id));
+        }
+        return observations;
+    }
+
+    // Across revisions, require the full recorded locations, including optional CIL and source details.
+    static string MatchKey(Observation item) => Digest(new JsonArray(item.At.File, item.At.Line, item.At.Column,
+        item.Kind, item.Text, item.Goal["method"]?.DeepClone(), item.Goal["cil"]?.DeepClone()));
+
+    /// <summary>Pair equal observations in report order. Missing observations tell us nothing about a goal.</summary>
+    static JsonObject CompareGoals(List<Observation>? earlier, List<Observation>? current)
+    {
+        var comparison = new JsonObject
+        {
+            ["earlierObserved"] = earlier is not null, ["currentObserved"] = current is not null,
+            ["matched"] = null, ["earlierOnly"] = null, ["currentOnly"] = null
+        };
+        if (earlier is null || current is null) return comparison;
+
+        var available = earlier.GroupBy(MatchKey).ToDictionary(group => group.Key,
+            group => new Queue<string>(group.Select(item => item.Id)), StringComparer.Ordinal);
+        var paired = new HashSet<string>(StringComparer.Ordinal);
+        var matched = new JsonArray();
+        var currentOnly = new JsonArray();
+        foreach (var item in current)
+        {
+            if (available.TryGetValue(MatchKey(item), out var candidates) && candidates.TryDequeue(out var id))
+            {
+                paired.Add(id);
+                matched.Add(new JsonObject { ["earlierId"] = id, ["currentId"] = item.Id });
+            }
+            else currentOnly.Add(item.Id);
+        }
+        var earlierOnly = new JsonArray();
+        foreach (var item in earlier)
+            if (!paired.Contains(item.Id)) earlierOnly.Add(item.Id);
+        comparison["matched"] = matched;
+        comparison["earlierOnly"] = earlierOnly;
+        comparison["currentOnly"] = currentOnly;
+        return comparison;
+    }
+
+    static JsonArray Obligations(List<Observation> observed, JsonArray failures, string? selected)
+    {
+        var byLocation = failures.Select((item, index) => (At: Position(item!["source"]), Index: index))
+            .Where(item => item.At.HasValue).ToLookup(item => item.At!.Value, item => item.Index);
+        var obligations = new JsonArray();
+        foreach (var item in observed)
+        {
+            if (selected is not null && item.Id != selected) continue;
+            var result = item.Goal.DeepClone().AsObject();
+            result["id"] = item.Id;
             // A single failing tactic can have several goals. Preserve every diagnostic at that location.
-            result["diagnostics"] = JsonSerializer.SerializeToNode(byLocation[at].ToArray());
+            result["diagnostics"] = JsonSerializer.SerializeToNode(byLocation[item.At].ToArray());
             obligations.Add(result);
         }
         if (selected is not null && obligations.Count != 1)
@@ -161,7 +213,9 @@ internal static class ProofInspection
     {
         var fingerprints = Fingerprints(report);
         var failures = report["failures"]!.AsArray();
-        var goals = Obligations(report, fingerprints, failures, selected);
+        var observed = Observations(report, fingerprints);
+        var goals = Obligations(observed ?? [], failures, selected);
+        var (changes, comparison) = Compare(report, fingerprints, observed, earlier);
         var kinds = failures.Select(failure => failure!["kind"]?.GetValue<string>()).ToHashSet();
         var observation = kinds.Contains(FailureReports.Refutation) ? "refutation-reported"
             : kinds.Contains(FailureReports.UnsupportedExtraction) ? "unsupported"
@@ -176,12 +230,13 @@ internal static class ProofInspection
             ["method"] = report["method"]?.DeepClone(),
             ["profile"] = report["revision"]?["profile"]?.DeepClone(),
             ["fingerprints"] = fingerprints,
-            ["changes"] = earlier is null ? null : Changes(report, fingerprints, earlier),
+            ["changes"] = changes,
+            ["goalComparison"] = comparison,
             ["statement"] = report["statement"]?.DeepClone(),
             ["specification"] = report["specification"]?.DeepClone(),
             ["dependencies"] = report["revision"]?["dependencies"]?.DeepClone(),
             ["assumedContracts"] = report["assumedContracts"]?.DeepClone(),
-            ["goalsObserved"] = report["goals"] is JsonArray,
+            ["goalsObserved"] = observed is not null,
             ["stage"] = report["stage"]?.DeepClone(),
             ["obligations"] = goals,
             ["diagnostics"] = failures.DeepClone()

@@ -23,6 +23,9 @@ var assembly = At("Examples/Assembly/bin/Examples.dll");
 var proof = At("Examples/Proofs/Add.lean");
 var settingsPath = Path.Combine(output, "verification.json");
 
+if (args is not ["--binding"]) CheckGoalComparison();
+if (args is ["--inspection"]) return;
+
 // A run that does not exit as expected is reported with the tool's own output, not as the report file or
 // JSON it never wrote.
 var refused = (Code: 1, Output: "Invalid: boom\n  Stage: proof checking\n", Stdout: "", Stderr: "Invalid: boom\n");
@@ -779,9 +782,14 @@ var observations = Path.Combine(outlines, "observations.json");
 File.WriteAllText(observations, outlineGoalsJson.ToJsonString());
 JsonObject InspectGoals(string report, params string[] options) =>
     JsonNode.Parse(Exited(Execute([.. cli, "obligations", report, .. options]), 0).Stdout)!.AsObject();
+static string[] GoalIds(JsonNode result) =>
+    [.. result["obligations"]!.AsArray().Select(goal => goal!["id"]!.GetValue<string>())];
+static JsonObject ReverseKeys(JsonNode node) =>
+    new(node.AsObject().Reverse().Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
 var observed = InspectGoals(observations);
-var identifiers = observed["obligations"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()).ToArray();
-if (observed["observation"]?.GetValue<string>() != "unproved" || identifiers.Distinct().Count() != 5 ||
+var identifiers = GoalIds(observed);
+if (observed["observation"]?.GetValue<string>() != "unproved" || observed["goalComparison"] is not null ||
+    identifiers.Distinct().Count() != 5 ||
     InspectGoals(observations, "--id", identifiers[3])["obligations"] is not JsonArray { Count: 1 } match ||
     match[0]?["cil"]?["pc"]?.GetValue<int>() != 0)
     throw new InvalidOperationException("Inspection lost a distinct goal or its instruction.");
@@ -789,11 +797,7 @@ var updated = Path.Combine(outlines, "updated.json");
 var changedReport = outlineGoalsJson.DeepClone();
 var savedRevision = changedReport["revision"]!.AsObject();
 foreach (string field in new[] { "profile", "dependencies" })
-{
-    var original = savedRevision[field]!.AsObject();
-    savedRevision[field] = new JsonObject(original.Reverse().Select(pair =>
-        KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
-}
+    savedRevision[field] = ReverseKeys(savedRevision[field]!);
 File.WriteAllText(updated, changedReport.ToJsonString());
 var reordered = InspectGoals(updated, "--compare", observations, "--id", identifiers[3]);
 if (reordered["changes"]?["profile"]?.GetValue<string>() != "same" ||
@@ -810,14 +814,151 @@ if (differences["proof"]!.GetValue<string>() != "changed" ||
     throw new InvalidOperationException("Inspection confused a proof edit, unknown contract or stale handle.");
 Console.WriteLine("PASS offline goal inspection distinguishes proof edits and rejects stale ids");
 
-void CheckInspectionServer()
+static string SaveGoalReport(string name, JsonNode report)
+{
+    var directory = Directory.CreateDirectory(At("artifacts/GoalComparison")).FullName;
+    var path = Path.Combine(directory, name + ".json");
+    File.WriteAllText(path, report.ToJsonString());
+    return path;
+}
+
+// Two shapes occur at different proof positions. Only the first has an observed CIL location.
+static JsonObject GoalReport()
+{
+    var digest = new string('a', 64);
+    var instruction = new
+    {
+        file = "Proof.lean", line = 12, column = 4, kind = "sorry", goal = "x : Nat\n⊢ x = x",
+        method = new { index = 0, signature = "Example::Run()" },
+        cil = new { pc = 2, ilOffset = 5, source = new { file = "Example.cs", line = 7, column = 8 } }
+    };
+    var ordinary = new { file = "Proof.lean", line = 18, column = 2, kind = "sorry", goal = "⊢ True" };
+    return JsonSerializer.SerializeToNode(new
+    {
+        schema = 2, result = "failed", theorem = "Example.correct", failures = Array.Empty<object>(),
+        method = new { entry = "Example::Run()", assemblySha256 = digest },
+        revision = new
+        {
+            profile = new { }, dependencies = new { }, proofSha256 = digest,
+            extractionSha256 = digest, extractorSha256 = digest
+        },
+        goals = new object[] { instruction, ordinary, instruction, instruction }
+    })!.AsObject();
+}
+
+static JsonNode RevisedGoalReport(JsonObject report)
+{
+    var revised = report.DeepClone();
+    revised["revision"]!["proofSha256"] = new string('b', 64);
+    JsonNode Changed(Action<JsonNode> change)
+    {
+        var copy = report["goals"]![0]!.DeepClone();
+        change(copy);
+        return copy;
+    }
+    var plain = report["goals"]![1]!;
+    revised["goals"] = new JsonArray(
+        plain.DeepClone(),
+        Changed(goal => goal["cil"] = ReverseKeys(goal["cil"]!)),
+        plain.DeepClone(),
+        Changed(goal => goal["goal"] = goal["goal"]!.GetValue<string>().ReplaceLineEndings("\r\n")),
+        Changed(goal => goal["goal"] = "⊢ False"),
+        Changed(goal => goal["kind"] = "unsolved"),
+        Changed(goal => goal["file"] = "Other.lean"),
+        Changed(goal => goal["line"] = 13),
+        Changed(goal => goal["column"] = 5),
+        Changed(goal => goal["method"]!["index"] = 1),
+        Changed(goal => goal["method"]!["signature"] = "Example::Other()"),
+        Changed(goal => goal["cil"]!["pc"] = 3),
+        Changed(goal => goal["cil"]!["ilOffset"] = 6),
+        Changed(goal => goal["cil"]!["source"]!["line"] = 8),
+        Changed(goal => goal["cil"]!["source"] = null));
+    return revised;
+}
+
+// Saved records exercise both transports without starting Lean or opening a proof package.
+void CheckGoalComparison()
+{
+    var report = GoalReport();
+    var revised = RevisedGoalReport(report);
+    var earlier = SaveGoalReport("earlier", report);
+    var current = SaveGoalReport("current", revised);
+    var before = GoalIds(InspectGoals(earlier));
+    var result = InspectGoals(current, "--compare", earlier);
+    var after = GoalIds(result);
+    if (before.Length != report["goals"]!.AsArray().Count || after.Length != revised["goals"]!.AsArray().Count ||
+        before.Distinct().Count() != before.Length || after.Distinct().Count() != after.Length ||
+        before.Intersect(after).Any() || result["changes"]?["proof"]?.GetValue<string>() != "changed")
+        throw new InvalidOperationException("A repeated goal or a new proof revision lost its distinct ID.");
+    // The second plain goal and each edited goal have no partner. One earlier CIL goal remains.
+    string[] currentOnly = [after[2], .. after[4..]];
+    var expected = JsonSerializer.SerializeToNode(new
+    {
+        earlierObserved = true, currentObserved = true,
+        matched = new[]
+        {
+            new { earlierId = before[1], currentId = after[0] },
+            new { earlierId = before[0], currentId = after[1] },
+            new { earlierId = before[2], currentId = after[3] }
+        },
+        earlierOnly = before[3..], currentOnly
+    });
+    var selected = InspectGoals(current, "--id", after[3], "--compare", earlier);
+    if (!JsonNode.DeepEquals(result["goalComparison"], expected) ||
+        !JsonNode.DeepEquals(selected["goalComparison"], expected))
+        throw new InvalidOperationException("Mispaired goals across revisions: " + result["goalComparison"]);
+    if (!GoalIds(selected).SequenceEqual([after[3]]) ||
+        Execute([.. cli, "obligations", current, "--compare", earlier, "--id", before[0]]).Code == 0)
+        throw new InvalidOperationException("Comparison changed the current goal selection or accepted an old ID.");
+    CheckInspectionServer(current, earlier, after[3], result, selected);
+    CheckUnavailableGoals(earlier, before);
+    Console.WriteLine("PASS saved goal comparison preserves duplicates, locations and unavailable observations");
+}
+
+void CheckUnavailableGoals(string earlier, string[] before)
+{
+    var report = GoalReport();
+    report["goals"] = new JsonArray();
+    var empty = SaveGoalReport("empty", report);
+    var none = InspectGoals(empty, "--compare", earlier);
+    if (none["observation"]?.GetValue<string>() != "inconclusive" ||
+        !JsonNode.DeepEquals(none["goalComparison"], JsonSerializer.SerializeToNode(new
+        {
+            earlierObserved = true, currentObserved = true, matched = Array.Empty<object>(),
+            earlierOnly = before, currentOnly = Array.Empty<string>()
+        })))
+        throw new InvalidOperationException("An empty observation lost the earlier IDs or implied success.");
+    report["goals"] = null;
+    var missing = SaveGoalReport("missing", report);
+    report.Remove("goals");
+    var omitted = SaveGoalReport("omitted", report);
+    foreach (var (first, last) in new[] { (earlier, missing), (omitted, earlier), (missing, omitted) })
+    {
+        var unknown = InspectGoals(last, "--compare", first);
+        if (!JsonNode.DeepEquals(unknown["goalComparison"], new JsonObject
+            {
+                ["earlierObserved"] = first == earlier, ["currentObserved"] = last == earlier,
+                ["matched"] = null, ["earlierOnly"] = null, ["currentOnly"] = null
+            }))
+            throw new InvalidOperationException("A missing goal observation was treated as an empty list.");
+    }
+    var other = report.DeepClone();
+    other["theorem"] = "Other.correct";
+    report["method"]!["entry"] = "Other::Run()";
+    foreach (var path in new[] { SaveGoalReport("theorem", other), SaveGoalReport("method", report) })
+        if (Execute([.. cli, "obligations", earlier, "--compare", path]).Code == 0)
+            throw new InvalidOperationException("Compared incompatible reports: " + path);
+}
+
+void CheckInspectionServer(string current, string earlier, string id, JsonObject listedGoals, JsonObject selected)
 {
     var start = new System.Diagnostics.ProcessStartInfo(cli[0])
     {
         UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
         RedirectStandardOutput = true, RedirectStandardError = true
     };
-    foreach (var arg in cli.Skip(1).Concat(["obligations", observations, "--mcp"])) start.ArgumentList.Add(arg);
+    foreach (var arg in cli.Skip(1).Concat(["obligations", current, "--compare", earlier, "--mcp"]))
+        start.ArgumentList.Add(arg);
     using var server = System.Diagnostics.Process.Start(start)!;
     var errorText = server.StandardError.ReadToEndAsync();
     server.StandardInput.AutoFlush = true;
@@ -837,11 +978,11 @@ void CheckInspectionServer()
     server.StandardInput.WriteLine("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
     var tools = Request(2, "tools/list", new { });
     var listed = Request(3, "tools/call", new { name = "list_obligations" });
-    var lookup = new { name = "inspect_obligation", arguments = new { id = identifiers[3] } };
+    var lookup = new { name = "inspect_obligation", arguments = new { id } };
     var found = Request(4, "tools/call", lookup);
-    var refused = Request(5, "tools/call", new { name = "list_obligations", arguments = new { path = updated } });
+    var refused = Request(5, "tools/call", new { name = "list_obligations", arguments = new { path = earlier } });
     // Replace the selected report only after the server answered for the original revision.
-    File.Copy(updated, observations, overwrite: true);
+    File.Copy(earlier, current, overwrite: true);
     var stale = Request(6, "tools/call", lookup);
     var changed = Request(7, "tools/call", new { name = "list_obligations" });
     server.StandardInput.Close();
@@ -850,18 +991,21 @@ void CheckInspectionServer()
         server.Kill(entireProcessTree: true);
         throw new InvalidOperationException("The inspection server did not stop at EOF.");
     }
-    var replacement = changed["result"]?["structuredContent"]?["obligations"]?[3]?["id"]?.GetValue<string>();
+    var replacement = InspectGoals(current, "--compare", earlier);
+    static bool Agrees(JsonNode reply, JsonObject expected) =>
+        reply["result"]?["isError"]?.GetValue<bool>() == false &&
+        JsonNode.DeepEquals(reply["result"]?["structuredContent"], expected) &&
+        reply["result"]?["content"]?[0]?["text"]?.GetValue<string>() is { } text &&
+        JsonNode.DeepEquals(JsonNode.Parse(text), expected);
     if (server.ExitCode != 0 || initialized["result"]?["protocolVersion"]?.GetValue<string>() != "2025-11-25" ||
         tools["result"]?["tools"] is not JsonArray { Count: 2 } ||
-        !JsonNode.DeepEquals(listed["result"]?["structuredContent"], observed) ||
-        !JsonNode.DeepEquals(found["result"]?["structuredContent"]?["obligations"], match) ||
+        !Agrees(listed, listedGoals) || !Agrees(found, selected) || !Agrees(changed, replacement) ||
         refused["error"]?["code"]?.GetValue<int>() != -32602 ||
-        stale["result"]?["isError"]?.GetValue<bool>() != true ||
-        replacement is null || identifiers.Contains(replacement))
+        stale["result"]?["isError"]?.GetValue<bool>() != true)
         throw new InvalidOperationException("Inspection transport disagrees with the CLI: " + errorText.Result);
+    Console.WriteLine("PASS MCP and CLI compare the same observations and refuse stale ids or supplied paths");
 }
-CheckInspectionServer();
-Console.WriteLine("PASS MCP and CLI show the same goals and refuse stale ids or supplied paths");
+
 var overwrite = Execute([.. cli, "new-proof", outlined, addOutline]);
 if (overwrite.Code == 0 || !overwrite.Stderr.Contains("already exists; new-proof never overwrites a proof") ||
     File.ReadAllText(addOutline) != outlineText)

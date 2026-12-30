@@ -1336,6 +1336,21 @@ an unrelated change in that snapshot can invalidate an ID. The specification com
 printed statement and its observed definitions. If either run lacks the statement, the
 specification change is unknown.
 
+`goalComparison` compares both full reports, even when `--id` limits `obligations` to one
+current goal. When both runs recorded a `goals` array, `matched` lists pairs of `earlierId`
+and `currentId` in current report order. `earlierOnly` and `currentOnly` list unpaired IDs
+in their own report order. Use each ID with the report that produced it. A goal seen only in
+the earlier run may simply have gone unreached in the current run.
+
+Two observations match when their kind, printed goal (with line endings normalized), proof
+file, line and column agree. The recorded `method` and `cil` details must also agree, including
+any C# source location. Inspection compares file names as recorded and ignores JSON field
+order. It pairs repeated observations in order, using each at most once.
+
+`earlierObserved` and `currentObserved` indicate which runs recorded goals. An empty array
+counts as an observation. If either array is missing or null, all three comparison lists are
+null. Without `--compare`, `goalComparison` is null.
+
 For a local MCP client, configure `leancil` as the command with arguments
 `obligations goals.json --mcp`. You may include `--compare earlier.json` before `--mcp`.
 The server uses MCP 2025-11-25 over standard input and output. To list goals, send
