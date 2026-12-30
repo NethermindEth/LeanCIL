@@ -963,13 +963,17 @@ theorem checkCallReference_scope {env : MetadataEnv} {frame : Frame} {token : Na
   repeat first | contradiction | split at checked
 #print axioms checkCallReference_scope
 
-/-- Whether `missing` is the TypeRef that owns the MemberRef `token` and its assembly has no
-    definition in the platform table, so the extraction describes nothing of it. -/
+/-- The missing TypeRef owns this MemberRef, directly or through a MethodSpec, and its
+    assembly has no definition in the platform table. -/
 private def MetadataEnv.undescribedOwner (env : MetadataEnv) (token missing : Nat) :
     Except MetadataError Bool := do
-  if metadataTableOf token != Table.memberRef || metadataTableOf missing != Table.typeRef then
-    return false
-  let row ← (← env.slice 0 token).memberRef token
+  if metadataTableOf missing != Table.typeRef then return false
+  let index ← env.slice 0 token
+  let member ← if metadataTableOf token == Table.methodSpec then
+      pure (← index.methodSpec token).method
+    else pure token
+  if metadataTableOf member != Table.memberRef then return false
+  let row ← index.memberRef member
   if row.parent != missing then return false
   let (assembly, _, _) ← typeRefQualified env 0 resolveFuel missing
   return !env.platform.definitions.any (·.assembly == assembly)

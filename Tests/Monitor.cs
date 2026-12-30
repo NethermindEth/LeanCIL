@@ -119,7 +119,7 @@ string shared = Mutate("Shared", type =>
     body.Add(Instruction.Create(OpCodes.Call, target));
     body.Add(Instruction.Create(OpCodes.Ret));
 });
-RejectCaller(shared, exit, "Unreachable use of a selected Monitor member");
+RejectCaller(shared, exit, "Unreachable use of an imported member");
 string replay = Path.Combine(directory, "replay");
 File.Copy(manifest, selection, overwrite: true);
 Run([.. cli, "extract", app, exit, replay, "--external-effects", selection]);

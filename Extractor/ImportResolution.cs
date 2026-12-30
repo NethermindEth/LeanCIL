@@ -71,13 +71,12 @@ internal sealed class ImportResolution : IDisposable
     internal int SlotCount => bindings.Count + callerBindings.Count;
     internal ExternalEffects? Effects { get; init; }
 
-    // BodyImports.checkUses requires a direct link at every use of a registered identity.
-    readonly Dictionary<MethodDefinition, HashSet<string>> monitorCalls = [];
-    internal bool MonitorOperand(MethodDefinition caller, MethodReference target) =>
-        monitorCalls.TryGetValue(caller, out var members) && members.Contains(CallerIdentity(target));
+    readonly HashSet<MethodDefinition> monitorCallers = [];
+    internal bool MonitorOperand(Instruction site) =>
+        callerSites.TryGetValue(site, out int index) && callerBindings[index].Effect?.Monitor == true;
 
     /// <summary>Only the method containing the admitted call can use a lock object as an argument or local.</summary>
-    internal bool UsesMonitor(MethodDefinition method) => monitorCalls.ContainsKey(method);
+    internal bool UsesMonitor(MethodDefinition method) => monitorCallers.Contains(method);
 
     internal IEnumerable<ExternalEffects.Descriptor> EffectBindings()
     {
@@ -250,9 +249,7 @@ internal sealed class ImportResolution : IDisposable
         ExternalEffects.Target effect)
     {
         BindCaller(reference, instruction, effect.Signature, null, effect);
-        if (!effect.Monitor) return;
-        if (!monitorCalls.TryGetValue(caller, out var members)) monitorCalls.Add(caller, members = []);
-        members.Add(CallerIdentity(reference));
+        if (effect.Monitor) monitorCallers.Add(caller);
     }
 
     internal void Admit(MethodDefinition caller, MethodReference reference, Instruction instruction,

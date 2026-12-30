@@ -321,7 +321,12 @@ on a nongeneric type. Parameters and results can be integer primitives, includin
 Builtin models and bodies pinned by `--reference`
 take precedence. A valid selection that the caller never reaches adds no import slot.
 
-Each reached target has one slot in `Extracted.imports`. An effect alone needs no sidecar
+Each reached target has one slot in `Extracted.imports`. Every use of that imported identity
+in the same method needs a direct link, even when two instructions use different metadata
+tokens. Unreachable instructions have no links, so extraction rejects a method containing
+both live and dead calls to the same import. A dead call to a different member adds no slot.
+
+An effect alone needs no sidecar
 and adds no `Extracted.ImportsHold` premise. Its handler models the dependency, so a proof
 about its responses applies to that model. Contract export and full implementation
 verification require a contract for each reached effect. When the method also has an
@@ -348,8 +353,6 @@ assembly. Keep `opaqueTypes` empty. A method that reaches a selected Monitor cal
 carry the object argument and the compiler's object temporary. Pass the object directly to
 Monitor. A managed wrapper taking `System.Object` as a parameter cannot forward it on
 behalf of another method. An unused entry gives other methods no additional permissions.
-Each use of the same selected member in that method requires a direct call link. An
-unreachable use has no link, so extraction rejects a body with both live and dead uses.
 
 The checked executor accepts a null object or the origin of a live object allocation.
 Unlike an interface dispatch, this static call passes null to the handler. Enter also
@@ -542,13 +545,21 @@ The admitted shape is narrow:
   constrained-call resolution it has without the options.
 - Values of the type are admitted only as parameters. A local, field, return value or array
   element of the type remains unsupported.
-- Each called member needs a contract, a [selected effect](#selecting-interface-effects)
-  or both.
+- Each reachable member needs a contract, a [selected effect](#selecting-interface-effects)
+  or both. An unreachable `callvirt` can name a different member on the same opaque
+  interface. Lean checks the owner and member signature against the metadata. The call
+  has no link and cannot execute. The extractor accepts integer parameters and an integer
+  or `void` result for this case.
 - A contract must be a `MethodContract` whose footprint is empty for every input, for members
   that change no memory the caller can see. `ExtractedImports.lean` checks this by `rfl`, so
   verification fails for a contract whose footprint is not definitionally `[]`.
 
-Each assumed member gets a slot after the published imports. The `callvirt` checks its
+An interface assumption applies only to its exact type and assembly. Once the platform
+table describes an interface, Lean requires a definition for every unlinked call owner in
+that assembly. The extractor rejects an unreachable call to another undescribed type,
+including a generic method on that type.
+
+Each reached member gets a slot after the published imports. The `callvirt` checks its
 receiver: a null receiver throws `NullReferenceException` before any implementation runs.
 Otherwise it calls the slot, whose behavior is exactly what `Extracted.ImportsHold` assumes. The
 caller theorem has the conditional form of the previous section, and the audit rebuilds the

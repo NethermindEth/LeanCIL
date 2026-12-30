@@ -307,8 +307,12 @@ What `MetadataResolution` and `MetadataBinding` check:
   of an imported call is matched by scope and name, and a typed import also requires the head its
   export's signature states. An unlinked external call with no import slot names such an opaque
   owner only when its owner is the MemberRef's own TypeRef, in an assembly the extraction neither
-  pins nor carries and of which the platform table has no definition; it is checked by scope and
-  name and can only fault if it runs. A type missing from an assembly the table does describe is
+  pins nor carries and of which the platform table has no definition. Lean checks the owner's
+  scope and name. The unlinked member can only fault if it runs. An ordinary member on this
+  owner must be static with the default calling convention. Parameter and result types still
+  require definitions, including the types inside arrays and byrefs. An assumed interface
+  can appear only as a direct parameter.
+  A type missing from an assembly the table does describe is
   refused with `missingPlatformDefinition`. A call site's modified type is named by its Cecil spelling
   (`spelledModified`) and compared with the modifiers Lean reads. A `System.Runtime` primitive has only the `primitive` form: Lean
   selects it by its namespace and name columns and refuses the `System.Runtime` atom of a
@@ -383,6 +387,13 @@ What `MetadataResolution` and `MetadataBinding` check:
   recomputed from the bytes.
   A call to a generic member requires a `MethodSpec` with exactly as many arguments as the
   member declares. A call to a nongeneric member names the member directly.
+  An unreachable static generic call can name a member in an assembly with no carried or
+  platform definitions. Extraction admits a nongeneric owner, closed integer arguments,
+  integer parameters and an integer or void result. Method parameters can stand for the
+  integers in the open signature. Lean follows the `MethodSpec` to its `MemberRef` and requires the
+  missing `TypeRef` to be that member's owner. It checks the scoped open signature and closed
+  integer arguments against the same identity format as a typed contract. The instruction keeps
+  a hole and gains no import link. A live call still needs its own model, definition or import.
   At each live modelled call, the runtime model entry also checks the member's open declaration.
   An open declaration distinguishes an owner's `!0` from a method's `!!0` even when both
   instantiate to the same type. The generic vector lane reader must return its method parameter.

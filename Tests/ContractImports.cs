@@ -13,6 +13,7 @@
 #:include DeepImportChecks.cs
 #:include ContractSidecars.cs
 #:include ModuleBuilds.cs
+#:include ImportUseFixtures.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -261,6 +262,252 @@ void CheckInterfaceReuse()
     Reset();
 }
 
+void CheckImportUses()
+{
+    Reset();
+    File.Delete(sidecar);
+    var manifest = Path.Combine(directory, "import-uses.json");
+    string[] extract = Command("Entry", false, "--external-effects", manifest);
+    static MethodDefinition Method(ModuleDefinition module, string name) =>
+        module.GetType("ImportFixture.Application").Methods.Single(method => method.Name == name);
+
+    void Calls(bool first, bool deadTail, bool other)
+    {
+        using var module = ModuleDefinition.ReadModule(originalApp);
+        var body = Method(module, "Entry").Body;
+        var add = (MethodReference)body.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        var twice = Method(module, "Mixed").Body.Instructions.Select(site => site.Operand)
+            .OfType<MethodReference>().Single(target => target.Name == "Twice");
+        var assembly = ((AssemblyNameReference)add.DeclaringType.Scope).FullName;
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new
+        {
+            schema = 1, opaqueTypes = Array.Empty<string>(),
+            calls = new[] { new { assembly, signature = add.FullName } }
+        }));
+        body.Instructions.Clear();
+        var il = body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        if (first) il.Emit(OpCodes.Call, add);
+        if (deadTail)
+        {
+            il.Emit(OpCodes.Ret);
+            il.Emit(OpCodes.Ldarg_0);
+        }
+        il.Emit(OpCodes.Call, other ? twice : add);
+        il.Emit(OpCodes.Ret);
+        module.Write(app);
+    }
+
+    string Accept(int[] positions, int callee = 1, string[]? command = null)
+    {
+        Run(command ?? extract);
+        Run([.. cli, "check", output]);
+        var source = Path.Combine(output, "Extracted.lean");
+        var text = File.ReadAllText(source);
+        var links = DirectLinks(text, callee);
+        if (links.Any(link => link.Method != 0) || !links.Select(link => link.Pc).Order().SequenceEqual(positions))
+            throw new InvalidOperationException("The imported call positions differ from the reached uses.");
+        Run([interfaceVerification.LeanExecutable, source],
+            leanPath: interfaceVerification.SessionLeanPath(interfaceLibrary),
+            streamOutput: true, progress: "Checking links for imported calls");
+        return text;
+    }
+
+    // Loading a method address exercises the member signature without needing call arguments.
+    void DeadMember(Action<MethodReference>? edit = null)
+    {
+        using var module = ModuleDefinition.ReadModule(originalApp);
+        var body = Method(module, "Entry").Body;
+        var add = (MethodReference)body.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        edit?.Invoke(add);
+        body.Instructions.Clear();
+        var il = body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ret);
+        il.Emit(OpCodes.Ldftn, add);
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ret);
+        module.Write(app);
+    }
+
+    void CheckMemberReferences()
+    {
+        DeadMember();
+        Accept([], command: Command("Entry", false));
+        DeadMember(member =>
+            ((AssemblyNameReference)member.DeclaringType.Scope).Version = new Version(9, 0, 0, 0));
+        Reject(Command("Entry", false, "--reference", library), "Pinned assembly does not match its reference");
+
+        const string unsupported = "Unsupported unreachable external member";
+        DeadMember(member => member.HasThis = true);
+        Reject(Command("Entry", false), unsupported);
+        DeadMember(member => member.CallingConvention = MethodCallingConvention.VarArg);
+        Reject(Command("Entry", false), unsupported);
+        DeadMember(member =>
+        {
+            var owner = new GenericInstanceType(member.DeclaringType);
+            owner.GenericArguments.Add(member.Module.TypeSystem.UInt64);
+            member.DeclaringType = owner;
+        });
+        Reject(Command("Entry", false), unsupported);
+
+        const string unresolved = "Unresolved type in unreachable external signature";
+        DeadMember(member => member.Parameters[0].ParameterType = new ArrayType(member.DeclaringType));
+        Reject(Command("Entry", false), unresolved);
+        DeadMember(member => member.ReturnType = new ByReferenceType(member.DeclaringType));
+        Reject(Command("Entry", false), unresolved);
+        DeadMember(member =>
+        {
+            var other = new MethodReference("Other", member.ReturnType, member.DeclaringType);
+            other.GenericParameters.Add(new GenericParameter("T", other));
+            member.ReturnType = other.GenericParameters[0];
+        });
+        Reject(Command("Entry", false), unsupported);
+        DeadMember(member =>
+        {
+            var owner = member.DeclaringType;
+            owner.GenericParameters.Add(new GenericParameter("T", owner));
+            member.ReturnType = owner.GenericParameters[0];
+        });
+        Reject(Command("Entry", false), unresolved);
+        DeadMember(member => member.ReturnType = new FunctionPointerType { ReturnType = member.ReturnType });
+        Reject(Command("Entry", false), "Unsupported metadata signature: function pointer in a member reference");
+        Console.WriteLine("PASS dead MemberRefs check the owner, convention, pin and nested signature types");
+    }
+
+    void DeadGenericCall(bool linkOther, Action<MethodDefinition, GenericInstanceMethod>? edit = null)
+    {
+        using var module = ModuleDefinition.ReadModule(originalApp);
+        var method = Method(module, "Generic");
+        var generic = method.Body;
+        var call = generic.Instructions.Single(site => site.OpCode == OpCodes.Call);
+        var target = (GenericInstanceMethod)call.Operand;
+        edit?.Invoke(method, target);
+        if (linkOther)
+        {
+            var tail = Method(module, "Entry").Body.GetILProcessor();
+            tail.Emit(OpCodes.Ldarg_0);
+            tail.Emit(OpCodes.Call, target);
+            tail.Emit(OpCodes.Ret);
+        }
+        else
+        {
+            generic.Instructions.Insert(0, Instruction.Create(OpCodes.Ldarg_0));
+            generic.Instructions.Insert(1, Instruction.Create(OpCodes.Ret));
+        }
+        module.Write(app);
+    }
+
+    void CheckMethodSpec(string source)
+    {
+        var control = NarrowEvidence(source, "method0_body_validated");
+        var path = Path.Combine(directory, "DeadMethodSpec.lean");
+        var leanPath = interfaceVerification.SessionLeanPath(interfaceLibrary);
+        File.WriteAllText(path, control);
+        Run([interfaceVerification.LeanExecutable, path], leanPath: leanPath);
+
+        void RejectChange(string before, string after)
+        {
+            var changed = control.Replace(before, after, StringComparison.Ordinal);
+            if (changed == control) throw new InvalidOperationException("Missing dead call evidence: " + before);
+            File.WriteAllText(path, changed);
+            var result = Execute([interfaceVerification.LeanExecutable, path], leanPath: leanPath);
+            const string mismatch = "the decoded method does not match its body bytes or metadata";
+            if (result.Code == 0 || !result.Output.Contains(mismatch, StringComparison.Ordinal))
+                throw new InvalidOperationException("Expected dead MethodSpec rejection: " + result.Output);
+        }
+
+        using var module = ModuleDefinition.ReadModule(app);
+        uint Token(string method) => Method(module, method).Body.Instructions.Select(site => site.Operand)
+            .OfType<GenericInstanceMethod>().Single().MetadataToken.ToUInt32();
+        RejectChange($"({Token("Generic")}, .call", $"({Token("GenericOverload")}, .call");
+        RejectChange("ImportFixture.Lib, Version=", "ImportFixture.Bad, Version=");
+        RejectChange("typeArguments := [.primitive .uint64]", "typeArguments := [.primitive .uint32]");
+    }
+
+    Calls(first: true, deadTail: false, other: false);
+    Accept([1, 2]);
+    Calls(first: true, deadTail: false, other: true);
+    ImportUseFixtures.DuplicateCallRow(app, "ImportFixture.Application", "Entry");
+    Accept([1, 2]);
+    Calls(first: false, deadTail: true, other: false);
+    Accept([]);
+    CheckMemberReferences();
+
+    DeadGenericCall(linkOther: false);
+    CheckMethodSpec(Accept([], command: Command("Generic", false)));
+    DeadGenericCall(linkOther: true);
+    Accept([1]);
+    Reject(Command("Generic", false), "External managed dependency");
+
+    const string unsupported = "Unsupported unreachable external generic call";
+    DeadGenericCall(false, (method, call) => call.GenericArguments[0] = method.Module.TypeSystem.String);
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (_, call) => call.ElementMethod.HasThis = true);
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (method, call) =>
+    {
+        var owner = new GenericInstanceType(call.DeclaringType);
+        owner.GenericArguments.Add(method.Module.TypeSystem.UInt64);
+        call.ElementMethod.DeclaringType = owner;
+    });
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (method, call) =>
+    {
+        var modifier = new TypeReference("System.Runtime.InteropServices", "InAttribute", method.Module,
+            method.Module.TypeSystem.CoreLibrary);
+        call.ElementMethod.ReturnType =
+            new RequiredModifierType(modifier, new ByReferenceType(method.Module.TypeSystem.UInt64));
+    });
+    Reject(Command("Generic", false), "Custom modifiers are unsupported");
+    DeadGenericCall(false, (method, call) =>
+    {
+        var site = method.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Call);
+        method.Body.GetILProcessor().InsertBefore(site, Instruction.Create(OpCodes.Ldnull));
+        call.ElementMethod.Parameters.Add(new ParameterDefinition(call.DeclaringType));
+    });
+    Reject(Command("Generic", false), unsupported);
+    DeadGenericCall(false, (method, call) =>
+    {
+        method.GenericParameters.Add(new GenericParameter("T", method));
+        call.GenericArguments[0] = method.GenericParameters[0];
+    });
+    Reject(Command("Generic", false, "--type-argument", "System.UInt64"), unsupported);
+    DeadGenericCall(false, (_, call) =>
+        ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0));
+    Reject(Command("Generic", false, "--reference", library), "Pinned assembly does not match its reference");
+    Console.WriteLine("PASS an unlinked MethodSpec binds its token, scope and arguments without a live import");
+
+    // Only Entry links AddOne. Unrelated has its own empty import table.
+    using (var module = ModuleDefinition.ReadModule(originalApp))
+    {
+        var entry = Method(module, "Entry").Body;
+        var add = (MethodReference)entry.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        var other = Method(module, "Unrelated");
+        var calls = entry.GetILProcessor();
+        calls.InsertBefore(entry.Instructions[^1], calls.Create(OpCodes.Call, other));
+        var tail = other.Body.GetILProcessor();
+        tail.Emit(OpCodes.Ldarg_0);
+        tail.Emit(OpCodes.Call, add);
+        tail.Emit(OpCodes.Ret);
+        module.Write(app);
+    }
+    Accept([1], callee: 2);
+    Calls(first: true, deadTail: true, other: true);
+    Accept([1]);
+    const string unlinked = "Unreachable use of an imported member has no call link: System.UInt64 " +
+        "ImportFixture.Library::AddOne(System.UInt64)";
+    ImportUseFixtures.DuplicateCallRow(app, "ImportFixture.Application", "Entry");
+    Reject(extract, unlinked);
+    Calls(first: true, deadTail: true, other: false);
+    Reject(extract, unlinked);
+    Save();
+    Reject(Command(), unlinked);
+    Reset();
+    Console.WriteLine("PASS imported call links agree with Lean for shared and distinct tokens");
+}
+
 void CheckExternalEffects(string proofRoot)
 {
     Reset();
@@ -425,6 +672,8 @@ if (args.Contains("--interface-reuse-only", StringComparer.Ordinal))
     return;
 }
 
+CheckImportUses();
+if (args is ["--import-uses-only"]) return;
 Reset();
 File.Delete(sidecar);
 Reject(Command(includeImport: false), "Next: supply --import");

@@ -10,6 +10,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include PinnedMetadata.cs
 #:include GenericImportIdentities.cs
+#:include ImportUseFixtures.cs
 #:include ../Extractor/ExternalIdentityEvidence.cs
 
 using System.Reflection;
@@ -232,6 +233,32 @@ string interfaceDigest = original["interfaceDigest"]!.GetValue<string>();
 if (original["formatVersion"]!.GetValue<int>() != 2 ||
     original["exports"]!.AsArray().Single(export => export!["typeArguments"]!.AsArray().Count == 0)!["layouts"]!.AsArray().Count != 2)
     throw new InvalidOperationException("Typed interface omitted the signature-scoped nested layout closure.");
+
+void CheckRepeatedImport(bool distinct)
+{
+    const string owner = "TypedFixture.Application";
+    string name = distinct ? "DistinctMethodSpec" : "SharedMethodSpec";
+    string changed = Path.Combine(root, name + ".dll");
+    using (var module = ModuleDefinition.ReadModule(app))
+    {
+        var methods = module.GetType(owner).Methods;
+        var identity = methods.Single(method => method.Name == "Identity");
+        var source = distinct ? methods.Single(method => method.Name == "Unlisted") : identity;
+        var target = (MethodReference)source.Body.Instructions.Single(site => site.OpCode == OpCodes.Call).Operand;
+        var tail = identity.Body.GetILProcessor();
+        tail.Emit(OpCodes.Ldarg_0);
+        tail.Emit(OpCodes.Call, target);
+        tail.Emit(OpCodes.Ret);
+        module.Write(changed);
+    }
+    if (distinct) ImportUseFixtures.DuplicateCallRow(changed, owner, "Identity");
+    Reject(name, "Unreachable use of an imported member has no call link", changed,
+        owner + "::Identity(ulong)", sidecar, interfaceDigest);
+}
+
+CheckRepeatedImport(distinct: false);
+CheckRepeatedImport(distinct: true);
+Console.WriteLine("PASS repeated generic imports require links with shared and distinct MethodSpec tokens");
 
 // Use the production canonical descriptor hash instead of duplicating its field projection.
 Type descriptorType = Assembly.LoadFrom(ExtractorPath).GetType("Nethermind.LeanCIL.ContractInterface")!;

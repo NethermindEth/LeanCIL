@@ -35,6 +35,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     readonly MetadataSlices? metadata = pinned is null ? null : new(pinned);
     readonly Dictionary<(MethodReference Member, bool Monitor), string> declaredSignatures = new();
     readonly List<TypeReference> statedTypes = [];
+    readonly HashSet<Instruction> unlinkedInterfaces = [];
+    readonly Dictionary<AssemblyName, UnboundOperand> unlinkedOwners = [];
     int platformAt;
     int methodParameterCount;
     // Closed type operands are shared by the decoder, template descriptors and proof outlines.
@@ -241,16 +243,16 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     string Call(MethodReference reference, MethodReference original, Instruction instruction,
         IReadOnlySet<Instruction> reachable, bool monitor)
     {
-        var (method, name, owners, extracted, typeArguments) = MethodOperand(reference, monitor);
+        var (method, name, owners, extracted, typeArguments) = MethodOperand(reference, instruction, monitor);
         var definition = reference is GenericInstanceMethod generic ? generic.ElementMethod : reference;
         var resolved = extracted ? definition.Resolve() ??
             throw new InvalidDataException("Unresolved pinned method: " + definition.FullName) : null;
         var slot = InstructionPrefixes.IsStaticVirtualSlot(resolved) ? "staticVirtualInterfaceSlot := true, " : "";
+        bool live = reachable.Contains(instruction);
         var target = extracted
             ? $".managed {resolved!.MetadataToken.ToUInt32()}"
             : ".external " + ExternalIdentities.Reference(imports?.Identity(instruction) ??
-                (LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition)),
-                reachable.Contains(instruction));
+                ExternalName(reference, live), live);
         return $$"""
             { method := {{method.ToLean()}}, name := {{Quote(name)}}, target := {{target}},
             typeArguments := {{typeArguments}}, ownerArgumentCount := {{owners}},
@@ -265,14 +267,12 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     /// callee is extracted, and the Lean list of its type arguments, method arguments first.
     /// </summary>
     (MethodRef Method, string Name, int Owners, bool Extracted, string TypeArguments) MethodOperand(
-        MethodReference reference, bool monitor)
+        MethodReference reference, Instruction instruction, bool monitor)
     {
         var definition = reference is GenericInstanceMethod generic ? generic.ElementMethod : reference;
         var arguments = reference is GenericInstanceMethod instance ? instance.GenericArguments.ToArray() :
             reference is MethodDefinition specialized ? MethodSpecialization.Arguments(specialized).ToArray() : [];
-        // A pinned referenced callee is extracted like a same-assembly one, so its call is managed.
-        var extracted = definition.DeclaringType.Scope is ModuleDefinition ||
-            PinnedAssemblies.Active?.ModuleOf(definition.DeclaringType) is not null;
+        var extracted = ManagedTarget(definition);
         var owners = !extracted ? [] :
             reference.DeclaringType is GenericInstanceType owner
             ? owner.GenericArguments.ToArray() : reference is MethodDefinition closed
@@ -297,8 +297,10 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             signature = resolved;
             declaringType = resolved.DeclaringType;
         }
-        // Rendering a type can number its layout.
-        var ownerType = Type(declaringType, true);
+        // Without a slot the decoder checks the owner against the platform interface, not the receiver object.
+        var ownerType = unlinkedInterfaces.Contains(instruction)
+            ? $".atom {Scope(declaringType)} {Quote(declaringType.FullName)} .interfaceType"
+            : Type(declaringType, true);
         var typeArguments = List(arguments.Select(Type));
         var returnType = Type(Returned(signature));
         ValueList<string> parameters =
@@ -306,6 +308,28 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         ValueList<string> methodArguments = [.. arguments[..^owners.Length].Select(Type)];
         return (new(ownerType, MetadataName.OfText(name), reference.HasThis, genericArity, returnType, parameters,
             methodArguments), name, owners.Length, extracted, typeArguments);
+    }
+
+    // A pinned referenced callee is extracted like a same-assembly one, so its call is managed.
+    static bool ManagedTarget(MethodReference definition) => definition.DeclaringType.Scope is ModuleDefinition ||
+        PinnedAssemblies.Active?.ModuleOf(definition.DeclaringType) is not null;
+
+    static string ExternalName(MethodReference reference, bool live)
+    {
+        if (!live && reference.DeclaringType.Scope is AssemblyNameReference scope &&
+            PinnedAssemblies.Active is { } pins && !pins.IsPlatform(scope))
+        {
+            pins.RejectMismatch(scope);
+            if (reference is GenericInstanceMethod generic) return ContractMethodMetadata.UnlinkedIdentity(generic);
+        }
+        var definition = reference.GetElementMethod();
+        return LayoutEvidence.Scope(definition.DeclaringType) + "::" + ExternalSignature(definition);
+    }
+
+    /// <summary>The external identity emitted without a call link, or null for a managed operand.</summary>
+    internal static string? UnlinkedExternalName(MethodReference target)
+    {
+        return ManagedTarget(target.GetElementMethod()) ? null : ExternalName(target, live: false);
     }
 
     // An open owner spells caller parameters by position, so the certificate can instantiate it;
@@ -331,8 +355,75 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         _ => type.FullName
     };
 
-    /// <summary>The instruction whose field has no carried metadata row, including a dead access.</summary>
-    internal sealed record UnboundField(MethodDefinition Method, Instruction At);
+    /// <summary>The method and instruction of a metadata operand the decoder cannot bind.</summary>
+    internal sealed record UnboundOperand(MethodDefinition Method, Instruction At)
+    {
+        internal InvalidDataException Error(string reason)
+        {
+            var error = new InvalidDataException($"IL_{At.Offset:x4}: {reason}");
+            error.Data[typeof(UnboundOperand)] = this;
+            return error;
+        }
+    }
+
+    // Only the owner can be opaque. Signature types still need the definitions read by the decoder.
+    bool DescribedSignatureType(TypeReference type, bool directParameter = false)
+    {
+        if (type is GenericParameter) return false;
+        // A function pointer has no element type. MetadataSlices rejects its signature separately.
+        if (type is FunctionPointerType) return true;
+        if (type is GenericInstanceType instance &&
+            instance.GenericArguments.Any(argument => !DescribedSignatureType(argument)))
+            return false;
+        if (type is TypeSpecification specification) return DescribedSignatureType(specification.ElementType);
+        if (type.Scope is not AssemblyNameReference scope || Pinned.Resolves(scope)) return true;
+        if (directParameter && InterfaceAssumptions.Opaque(type)) return true;
+        if (!type.IsValueType || imports is null) return false;
+        var identity = LayoutEvidence.Identity(type);
+        return imports.Bindings.Any(binding => binding.PublishedLayouts.Any(layout => layout.Identity == identity));
+    }
+
+    void CheckUnlinkedMember(MethodReference target, UnboundOperand operand)
+    {
+        if (target.HasThis || target.ExplicitThis || target.CallingConvention != MethodCallingConvention.Default ||
+            target.HasGenericParameters || target.DeclaringType is TypeSpecification)
+            throw operand.Error($"Unsupported unreachable external member: {target.FullName}\n" +
+                "  Supply a pinned reference for the declaring type or use an ordinary static member.");
+        if (!DescribedSignatureType(target.ReturnType) ||
+            target.Parameters.Any(parameter => !DescribedSignatureType(parameter.ParameterType, directParameter: true)))
+            throw operand.Error($"Unresolved type in unreachable external signature: {target.FullName}\n" +
+                "  Supply a pinned reference for the parameter or return type.");
+    }
+
+    // An unreachable call has no import slot. Its token must still describe a checkable member.
+    void CheckUnlinkedCalls(MethodDefinition method, IReadOnlySet<Instruction> reachable)
+    {
+        if (reachable.Count == method.Body.Instructions.Count) return;
+        foreach (var site in method.Body.Instructions)
+        {
+            if (reachable.Contains(site) || site.Operand is not MethodReference target ||
+                target.DeclaringType.Scope is not AssemblyNameReference scope ||
+                ManagedTarget(target) || Pinned.IsPlatform(scope)) continue;
+            var operand = new UnboundOperand(method, site);
+            if (!InterfaceAssumptions.Opaque(target.DeclaringType))
+            {
+                if (site.OpCode.Code == Code.Callvirt)
+                    throw operand.Error($"Unreachable callvirt has no receiver definition: {target.FullName}\n" +
+                        $"  Supply a pinned reference or an interface assumption for its owner in {scope.FullName}.");
+                if (target is not GenericInstanceMethod) CheckUnlinkedMember(target, operand);
+                unlinkedOwners.TryAdd(ReferencedAssembly(scope, target.DeclaringType.Module), operand);
+                continue;
+            }
+            try { ExternalEffects.CheckedTarget(target, site, instance: true); }
+            catch (InvalidDataException)
+            {
+                throw operand.Error($"Unsupported unreachable interface call: {target.FullName}\n" +
+                    "  Expected an unprefixed callvirt to a nongeneric instance member with integer parameters " +
+                    "and an integer or void result.");
+            }
+            unlinkedInterfaces.Add(site);
+        }
+    }
 
     /// <summary>
     /// The declaring type, model index, held type and static flag of a field operand, which the raw operand and the
@@ -370,13 +461,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         // Lean refuses such an operand at every pc, reachable or not, so the access is a stated blocker.
         else if (!(instruction.OpCode.Code == Code.Ldsfld &&
             (FeatureProfile.PlatformField(field) is not null || StringModels.EmptyField(field))))
-        {
-            var error = new InvalidDataException(
-                $"IL_{instruction.Offset:x4}: Unsupported field access: {field.FullName}\n" +
+            throw new UnboundOperand(method, instruction).Error($"Unsupported field access: {field.FullName}\n" +
                 "  Its owner has no carried definition, so no metadata row gives the field's position.");
-            error.Data[typeof(UnboundField)] = new UnboundField(method, instruction);
-            throw error;
-        }
         // A class field of a type outside the model holds an object reference like an admitted one.
         var heldType = !isStatic && ObjectTypes.Is(field.DeclaringType) && ObjectTypes.Opaque(fieldType) &&
             fieldType is not GenericInstanceType ? ObjectType(fieldType) : Type(fieldType);
@@ -452,7 +538,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 return $".type ({term})";
             case MethodReference callee:
                 var called = (MethodReference)original.Operand;
-                bool monitor = imports?.MonitorOperand(admitted, called) == true;
+                bool monitor = imports?.MonitorOperand(admittedInstruction) == true;
                 return $".call {Call(callee, called, admittedInstruction, reachable, monitor)}";
             case Mono.Cecil.CallSite site when instruction.OpCode.Code == Code.Calli:
                 return $".indirectCall ({Type(site.ReturnType)}) "+
@@ -623,6 +709,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         // A bound caller's original and body are the binder's, derived from the source definitions.
         var source = binding is null ? "" : "Source";
         var original = (MethodDefinition)Original(method.Module).LookupToken(method.MetadataToken);
+        CheckUnlinkedCalls(method, reachable);
         var originalEvidence = Method(original, original, method, reachable, staticInput);
         // Token operands are spelled in the original's generic context, as its code is.
         var body = Body(original, method, reachable, number, $"method{number}{source}Body");
@@ -1059,7 +1146,14 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             foreach (var handle in group.Select(reference => reference.Handle))
                 if (group.Key.LookupToken(MetadataTokens.GetToken(handle)) is TypeReference type &&
                     InterfaceAssumptions.Opaque(type))
+                {
+                    // The decoder's opaque owner fallback requires a completely undescribed assembly.
+                    if (type.Scope is AssemblyNameReference scope &&
+                        unlinkedOwners.TryGetValue(ReferencedAssembly(scope, type.Module), out var operand))
+                        throw operand.Error("Unreachable call has no definition in an assumed interface assembly: " +
+                            $"{operand.At.Operand}\n  The declaration of {type.FullName} does not cover this owner.");
                     definitions.AddAssumedInterface(type);
+                }
         }
         foreach (var type in statedTypes) definitions.Add(type, Pinned.IsPlatform);
         return definitions;
