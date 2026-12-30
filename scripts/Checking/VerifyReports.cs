@@ -361,6 +361,7 @@ internal static partial class VerifyReports
             unknown["goals"] = goalsRequested ? "the proof was not checked, so no goal was read"
                 : "not requested; --goals reports the goal at each sorry and failing tactic";
         if (binding is null && failure?.binding is null) unknown["binding"] = "the run issued no certificate";
+        var rerun = failure?.rerun ?? FailureReports.Rerun(theorem, proof, output, proofRoot);
         return new JsonObject
         {
             ["schema"] = Schema,
@@ -397,7 +398,7 @@ internal static partial class VerifyReports
                     return (JsonNode?)step;
                 })]),
             ["unknown"] = unknown,
-            ["rerun"] = new JsonArray([.. FailureReports.Rerun(theorem, proof, output, proofRoot)
+            ["rerun"] = new JsonArray([.. rerun
                 .Concat(["--format", "json", .. traceRequested ? ["--trace"] : Array.Empty<string>(),
                     .. goalsRequested ? ["--goals"] : Array.Empty<string>()])
                 .Select(argument => (JsonNode?)argument)]),

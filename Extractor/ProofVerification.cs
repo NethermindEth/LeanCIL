@@ -549,21 +549,33 @@ partial class Program
                 if (saved.proofRoot is not null) proofRoot ??= Path.GetFullPath(saved.proofRoot, output);
             }
 
-            File.Delete(reportPath);
-            File.Delete(Path.Combine(output, ProofMessagesText));
+            var hasOutput = Directory.Exists(output);
+            if (hasOutput)
+            {
+                File.Delete(reportPath);
+                File.Delete(Path.Combine(output, ProofMessagesText));
+            }
             if (fullArtifacts.Count > 0 && !forceFull)
                 throw new ArgumentException("--full-artifact requires --force-full-verify.");
             FailureReports.Delete(output);
-            proof ??= Path.Combine(output, "Proof.lean");
             theorem ??= "ExampleProof.correctness";
             if (!TheoremNamePattern.IsMatch(theorem))
                 throw new ArgumentException("Invalid theorem name");
-            if (!File.Exists(proof))
-                throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proof)}", proof);
-            RejectRepositoryImports(proof);
+            // Leave the proof implicit for a missing extraction so a rerun reports the same failure.
+            if (hasOutput) proof ??= Path.Combine(output, "Proof.lean");
+            if (proof is not null)
+            {
+                if (!File.Exists(proof))
+                    throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proof)}", proof);
+                RejectRepositoryImports(proof);
+            }
+            if (!hasOutput || proof is null)
+            {
+                stage = "extraction integrity";
+                throw new DirectoryNotFoundException($"Extraction directory not found: {CliPaths.Display(output)}");
+            }
 
             // Settings are reusable inputs and survive both successful and failed proofs.
-            Directory.CreateDirectory(output);
             var settings = new VerificationSettings(1, Path.GetRelativePath(output, proof).Replace('\\', '/'), theorem,
                 proofRoot is null ? null : Path.GetRelativePath(output, proofRoot).Replace('\\', '/'));
             File.WriteAllText(settingsPath, JsonSerializer.Serialize(settings, Json) + "\n");
@@ -708,13 +720,13 @@ partial class Program
         }
         catch (Exception error)
         {
-            File.Delete(reportPath);
+            if (Directory.Exists(output)) File.Delete(reportPath);
             // A package's goals are read after its replay and audit, which a `sorry` fails first; a Lean
             // error keeps its own stage and report.
             if (stage is not ("proof checking" or OpenGoalsStage) && OpenGoalCount() is > 0 and var open)
                 (stage, error) = (OpenGoalsStage, OpenGoals(open));
             var failed = FailureReports.Failed(stage, error, theorem ?? "ExampleProof.correctness",
-                proof ?? Path.Combine(output, "Proof.lean"), output, proofRoot);
+                proof, output, proofRoot);
             failed = failed with { binding = deepRun?.Attempt?.Failure(stage, error.Message) };
             FailureReports.Write(output, failed);
             var (proofMessages, steps, openGoals) = Observed(verification?.ProofMessages, trace, goals);

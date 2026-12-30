@@ -199,9 +199,65 @@ void Rerun(JsonElement report, string output, string proof, string? proofRoot)
         throw new InvalidOperationException("Unexpected rerun command: " + report.GetProperty("rerun"));
 }
 
+void CheckDirectSelection(string existing)
+{
+    var missing = Path.Combine(root, "NoExtraction");
+    var absent = Path.Combine(package, "Proofs", "Absent.lean");
+    string Check(string output, string? proof, string stage, string kind, string reason)
+    {
+        string[] options = proof is null ? [] : ["--proof", proof, "--proof-root", package];
+        string[] command = [.. cli, "verify", output, .. options];
+        var run = Execute([.. command, "--format", "json"]);
+        if (run.Code != 1 || string.IsNullOrWhiteSpace(run.Stdout) || Directory.Exists(missing))
+            throw new InvalidOperationException("Expected a failure without creating an extraction:\n" + run.Output);
+        var report = JsonSerializer.Deserialize<JsonElement>(run.Stdout);
+        var diagnostic = report.GetProperty("failures").EnumerateArray().Single();
+        var message = Text(diagnostic, "message")!;
+        var expectedProof = proof ?? Path.Combine(output, "Proof.lean");
+        if (Text(report, "result") != "failed" || Text(report, "stage") != stage ||
+            Text(report, "output") != output || Text(report, "proof") != expectedProof ||
+            Text(diagnostic, "kind") != kind || !message.StartsWith(reason, StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected direct verification failure:\n" + report);
+        if (output == missing)
+        {
+            var rerun = report.GetProperty("rerun").EnumerateArray().Skip(1).Select(arg => arg.GetString()!);
+            var repeated = Execute([.. cli, .. rerun]);
+            if (repeated.Code != 1 || repeated.Stdout != run.Stdout || Directory.Exists(missing))
+                throw new InvalidOperationException("Rerun changed the failure:\n" + repeated.Output);
+            var plain = Execute(command);
+            if (plain.Code != 1 || Directory.Exists(missing) ||
+                !plain.Output.Contains("Invalid: " + message, StringComparison.Ordinal) ||
+                !plain.Output.Contains("Stage: " + stage, StringComparison.Ordinal) ||
+                proof is null && plain.Output.Contains("verification.json", StringComparison.Ordinal))
+                throw new InvalidOperationException("Unexpected text diagnostic:\n" + plain.Output);
+        }
+        return message;
+    }
+    string MissingProof(string output) =>
+        Check(output, absent, "proof selection", "invalid-request", "Proof file not found: ");
+    void MissingExtraction(string? proof) =>
+        Check(missing, proof, "extraction integrity", "stale-input", "Extraction directory not found: ");
+    MissingExtraction(null);
+    MissingExtraction(added);
+    var expected = MissingProof(missing);
+
+    var certificate = Path.Combine(existing, "verified.json");
+    var messages = Path.Combine(existing, "proof-messages.txt");
+    var settings = Path.Combine(existing, "verification.json");
+    File.Delete(settings);
+    File.WriteAllText(certificate, "stale success");
+    File.WriteAllText(messages, "stale messages");
+    File.WriteAllText(Path.Combine(existing, "failed.json"), "stale failure");
+    if (MissingProof(existing) != expected || File.Exists(certificate) || File.Exists(messages) ||
+        File.Exists(settings) || Text(Failure(existing), "message") != expected)
+        throw new InvalidOperationException("Proof selection did not replace the extraction's stale reports.");
+    Console.WriteLine("PASS verify reports the missing proof or extraction and removes stale certificates");
+}
+
 // A single verification outside a consumer package locates the obligation in the user's proof, not the temporary copy.
 var single = Path.Combine(root, "Out", "Single");
 Run([.. cli, "extract", arithmetic, Selector, single]);
+CheckDirectSelection(single);
 File.WriteAllText(Path.Combine(single, "verified.json"), "stale success");
 var singleProof = Path.Combine(root, "Single.lean");
 File.WriteAllText(singleProof, Contracts.Replace("namespace Client", "namespace ExampleProof").Replace("end Client", "") +

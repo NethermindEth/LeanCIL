@@ -89,13 +89,16 @@ internal static partial class FailureReports
     internal static bool IsProcessInitFailure(string message, IReadOnlyCollection<string>? hidden = null) =>
         ProcessInitFailures.IsFailureMessage(message, hidden);
 
-    internal static Report Failed(string stage, Exception error, string theorem, string proof, string output, string? proofRoot) =>
+    internal static Report Failed(string stage, Exception error, string theorem, string? proof,
+        string output, string? proofRoot) =>
         Classify(stage, error.Message, error.Data[LeanDiagnostics.HiddenModulesKey] as string[], theorem, proof, output,
             proofRoot, error.Data[SourceCopies.Key] as SourceCopies);
 
     internal static Report Classify(string stage, string message, IReadOnlyCollection<string>? hidden, string theorem,
-        string proof, string output, string? proofRoot, SourceCopies? copies = null)
+        string? proof, string output, string? proofRoot, SourceCopies? copies = null)
     {
+        var rerun = Rerun(theorem, proof, output, proofRoot);
+        proof ??= Path.Combine(output, "Proof.lean");
         var module = ModuleOf(proof, proofRoot);
         // Internal errors lead: after one, a tactic ran on a default value and no later diagnostic is reliable.
         var internalErrors = LeanOutput.InternalErrors(message, hidden).Distinct().Select(error =>
@@ -135,7 +138,7 @@ internal static partial class FailureReports
             };
         var first = diagnostics.FirstOrDefault();
         return new(1, requestKind, requestResource, stage, theorem, module, proof, output, MethodOf(output),
-            first?.file, first?.line, first?.column, diagnostics, message, Rerun(theorem, proof, output, proofRoot));
+            first?.file, first?.line, first?.column, diagnostics, message, rerun);
     }
 
     /// <summary>
@@ -199,8 +202,9 @@ internal static partial class FailureReports
         }
     }
 
-    internal static string[] Rerun(string theorem, string proof, string output, string? proofRoot) =>
-        ["leancil", "verify", output, "--proof", proof, "--theorem", theorem, .. proofRoot is null ? Array.Empty<string>() : ["--proof-root", proofRoot]];
+    internal static string[] Rerun(string theorem, string? proof, string output, string? proofRoot) =>
+        ["leancil", "verify", output, .. proof is null ? Array.Empty<string>() : ["--proof", proof],
+            "--theorem", theorem, .. proofRoot is null ? Array.Empty<string>() : ["--proof-root", proofRoot]];
 
     internal static void Write(string output, Report report)
     {

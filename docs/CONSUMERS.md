@@ -462,6 +462,12 @@ For proofs split across your own Lean modules, pass the Lake package root:
 leancil verify artifacts/Add --proof proofs/Add.lean --proof-root . --theorem MyProof.correctness
 ```
 
+`artifacts/Add` must be an existing extraction directory. An explicit `--proof` naming a
+missing file fails at `proof selection`. If you omit `--proof` or supply a valid proof,
+a missing extraction directory fails at `extraction integrity`. In either case `--format json`
+prints the failure on stdout without creating a missing extraction directory. If you omit
+`--proof` and the extraction is missing, the `rerun` command also omits `--proof`.
+
 The package must meet these requirements:
 
 - It depends on `leancil`, uses the bundled Lean toolchain and has a resolved
