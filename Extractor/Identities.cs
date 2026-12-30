@@ -641,6 +641,9 @@ internal static class PlatformAssemblies
     /// <summary>System.Runtime, the core library a .NET 11 assembly references.</summary>
     internal static readonly AssemblyName SystemRuntime = Signed("System.Runtime", MicrosoftKeyToken);
 
+    /// <summary>The reference assembly of the Monitor methods a consumer can select as effects.</summary>
+    internal static readonly AssemblyName SystemThreading = Signed("System.Threading", MicrosoftKeyToken);
+
     /// <summary>System.Memory.</summary>
     internal static readonly AssemblyName SystemMemory = Signed("System.Memory", OpenKeyToken);
 

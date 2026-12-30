@@ -70,6 +70,15 @@ internal sealed class ImportResolution : IDisposable
     internal bool HasContracts => bindings.Count != 0 || InterfaceBindings.Any();
     internal int SlotCount => bindings.Count + callerBindings.Count;
     internal ExternalEffects? Effects { get; init; }
+
+    // One token must have the same signature in live and dead code. Only reached sites receive links.
+    readonly Dictionary<MethodDefinition, HashSet<MetadataToken>> monitorCalls = [];
+    internal bool MonitorOperand(MethodDefinition caller, MethodReference target) =>
+        monitorCalls.TryGetValue(caller, out var tokens) && tokens.Contains(target.MetadataToken);
+
+    /// <summary>Only the method containing the admitted call can use a lock object as an argument or local.</summary>
+    internal bool UsesMonitor(MethodDefinition method) => monitorCalls.ContainsKey(method);
+
     internal IEnumerable<ExternalEffects.Descriptor> EffectBindings()
     {
         foreach (var binding in bindings)
@@ -237,7 +246,17 @@ internal sealed class ImportResolution : IDisposable
     internal static bool External(MethodReference reference, ModuleDefinition module) =>
         reference.DeclaringType.Scope is AssemblyNameReference scope && scope.FullName != module.Assembly.Name.FullName;
 
-    internal void Admit(MethodReference reference, Instruction instruction, FeatureProfile profile)
+    void BindEffect(MethodDefinition caller, MethodReference reference, Instruction instruction,
+        ExternalEffects.Target effect)
+    {
+        BindCaller(reference, instruction, effect.Signature, null, effect);
+        if (!effect.Monitor) return;
+        if (!monitorCalls.TryGetValue(caller, out var tokens)) monitorCalls.Add(caller, tokens = []);
+        tokens.Add(reference.MetadataToken);
+    }
+
+    internal void Admit(MethodDefinition caller, MethodReference reference, Instruction instruction,
+        FeatureProfile profile)
     {
         var scope = reference.DeclaringType.Scope;
         string assembly = scope is AssemblyNameReference external ? external.FullName : scope.Name;
@@ -248,7 +267,7 @@ internal sealed class ImportResolution : IDisposable
         var effect = Effects?.Select(reference, instruction, hasSidecar);
         if (effect is not null && !hasSidecar)
         {
-            BindCaller(reference, instruction, effect.Signature, null, effect);
+            BindEffect(caller, reference, instruction, effect);
             return;
         }
         // Shapes no sidecar can import are rejected before any sidecar is read or suggested.
@@ -276,7 +295,7 @@ internal sealed class ImportResolution : IDisposable
         if (!library.Exports.TryGetValue(identity, out var export))
         {
             if (effect is null) throw new InvalidDataException("Contract export not present: " + identity);
-            BindCaller(reference, instruction, effect.Signature, null, effect);
+            BindEffect(caller, reference, instruction, effect);
             return;
         }
         MethodDefinition definition = selection.Definition;

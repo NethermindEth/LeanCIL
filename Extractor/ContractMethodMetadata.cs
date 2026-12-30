@@ -29,6 +29,8 @@ internal sealed record ContractType(string Kind, string Scope, string Name, Cont
     internal string Lean => Kind switch
     {
         "void" => ".void",
+        "object" when Scope == TypeTests.RuntimeScope && Name == "System.Object" =>
+            $".object {GenericEvidence.ScopeTerm(Scope)} {IdentityText.Quote(Name)}",
         "atom" when Head != TypeHead.None =>
             RuntimePrimitive ?? $".atom {IdentityText.Quote(Scope)} {IdentityText.Quote(Name)} {Head.ToLean()}",
         "byref" when Element is not null => ".byref (" + Element.Lean + ")",

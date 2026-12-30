@@ -1130,10 +1130,29 @@ def checkSite (opcode : Nat) (facts : TokenFacts) : RawOperand → Bool
 
 /-! ## Locals -/
 
+/-- A lock temporary requires a static call to the selected import in this decoded body. -/
+private def hasMonitorCall (calls : List (Nat × ImportSlot)) (code : List RawInstruction) : Bool :=
+  calls.any fun (pc, slot) =>
+    slot.monitorOperation?.isSome &&
+      match code[pc]? with
+      | some ⟨_, 0x28, .call site⟩ =>
+        site.target == .external slot.identity && importSignatureMatches slot site
+      | _ => false
+
+/-- A selected Monitor call can keep its root object in a local with an exact
+    ELEMENT_TYPE_OBJECT signature from System.Runtime. Other local types are unchanged. -/
+private def Frame.admitsLocal (frame : Frame) (type : ResolvedType) (claimed : TypeExpr)
+    (monitor : Bool) : Bool :=
+  frame.admits type claimed ||
+    ((type matches .primitive 0x1C) && claimed == .object runtimeScope "System.Object" &&
+      monitor && frame.admitsParameter type claimed)
+
 /-- Check the local variable types against the standalone signature the header names, for a
-    method with `arity` generic parameters whose owner has `ownerArity`. -/
+    method with `arity` generic parameters whose owner has `ownerArity`. Only a body with a
+    checked Monitor import may request the root object local. -/
 def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeExpr)
-    (ownerArity : Nat := 0) : Except MetadataError Unit := do
+    (ownerArity : Nat := 0) (calls : List (Nat × ImportSlot) := [])
+    (code : List RawInstruction := []) : Except MetadataError Unit := do
   if signature == 0 then
     if locals.isEmpty then return () else throw (.localMismatch 0)
   if metadataTableOf signature != Table.standAloneSig then throw (.unsupportedTable signature)
@@ -1142,10 +1161,11 @@ def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeE
   let blob ← index.blob (← index.signatureOf Table.standAloneSig signature)
   let types ← env.resolveAll 0 (← decodeLocalSig blob)
   if types.length != locals.length then throw (.localMismatch (min types.length locals.length))
+  let monitor := hasMonitorCall calls code
   let rec compare : Nat → List ResolvedType → List TypeExpr → Except MetadataError Unit
     | _, [], _ | _, _, [] => .ok ()
     | position, type :: types, claimed :: locals =>
-      if !hasModifier resolveFuel type && frame.admits type claimed then
+      if !hasModifier resolveFuel type && frame.admitsLocal type claimed monitor then
         compare (position + 1) types locals
       else .error (.localMismatch position)
   compare 0 types locals

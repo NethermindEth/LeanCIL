@@ -4,9 +4,9 @@ import CIL.Extraction.Layout
 /-!
 # Import metadata
 
-The signature and value-type layouts recorded for an imported call, and the checks that
-decide whether a call to another assembly can be admitted: only primitive integer types, spans
-of them, and byrefs to primitives or to catalogued layouts, may cross the boundary.
+The ordinary import signature admits primitive integers, spans of them, and byrefs to
+primitives or to catalogued layouts. `CIL.Imports` checks the two selected Monitor
+signatures that carry a root object reference.
 -/
 
 namespace CIL.Extraction

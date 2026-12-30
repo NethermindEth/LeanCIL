@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "opaqueTypes": [],
+  "calls": [
+    {
+      "assembly": "System.Threading, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a",
+      "signature": "System.Void System.Threading.Monitor::Enter(System.Object,System.Boolean&)"
+    },
+    {
+      "assembly": "System.Threading, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a",
+      "signature": "System.Void System.Threading.Monitor::Exit(System.Object)"
+    }
+  ]
+}

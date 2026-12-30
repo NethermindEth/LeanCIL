@@ -832,13 +832,21 @@ internal static class MetadataValidation
                 }
                 Movable(returnType, module, profile.Architecture);
             }, named: true);
+            // Signatures precede call admission. Check any lock roots against this method's reached sites below.
+            bool hasGate = false;
+            bool Gate(TypeReference type)
+            {
+                if (imports?.Effects?.HasMonitor != true || !MonitorEffects.IsGate(type)) return false;
+                hasGate = true;
+                return true;
+            }
             foreach (ParameterDefinition parameter in method.Parameters)
                 Check(method, null, () =>
                 {
                     var type = InReferences.Parameter(parameter.ParameterType);
                     if (SpanReferences.Is(type))
                         SpanReferences.ValidateParameter(method, parameter, module, profile.Architecture);
-                    else if (InterfaceAssumptions.Opaque(type)) return;
+                    else if (InterfaceAssumptions.Opaque(type) || Gate(parameter.ParameterType)) return;
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
                     Movable(type, module, profile.Architecture);
@@ -847,6 +855,7 @@ internal static class MetadataValidation
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
+                    if (Gate(local.VariableType)) return;
                     if (Interpolations.IsHandler(local.VariableType))
                     {
                         HandlerLocal(method, local);
@@ -876,6 +885,11 @@ internal static class MetadataValidation
             state[method] = 1;
             void Enter(MethodDefinition callee, MethodReference reference, Instruction instruction)
             {
+                // Only selected Monitor imports carry System.Object in a call signature.
+                if (imports?.Effects?.HasMonitor == true &&
+                    callee.Parameters.Any(parameter => MonitorEffects.IsGate(parameter.ParameterType)))
+                    throw Call("Unsupported managed Monitor argument", reference, method, instruction,
+                        "Pass the lock object directly to Monitor.Enter or Monitor.Exit.");
                 var deferred = TailCalls.IsCall(instruction) ||
                     instruction.OpCode.Code is Code.Ldftn or Code.Calli;
                 if (state.GetValueOrDefault(callee) == 1 && !deferred)
@@ -945,7 +959,7 @@ internal static class MetadataValidation
                     if (imports is null)
                         throw Call("External managed dependency", reference, method, instruction,
                             $"Next: supply --import {ScopeName(reference.DeclaringType.Scope)}.leancil.contracts.");
-                    try { imports.Admit(reference, instruction, profile); }
+                    try { imports.Admit(method, reference, instruction, profile); }
                     catch (InvalidDataException error) when (Rejections.Of(error) is null)
                     {
                         throw Call("Rejected external call", reference, method, instruction,
@@ -1163,6 +1177,9 @@ internal static class MetadataValidation
                     }))
                     skipped.Add(instruction);
             }
+            if (hasGate && imports?.UsesMonitor(method) != true)
+                Check(method, null, () => throw new InvalidDataException(
+                    "Unsupported type: System.Object requires a selected Monitor call in this method."), named: true);
         }
         Visit(entry);
         // One condition is one blocker: keep the more specific of a shape and a walk rejection.
@@ -1198,7 +1215,8 @@ internal static class MetadataValidation
             if (!Check(method, null, Hiding("this method's instruction translations", () =>
                 {
                     reachable = Reachability.Analyze(method, profile, constructorSites);
-                    nativeOperands = NativeOperands.Certify(method, reachable, profile, constructorSites);
+                    nativeOperands = NativeOperands.Certify(method, reachable, profile, constructorSites,
+                        imports?.UsesMonitor(method) == true);
                     parameterHomes = ParameterStorage.IndexHomes(ParameterStorage.Analyze(method, reachable), method.Body.Variables.Count);
                 }), named: true))
                 continue;

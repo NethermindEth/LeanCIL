@@ -154,7 +154,7 @@ internal static class NativeOperands
         Code.Blt or Code.Blt_S or Code.Blt_Un or Code.Blt_Un_S or Code.Ble or Code.Ble_S or Code.Ble_Un or Code.Ble_Un_S;
 
     internal static Certificate Certify(MethodDefinition method, IReadOnlySet<Instruction> reachable,
-        FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
+        FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null, bool monitor = false)
     {
         var dispatch = new NativeDispatch(method, reachable);
         var throws = Throws.Analyze(method, boundConstructors);
@@ -163,7 +163,7 @@ internal static class NativeOperands
             ? kind is LocalKind.MethodTable table
                 ? new(Kind.NativeMethodTable, new LocalKind.NativeMethodTable(table.Signature))
                 : new(Kind.MethodPointer, kind)
-            : Type(type);
+            : monitor && MonitorEffects.IsGate(type) ? Kind.Object : Type(type);
         var incoming = new Dictionary<Instruction, StackType[]> { [method.Body.Instructions[0]] = [] };
 
         var pending = new Queue<Instruction>();

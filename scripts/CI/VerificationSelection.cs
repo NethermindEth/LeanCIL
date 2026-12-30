@@ -207,6 +207,10 @@ internal static partial class VerificationSelection
             "Tests/InterfaceContracts/EffectCaller.lean",
             "Tests/InterfaceContracts/Spec/Spec.csproj", "Tests/InterfaceContracts/Spec/Limits.cs",
             "Tests/InterfaceContracts/App/App.csproj", "Tests/InterfaceContracts/App/Rules.cs"]);
+        inputs["monitor"].UnionWith(["Examples/Monitor/Monitor.csproj", "Examples/Monitor/MonitorCalls.cs",
+            "Examples/Monitor/external-effects.json", "Examples/Monitor/MonitorModel.lean",
+            "Examples/Monitor/LockSafety.lean", "Examples/Monitor/MissingRelease.lean",
+            "Examples/Monitor/InvalidExit.lean", "Examples/Monitor/EnterWithFlag.lean"]);
         // The gates fixture copies the import fixture's projects by directory.
         inputs["gates"].UnionWith(["Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs",
             "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);

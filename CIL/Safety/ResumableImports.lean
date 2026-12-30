@@ -68,6 +68,16 @@ private def respond (call : Request) (frame : Frame) (rest : List Value) :
       | _ => .error .invalidState
     else .error .invalidState
 
+/-- The checked step has formed the object reference. Enter additionally needs a writable
+    and readable one-byte flag. A null object remains visible to the static handler. -/
+private def monitorArgumentsFit (operation : MonitorOperation) (arguments : List Value)
+    (memory : Memory) : Bool :=
+  match operation, arguments with
+  | .enter, [.object _, .reference (.address flag)] =>
+    (access memory flag 1 1 false).isOk && (access memory flag 1 1 true).isOk
+  | .exit, [.object _] => true
+  | _, _ => false
+
 /-- A static import or an explicitly selected interface call can suspend after its checked step.
     Translation evidence binds the slot identity to the source bytes. -/
 private def request? (count : Nat) (imports : List ImportSlot) (caller pc : Nat)
@@ -97,10 +107,13 @@ private def request? (count : Nat) (imports : List ImportSlot) (caller pc : Nat)
   else
     guard (validateImportCallWith count (imports[·]?) 0x28 site slot.identity
       target arguments.length)
-  guard (method.parameters.zip values |>.all fun (type, value) =>
-    match type with
-    | .primitive kind => primitiveFits kind value
-    | _ => !method.hasThis)
+  if let some monitor := slot.monitorOperation? then
+    guard (monitorArgumentsFit monitor values memory)
+  else
+    guard (method.parameters.zip values |>.all fun (type, value) =>
+      match type with
+      | .primitive kind => primitiveFits kind value
+      | _ => !method.hasThis)
   return ⟨caller, pc, index, slot, method, arguments, memory⟩
 
 /-- Only a successful call action to an import can suspend. Other steps are unchanged. -/

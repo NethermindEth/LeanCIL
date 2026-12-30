@@ -315,8 +315,10 @@ leancil check extracted
 
 List one or more distinct calls. `kind` defaults to `static` and `opaqueTypes` must be
 empty. For a static effect the caller must use an unprefixed `call` to a nongeneric method
-on a nongeneric type. Parameters and results can be integer primitives, including `bool`, `char` and native
-integers. A method may also return `void`. Builtin models and bodies pinned by `--reference`
+on a nongeneric type. Parameters and results can be integer primitives, including `bool`,
+`char` and native integers. A method may also return `void`. The two
+[Monitor calls](#checking-a-c-lock) accept an object and, for Enter, a Boolean byref.
+Builtin models and bodies pinned by `--reference`
 take precedence. A valid selection that the caller never reaches adds no import slot.
 
 Each reached target has one slot in `Extracted.imports`. An effect alone needs no sidecar
@@ -335,6 +337,39 @@ the recorded path and reject changed manifest bytes or mismatched bindings. When
 assembly or extractor changes, `verify` recomputes the reached calls using the same
 pinned manifest. For a reached effect, `verified.json` includes the digest and bindings
 without the manifest path. Run `extract` again to change the selection.
+
+### Checking a C# lock
+
+Use the [Monitor manifest](../Examples/Monitor/external-effects.json) for the two static
+calls that the .NET 11 compiler emits for `lock (gate)` on a `System.Object`. Match
+`System.Threading.Monitor.Enter(System.Object,System.Boolean&)` and
+`System.Threading.Monitor.Exit(System.Object)` in the specified `System.Threading`
+assembly. Keep `opaqueTypes` empty. A method that reaches a selected Monitor call can
+carry the object argument and the compiler's object temporary. Pass the object directly to
+Monitor. A managed wrapper taking `System.Object` as a parameter cannot forward it on
+behalf of another method. An unused entry gives other methods no additional permissions.
+
+The checked executor accepts a null object or the origin of a live object allocation.
+Unlike an interface dispatch, this static call passes null to the handler. Enter also
+requires a mutable byref with read and write access to one byte. The
+[ownership model](../Examples/Monitor/MonitorModel.lean) reads an initialized false flag
+and writes true when it acquires the lock. It tracks the owner and recursive depth by
+allocation identity. Only the owner can release a level. The model treats an invalid
+release as a failure without specifying a CLR exception type.
+
+In the [division example](../Examples/Monitor/LockSafety.lean), a competitor owns the
+object when the caller first attempts Enter. The handler leaves the call pending.
+After the competitor releases the lock, the caller retries with its saved frame and
+flag. The original `finally` releases one level on a normal return or division by zero.
+A null argument raises before acquisition, so the flag stays false and the caller skips
+Exit. [Removing Exit](../Examples/Monitor/MissingRelease.lean) preserves the quotient
+and violates the same lock balance condition.
+
+The consumer chooses the thread identities, serializes lock operations and supplies the
+competitor's release. These examples establish properties of those finite executions.
+They assume no fairness and give no guarantee of eventual acquisition, CLR memory ordering
+or agreement with a particular runtime implementation. Run the compiled examples with
+`dotnet run --file scripts/Test.cs -- --suite monitor`.
 
 ### Selecting interface effects
 

@@ -894,8 +894,8 @@ def checkBody (body : BodyEvidence) (method : RawMethod) (arguments : List TypeE
   let arity := method.genericParameters.length
   let ownerArity := method.ownerParameters.length
   let decoded ← decodeBody env arity ownerArity body
-  (checkLocals env arity decoded.localSignature method.locals ownerArity).mapError
-    BodyError.metadata
+  (checkLocals env arity decoded.localSignature method.locals ownerArity
+    body.imports.calls decoded.code).mapError BodyError.metadata
   .ok decoded
 
 /-- Whether the body decodes to exactly the method's `maxStack`, `initLocals` and `code`, with

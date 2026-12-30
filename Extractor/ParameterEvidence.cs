@@ -51,14 +51,16 @@ internal static class ParameterEvidence
     }
 
     internal static void Emit(StringBuilder lean, MethodDefinition method, int number,
-        HashSet<Instruction> reachable, LayoutEvidence layouts, NativeDispatch dispatch)
+        HashSet<Instruction> reachable, LayoutEvidence layouts, NativeDispatch dispatch, bool monitor)
     {
+        string Root(TypeReference type) =>
+            monitor && MonitorEffects.IsGate(type) ? ".object" : Type(type, method.Module, layouts);
         var arguments = new List<string>();
         if (method.HasThis) arguments.Add(ObjectTypes.ObjectReceiver(method) ? ".object" : ".reference");
         arguments.AddRange(method.Parameters.Select(parameter => InReferences.Parameter(parameter.ParameterType))
-            .Select(type => dispatch.Kind(type)?.ToLean() ?? Type(type, method.Module, layouts)));
-        var locals = method.Body.Variables.Select(local => dispatch.Kind(local.VariableType, local.Index)?.ToLean() ??
-            Type(local.VariableType, method.Module, layouts));
+            .Select(type => dispatch.Kind(type)?.ToLean() ?? Root(type)));
+        var locals = method.Body.Variables.Select(local =>
+            dispatch.Kind(local.VariableType, local.Index)?.ToLean() ?? Root(local.VariableType));
         var code = method.Body.Instructions.Select(instruction => instruction.OpCode.Code switch
         {
             Code.Ldarg_0 => ".load 0", Code.Ldarg_1 => ".load 1", Code.Ldarg_2 => ".load 2", Code.Ldarg_3 => ".load 3",

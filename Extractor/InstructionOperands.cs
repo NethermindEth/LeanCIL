@@ -33,7 +33,8 @@ internal static class InstructionOperands
     internal static int AddressedLocal(MethodDefinition method, Instruction site)
     {
         var local = (VariableDefinition)site.Operand;
-        if (ObjectTypes.Rooted(local.VariableType) || ReferenceArrays.Is(local.VariableType))
+        if (ObjectTypes.Rooted(local.VariableType) || MonitorEffects.IsGate(local.VariableType) ||
+            ReferenceArrays.Is(local.VariableType))
             throw new InvalidDataException($"Unsupported address of a class instance local: {method.FullName}");
         return local.Index;
     }
@@ -65,7 +66,7 @@ internal static class InstructionOperands
             var receiver = method.HasThis && parameter == method.Body.ThisParameter;
             if (receiver && ObjectTypes.Candidate(method.DeclaringType))
                 throw new InvalidDataException($"Unsupported address of a class instance receiver: {method.FullName}");
-            if (ObjectTypes.Rooted(parameter.ParameterType))
+            if (ObjectTypes.Rooted(parameter.ParameterType) || MonitorEffects.IsGate(parameter.ParameterType))
                 throw new InvalidDataException($"Unsupported address of a class instance argument: {method.FullName}");
         }
         var argument = MethodArguments.Index(method, parameter);
