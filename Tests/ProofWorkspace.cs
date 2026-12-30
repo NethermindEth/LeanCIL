@@ -31,6 +31,9 @@ var project = Path.Combine(consumer, "Workspace.csproj");
 File.WriteAllText(project, """
     <Project Sdk="Microsoft.NET.Sdk">
       <PropertyGroup><TargetFramework>net11.0</TargetFramework><Optimize>true</Optimize></PropertyGroup>
+      <Target Name="RecordWatchBuild" BeforeTargets="PrepareForBuild">
+        <WriteLinesToFile File="$(MSBuildProjectDirectory)/watch-builds.txt" Lines="build" Overwrite="false" />
+      </Target>
     </Project>
     """);
 var wide = Path.Combine(consumer, "Wide.cs");
@@ -717,18 +720,26 @@ var (filled, _) = WatchOnce(passes: true);
 Expect(filled, "TwiceProof.lean", "verified", rechecked: true);
 Console.WriteLine("PASS watch --goals reports the goal at a proof's `sorry` each cycle, changed or not");
 
-// A failed build must never leave an earlier build's result green: every proof is stale and loses its certificate.
-Edit(arith, changedTwiceBody, "x + x +;");
+void ExpectBuildFailure(JsonElement cycle)
+{
+    var errors = cycle.GetProperty("build").EnumerateArray().ToArray();
+    if (cycle.GetProperty("passed").GetBoolean() || errors.Length == 0 ||
+        errors[0].GetProperty("line").GetInt32() != 5 ||
+        errors.Any(error => Path.GetFileName(error.GetProperty("file").GetString()) != "Arith.cs"))
+        throw new InvalidOperationException("The build failure is not located in the C# source: " + cycle);
+    Expect(cycle, "Proof.lean", "stale", rechecked: true);
+    Expect(cycle, "TwiceProof.lean", "stale", rechecked: true);
+    Expect(cycle, "ThriceProof.lean", "stale", rechecked: true);
+    var selections = Path.Combine(editor, "selections");
+    if (Directory.EnumerateFiles(selections, "verified.json", SearchOption.AllDirectories).Any())
+        throw new InvalidOperationException("A failed build left a certificate of an earlier build.");
+}
+
+const string brokenBody = "x + x +;";
+Edit(arith, changedTwiceBody, brokenBody);
 var (broken, _) = WatchOnce(passes: false);
-var errors = broken.GetProperty("build").EnumerateArray().ToArray();
-if (errors.Length == 0 || errors.Any(error => Path.GetFileName(error.GetProperty("file").GetString()) != "Arith.cs") ||
-    errors[0].GetProperty("line").GetInt32() != 5)
-    throw new InvalidOperationException("The build failure is not located in the C# source: " + broken);
-Expect(broken, "Proof.lean", "stale", rechecked: true);
-Expect(broken, "TwiceProof.lean", "stale", rechecked: true);
-if (Directory.EnumerateFiles(Path.Combine(editor, "selections"), "verified.json", SearchOption.AllDirectories).Any())
-    throw new InvalidOperationException("A failed build left a certificate of an earlier build.");
-Edit(arith, "x + x +;", changedTwiceBody);
+ExpectBuildFailure(broken);
+Edit(arith, brokenBody, changedTwiceBody);
 var (restored, _) = WatchOnce(passes: true);
 Expect(restored, "Proof.lean", "verified", rechecked: true);
 Expect(restored, "TwiceProof.lean", "verified", rechecked: true);
@@ -773,6 +784,34 @@ try
     Expect(noticed, "Proof.lean", "verified", rechecked: false);
     Console.WriteLine($"PASS a running watch rebuilds, refreshes and verifies the restored method " +
         $"{feedback.TotalSeconds:F1}s after the C# edit");
+
+    // The proof package is outside the project. Saving this proof changes no project input.
+    int BuildCount() => File.ReadLines(Path.Combine(consumer, "watch-builds.txt")).Count();
+    Edit(arith, changedTwiceBody, brokenBody);
+    ExpectBuildFailure(Next());
+    var failedBuilds = BuildCount();
+    File.AppendAllText(twiceProof, "\n-- Proof edit while the project is broken.\n");
+    ExpectBuildFailure(Next());
+    var retriedBuilds = BuildCount();
+    if (retriedBuilds != failedBuilds + 1)
+        throw new InvalidOperationException("A proof save must retry the failed build once.");
+
+    Edit(arith, brokenBody, changedTwiceBody);
+    var recovered = Next();
+    Expect(recovered, "Proof.lean", "verified", rechecked: true);
+    Expect(recovered, "TwiceProof.lean", "verified", rechecked: true);
+    Expect(recovered, "ThriceProof.lean", "verified", rechecked: true);
+    var recoveredBuilds = BuildCount();
+    if (recoveredBuilds != retriedBuilds + 1)
+        throw new InvalidOperationException("Verification resumed without a successful rebuild.");
+
+    Edit(twiceProof, " := by decide", " + 1 := by decide");
+    Expect(Next(), "TwiceProof.lean", "failed", rechecked: true);
+    WriteTwiceProof(changedTwice);
+    Expect(Next(), "TwiceProof.lean", "verified", rechecked: true);
+    if (BuildCount() != recoveredBuilds)
+        throw new InvalidOperationException("Editing or repairing a proof rebuilt a successful C# project.");
+    Console.WriteLine("PASS watch retries broken builds on proof saves and skips builds after recovery");
 }
 finally
 {

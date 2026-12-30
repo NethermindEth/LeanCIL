@@ -681,7 +681,7 @@ leancil watch . --project src/Library/Library.csproj
 `leancil watch` keeps every selection the package records current. It polls the projects' C#
 and MSBuild files, the selected assemblies and the package's Lean sources. After a change it:
 
-1. runs `dotnet build` when C# changed;
+1. runs `dotnet build` when a project input changed or a previous build failed;
 2. extracts each selection again into a scratch directory, replaces the modules of the methods
    whose extraction changed and builds those;
 3. runs ordinary `leancil verify --format json` for each proof whose extraction or sources (the
@@ -706,8 +706,10 @@ Each proof gets one status per cycle:
 | `unverified` | The selection names no `--theorem`; only the editor modules were refreshed. |
 
 A `missing` selection stays recorded until the method returns or its directory is deleted.
-After a failed build, the next good build verifies every proof again, so no proof keeps a
-`verified` status from before the failed build.
+After a failed build, `watch` waits for the next input change. Even a proof save in a
+separate directory retries the project build. Every proof stays `stale` until all projects
+build successfully, then `watch` verifies them again. Later proof-only edits in that
+directory skip the C# build, including edits that fix a failed proof.
 
 A result whose inputs did not change is reported again with `rechecked` false. Such a result
 reports byte-identical extraction text and sources and issues no new certificate: its
