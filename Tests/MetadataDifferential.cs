@@ -27,7 +27,7 @@ using TypeSpecification = Mono.Cecil.TypeSpecification;
 // Lean, together with the full name Cecil spells for each method reference. Lean must decode the rows to the same
 // names, from the bytes alone. Member references whose owner or signature mentions a generic parameter are spelled by
 // the extractor's own owner rule and are covered by the extraction suites, so they are counted and skipped here.
-// The extractor refuses general arrays, so Lean must refuse every reference that names one.
+// Lean must refuse general arrays and a bare generic MemberRef used as a nongeneric import.
 // References decided by one kernel theorem, which bounds the memory of each decision.
 const int ReferencesPerTheorem = 128;
 // The cost per added reference may grow at most this much from half to all of one theorem's references.
@@ -219,9 +219,16 @@ foreach (var handle in reader.MemberReferences)
     Defined(token, method);
     var scope = owner.Scope is AssemblyNameReference reference ? reference.FullName : module.Assembly.Name.FullName;
     var identity = $"""{scope}::{method.FullName}""";
-    if (imports.Contains(scope) && exports.Contains(identity))
+    if (imports.Contains(scope))
     {
         importedReferences.Add((token, identity));
+        // Cecil can spell a generic MemberRef and an ordinary overload identically when the
+        // type parameter is unused. Only the ordinary one can bind without a MethodSpec.
+        if (method.HasGenericParameters)
+        {
+            refused.Add(token);
+            continue;
+        }
         Console.WriteLine($"Comparing imported method {identity} at 0x{token:X8}");
     }
     expected.Add((token, identity));
@@ -262,7 +269,7 @@ var platform = new PlatformDefinitions<(string Name, Version Version, string Cul
 platform.Add(module, reader, reader.TypeReferences,
     scope => !imports.Contains(scope.FullName) && platformScopes.Contains(scope.FullName));
 var linkList = string.Join(", ", links.Select(link => $"⟨{link.Kind}, {(uint)link.Source}, 0, {link.Target}⟩"));
-// Each compared reference with the UTF-8 bytes of Cecil's name, then each general-array reference with none. The
+// Each compared reference with the UTF-8 bytes of Cecil's name, then each expected refusal with none. The
 // names are written as bytes because encoding a string literal in the kernel costs more than reading the reference.
 var checks = expected.Select(entry => (entry.Token, Name: (string?)entry.Name))
     .Concat(refused.Select(token => (Token: token, Name: (string?)null))).ToList();
@@ -277,7 +284,7 @@ if (importedReferences.Count != 0)
         $"""| {entry.Token} => env.importMethodSite token frame {JsonSerializer.Serialize(entry.Identity)}""");
     resolver = "readSite env token";
     declaration = $"""
-        /-- Only fixture exports have an imported declaring name. -/
+        /-- Both contract exports and selected effects resolve under their exact imported identity. -/
         def readSite (env : MetadataEnv) (token : Nat) : Except MetadataError MethodSite := do
           let frame <- env.frame 0 0
           match token with
@@ -316,8 +323,8 @@ var prefix = $$"""
     {{declaration}}
 
     /-- The references among `entries` that Lean reads otherwise than Cecil: one Lean spells otherwise
-        than the bytes of Cecil's `FullName` or cannot read, or one to a general array (no name) that
-        Lean reads. -/
+        than the bytes of Cecil's `FullName` or cannot read, or one Lean reads despite a
+        required refusal. -/
     def disagreements (entries : List (Nat × Option (List Nat))) : List Nat :=
       match slice.index with
       | .error _ => [0]
@@ -341,11 +348,11 @@ var theorems = chunks.Select((chunk, number) => $"""
 var path = Path.Combine(output, name + ".lean");
 File.WriteAllText(path, (prefix + string.Concat(theorems) + "end\nend Differential\n").ReplaceLineEndings("\n"));
 Console.WriteLine($"""
-    {name}: comparing {expected.Count} references ({importedReferences.Count} imported) in {chunks.Count} theorems.
-    Refusing {refused.Count} general arrays. Skipping {skipped} open or modified references.
+    {name}: comparing {expected.Count} names and checking {refused.Count} refusals in {chunks.Count} theorems.
+    Resolving {importedReferences.Count} imported references. Skipping {skipped} open or modified references.
     """);
-if (imports.Count != 0 && importedReferences.Count == 0)
-    throw new InvalidOperationException("The import fixture has no compared references to its contract library.");
+if (imports.Count != 0 && !expected.Any(entry => exports.Contains(entry.Name)))
+    throw new InvalidOperationException("The import fixture has no compared references to a contract export.");
 Run(["lake", "env", "lean", "-DElab.async=false", path], cwd: FixturePackage());
 Console.WriteLine($"PASS Lean agrees with Cecil on every compared method reference of {name}.");
 if (imports.Count != 0) return;
