@@ -16,7 +16,7 @@ using Mono.Cecil.Cil;
 // A caller proved from contracts it assumes of an interface in an assembly outside the extraction.
 string fixture = At("Tests/InterfaceContracts");
 string directory = At("artifacts/InterfaceContracts");
-if (Directory.Exists(directory)) Directory.Delete(directory, true);
+if (Directory.Exists(directory)) DeleteTree(directory);
 Directory.CreateDirectory(directory);
 Run(["dotnet", "build", Path.Combine(fixture, "App/App.csproj"), "-c", "Release"]);
 string app = Path.Combine(fixture, "App/bin/InterfaceFixture.App.dll");
