@@ -9,10 +9,17 @@ program counter. This module keeps, for each simplification that a step runs, th
 simp visited and left unchanged (the entries of its cache whose result is the key) in earlier
 steps of the same run, and `cil_simp_only` and `cil_try_simp_only` return such a term without
 visiting it again. The literal-operand and local-result passes record the terms below which
-their detectors find nothing, which depends on the term alone. The record also keeps the
-simplification contexts of the run, which every step would otherwise rebuild, and a
+their detectors find nothing, which depends on the term alone. The record also keeps a
 discrimination tree of the equation hypotheses by their left sides, which the lookups of every
 step read.
+
+A run also keeps a `RunCache`: the simplification contexts it built and the method and instruction
+lookups it closed, which every step would otherwise repeat. A context is found by the text of its
+arguments and depends on the hypotheses and constants they name. A lookup is found by the term
+looked up and depends on the hypotheses and constants of its proof. Neither depends on the goal, so
+the cache is a reference that an undone attempt leaves standing, from the first step on. An entry
+is passed over where something it depends on has changed or is gone, and the cache is dropped when
+the outermost driver ends.
 
 Invariant for a tactic that reads the record: it runs inside `withNormalNodes`, on a goal whose
 local context is the one the record was made for (`NormalNodes.usable` checks this), and the
@@ -23,8 +30,10 @@ hypothesis, so the hypotheses outside the facts cannot change a result. A call w
 discharger, `contextual`, `+arith` or `at h`, and a call that follows a tactic of the same step
 that adds, clears or reverts a hypothesis, must not use it. Every fact spliced into a
 `cil_simp_only` call inside a step must be one of the facts `withNormalNodes` was given, because
-the contexts the record caches are named by the call's text with macro scopes erased. The
-options that change what simp does must stay fixed during a driver for the same reason.
+the nodes the record keeps are named by the call's text with macro scopes erased. The options
+that change what simp does must stay fixed during a driver for the same reason. A context with a
+proof term among its arguments, or a hypothesis stated with metavariables, may refer to
+metavariables of an attempt, so it is kept in the record, which is undone with the attempt.
 
 At the start of each step `withNormalNodes` keeps each shelf whose local context the step's
 context extends without changing a hypothesis, and drops the others, so a driver that rewrites,
@@ -329,10 +338,45 @@ structure NormalShelf where
   count : Nat := 0
   /-- For each simplification, by name, the terms it visited and left unchanged. -/
   nodes : PersistentHashMap String (PersistentHashSet Expr) := {}
-  /-- The simplification contexts the run built, by the arguments that name them. -/
+  /-- The contexts of simplifications given a proof term, by the text of their arguments. The
+      record is undone with the attempt that wrote it, so no entry outlives its metavariables. -/
   contexts : Array (String × Simp.Context × Simp.SimprocsArray) := #[]
 
 instance : Inhabited NormalShelf := ⟨{}⟩
+
+/-- A simplification context a run built, with the hypotheses and constants it depends on. -/
+structure RunContext where
+  /-- The hypothesis each name of the arguments referred to, or `none` for a global name. -/
+  bindings : Array (Option LocalDecl)
+  /-- The constants of its lemmas that the run declared, with their types. Listed when the context
+      is used again, since most runs of one step use none again. -/
+  declared : Thunk (Array (Name × Expr))
+  /-- The simplification context. -/
+  context : Simp.Context
+  /-- The simplification procedures of the context. -/
+  simprocs : Simp.SimprocsArray
+
+/-- A method or instruction lookup a run closed, with the hypotheses and constants of its proof. -/
+structure RunLookup where
+  /-- The equation that states what the lookup finds. -/
+  statement : Expr
+  /-- The proof of `statement`. -/
+  proof : Expr
+  /-- The hypotheses of `proof`. -/
+  hypotheses : Thunk (Array FVarId)
+  /-- The constants of `proof` that the run declared, with their types. -/
+  declared : Thunk (Array (Name × Expr))
+
+/-- What a run establishes apart from the state of its goal, so an attempt that is undone leaves
+    it standing. An entry is used only where the hypotheses and constants it depends on are
+    still there. -/
+structure RunCache where
+  /-- The environment the run started in, whose constants no undone attempt removes. -/
+  start : Environment
+  /-- The lookups the run closed, by the term looked up. -/
+  lookups : Std.HashMap Expr RunLookup := {}
+  /-- The simplification contexts of the run, by the text of their arguments. -/
+  contexts : Std.HashMap String (Array RunContext) := {}
 
 /-- What a stepping driver has established: the shelf its current step reads and writes, and the
     shelves of other facts it used in the same local context, so a walk whose steps read
@@ -351,6 +395,8 @@ structure NormalNodes extends NormalShelf where
   equations : EquationIndex := {}
   /-- The local context `equations` was built for; none until a step of the driver builds it. -/
   equationLocals : Option LocalContext := none
+  /-- What the run keeps across undone attempts; none outside a driver or with the record off. -/
+  cache : Option (IO.Ref RunCache) := none
 
 instance : Inhabited NormalNodes := ⟨{}⟩
 
@@ -487,7 +533,10 @@ def factsKey (facts : Array Term) : TacticM (Option (Array Expr)) := do
     `withNormalRun`. -/
 def enterNormalRun : TacticM NormalNodes := do
   let outer ← getNormalNodes
-  setNormalNodes { driven := true }
+  let cache ← if !cil.stepping.record.get (← getOptions) then pure none
+    else if outer.cache.isSome then pure outer.cache
+    else some <$> IO.mkRef { start := ← getEnv }
+  setNormalNodes { driven := true, cache }
   return outer
 
 /-- Restores the record that was current before `enterNormalRun`. -/
@@ -499,6 +548,53 @@ def leaveNormalRun (outer : NormalNodes) : TacticM Unit :=
 def withNormalRun {α : Type} (driver : TacticM α) : TacticM α := do
   let outer ← enterNormalRun
   try driver finally leaveNormalRun outer
+
+/-- The constants of `terms` that `environment` declares and `start` does not, with their types. An
+    undone attempt removes such a constant, and a later auxiliary lemma may take its name. -/
+def declaredSince (start environment : Environment) (terms : Array Expr) :
+    Array (Name × Expr) :=
+  let add (name : Name) (declared : Array (Name × Expr)) := Id.run do
+    if start.containsOnBranch name then return declared
+    let some info := environment.find? name | return declared
+    return declared.push (name, info.type)
+  terms.foldl (init := #[]) fun declared term => match term with
+    | .const name _ => add name declared
+    | _ => term.foldConsts declared add
+
+/-- Whether every constant of `declared` is still declared, with the same type. -/
+def stillDeclared (declared : Array (Name × Expr)) : CoreM Bool := do
+  let environment ← getEnv
+  return declared.all fun (name, type) =>
+    environment.containsOnBranch name && (environment.find? name).any (·.type == type)
+
+/-- Close the lookup equation `goal` with the proof the run already found for its left side.
+    Returns false, leaving the goal, when the run has none that is usable here. -/
+def closeKnownLookup (goal : MVarId) : MetaM Bool := goal.withContext do
+  let some cache := (← getNormalNodes).cache | return false
+  let statement ← instantiateMVars (← goal.getType)
+  let some (_, lookup, _) := statement.consumeMData.eq? | return false
+  let some known := (← cache.get).lookups[lookup]? | return false
+  unless known.hypotheses.get.all (← getLCtx).contains &&
+      (← stillDeclared known.declared.get) do
+    return false
+  unless ← withReducible (isDefEq statement known.statement) do return false
+  goal.assign known.proof
+  return true
+
+/-- Keep the proof that closed the lookup equation `goal` for later steps of the run. -/
+def rememberLookup (goal : MVarId) : MetaM Unit := goal.withContext do
+  let some cache := (← getNormalNodes).cache | return
+  let statement ← instantiateMVars (← goal.getType)
+  let proof ← instantiateMVars (.mvar goal)
+  if statement.hasMVar || proof.hasMVar then return
+  let some (_, lookup, _) := statement.consumeMData.eq? | return
+  let start := (← cache.get).start
+  let environment ← getEnv
+  let known := {
+    statement, proof
+    hypotheses := Thunk.mk fun _ => (collectFVars {} proof).fvarIds
+    declared := Thunk.mk fun _ => declaredSince start environment #[proof] }
+  cache.modify fun held => { held with lookups := held.lookups.insert lookup known }
 
 /-- Runs the tactics with `withNormalRun`, so a driver written as a macro scopes the record. -/
 elab "cil_normal_run " steps:tacticSeq : tactic => withNormalRun (evalTactic steps)
@@ -551,7 +647,7 @@ def withNormalNodes {α : Type} (facts : Array Term) (step : TacticM α) : Tacti
     { selected with
       factsSeen := raw, driven := true, steps := outer.steps, others := remaining,
       context := context, locals := localContext, equations := equations,
-      equationLocals := some localContext }
+      equationLocals := some localContext, cache := outer.cache }
   setNormalNodes { current with active := true }
   -- The finalizer also runs for heartbeat and interrupt exceptions, which `catch` does not see.
   let (result, _) ← tryFinally' step fun result? => do
@@ -563,7 +659,7 @@ def withNormalNodes {α : Type} (facts : Array Term) (step : TacticM α) : Tacti
       -- The equation index depends on the hypotheses alone, so it outlives a failed step.
       setNormalNodes (if outer.active then outer else
         { driven := true, steps := outer.steps, equations,
-          equationLocals := some localContext })
+          equationLocals := some localContext, cache := outer.cache })
   return result
 
 /-- `simp only [arguments]` on the goal that leaves alone what the running stepping driver
@@ -610,28 +706,98 @@ def simpLeavingAlone (name : String) (target : Expr) (ctx : Simp.Context)
   recordNormalNodes name unchanged
   return result
 
-/-- The arguments of a simp call as text, ignoring the macro scopes that each expansion adds. -/
+/-- The arguments of a simp call as text, ignoring the macro scopes that each expansion adds. A
+    name a quotation resolved is stated with what it resolved to, so one text has one meaning
+    whichever namespace wrote it. -/
 partial def simpArgumentsKey : Syntax → String
   | .atom _ value => value
-  | .ident _ _ name _ => name.eraseMacroScopes.toString
+  | .ident _ _ name resolved => resolved.foldl (init := name.eraseMacroScopes.toString)
+      fun text meaning => match meaning with
+        | .decl declaration fields => s!"{text}={declaration}{fields}"
+        | .namespace _ => text
   | .node _ kind arguments =>
     s!"({kind}{arguments.foldl (fun text part => text ++ " " ++ simpArgumentsKey part) ""})"
   | .missing => "_"
 
-/-- The simplification context for `simp only [arguments]`, built once per record: the lemmas
-    and facts are elaborated from syntax, which a step would otherwise repeat. -/
-def simpOnlyContext (key : String)
+/-- The hypothesis each name in `stx` refers to in `context`, in order, with `none` for a name
+    that refers to none. A dotted name may project a hypothesis, so its prefixes count. -/
+partial def localBindings (context : LocalContext) (stx : Syntax)
+    (found : Array (Option LocalDecl) := #[]) : Array (Option LocalDecl) :=
+  match stx with
+  | .ident _ _ name _ =>
+    let view := extractMacroScopes name
+    let rec hypothesis? (part : Name) : Option LocalDecl :=
+      if part.isAnonymous then none else
+        match context.findFromUserName? { view with name := part }.review with
+        | some declaration => some declaration
+        | none => hypothesis? part.getPrefix
+    found.push (hypothesis? view.name)
+  | .node _ _ arguments =>
+    arguments.foldl (fun found part => localBindings context part found) found
+  | _ => found
+
+/-- Whether arguments with the same text as this context's, whose names refer to `bindings`, have
+    this context. -/
+def RunContext.serves (entry : RunContext) (bindings : Array (Option LocalDecl)) : Bool :=
+  entry.bindings.size == bindings.size && (entry.bindings.zip bindings).all fun
+    | (none, none) => true
+    | (some earlier, some current) => sameDeclaration earlier current
+    | _ => false
+
+/-- The hypotheses that the names in the simp arguments `arguments` refer to in `context`, or
+    `none` where the arguments may change meaning when an attempt is undone. A proof term, or a
+    hypothesis stated with metavariables, may refer to metavariables that the attempt created or
+    assigned. -/
+def lastingBindings? (context : LocalContext) (arguments : Array Syntax) :
+    Option (Array (Option LocalDecl)) :=
+  let namesAlone := arguments.all fun argument => match argument with
+    | .node _ ``Lean.Parser.Tactic.simpLemma parts => parts.back?.any (·.isIdent)
+    | _ => argument.isOfKind ``Lean.Parser.Tactic.simpErase
+  if !namesAlone then none else
+    let bindings := localBindings context (mkNullNode arguments)
+    if bindings.all (·.all fun hypothesis =>
+        !hypothesis.type.hasMVar && !hypothesis.value?.any (·.hasMVar)) then some bindings
+    else none
+
+/-- The proofs and equation theorems of the lemmas that a `simp only` call names. The simp sets
+    it names are left out, since a run adds nothing to them. -/
+def namedLemmas (context : Simp.Context) : Array Expr :=
+  let named := context.simpTheorems[0]!
+  let proofs := (named.pre.values ++ named.post.values).map (·.proof)
+  named.toUnfoldThms.foldl (init := proofs) fun proofs _ equations =>
+    proofs ++ equations.map (mkConst ·)
+
+/-- The simplification context for `simp only [arguments]`, built once per run while the names in
+    `arguments` mean the same: the lemmas and facts are elaborated from syntax, which a step would
+    otherwise repeat. A context that an undone attempt could invalidate is kept in the record,
+    which is undone with it. `key` is the text of `arguments`. -/
+def simpOnlyContext (key : Thunk String)
     (arguments : Syntax.TSepArray [`Lean.Parser.Tactic.simpStar, `Lean.Parser.Tactic.simpErase,
       `Lean.Parser.Tactic.simpLemma] ",") : TacticM (Simp.Context × Simp.SimprocsArray) := do
-  let usable ← usableNormalNodes
-  if let some record := usable then
-    if let some (_, ctx, simprocs) := record.contexts.find? (·.1 == key) then
+  let build : TacticM (Simp.Context × Simp.SimprocsArray) := do
+    let { ctx, simprocs, .. } ←
+      mkSimpContext (← `(tactic| simp only [$arguments,*])) (eraseLocal := false)
+    return (ctx, simprocs)
+  let some cache := (← getNormalNodes).cache | build
+  let some bindings := lastingBindings? (← getLCtx) arguments.getElems
+    | let some record ← usableNormalNodes | build
+      if let some (_, ctx, simprocs) := record.contexts.find? (·.1 == key.get) then
+        return (ctx, simprocs)
+      let (ctx, simprocs) ← build
+      let current ← getNormalNodes
+      setNormalNodes { current with contexts := current.contexts.push (key.get, ctx, simprocs) }
       return (ctx, simprocs)
-  let { ctx, simprocs, .. } ←
-    mkSimpContext (← `(tactic| simp only [$arguments,*])) (eraseLocal := false)
-  if usable.isSome then
-    let current ← getNormalNodes
-    setNormalNodes { current with contexts := current.contexts.push (key, ctx, simprocs) }
+  let entries := (← cache.get).contexts.getD key.get #[]
+  for entry in entries do
+    if entry.serves bindings && (← stillDeclared entry.declared.get) then
+      return (entry.context, entry.simprocs)
+  let (ctx, simprocs) ← build
+  let start := (← cache.get).start
+  let environment ← getEnv
+  let declared := Thunk.mk fun _ => declaredSince start environment (namedLemmas ctx)
+  let entry := { bindings, declared, context := ctx, simprocs }
+  cache.modify fun held =>
+    { held with contexts := held.contexts.insert key.get (entries.push entry) }
   return (ctx, simprocs)
 
 /-- Simplify the goal as `simp only [arguments]` does, leaving alone what the running stepping
@@ -641,15 +807,15 @@ def simpOnlyContext (key : String)
 def cilSimp (required : Bool)
     (arguments : Syntax.TSepArray [`Lean.Parser.Tactic.simpStar, `Lean.Parser.Tactic.simpErase,
       `Lean.Parser.Tactic.simpLemma] ",") : TacticM Bool := withMainContext do
-  -- The key names the call for the record; a plain call has no use for it.
-  let key := if (← usableNormalNodes).isSome then
-      simpArgumentsKey (mkNullNode arguments.elemsAndSeps)
-    else ""
+  -- The key names the call for the record and the run's cache; a plain call has no use for it.
+  let key : Thunk String := Thunk.mk fun _ =>
+    simpArgumentsKey (mkNullNode arguments.elemsAndSeps)
   let (ctx, simprocs) ← simpOnlyContext key arguments
+  let usable := (← usableNormalNodes).isSome
   let goal ← getMainGoal
   let target ← instantiateMVars (← goal.getType)
   let result ← profileitM Exception "simp" (← getOptions) <|
-    simpLeavingAlone key target ctx simprocs
+    simpLeavingAlone (if usable then key.get else "") target ctx simprocs
   if result.expr.isTrue then
     goal.assign (← match result.proof? with
       | some proof => mkOfEqTrue proof

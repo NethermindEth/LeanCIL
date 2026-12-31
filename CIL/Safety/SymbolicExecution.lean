@@ -498,6 +498,67 @@ def factInstances (proof : Expr) : TermElabM (Array Expr) := do
         instances := instances.push (mkApp proof (mkConst ctor))
   return instances
 
+open Lean in
+/-- Whether `statement`, a premise or conclusion in simp-normal form, is one that no default simp
+    lemma about a quantifier or an implication rewrites. Such lemmas split a connective and
+    substitute a variable of `bound` that an equation determines. -/
+def plainPart (statement : Expr) (bound : Array Expr) : Bool :=
+  let statement := statement.consumeMData
+  match statement.eq? with
+  | some (_, left, right) =>
+    !bound.contains left.consumeMData && !bound.contains right.consumeMData
+  | none =>
+    let connectives := [``True, ``False, ``And, ``Or, ``Exists, ``Iff, ``Not, ``Ne]
+    !(statement.isForall || statement.isSort ||
+      connectives.any statement.getAppFn.isConstOf)
+
+open Lean in
+/-- Whether the default simp set rewrites a quantifier over `domain` as a whole, as it does one
+    over pairs, or `domain` is not a named type. `quantifiedForm?` splits one over `Bool`. -/
+def rewrittenDomain (domain : Expr) : Bool :=
+  let split := [``Fin, ``Unit, ``PUnit, ``Prod, ``PProd, ``Sigma, ``PSigma, ``Subtype, ``Option,
+    ``Empty, ``PEmpty, ``Sum]
+  let head := domain.consumeMData.getAppFn
+  !head.isConst || split.any head.isConstOf
+
+open Lean Meta in
+/-- The form `simp` gives a quantified fact, found by simplifying its premises and its
+    conclusion alone: on the whole statement simp unifies every lemma about a quantifier with the
+    rest of the statement at each binder. `none` where such a lemma may apply. -/
+partial def quantifiedForm? (ctx : Simp.Context) (simprocs : Simp.SimprocsArray)
+    (statement : Expr) (bound : Array Expr := #[]) : MetaM (Option Simp.Result) := do
+  let .forallE name domain body info := statement
+    | let (result, _) ← simp statement ctx simprocs
+      return if plainPart result.expr bound then some result else none
+  if ← isProp domain then
+    if body.hasLooseBVars then return none
+    let (premise, _) ← simp domain ctx simprocs
+    unless plainPart premise.expr bound do return none
+    let some conclusion ← quantifiedForm? ctx simprocs body bound | return none
+    -- A premise that the rest of the statement repeats is one simp drops.
+    if (conclusion.expr.find? (· == premise.expr)).isSome then return none
+    return some (← Simp.mkImpCongr statement premise conclusion)
+  if !body.hasLooseBVars || rewrittenDomain domain then return none
+  if domain.isConstOf ``Bool then
+    let atFalse := body.instantiate1 (mkConst ``Bool.false)
+    let atTrue := body.instantiate1 (mkConst ``Bool.true)
+    let some falseForm ← quantifiedForm? ctx simprocs atFalse bound | return none
+    let some trueForm ← quantifiedForm? ctx simprocs atTrue bound | return none
+    let split ← mkPropExt
+      (← mkAppOptM ``Bool.forall_bool #[some (.lam name domain body info)])
+    let both ← Simp.mkCongr (← Simp.mkCongr { expr := mkConst ``And } falseForm) trueForm
+    let cases : Simp.Result :=
+      { expr := mkApp2 (mkConst ``And) atFalse atTrue, proof? := some split }
+    return some (← cases.mkEqTrans both)
+  withLocalDecl name info domain fun argument => do
+    let some inner ← quantifiedForm? ctx simprocs (body.instantiate1 argument)
+      (bound.push argument) | return none
+    -- A quantifier whose variable is gone is one simp drops.
+    unless inner.expr.containsFVar argument.fvarId! do return none
+    let proof? ← inner.proof?.mapM fun proof => do
+      mkForallCongr (← mkLambdaFVars #[argument] proof)
+    return some { expr := ← mkForallFVars #[argument] inner.expr, proof? }
+
 open Lean Elab Tactic Meta in
 /-- `facts`, followed by hypotheses in default simp and closed-literal normal forms.
     The closed-literal form retains symbolic arithmetic around evaluated literal conversions.
@@ -528,7 +589,10 @@ def normaliseStepFacts (config : TSyntax `Lean.Parser.Tactic.optConfig)
       let mut names := #[]
       for instanceProof in ← factInstances proof do
         let type ← instantiateMVars (← inferType instanceProof)
-        let (result, _) ← simp type ctx simprocs
+        let result ← match ← (if type.isForall then quantifiedForm? ctx simprocs type
+            else pure none) with
+          | some result => pure result
+          | none => pure (← simp type ctx simprocs).1
         let mut results := #[result]
         -- Literal conversions in operation facts must match the state without distributing
         -- symbolic arithmetic, such as the `toNat` of a sum, into the default simp form.
@@ -2339,6 +2403,28 @@ elab_rules : tactic
               lengthSimps := lengthSimps.push (mkCIdent `CIL.Safety.ArgumentView.bytes_length)
             if env.contains `CIL.Safety.sequentialWordBytes_length then
               lengthSimps := lengthSimps.push (mkCIdent `CIL.Safety.sequentialWordBytes_length)
+            -- A rule for the other form of the stored value fails only after unification has
+            -- unfolded the step, so a value stated by its constructor selects its own rules.
+            let storedName? := topScalar?.bind (·.getAppFn.constName?)
+            let rec storeAggregate (shape : Term) : TacticM Unit := do
+              let fromBytes ← `(tactic| first
+                | (refine step_stobj_of_write _ _ _ _ _ $shape
+                     (by
+                       try simp only [$[$lengthSimps:term],*, $[$facts:term],*]
+                       try dsimp only
+                       all_goals (first | rfl | assumption | decide | omega))
+                     (by solve_by_elim only [$[$facts:term],*]))
+                | refine Eq.trans (step_stobj_initialized_eq _ _ _ _ _ _ $shape _ _ _) ?_)
+              let fromSnapshot ← `(tactic|
+                refine Eq.trans (step_stobj_snapshot_eq _ _ _ _ _ _ _ $shape _ _ _) ?_)
+              let store ← if storedName? == some ``CIL.Value.snapshot then pure fromSnapshot
+                else if storedName? == some ``CIL.Value.aggregate then pure fromBytes
+                else `(tactic| first | $fromBytes:tactic | $fromSnapshot:tactic)
+              evalTactic (← `(tactic| (
+                $store:tactic
+                all_goals
+                  simp [cil_guard, cil_checked, referenceAt, checkedAt,
+                    $[$lengthSimps:term],*, $[$facts:term],*] <;> rfl)))
             -- Resolve `body.valueShape type = .aggregate width` via `ResolutionFacts.sharedShape?`
             -- (O(1) for extracted types) before falling back to local hypotheses or `rfl`.
             if isAggScalar then
@@ -2355,39 +2441,13 @@ elab_rules : tactic
                 let savedAgg ← saveState
                 try
                   let shapeTerm ← Term.exprToSyntax shapeProof
-                  evalTactic (← `(tactic| (
-                    first
-                    | (refine step_stobj_of_write _ _ _ _ _ $shapeTerm
-                         (by
-                           try simp only [$[$lengthSimps:term],*, $[$facts:term],*]
-                           try dsimp only
-                           all_goals (first | rfl | assumption | decide | omega))
-                         (by solve_by_elim only [$[$facts:term],*]))
-                    | refine Eq.trans (step_stobj_initialized_eq _ _ _ _ _ _ $shapeTerm _ _ _) ?_
-                    | refine Eq.trans (step_stobj_snapshot_eq _ _ _ _ _ _ _ $shapeTerm _ _ _) ?_
-                    all_goals
-                      simp [cil_guard, cil_checked, referenceAt, checkedAt,
-                        $[$lengthSimps:term],*, $[$facts:term],*] <;> rfl)))
+                  storeAggregate shapeTerm
                   return
                 catch _ => savedAgg.restore
             let saved ← saveState
             try
               if isAggScalar then
-                evalTactic (← `(tactic| (
-                  first
-                  | (refine step_stobj_of_write _ _ _ _ _ (by cil_value_shape)
-                       (by
-                         try simp only [$[$lengthSimps:term],*, $[$facts:term],*]
-                         try dsimp only
-                         all_goals (first | rfl | assumption | decide | omega))
-                       (by solve_by_elim only [$[$facts:term],*]))
-                  | refine Eq.trans
-                      (step_stobj_initialized_eq _ _ _ _ _ _ (by cil_value_shape) _ _ _) ?_
-                  | refine Eq.trans
-                      (step_stobj_snapshot_eq _ _ _ _ _ _ _ (by cil_value_shape) _ _ _) ?_
-                  all_goals
-                    simp [cil_guard, cil_checked, referenceAt, checkedAt,
-                      $[$lengthSimps:term],*, $[$facts:term],*] <;> rfl)))
+                storeAggregate (← `(by cil_value_shape))
               else
                 evalTactic (← `(tactic| (
                   refine Eq.trans
@@ -2734,38 +2794,55 @@ elab_rules : tactic
           | _ => false
         let featureCall := operation == ``CIL.Instruction.call &&
           modelValue?.any (·.isAppOf ``CIL.RuntimeModel.feature)
+        -- A rule stated for another opcode or model fails only after unification has unfolded both
+        -- sides, so a model stated by its constructor selects the rules that can apply.
+        let modelName? ← do
+          let some name := modelValue?.bind (·.consumeMData.getAppFn.constName?) | pure none
+          pure (if (← getEnv).find? name matches some (.ctorInfo _) then some name else none)
+        let called := operation == ``CIL.Instruction.call
+        let models (name : Name) : Bool := called && modelName?.all (· == name)
+        let evaluated := (called, evaluate)
+        let intrinsic := (models ``CIL.RuntimeModel.intrinsic, intrinsic)
+        let feature := (models ``CIL.RuntimeModel.feature, feature)
         let (firstStep, secondStep, thirdStep) :=
-          if featureCall then (feature, intrinsic, evaluate)
-          else if preferIntrinsic then (intrinsic, evaluate, feature)
-          else (evaluate, intrinsic, feature)
+          if featureCall then (feature, intrinsic, evaluated)
+          else if preferIntrinsic then (intrinsic, evaluated, feature)
+          else (evaluated, intrinsic, feature)
         let virtualStep ← if operation == ``CIL.Instruction.callvirt then
             `(tactic| (
               refine Eq.trans (CIL.Safety.step_callvirt_model _ _ _ _ _ $link $model _) ?_
               cil_try_simp_only [cil_step, cil_guard, cil_checked, $[$stepFacts:term],*]
               all_goals rfl))
           else `(tactic| fail)
-        `(tactic| cil_strict (first
-          | $firstStep:tactic
-          | $secondStep:tactic
-          | (apply CIL.Safety.step_call_skipInit_address _ _ _ _ _ $link $model rfl
-             assumption)
-          | $thirdStep:tactic
-          | $virtualStep:tactic
-          | (refine Eq.trans (CIL.Safety.step_call_typedTransfer _ _ _ _ _ $link $model rfl _) ?_
-             cil_simp_only [CIL.Safety.typedTransferCall, CIL.Safety.observedTransfer,
-               CIL.Safety.transferValues, cil_guard, cil_checked, $[$facts:term],*]
-             all_goals cil_checked_side [$facts:term,*])
-          | (refine Eq.trans (CIL.Safety.step_newobj_memory _ _ _ _ _ $link $model rfl _) ?_
-             first
-             | cil_checked_memory_from_fact [$facts:term,*]
-             | cil_checked_step_normalized [$facts:term,*]
-             | cil_checked_memory_by_equations [$facts:term,*])
-          | (refine Eq.trans (CIL.Safety.step_call_model _ _ _ _ _ $link $model rfl _) ?_
-             first
-             | cil_checked_memory_from_fact [$facts:term,*]
-             | cil_checked_step_normalized [$facts:term,*]
-             | cil_checked_memory_by_equations [$facts:term,*])
-          | cil_checked_linked_step_by_equations [$link, $model] [$[$stepFacts:term],*]))
+        let skipInit ← `(tactic| (
+          apply CIL.Safety.step_call_skipInit_address _ _ _ _ _ $link $model rfl
+          assumption))
+        let transfer ← `(tactic| (
+          refine Eq.trans (CIL.Safety.step_call_typedTransfer _ _ _ _ _ $link $model rfl _) ?_
+          cil_simp_only [CIL.Safety.typedTransferCall, CIL.Safety.observedTransfer,
+            CIL.Safety.transferValues, cil_guard, cil_checked, $[$facts:term],*]
+          all_goals cil_checked_side [$facts:term,*]))
+        let memoryStep ← `(tactic| first
+          | cil_checked_memory_from_fact [$facts:term,*]
+          | cil_checked_step_normalized [$facts:term,*]
+          | cil_checked_memory_by_equations [$facts:term,*])
+        let construct ← `(tactic| (
+          refine Eq.trans (CIL.Safety.step_newobj_memory _ _ _ _ _ $link $model rfl _) ?_
+          $memoryStep:tactic))
+        let modelled ← `(tactic| (
+          refine Eq.trans (CIL.Safety.step_call_model _ _ _ _ _ $link $model rfl _) ?_
+          $memoryStep:tactic))
+        let constructs := operation == ``CIL.Instruction.newobj &&
+          modelName?.all (· == ``CIL.RuntimeModel.memory)
+        let rules := #[firstStep, secondStep, (models ``CIL.RuntimeModel.skipInit, skipInit),
+          thirdStep, (operation == ``CIL.Instruction.callvirt, virtualStep),
+          (models ``CIL.RuntimeModel.typedTransfer, transfer), (constructs, construct),
+          (called, modelled)].filterMap fun (applies, rule) => if applies then some rule else none
+        let byEquations ← `(tactic|
+          cil_checked_linked_step_by_equations [$link, $model] [$[$stepFacts:term],*])
+        let strategy ← rules.foldrM (init := byEquations) fun rule others =>
+          `(tactic| first | $rule:tactic | $others:tactic)
+        `(tactic| cil_strict $strategy)
       else if linkedOpcodes.contains operation then
         `(tactic| cil_strict
           (cil_checked_linked_step_by_equations [$[$linkFacts:term],*] [$[$stepFacts:term],*]))
@@ -3181,8 +3258,10 @@ def cilFetchedOp (lemma : Lean.Name) (select : Lean.Expr → Option Lean.Expr) (
   for proof in [methodFound, instructionFound] do
     let .mvar lookupGoal := proof
       | throwError "cilFetchedOp: expected a lookup premise, but found{indentExpr proof}"
+    if ← closeKnownLookup lookupGoal then continue
     let remaining ← Tactic.run lookupGoal (evalTactic (← `(tactic| cil_lookup [$facts,*])))
     unless remaining.isEmpty do throwError "The method or instruction lookup did not close"
+    rememberLookup lookupGoal
   let fetched ← instantiateMVars (← inferType instructionFound)
   let some (_, _, found) := fetched.eq? | throwError "Unexpected instruction lookup"
   let fetchedOp ← lastArgument "cilFetchedOp" found
