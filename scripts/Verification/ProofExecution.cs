@@ -189,12 +189,13 @@ partial class Program
     static string LeanString(string value) => Nethermind.LeanCIL.IdentityText.Quote(value);
 
     /// <summary>
-    /// Prints `theorem` from the checked proof module `olean` with only its imports' notation, writing the
-    /// view to `directory`: the proof's own declarations are added without its extensions, so proof code
-    /// cannot change the text. Display only; returns null when Lean cannot print it.
+    /// Prints `theorem` from the checked proof module `olean` with only its imports' notation: the proof's own
+    /// declarations are added without its extensions, so proof code cannot change the text. The imports'
+    /// initializers do run. Display only; returns null when Lean cannot print it.
     /// </summary>
-    StatementView? ViewStatement(string directory, string olean, string leanPath, string proofSource, string theorem)
+    StatementView? ViewStatement(string olean, string leanPath, string proofSource, string theorem)
     {
+        var directory = Directory.CreateTempSubdirectory("leancil-statement-").FullName;
         var imports = SourceImports(proofSource)
             .Concat(["Lean", "Extracted", StatementModule]).Distinct(StringComparer.Ordinal);
         var source = Path.Combine(directory, "LeanCILStatement.lean");
@@ -313,7 +314,7 @@ partial class Program
             var printed = Execute([LeanExecutable, source], directory, leanPath);
             return printed.Code == 0 && File.Exists(result) ? ReadStatementView(result) : null;
         }
-        finally { File.Delete(source); }
+        finally { Directory.Delete(directory, true); }
     }
 
     static StatementView? ReadStatementView(string path)
@@ -853,7 +854,7 @@ partial class Program
             var environmentKey = StandaloneEnvironmentKey(libraryKey!, currentModules);
             var extractionSuffix = "\n" + Sha(Path.Combine(fresh, "Extracted.lean"));
             var extractedKey = StandaloneExtractionKey(environmentKey, extractionSuffix);
-            string? extractionPublication = null;
+            var publishesExtraction = false;
             bool cleanExtractionCompiled = false;
             if (RestoreSuccess(extractedKey, fresh))
             {
@@ -868,12 +869,17 @@ partial class Program
                     Path.Combine(fresh, "Extracted.lean")], leanPath: leanPath, progress: "Checking Extracted: " + entry);
                 cleanExtractionCompiled = onCleanExtractionCompiled is not null &&
                     !diagnostics.Contains("sorryAx", StringComparison.Ordinal);
-                var publication = Path.Combine(fresh, "extraction-cache");
+                publishesExtraction = true;
+            }
+            // Holds only compared parts of `module`. Created on publication, after all code run for the proof.
+            string StageCompiled(string module)
+            {
+                var publication = Path.Combine(fresh, "publication-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(publication);
                 foreach (var path in Directory.EnumerateFiles(fresh).Where(path =>
-                    Path.GetFileName(path).StartsWith("Extracted.olean", StringComparison.Ordinal)))
+                    Path.GetFileName(path).StartsWith(module + ".olean", StringComparison.Ordinal)))
                     File.Copy(path, Path.Combine(publication, Path.GetFileName(path)));
-                extractionPublication = publication;
+                return publication;
             }
             var bound = OleanHashes(fresh, session);
             Dictionary<string, AuditedClosure>? checkedClosures =
@@ -976,6 +982,7 @@ partial class Program
                 JsonSerializer.Serialize(acceptedInterfaceArtifacts) + "\n" + theorem + ProofOptionsKey;
             var proofKey = StandaloneProofKey(extractedKey, proofSuffix);
             var proofRestored = RestoreSuccess(proofKey, fresh);
+            ProofMessage[]? checkedMessages = null;
             if (proofRestored)
             {
                 proofCacheHits++;
@@ -996,7 +1003,7 @@ partial class Program
                 if (checkedProof.Code != 0)
                     throw new InvalidOperationException(
                         $"Command failed ({checkedProof.Code}): {string.Join(' ', command)}\n{transcript}");
-                File.WriteAllText(Path.Combine(fresh, ProofMessagesFile), JsonSerializer.Serialize(messages));
+                checkedMessages = messages;
             }
             RequireStagedProofSources();
             var built = OleanHashes(fresh, session);
@@ -1026,7 +1033,7 @@ partial class Program
             RequireOnlyAdded(bound, built, "Proof");
             RequireReplayedImports(fresh, session);
             // Interface oleans were replayed above and RequireOnlyAdded kept them unchanged since.
-            string[] unreplayed = [.. extractionPublication is null ? Array.Empty<string>() : ["Extracted"],
+            string[] unreplayed = [.. !publishesExtraction ? Array.Empty<string>() : ["Extracted"],
                 .. symbols && !proofRestored ? ["ExtractedSymbols"] : Array.Empty<string>(),
                 .. proofRestored ? Array.Empty<string>() : ["Proof"]];
             // Replaying every module from the extraction to the proof lets the audit read that environment without a
@@ -1058,13 +1065,15 @@ partial class Program
             var replays = replay.Length > 0;
             stage?.Invoke(replays ? "kernel replay" : "theorem audit");
             RequireDeepBindingStable();
-            // The display runs beside replay and audit; it feeds no check and is read only after all of them.
+            // The display process runs the imports' initializers. Unless all imports are generated or certified,
+            // it must not overlap a check that reads compiled files.
+            var importsUserCode = support.Length > 0 || symbols || importModules.Length > 0;
             var statementView = Path.Combine(fresh, StatementViewFile);
             var statementCached = proofRestored && File.Exists(statementView);
+            var displays = viewsStatement && !statementCached;
             var proofOlean = Path.Combine(fresh, "Proof.olean");
-            var viewing = viewsStatement && !statementCached
-                ? Task.Run(() => ViewStatement(fresh, proofOlean, leanPath, proofSource, theorem)) : null;
-            StatementView? viewed;
+            StatementView? Display() => ViewStatement(proofOlean, leanPath, proofSource, theorem);
+            var viewing = displays && !importsUserCode ? Task.Run(Display) : null;
             try
             {
                 if (replays)
@@ -1143,7 +1152,8 @@ partial class Program
                 try { viewing?.Wait(); }
                 catch (AggregateException) { }
             }
-            viewed = viewing?.GetAwaiter().GetResult();
+            // Every guard on sources, inputs and compiled files follows the display.
+            var viewed = viewing is not null ? viewing.GetAwaiter().GetResult() : displays ? Display() : null;
             RequireStagedProofSources();
             if (!Same(built, OleanHashes(fresh, session)))
                 throw new InvalidOperationException("Compiled artifacts changed during verification");
@@ -1186,12 +1196,11 @@ partial class Program
             RequireDeepStable();
             void PublishProof()
             {
-                var publication = Path.Combine(fresh, "proof-cache");
-                Directory.CreateDirectory(publication);
-                foreach (var path in Directory.EnumerateFiles(fresh).Where(path =>
-                    Path.GetFileName(path).StartsWith("Proof.olean", StringComparison.Ordinal) ||
-                    Path.GetFileName(path) is ProofMessagesFile or StatementViewFile))
-                    File.Copy(path, Path.Combine(publication, Path.GetFileName(path)));
+                var publication = StageCompiled("Proof");
+                File.WriteAllText(Path.Combine(publication, ProofMessagesFile),
+                    JsonSerializer.Serialize(checkedMessages));
+                if (viewed is not null)
+                    File.WriteAllText(Path.Combine(publication, StatementViewFile), JsonSerializer.Serialize(viewed));
                 RequireContractInterfaceArtifacts(fresh, importModules, acceptedInterfaceArtifacts);
                 PublishSuccess(proofKey, publication);
             }
@@ -1233,8 +1242,7 @@ partial class Program
             RequireContractInterfaceArtifacts(fresh, importModules, acceptedInterfaceArtifacts);
             var deepPublication = deep is null ? null : StageDeepResult(deep, fresh);
             if (!proofRestored) PublishProof();
-            if (extractionPublication is not null)
-                PublishSuccess(extractedKey, extractionPublication);
+            if (publishesExtraction) PublishSuccess(extractedKey, StageCompiled("Extracted"));
             if (deepPublication is not null) PublishSuccess(deep!.ResultKey!, deepPublication);
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report, Json) + "\n");
             completesLibrary = libraryModules is not null;

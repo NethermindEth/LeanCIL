@@ -50,27 +50,45 @@ if (verifier.proofCacheHits != proofHits) throw new Exception("Changed proof reu
 var importTrace = At("artifacts/VerificationReuseImportTrace");
 if (Directory.Exists(importTrace)) DeleteTree(importTrace);
 var savedTrace = Environment.GetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY");
-string[] DependencyStages(string source)
+(string Name, DateTime Start, DateTime End)[] TracedStages(string source)
 {
     File.WriteAllText(proof, source);
     var trace = Path.Combine(importTrace, Guid.NewGuid().ToString("N"));
     Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);
     try
     {
-        using var importer = new Program { freshProofs = true };
+        using var importer = new Program { freshProofs = true, viewsStatement = true };
         importer.Verify(assembly, "Examples", entry, proof, output);
     }
     finally { Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", savedTrace); }
     return [.. Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
-        .Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement.GetProperty("stage").GetString()!)
-        .Where(stage => stage is "lean --deps" ||
-            stage.StartsWith("Building proof dependencies", StringComparison.Ordinal))];
+        .Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement)
+        .Select(stage => (Name: stage.GetProperty("stage").GetString()!,
+            Start: stage.GetProperty("startedAtUtc").GetDateTime(),
+            Seconds: stage.GetProperty("durationSeconds").GetDouble()))
+        .Select(stage => (stage.Name, stage.Start, stage.Start.AddSeconds(stage.Seconds)))];
 }
-if (DependencyStages(addProof) is { Length: > 0 } redundant)
+string[] DependencyStages((string Name, DateTime Start, DateTime End)[] stages) =>
+    [.. stages.Select(stage => stage.Name).Where(name => name is "lean --deps" ||
+        name.StartsWith("Building proof dependencies", StringComparison.Ordinal))];
+var certifiedStages = TracedStages(addProof);
+var supportStages = TracedStages(baseline);
+if (DependencyStages(certifiedStages) is { Length: > 0 } redundant)
     throw new Exception("An import of a certified module was queried or built: " + string.Join(", ", redundant));
-if (DependencyStages(baseline) is not ["lean --deps", _])
+if (DependencyStages(supportStages) is not ["lean --deps", _])
     throw new Exception("A support import beside a certified one was not queried once and built");
 Console.WriteLine("PASS only imports the certified library does not hold are queried and built");
+// The display executes initializers of a support module, which could change a file while the audit reads it.
+bool DisplayOverlaps((string Name, DateTime Start, DateTime End)[] stages)
+{
+    var display = stages.Single(stage => stage.Name.EndsWith("LeanCILStatement.lean", StringComparison.Ordinal));
+    return stages.Any(stage => stage != display && stage.Start < display.End && display.Start < stage.End);
+}
+if (!DisplayOverlaps(certifiedStages))
+    throw new Exception("The display of a proof without user code waited for the audit");
+if (DisplayOverlaps(supportStages))
+    throw new Exception("A support module's code could run beside replay or the audit");
+Console.WriteLine("PASS the statement display runs beside no check when the proof imports a support module");
 File.WriteAllText(proof, """
     import Extracted
     import Lean
