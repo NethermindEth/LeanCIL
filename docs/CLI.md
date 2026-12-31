@@ -877,7 +877,9 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   the memory the previous call returned for each later one. `cil_contract_steps` composes the
   call through the contract `with stored1 output1 call1`, naming the memory after it, the result
   and the call's `CallResult`; `kept1` states that memory as the one before the call with the
-  helper's activation entered. The proof reads what `post` states of the result as
+  helper's activation entered. When a later call uses a helper again, the outline steps to each
+  call by its instruction count, `cil_contract_steps n`, and `rename` lines give the same names.
+  The proof reads what `post` states of the result as
   `post1` from `call1.post`, which the postcondition hole's comment cites. A wrong `pre` or `post`
   fails in the `Holds` theorem or at the caller; neither error is silent.
 - A helper that takes an object or keeps integer locals, tests words it names from its arguments,

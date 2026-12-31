@@ -525,6 +525,10 @@ internal static partial class ProofOutline
         return groups.Select(group => $"({string.Join(" ", group.Names)} : {group.Type})");
     }
 
+    /// <summary>The limit for a body that clears several structs: each load runs through every write before it, and
+    /// Lean's default of 200,000 runs out on a copy between two 32-byte structs.</summary>
+    const int ClearedStructsHeartbeats = 1_000_000;
+
     static string StraightLine(Extraction extraction, Specification spec, Body body, Writer lean)
     {
         if (spec.Framed) return ObjectStraightLine(extraction, spec, body, lean)!;
@@ -551,6 +555,9 @@ internal static partial class ProofOutline
             imports = [.. imports, "CIL.Safety.SpanContents"];
         Header(lean, spec, imports, steppable || split || paths is not null ? "`postcondition`" : null);
         spec.Placeholders(lean);
+        if (steppable && Enumerable.Range(0, body.Method.InstructionCount)
+            .Count(pc => body.Method.ObjectAt(pc, Code.Initobj) is not null) > 1)
+            lean.Line($"set_option maxHeartbeats {ClearedStructsHeartbeats} in");
         spec.Statement(lean);
         if (steppable) SteppedRun(lean, spec, "  ", "", "Postcondition of the returned value");
         else if (paths is not null) ScalarRun(lean, spec, paths);
@@ -713,6 +720,13 @@ internal static partial class ProofOutline
         if (fresh is { Name.Length: > DefaultDepthClassName and var length })
         {
             lean.Line($"set_option maxRecDepth {RecursionDepthPerCharacter * length}");
+            lean.Line();
+        }
+        if (stepped && walk.Accesses.Select(access => access.Field.Lean[..access.Field.Lean.LastIndexOf('.')])
+            .Distinct().Skip(1).Any())
+        {
+            lean.Comment("", "Telling fields of different classes apart must not unfold the class names to bytes.");
+            lean.Line("seal CIL.Extraction.ClassName.ofText");
             lean.Line();
         }
         if (stepped)

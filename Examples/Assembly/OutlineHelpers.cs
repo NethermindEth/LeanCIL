@@ -123,6 +123,10 @@ public sealed class Gauge
     /// <summary>A doubled word saturated at the limit, through two helpers called in turn.</summary>
     public static int DoubledSmaller(int value, int limit) => Saturate(Doubled(value), limit);
 
+    /// <summary>A saturated blend of two others: two helpers called in alternation from one frame.</summary>
+    public static int Alternated(int value, int limit) =>
+        Saturate(Blend(Saturate(value, limit), limit), Blend(value, 5));
+
     static int Boost(int value) => value > 0 ? Doubled(value) : value;
 
     /// <summary>Double a positive level, leaving other levels unchanged.</summary>
