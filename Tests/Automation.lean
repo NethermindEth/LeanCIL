@@ -842,6 +842,39 @@ info: 'Tests.Automation.checked_symbolic_feature_fact' depends on axioms:
 -/
 #guard_msgs (whitespace := lax) in #print axioms checked_symbolic_feature_fact
 
+set_option linter.unusedVariables false in
+set_option hygiene false in
+open Lean Elab Tactic Meta in
+/-- A quantified fact is rewritten by its premises and conclusion alone, to the form `simp` gives
+    the whole statement. Statements that a lemma about a quantifier or an implication rewrites
+    are left to `simp`, or stepping would search for the fact in a form no goal has. -/
+example (table : Nat → Nat) : True := by
+  run_tac withMainContext do
+    let { ctx, simprocs, .. } ← mkSimpContext (← `(tactic| simp)) (eraseLocal := false)
+    let form (source : Term) : TacticM (Expr × Option Simp.Result) := do
+      let statement ← instantiateMVars (← Term.elabTermAndSynthesize source (some (.sort 0)))
+      return (statement, ← CIL.Safety.quantifiedForm? ctx simprocs statement)
+    let alone : Array Term := #[
+      ← `(∀ index : Nat, index < 4 → table (index + 0) < 8),
+      ← `(∀ flag : Bool, ∀ index : Nat, index < 4 → table index ≤ flag.toNat + index),
+      ← `(∀ index : Nat, ¬ index < 3 → table index < 4)]
+    for source in alone do
+      let (statement, some parts) ← form source | throwError "{source} was left to simp"
+      let (whole, _) ← simp statement ctx simprocs
+      unless parts.expr == whole.expr do throwError "{parts.expr} differs from {whole.expr}"
+      let equation ← mkEq statement parts.expr
+      unless ← isDefEq (← inferType (← parts.getProof)) equation do
+        throwError "the proof does not state {equation}"
+    let whole : Array Term := #[
+      ← `(∀ index value : Nat, index = value → table index < 4),
+      ← `(∀ pair : Nat × Nat, table pair.1 < 4),
+      ← `(∀ index : Nat, index < 4 ∧ table index < 8),
+      ← `(∀ index : Nat, index < 4 → index < 4),
+      ← `(∀ index : Nat, table 3 < 4)]
+    for source in whole do
+      if (← form source).2.isSome then throwError "{source} was not left to simp"
+  trivial
+
 -- A global theorem stated through `evaluate` is normalized like a local fact.
 def wideProfile : CIL.FeatureProfile := { avx2 := true }
 

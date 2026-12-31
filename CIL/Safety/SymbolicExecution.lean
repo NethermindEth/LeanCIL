@@ -498,6 +498,67 @@ def factInstances (proof : Expr) : TermElabM (Array Expr) := do
         instances := instances.push (mkApp proof (mkConst ctor))
   return instances
 
+open Lean in
+/-- Whether `statement`, a premise or conclusion in simp-normal form, is one that no default simp
+    lemma about a quantifier or an implication rewrites. Such lemmas split a connective and
+    substitute a variable of `bound` that an equation determines. -/
+def plainPart (statement : Expr) (bound : Array Expr) : Bool :=
+  let statement := statement.consumeMData
+  match statement.eq? with
+  | some (_, left, right) =>
+    !bound.contains left.consumeMData && !bound.contains right.consumeMData
+  | none =>
+    let connectives := [``True, ``False, ``And, ``Or, ``Exists, ``Iff, ``Not, ``Ne]
+    !(statement.isForall || statement.isSort ||
+      connectives.any statement.getAppFn.isConstOf)
+
+open Lean in
+/-- Whether the default simp set rewrites a quantifier over `domain` as a whole, as it does one
+    over pairs, or `domain` is not a named type. `quantifiedForm?` splits one over `Bool`. -/
+def rewrittenDomain (domain : Expr) : Bool :=
+  let split := [``Fin, ``Unit, ``PUnit, ``Prod, ``PProd, ``Sigma, ``PSigma, ``Subtype, ``Option,
+    ``Empty, ``PEmpty, ``Sum]
+  let head := domain.consumeMData.getAppFn
+  !head.isConst || split.any head.isConstOf
+
+open Lean Meta in
+/-- The form `simp` gives a quantified fact, found by simplifying its premises and its
+    conclusion alone: on the whole statement simp unifies every lemma about a quantifier with the
+    rest of the statement at each binder. `none` where such a lemma may apply. -/
+partial def quantifiedForm? (ctx : Simp.Context) (simprocs : Simp.SimprocsArray)
+    (statement : Expr) (bound : Array Expr := #[]) : MetaM (Option Simp.Result) := do
+  let .forallE name domain body info := statement
+    | let (result, _) ← simp statement ctx simprocs
+      return if plainPart result.expr bound then some result else none
+  if ← isProp domain then
+    if body.hasLooseBVars then return none
+    let (premise, _) ← simp domain ctx simprocs
+    unless plainPart premise.expr bound do return none
+    let some conclusion ← quantifiedForm? ctx simprocs body bound | return none
+    -- A premise that the rest of the statement repeats is one simp drops.
+    if (conclusion.expr.find? (· == premise.expr)).isSome then return none
+    return some (← Simp.mkImpCongr statement premise conclusion)
+  if !body.hasLooseBVars || rewrittenDomain domain then return none
+  if domain.isConstOf ``Bool then
+    let atFalse := body.instantiate1 (mkConst ``Bool.false)
+    let atTrue := body.instantiate1 (mkConst ``Bool.true)
+    let some falseForm ← quantifiedForm? ctx simprocs atFalse bound | return none
+    let some trueForm ← quantifiedForm? ctx simprocs atTrue bound | return none
+    let split ← mkPropExt
+      (← mkAppOptM ``Bool.forall_bool #[some (.lam name domain body info)])
+    let both ← Simp.mkCongr (← Simp.mkCongr { expr := mkConst ``And } falseForm) trueForm
+    let cases : Simp.Result :=
+      { expr := mkApp2 (mkConst ``And) atFalse atTrue, proof? := some split }
+    return some (← cases.mkEqTrans both)
+  withLocalDecl name info domain fun argument => do
+    let some inner ← quantifiedForm? ctx simprocs (body.instantiate1 argument)
+      (bound.push argument) | return none
+    -- A quantifier whose variable is gone is one simp drops.
+    unless inner.expr.containsFVar argument.fvarId! do return none
+    let proof? ← inner.proof?.mapM fun proof => do
+      mkForallCongr (← mkLambdaFVars #[argument] proof)
+    return some { expr := ← mkForallFVars #[argument] inner.expr, proof? }
+
 open Lean Elab Tactic Meta in
 /-- `facts`, followed by hypotheses in default simp and closed-literal normal forms.
     The closed-literal form retains symbolic arithmetic around evaluated literal conversions.
@@ -528,7 +589,10 @@ def normaliseStepFacts (config : TSyntax `Lean.Parser.Tactic.optConfig)
       let mut names := #[]
       for instanceProof in ← factInstances proof do
         let type ← instantiateMVars (← inferType instanceProof)
-        let (result, _) ← simp type ctx simprocs
+        let result ← match ← (if type.isForall then quantifiedForm? ctx simprocs type
+            else pure none) with
+          | some result => pure result
+          | none => pure (← simp type ctx simprocs).1
         let mut results := #[result]
         -- Literal conversions in operation facts must match the state without distributing
         -- symbolic arithmetic, such as the `toNat` of a sum, into the default simp form.
