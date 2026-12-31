@@ -154,8 +154,6 @@ internal static class MetadataValidation
             new(ReferenceEqualityComparer.Instance);
         // Selected definitions of admitted imported layouts; the ambient resolver never supplies one.
         readonly Dictionary<StructuralSignatures.Signature, TypeDefinition> imported = [];
-        readonly Dictionary<ModuleDefinition, ILookup<string, TypeDefinition>> definitions =
-            new(ReferenceEqualityComparer.Instance);
         Func<TypeReference, StructuralSignatures.Signature>? signatureOf;
         internal string Architecture => architecture;
 
@@ -185,20 +183,12 @@ internal static class MetadataValidation
         /// <summary>An imported reference replaced by its selected definition; other types unchanged.</summary>
         internal TypeReference Canonical(TypeReference type) => ImportedDefinition(type) ?? type;
 
-        ILookup<string, TypeDefinition> Definitions(ModuleDefinition owner)
-        {
-            if (definitions.TryGetValue(owner, out var known)) return known;
-            var rows = owner.GetTypes().ToLookup(type => type.FullName, StringComparer.Ordinal);
-            definitions.Add(owner, rows);
-            return rows;
-        }
-
         /// <summary>A layout named in a generated Lean table must have a unique spelling in its module.</summary>
         internal void RequireEmittableName(TypeReference type)
         {
             if (ValueTuples.Is(type) || Nullables.Is(type)) return;
             var definition = LayoutDefinition(type.GetElementType());
-            if (Definitions(definition.Module)[definition.FullName].Skip(1).Any())
+            if (NamedTypes.Of(definition.Module)[definition.FullName].Skip(1).Any())
                 throw new InvalidDataException("Ambiguous layout identity: " + LayoutEvidence.Identity(type));
         }
 
@@ -274,8 +264,7 @@ internal static class MetadataValidation
                 return external;
             }
             // A new root keeps its own recursion-depth check, even if a child was validated earlier.
-            var layout = MetadataValidation.AggregateLayout(reference, module, architecture, new LayoutWalk(Signature),
-                Definitions(module));
+            var layout = MetadataValidation.AggregateLayout(reference, module, architecture, new LayoutWalk(Signature));
             validated.Add(signature, layout);
             return layout;
         }
@@ -307,8 +296,7 @@ internal static class MetadataValidation
     {
         (reference, module) = Home(reference, module);
         var walk = new LayoutWalk(StructuralSignatures.Current.LayoutSnapshot());
-        return AggregateLayout(reference, module, architecture, walk,
-            module.GetTypes().ToLookup(type => type.FullName, StringComparer.Ordinal));
+        return AggregateLayout(reference, module, architecture, walk);
     }
 
     // A pinned referenced type is laid out from its own module's definition, never the referencing module.
@@ -350,17 +338,14 @@ internal static class MetadataValidation
     }
 
     // A child in another pinned module shares the root's active set, so a cycle through modules is rejected.
-    static AggregateInfo Nested(TypeReference type, ModuleDefinition module, string architecture,
-        LayoutWalk walk, ILookup<string, TypeDefinition> definitions)
+    static AggregateInfo Nested(TypeReference type, ModuleDefinition module, string architecture, LayoutWalk walk)
     {
         var (home, owner) = Home(type, module);
-        return owner == module ? AggregateLayout(type, module, architecture, walk, definitions)
-            : AggregateLayout(home, owner, architecture, walk,
-                owner.GetTypes().ToLookup(definition => definition.FullName, StringComparer.Ordinal));
+        return AggregateLayout(owner == module ? type : home, owner, architecture, walk);
     }
 
     static AggregateInfo AggregateLayout(TypeReference reference, ModuleDefinition module, string architecture,
-        LayoutWalk walk, ILookup<string, TypeDefinition> definitions)
+        LayoutWalk walk)
     {
         if (ValueTuples.Is(reference)) return TupleLayout(reference, module, architecture);
         if (Nullables.Is(reference))
@@ -374,7 +359,7 @@ internal static class MetadataValidation
             !type.IsValueType || !RuntimeModels.HasRuntimeValueTypeBase(type) ||
             !(type.IsExplicitLayout || type.IsSequentialLayout) || (type.HasGenericParameters && reference is not GenericInstanceType) ||
             type.ClassSize is < -1 or > 65536 || (type.IsExplicitLayout && type.ClassSize <= 0) ||
-            definitions[type.FullName].Count(other => ReferenceEquals(type, other) ||
+            NamedTypes.Of(module)[type.FullName].Count(other => ReferenceEquals(type, other) ||
                 StructuralSignatures.Current.Type(type) == StructuralSignatures.Current.Type(other)) != 1)
             throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName}");
 
@@ -392,7 +377,7 @@ internal static class MetadataValidation
             foreach (var argument in instance.GenericArguments)
             {
                 if (IsAggregate(argument, module))
-                    _ = Nested(argument, module, architecture, walk, definitions);
+                    _ = Nested(argument, module, architecture, walk);
                 else
                 {
                     RuntimeModels.ValidateTypeIdentity(argument, module, architecture);
@@ -426,7 +411,7 @@ internal static class MetadataValidation
                 ? SpanField(fieldType, module, architecture, reference, field) : null;
             if (fieldType is TypeSpecification && vectorWidth is null && !aggregate && span is null)
                 throw new InvalidDataException($"Unsupported field type: {fieldType.FullName}");
-            var nested = aggregate ? Nested(fieldType, module, architecture, walk, definitions) : null;
+            var nested = aggregate ? Nested(fieldType, module, architecture, walk) : null;
             if (nested is { Spans.Count: > 0 })
                 throw new InvalidDataException("Unsupported nested struct with span fields: " + field.FullName);
             int width = nested?.Size ?? vectorWidth ?? (span is null ? PrimitiveWidth(fieldType) : SpanFieldSize);

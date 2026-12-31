@@ -13,19 +13,8 @@ internal static class EnumTypes
     {
         readonly MetadataScope? previous = activeScope;
         internal readonly Dictionary<(TypeReference Reference, Type Descriptor), object> Descriptors = [];
-        readonly Dictionary<ModuleDefinition, ILookup<string, TypeDefinition>> namedTypes = [];
 
         internal MetadataScope() => activeScope = this;
-
-        internal IEnumerable<TypeDefinition> Namesakes(TypeDefinition type)
-        {
-            if (!namedTypes.TryGetValue(type.Module, out var names))
-            {
-                names = type.Module.GetTypes().ToLookup(candidate => candidate.FullName, StringComparer.Ordinal);
-                namedTypes.Add(type.Module, names);
-            }
-            return names[type.FullName];
-        }
 
         public void Dispose() => activeScope = previous;
     }
@@ -76,10 +65,8 @@ internal static class EnumTypes
     // Cecil's display name selects candidates. Only the physical declaring rows identify the enum.
     static bool UniqueDefinition(TypeDefinition type)
     {
-        var candidates = activeScope?.Namesakes(type) ??
-            type.Module.GetTypes().Where(other => other.FullName == type.FullName);
         bool found = false;
-        foreach (var other in candidates)
+        foreach (var other in NamedTypes.Of(type.Module)[type.FullName])
         {
             if (ReferenceEquals(other, type)) found = true;
             else if (other.MetadataToken.RID == 0 || Identity(other) == Identity(type)) return false;
