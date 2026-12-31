@@ -1315,6 +1315,14 @@ partial class Program
             extractionAudit += certificateText;
             proceeding = Pending(proceeding);
             if (proceeding.Length == 0) return;
+            void RequireUnchangedSession(string during)
+            {
+                RequireGeneratedArtifacts();
+                if (prepared.SourcesChanged)
+                    throw new InvalidOperationException("Sources changed during " + during);
+                if (checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()))
+                    throw new InvalidOperationException("Compiled artifacts changed during " + during);
+            }
             // Repeats the final comparison after code that could change what it covers. False when no request is left.
             bool RemainsUnchanged(string during)
             {
@@ -1322,11 +1330,7 @@ partial class Program
                 Recheck(proceeding);
                 proceeding = Pending(proceeding);
                 if (proceeding.Length == 0) return false;
-                RequireGeneratedArtifacts();
-                if (prepared.SourcesChanged)
-                    throw new InvalidOperationException("Sources changed during " + during);
-                if (checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()))
-                    throw new InvalidOperationException("Compiled artifacts changed during " + during);
+                RequireUnchangedSession(during);
                 return true;
             }
             Recheck(proceeding);
@@ -1447,11 +1451,22 @@ partial class Program
             // The display runs initializers of the proof's imports, so it comes after everything the reports state.
             Dictionary<int, StatementView?> views = new();
             if (viewsStatement)
+            {
                 foreach (var i in proceeding)
-                    views.Add(i, ViewStatement(ProofModule(i) + ".olean", leanPath,
-                        File.ReadAllText(Path.Combine(session, requestModules[i] + ".lean")), requests[i].Theorem));
-            // A deep request repeats the comparison below, before it publishes anything.
-            if (viewsStatement && deep is null && !RemainsUnchanged("statement display")) return;
+                {
+                    // An earlier request's display must not change what this one prints.
+                    if (i != proceeding[0]) RequireUnchangedSession("statement display");
+                    try
+                    {
+                        views[i] = ViewStatement(ProofModule(i) + ".olean", leanPath,
+                            File.ReadAllText(Path.Combine(session, requestModules[i] + ".lean")), requests[i].Theorem);
+                    }
+                    catch (Exception error) { Fail([i], error); }
+                }
+                proceeding = Pending(proceeding);
+                // A deep request repeats the comparison below, before it publishes anything.
+                if (deep is null && !RemainsUnchanged("statement display")) return;
+            }
             foreach (var i in proceeding)
             {
                 var report = reports[i];
@@ -1461,8 +1476,7 @@ partial class Program
                 File.WriteAllText(Path.Combine(receipt, "report.json"), JsonSerializer.Serialize(report, Json));
                 File.WriteAllText(Path.Combine(receipt, ProofMessagesFile),
                     JsonSerializer.Serialize(outcomes[i].Messages));
-                outcomes[i].Statement = views.GetValueOrDefault(i);
-                if (outcomes[i].Statement is { } view)
+                if (views.GetValueOrDefault(i) is { } view)
                     File.WriteAllText(Path.Combine(receipt, StatementViewFile), JsonSerializer.Serialize(view));
                 if (deep is not null)
                 {
@@ -1485,6 +1499,7 @@ partial class Program
                 if (last[locations[i]] == i)
                     File.WriteAllText(Path.Combine(outputs[i], "verified.json"),
                         JsonSerializer.Serialize(report, Json) + "\n");
+                outcomes[i].Statement = views.GetValueOrDefault(i);
                 outcomes[i].Report = report;
                 CompleteTiming(i);
             }

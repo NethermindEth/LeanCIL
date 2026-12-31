@@ -195,12 +195,12 @@ partial class Program
     /// </summary>
     StatementView? ViewStatement(string olean, string leanPath, string proofSource, string theorem)
     {
-        var directory = Directory.CreateTempSubdirectory("leancil-statement-").FullName;
         var imports = SourceImports(proofSource)
             .Concat(["Lean", "Extracted", StatementModule]).Distinct(StringComparer.Ordinal);
+        var directory = Directory.CreateTempSubdirectory("leancil-statement-").FullName;
         var source = Path.Combine(directory, "LeanCILStatement.lean");
         var result = Path.Combine(directory, StatementViewFile);
-        File.WriteAllText(source, string.Concat(imports.Select(module => "import " + module + "\n")) + $$"""
+        var program = string.Concat(imports.Select(module => "import " + module + "\n")) + $$"""
 
             open Lean Meta Elab Command
 
@@ -308,13 +308,14 @@ partial class Program
                     ("definitions", toJson (<- LeanCILStatement.definitions info.type proof))]
               IO.FS.writeFile {{LeanString(result.Replace('\\', '/'))}} result.compress
 
-            """);
+            """;
         try
         {
+            File.WriteAllText(source, program);
             var printed = Execute([LeanExecutable, source], directory, leanPath);
             return printed.Code == 0 && File.Exists(result) ? ReadStatementView(result) : null;
         }
-        finally { Directory.Delete(directory, true); }
+        finally { if (Directory.Exists(directory)) DeleteTree(directory); }
     }
 
     static StatementView? ReadStatementView(string path)
@@ -1065,9 +1066,11 @@ partial class Program
             var replays = replay.Length > 0;
             stage?.Invoke(replays ? "kernel replay" : "theorem audit");
             RequireDeepBindingStable();
-            // The display process runs the imports' initializers. Unless all imports are generated or certified,
-            // it must not overlap a check that reads compiled files.
-            var importsUserCode = support.Length > 0 || symbols || importModules.Length > 0;
+            // The display process runs the imports' initializers. It may overlap a check that reads compiled files
+            // only when no module it could import is the user's, however the proof spells its imports.
+            var importsUserCode = symbols || importModules.Length > 0 ||
+                currentModules.Any(module =>
+                    !baseModules!.TryGetValue(module.Key, out var hash) || hash != module.Value);
             var statementView = Path.Combine(fresh, StatementViewFile);
             var statementCached = proofRestored && File.Exists(statementView);
             var displays = viewsStatement && !statementCached;
