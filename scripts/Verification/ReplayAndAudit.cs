@@ -347,23 +347,25 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     {
         var entries = files.ToArray();
         var hashes = new string[entries.Length];
-        var failures = new ExceptionDispatchInfo?[entries.Length];
-        const int maximumWorkers = 4;
-        Parallel.For(0, entries.Length,
-            new ParallelOptions { MaxDegreeOfParallelism = Math.Min(maximumWorkers, Environment.ProcessorCount) },
-            index =>
-            {
-                try { hashes[index] = Sha(entries[index].Path); }
-                catch (Exception error) { failures[index] = ExceptionDispatchInfo.Capture(error); }
-            });
+        ForEachFile(entries.Length, index => hashes[index] = Sha(entries[index].Path));
         var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        for (var index = 0; index < entries.Length; index++)
-        {
-            // Preserve ordinary I/O exceptions so invalid-cache handling still applies.
-            failures[index]?.Throw();
-            result.Add(entries[index].Name, hashes[index]);
-        }
+        for (var index = 0; index < entries.Length; index++) result.Add(entries[index].Name, hashes[index]);
         return result;
+    }
+
+    /// <summary>
+    /// Runs `work` for every index below `count`, on at most one thread per processor, then rethrows the failure
+    /// of the lowest index as it was thrown: callers that treat a cache as invalid catch ordinary I/O exceptions.
+    /// </summary>
+    static void ForEachFile(int count, Action<int> work)
+    {
+        var failures = new ExceptionDispatchInfo?[count];
+        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, index =>
+        {
+            try { work(index); }
+            catch (Exception error) { failures[index] = ExceptionDispatchInfo.Capture(error); }
+        });
+        foreach (var failure in failures) failure?.Throw();
     }
 
     static string ModuleName(string artifact) => artifact.Split(".olean", 2)[0].Replace('/', '.');

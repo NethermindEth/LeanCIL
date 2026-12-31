@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -539,28 +538,15 @@ partial class Program
             if (!manifest.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(files.Keys.Where(Included))) return false;
             var entries = files.ToArray();
             var valid = new bool[entries.Length];
-            var failures = new ExceptionDispatchInfo?[entries.Length];
-            const int maximumWorkers = 4;
-            Parallel.For(0, entries.Length,
-                new ParallelOptions { MaxDegreeOfParallelism = Math.Min(maximumWorkers, Environment.ProcessorCount) },
-                index =>
-                {
-                    try
-                    {
-                        var (name, path) = entries[index];
-                        var target = Path.Combine(destination, name);
-                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        if (Included(name)) valid[index] = HashAndCopyFile(path, target, manifest[name]);
-                        else { File.Copy(path, target, true); valid[index] = true; }
-                    }
-                    catch (Exception error) { failures[index] = ExceptionDispatchInfo.Capture(error); }
-                });
-            for (var index = 0; index < entries.Length; index++)
+            ForEachFile(entries.Length, index =>
             {
-                failures[index]?.Throw();
-                if (!valid[index]) return false;
-            }
-            return files.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(
+                var (name, path) = entries[index];
+                var target = Path.Combine(destination, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (Included(name)) valid[index] = HashAndCopyFile(path, target, manifest[name]);
+                else { File.Copy(path, target, true); valid[index] = true; }
+            });
+            return valid.All(copied => copied) && files.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(
                 Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories)
                     .Select(path => Path.GetRelativePath(source, path).Replace('\\', '/')));
         }
