@@ -2339,6 +2339,28 @@ elab_rules : tactic
               lengthSimps := lengthSimps.push (mkCIdent `CIL.Safety.ArgumentView.bytes_length)
             if env.contains `CIL.Safety.sequentialWordBytes_length then
               lengthSimps := lengthSimps.push (mkCIdent `CIL.Safety.sequentialWordBytes_length)
+            -- A rule for the other form of the stored value fails only after unification has
+            -- unfolded the step, so a value stated by its constructor selects its own rules.
+            let storedName? := topScalar?.bind (·.getAppFn.constName?)
+            let rec storeAggregate (shape : Term) : TacticM Unit := do
+              let fromBytes ← `(tactic| first
+                | (refine step_stobj_of_write _ _ _ _ _ $shape
+                     (by
+                       try simp only [$[$lengthSimps:term],*, $[$facts:term],*]
+                       try dsimp only
+                       all_goals (first | rfl | assumption | decide | omega))
+                     (by solve_by_elim only [$[$facts:term],*]))
+                | refine Eq.trans (step_stobj_initialized_eq _ _ _ _ _ _ $shape _ _ _) ?_)
+              let fromSnapshot ← `(tactic|
+                refine Eq.trans (step_stobj_snapshot_eq _ _ _ _ _ _ _ $shape _ _ _) ?_)
+              let store ← if storedName? == some ``CIL.Value.snapshot then pure fromSnapshot
+                else if storedName? == some ``CIL.Value.aggregate then pure fromBytes
+                else `(tactic| first | $fromBytes:tactic | $fromSnapshot:tactic)
+              evalTactic (← `(tactic| (
+                $store:tactic
+                all_goals
+                  simp [cil_guard, cil_checked, referenceAt, checkedAt,
+                    $[$lengthSimps:term],*, $[$facts:term],*] <;> rfl)))
             -- Resolve `body.valueShape type = .aggregate width` via `ResolutionFacts.sharedShape?`
             -- (O(1) for extracted types) before falling back to local hypotheses or `rfl`.
             if isAggScalar then
@@ -2355,39 +2377,13 @@ elab_rules : tactic
                 let savedAgg ← saveState
                 try
                   let shapeTerm ← Term.exprToSyntax shapeProof
-                  evalTactic (← `(tactic| (
-                    first
-                    | (refine step_stobj_of_write _ _ _ _ _ $shapeTerm
-                         (by
-                           try simp only [$[$lengthSimps:term],*, $[$facts:term],*]
-                           try dsimp only
-                           all_goals (first | rfl | assumption | decide | omega))
-                         (by solve_by_elim only [$[$facts:term],*]))
-                    | refine Eq.trans (step_stobj_initialized_eq _ _ _ _ _ _ $shapeTerm _ _ _) ?_
-                    | refine Eq.trans (step_stobj_snapshot_eq _ _ _ _ _ _ _ $shapeTerm _ _ _) ?_
-                    all_goals
-                      simp [cil_guard, cil_checked, referenceAt, checkedAt,
-                        $[$lengthSimps:term],*, $[$facts:term],*] <;> rfl)))
+                  storeAggregate shapeTerm
                   return
                 catch _ => savedAgg.restore
             let saved ← saveState
             try
               if isAggScalar then
-                evalTactic (← `(tactic| (
-                  first
-                  | (refine step_stobj_of_write _ _ _ _ _ (by cil_value_shape)
-                       (by
-                         try simp only [$[$lengthSimps:term],*, $[$facts:term],*]
-                         try dsimp only
-                         all_goals (first | rfl | assumption | decide | omega))
-                       (by solve_by_elim only [$[$facts:term],*]))
-                  | refine Eq.trans
-                      (step_stobj_initialized_eq _ _ _ _ _ _ (by cil_value_shape) _ _ _) ?_
-                  | refine Eq.trans
-                      (step_stobj_snapshot_eq _ _ _ _ _ _ _ (by cil_value_shape) _ _ _) ?_
-                  all_goals
-                    simp [cil_guard, cil_checked, referenceAt, checkedAt,
-                      $[$lengthSimps:term],*, $[$facts:term],*] <;> rfl)))
+                storeAggregate (← `(by cil_value_shape))
               else
                 evalTactic (← `(tactic| (
                   refine Eq.trans
