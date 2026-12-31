@@ -1700,7 +1700,7 @@ private partial def checkEqBounded (lhs rhs : Expr) (depth : Nat := checkEqDefau
   let rhs := rhs.consumeMData
   if lhs == rhs then return none
   if ← withReducible (withNewMCtxDepth (isDefEq lhs rhs)) then return none
-  let boundedDefEq (l r : Expr) : MetaM Bool := do
+  let rec boundedDefEq (l r : Expr) : MetaM Bool := do
     let saved ← saveState
     tryCatchRuntimeEx
       (withTheReader Core.Context (fun ctx => { ctx with
@@ -1754,7 +1754,7 @@ private partial def checkEqBounded (lhs rhs : Expr) (depth : Nat := checkEqDefau
           if ← boundedDefEq lhsW rhsW then return none
         return some diff
   else if depth > 1 then
-    let unfoldWrapper? (e : Expr) : MetaM (Option Expr) := do
+    let rec unfoldWrapper? (e : Expr) : MetaM (Option Expr) := do
       let some c := e.getAppFn.constName? | return none
       if blockedRoots.contains c.getRoot then return none
       let env ← getEnv
@@ -2753,7 +2753,7 @@ private def chainPreconditionBelow (ctx : PreconditionMemCtx)
   if ← exprMemEq src dst then return none
   let wMem? := argumentsOf? watermark.consumeMData ``Memory.nextIdentity 1 |>.bind (·[0]?)
   -- Lazily build a `MemoryBelow watermark a b` proof for an edge whose watermark is `w`.
-  let buildEdge? (w p : Expr) : MetaM (Option Expr) := do
+  let rec buildEdge? (w p : Expr) : MetaM (Option Expr) := do
     if w == watermark then return some p
     if let (some wM, some eM) :=
         (wMem?, argumentsOf? w.consumeMData ``Memory.nextIdentity 1 |>.bind (·[0]?)) then
@@ -3102,7 +3102,7 @@ private partial def transportInputsUnderBinders
     (rewriteClosedLeaves : Expr → Array (Expr × Array Expr) → MetaM (Option (Expr × Expr)))
     (e : Expr) : MetaM (Option (Expr × Expr)) := do
   if !hasBinderCand e then return none
-  let rewriteInstBody (bodyInst : Expr) : MetaM (Option (Expr × Expr)) := do
+  let rec rewriteInstBody (bodyInst : Expr) : MetaM (Option (Expr × Expr)) := do
     let (innerLeaves, _) := collectLeaves bodyInst
     let mut bCur := bodyInst
     let mut bEq? : Option Expr := none
@@ -3674,7 +3674,7 @@ private def transportInputsCore (onlyMem? : Option Expr) (expr : Expr) :
   let sortedSrcs := rawSrcs.qsort fun a b => srcRank a < srcRank b
   let belowCacheRef ← IO.mkRef ({} : Std.HashMap Expr (Array (Expr × Expr)))
   let ltCacheRef ← IO.mkRef ({} : Std.HashMap (Expr × Expr) (Option Expr))
-  let belowFor (beforeMem : Expr) : MetaM (Array (Expr × Expr)) := do
+  let rec belowFor (beforeMem : Expr) : MetaM (Array (Expr × Expr)) := do
     if let some cached := (← belowCacheRef.get)[beforeMem]? then
       return cached
     let mut arr : Array (Expr × Expr) := #[]
@@ -3685,7 +3685,7 @@ private def transportInputsCore (onlyMem? : Option Expr) (expr : Expr) :
         arr := arr.push (src, belowProof)
     belowCacheRef.modify (·.insert beforeMem arr)
     return arr
-  let rewriteClosedLeaves (target : Expr) (leaves : Array (Expr × Array Expr)) :
+  let rec rewriteClosedLeaves (target : Expr) (leaves : Array (Expr × Array Expr)) :
       MetaM (Option (Expr × Expr)) := do
     if leaves.isEmpty then return none
     let mut rewrites : Array (Expr × Expr × Expr) := #[]
@@ -4647,12 +4647,12 @@ private def proveWordEq (ctx : PreconditionMemCtx) (lhs rhs : Expr) :
     TacticM (Option Expr) := do
   let env ← getEnv
   unless env.contains `CIL.Safety.ArgumentView.word_below do return none
-  let proveBetween (view m1 m2 off : Expr) : TacticM (Option Expr) := do
+  let rec proveBetween (view m1 m2 off : Expr) : TacticM (Option Expr) := do
     if ← exprMemEq m1 m2 then
       return some (← mkEqRefl (mkApp3 (mkConst `CIL.Safety.ArgumentView.word) view m1 off))
     let vRef := mkApp (mkConst `CIL.Safety.ArgumentView.reference) view
     let vAlloc := mkApp (mkConst ``Reference.allocation) vRef
-    let tryDir (mBefore mAfter : Expr) (flip : Bool) : TacticM (Option Expr) := do
+    let rec tryDir (mBefore mAfter : Expr) (flip : Bool) : TacticM (Option Expr) := do
       let mut triedW : Array Expr := #[]
       for (w, _, _, _) in ctx.belowEdges do
         if ← triedW.anyM fun tw => withNewMCtxDepth (isDefEq tw w) then continue
@@ -5044,7 +5044,7 @@ private def closePreconditionConjunct (mvar : MVarId)
               argumentsOf? lhs ``CIL.Safety.read 4 then
             if (← getNatValue? (← whnf alignExpr)) == some 1 then
               let widthNat? ← getNatValue? (← whnf widthExpr)
-              let tryAssignRead (readProof : Expr) : TacticM Bool := do
+              let rec tryAssignRead (readProof : Expr) : TacticM Bool := do
                 let savedR ← saveState
                 let rTy := (← instantiateMVars (← inferType readProof)).consumeMData
                 let rhsBytesR ← whnfR rhsBytes
@@ -5267,7 +5267,7 @@ private def closePreconditionConjunct (mvar : MVarId)
                     let some vwNat ← getNatValue? (← whnf vwExpr) | continue
                     unless deltaNat + 8 ≤ vwNat do continue
                     let some memPrf ← mkViewMemProof vIn viewW pos | continue
-                    let buildWordRead (callProof : Expr) : TacticM (Option Expr) := do
+                    let rec buildWordRead (callProof : Expr) : TacticM (Option Expr) := do
                       let savedW ← saveState
                       try
                         let prf ← if isExactRef && deltaNat == 0 &&
@@ -5397,7 +5397,7 @@ private def closePreconditionConjunct (mvar : MVarId)
                 return false
               -- Writable access: try direct `ValidCall` outputs and matching homes first,
               -- computing `collectMemoryContext` lazily only when unpacking/transport is needed.
-              let tryValidCalls (valids : Array (Expr × Expr)) : TacticM Bool := do
+              let rec tryValidCalls (valids : Array (Expr × Expr)) : TacticM Bool := do
                 for (vProof, outputs) in valids do
                   let (outItems, _) ← peelListPrefix outputs
                   for pos in [:outItems.size] do
@@ -5438,7 +5438,7 @@ private def closePreconditionConjunct (mvar : MVarId)
                       savedTry.restore
                     catch _ => savedTry.restore
                 return false
-              let trySliceWrite (baseRef baseWidthExpr baseAcc : Expr) : TacticM Bool := do
+              let rec trySliceWrite (baseRef baseWidthExpr baseAcc : Expr) : TacticM Bool := do
                 let some (deltaExpr, isExactRef) ← matchViewOffset baseRef ref | return false
                 let some deltaNat ← getNatValue? (← whnf deltaExpr) | return false
                 if isExactRef && (← withNewMCtxDepth (isDefEq baseWidthExpr widthExpr)) then
@@ -5799,7 +5799,7 @@ private def closeValidCallGoal (mvar : MVarId)
         catch _ => pure ()
       let transportedValidsRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr))
       let transportedIdxRef ← IO.mkRef (#[] : Array Nat)
-      let getTransportedValid (idx : Nat) : TacticM (Option (Expr × Expr × Expr)) := do
+      let rec getTransportedValid (idx : Nat) : TacticM (Option (Expr × Expr × Expr)) := do
         let (vProof, vMem, vIn, vOut) := earlierValids[idx]!
         if (← transportedIdxRef.get).contains idx then
           for tv in ← transportedValidsRef.get do
@@ -5813,7 +5813,7 @@ private def closeValidCallGoal (mvar : MVarId)
         return none
       let transportedOutValidsRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr))
       let transportedOutIdxRef ← IO.mkRef (#[] : Array Nat)
-      let getTransportedOutValid (idx : Nat) : TacticM (Option (Expr × Expr × Expr)) := do
+      let rec getTransportedOutValid (idx : Nat) : TacticM (Option (Expr × Expr × Expr)) := do
         let (vProof, vMem, _, vOut) := earlierValids[idx]!
         let nilViews := mkApp (mkConst ``List.nil [Level.zero]) (mkConst `CIL.Safety.ArgumentView)
         if (← transportedOutIdxRef.get).contains idx then
@@ -5830,7 +5830,7 @@ private def closeValidCallGoal (mvar : MVarId)
               return some entry
           catch _ => pure ()
         return none
-      let mkReadSliceWitness (rProof rRef rWidth targetRef targetWidth : Expr) :
+      let rec mkReadSliceWitness (rProof rRef rWidth targetRef targetWidth : Expr) :
           TacticM (Option Expr) := do
         let some (deltaExpr, isExactRef) ← matchViewOffset rRef targetRef | return none
         let some deltaNat ← getNatValue? (← whnf deltaExpr) | return none
@@ -5853,7 +5853,7 @@ private def closeValidCallGoal (mvar : MVarId)
                 #[formedProof, rProof, mkNatLit deltaNat, mkNatLit wNat, posPrf, inPrf]
           return some sliced
         catch _ => savedS.restore; return none
-      let mkExistsRead (readPrf : Expr) : MetaM (Option Expr) := do
+      let rec mkExistsRead (readPrf : Expr) : MetaM (Option Expr) := do
         try
           let rTy := (← instantiateMVars (← inferType readPrf)).consumeMData
           let some (_, lhs, rhs) := rTy.eq? | return none
@@ -5869,11 +5869,11 @@ private def closeValidCallGoal (mvar : MVarId)
           return some (mkApp4 (mkConst ``Exists.intro [Level.succ Level.zero])
             bytesListTy pred bytes readPrf)
         catch _ => return none
-      let findReadableWitness (item : Expr) : TacticM (Option Expr) := do
+      let rec findReadableWitness (item : Expr) : TacticM (Option Expr) := do
         let itemW ← whnf item
         let itemRefWidth? := argumentsOf? itemW `CIL.Safety.ArgumentView.mk 2
         -- 1. Direct `ValidCall` exact match.
-        let tryValidExact (valids : Array (Expr × Expr × Expr)) : TacticM (Option Expr) := do
+        let rec tryValidExact (valids : Array (Expr × Expr × Expr)) : TacticM (Option Expr) := do
           for (vDecl, vIn, _) in valids do
             let (vInItems, _) ← peelListPrefix vIn
             for pos in [:vInItems.size] do
@@ -5894,7 +5894,7 @@ private def closeValidCallGoal (mvar : MVarId)
             if let some rPrf ← mkReadSliceWitness rDecl rRef rWidth ref width then
               if let some ex ← mkExistsRead rPrf then return some ex
           -- 3. Direct `ValidCall` input view slice.
-          let tryValidSlice (valids : Array (Expr × Expr × Expr)) : TacticM (Option Expr) := do
+          let rec tryValidSlice (valids : Array (Expr × Expr × Expr)) : TacticM (Option Expr) := do
             if env.contains `CIL.Safety.ValidCall.input_snapshot then
               for (vDecl, vIn, _) in valids do
                 let (vInItems, _) ← peelListPrefix vIn
@@ -5951,7 +5951,7 @@ private def closeValidCallGoal (mvar : MVarId)
               if let some rPrf ← mkReadSliceWitness carried rRef rWidth ref width then
                 if let some ex ← mkExistsRead rPrf then return some ex
         return none
-      let mkWriteSliceWitness (aProof aRef aWidth targetRef targetWidth : Expr) :
+      let rec mkWriteSliceWitness (aProof aRef aWidth targetRef targetWidth : Expr) :
           TacticM (Option Expr) := do
         let some (deltaExpr, isExactRef) ← matchViewOffset aRef targetRef | return none
         let some deltaNat ← getNatValue? (← whnf deltaExpr) | return none
@@ -5974,10 +5974,10 @@ private def closeValidCallGoal (mvar : MVarId)
                 #[formedProof, aProof, mkNatLit deltaNat, mkNatLit wNat, posPrf, inPrf]
           return some sliced
         catch _ => savedS.restore; return none
-      let findWritableWitness (item : Expr) : TacticM (Option Expr) := do
+      let rec findWritableWitness (item : Expr) : TacticM (Option Expr) := do
         let itemW ← whnf item
         let itemRefWidth? := argumentsOf? itemW `CIL.Safety.ArgumentView.mk 2
-        let tryValidOut (valids : Array (Expr × Expr × Expr)) : TacticM (Option Expr) := do
+        let rec tryValidOut (valids : Array (Expr × Expr × Expr)) : TacticM (Option Expr) := do
           for (vDecl, _, vOut) in valids do
             let (vOutItems, _) ← peelListPrefix vOut
             for pos in [:vOutItems.size] do
@@ -6048,7 +6048,7 @@ private def closeValidCallGoal (mvar : MVarId)
               if let some hit ← tryValidOut #[tv] then return some hit
         return none
       -- Solve optional abstract tails from an existing `ValidCall` at `mem` (or transported).
-      let findTailProof (tail? : Option Expr) (isInput : Bool) :
+      let rec findTailProof (tail? : Option Expr) (isInput : Bool) :
           TacticM (Option (Expr × Expr)) := do
         let some tailExpr := tail? | return none
         let checkValid (vDecl vList : Expr) : MetaM (Option (Expr × Expr)) := do
@@ -6389,7 +6389,7 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
     let mut outFstEq? : Option (Expr × Expr) := none
     let mut outSndEq? : Option (Expr × Expr) := none
     let mut extraFacts : Array (Expr × Expr) := #[]
-    let matchOutProj? (outFVar : FVarId) (e : Expr) : MetaM (Option Nat) := do
+    let rec matchOutProj? (outFVar : FVarId) (e : Expr) : MetaM (Option Nat) := do
       let ec := e.consumeMData
       if ec == mkFVar outFVar then return some 0
       unless ec.containsFVar outFVar do return none
@@ -6514,7 +6514,7 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
     -- Fast path for standard `∃ fuel result returned, run ... = .ok (result, returned) ∧ post`
     -- contract-stepping goals: replaces `output` in `stack` and/or `afterMem` without copying
     -- the full goal into an `Eq.ndrec` motive or running `isTypeCorrect` over the full goal.
-    let tryFastRunReplace : TacticM (Option (Bool × Bool)) := do
+    let rec tryFastRunReplace : TacticM (Option (Bool × Bool)) := do
       let goal ← getMainGoal
       let target := (← instantiateMVars (← goal.getType)).consumeMData
       let some #[_, fuelLam] := argumentsOf? target ``Exists 2 | return none
@@ -6595,7 +6595,7 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
         replaceMainGoal [newGoal.mvarId!]
         return some (false, true)
       | none, none => return none
-    let replaceGoalFVar (fvar : FVarId) (rhs eqProof : Expr) : TacticM Bool := do
+    let rec replaceGoalFVar (fvar : FVarId) (rhs eqProof : Expr) : TacticM Bool := do
       let goal ← getMainGoal
       let target ← instantiateMVars (← goal.getType)
       unless target.containsFVar fvar do return false
@@ -7436,7 +7436,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
             inSnapshotMode rewritePurePost
       return
     if operation == ``CIL.Instruction.ret then
-      let stepRet (retFacts : Array Term) : TacticM Unit := do
+      let rec stepRet (retFacts : Array Term) : TacticM Unit := do
         evalTactic (← `(tactic| cil_strict cil_refine_by CIL.Safety.run_return_exists
           $methodFound $instructionFound
           (by cil_checked_step_normalized [$[$retFacts:term],*])
@@ -7483,7 +7483,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
           $methodFound $instructionFound
           (by cil_checked_step_normalized [$[$facts:term],*]) ?_
         cil_stack_cleanup)))
-    let advanceWithPostEqFallback (curFacts : Array Term) : TacticM Unit := do
+    let rec advanceWithPostEqFallback (curFacts : Array Term) : TacticM Unit := do
       let savedAdv ← saveState
       try advance curFacts
       catch err =>
@@ -8276,7 +8276,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 | _ => pure none
             | none => pure (some dst)
           | none => pure none
-      let bestBelowFor (targetMem : Expr) (allowEntrySynthesis : Bool) :
+      let rec bestBelowFor (targetMem : Expr) (allowEntrySynthesis : Bool) :
           MetaM (Option (Expr × Expr)) := do
         let mut best? : Option (Expr × Expr) := none
         let mut bestScore : Nat × Nat := (0, 0)
@@ -8349,7 +8349,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
       -- or postcondition `leaveFrame` retirement.
       let rawLeEdgesRef ← IO.mkRef
         (none : Option (Array (Expr × Expr × MetaM (Option Expr))))
-      let getRawLeEdges : MetaM (Array (Expr × Expr × MetaM (Option Expr))) := do
+      let rec getRawLeEdges : MetaM (Array (Expr × Expr × MetaM (Option Expr))) := do
         if let some cached ← rawLeEdgesRef.get then return cached
         let enterFrameGrown? (setupExpr : Expr) : MetaM (Option Expr) := do
           unless env.contains ``CIL.Safety.enterFrame_fresh do return none
@@ -8444,7 +8444,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                   catch _ => pure ()
         rawLeEdgesRef.set (some rawEdges)
         return rawEdges
-      let findNextIdentityLe (srcMem dstMem : Expr) : MetaM (Option Expr) := do
+      let rec findNextIdentityLe (srcMem dstMem : Expr) : MetaM (Option Expr) := do
         if ← exprMemEq srcMem dstMem then
           return some (← mkAppM ``Nat.le_refl #[mkApp (mkConst ``Memory.nextIdentity) srcMem])
         let rawEdges ← getRawLeEdges
@@ -8479,7 +8479,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         let some proof ← findNextIdentityLe srcMem dstMem | return none
         return some (← inferType proof, proof)
       let lastCallGrown? ← findLastCallGrown
-      let findLastCallPost : MetaM (Option (Expr × Expr)) := do
+      let rec findLastCallPost : MetaM (Option (Expr × Expr)) := do
         let some (callDecl, cTy) := newestCall? | return none
         let some #[inTy, outTy, contract, progExpr, mIdxExpr, inExpr, beforeMem, afterMem,
             outExpr] := argumentsOf? cTy ``CIL.Safety.CallResult 9 | return none
@@ -8509,7 +8509,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
       -- `frameReadback`/`frameReadback_k` derivation across single writes, multi-writes,
       -- half-stores, trailing local stores, `CallResult` outputs, `ConstructStorage` temporaries,
       -- and both snapshot and plain walks.
-      let findPostFacts :
+      let rec findPostFacts :
           TacticM (Option (Expr × Expr) × Array (Expr × Expr) × Option (Expr × Expr)) := do
         unless isPostTarget && (hasPostClauses || postHasAbstract) do return (none, #[], none)
         let ctx ← collectMemoryContext
@@ -8535,7 +8535,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         for (_, hTy, hVal) in completeHomes do
           if let some (whProof, _, lower, slots) ← writableHomesFromPair? hVal hTy none then
             writableHomeDecls := pushUniqueHome writableHomeDecls lower slots whProof
-        let proveIdFresh (callerMem callerNext idExpr : Expr) : MetaM (Option Expr) := do
+        let rec proveIdFresh (callerMem callerNext idExpr : Expr) : MetaM (Option Expr) := do
           let idN ← normalizeAlloc idExpr
           for (leL, leR, p) in leFacts do
             let sameL ← do
@@ -8594,7 +8594,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                         return some (← mkAppM ``Nat.le_trans #[grown, fresh])
                       catch _ => pure ()
           return none
-        let enterOwnedFresh? (callerMem targetOwned : Expr) : MetaM (Option Expr) := do
+        let rec enterOwnedFresh? (callerMem targetOwned : Expr) : MetaM (Option Expr) := do
           unless env.contains ``CIL.Safety.enterFrame_fresh do return none
           for (src, ef, setupExpr) in enterFrames do
             let grown? ← if ← exprMemEq src callerMem then pure (some none)
@@ -8617,7 +8617,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 return some proof
               catch _ => pure ()
           return none
-        let proveOwnedListFresh (callerMem callerNext ownedList : Expr) :
+        let rec proveOwnedListFresh (callerMem callerNext ownedList : Expr) :
             MetaM (Option Expr) := do
           let mut cur := ownedList.consumeMData
           let mut headProofs : Array (Expr × Expr) := #[]
@@ -8646,7 +8646,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         -- writes (`Confined.trans_write_fresh`), in-footprint writes
         -- (`Confined.trans_write_within`), and confined/call steps (`Confined.trans_covered`),
         -- assembling proofs only along the winning path.
-        let proveConfinedToFinal (callerMem callerNext targetFp leaveFinalMem : Expr) :
+        let rec proveConfinedToFinal (callerMem callerNext targetFp leaveFinalMem : Expr) :
             TacticM (Option Expr) := do
           let entryTy := mkApp2 (mkConst ``Prod [Level.zero, Level.zero])
             (mkConst ``Reference) (mkConst ``Nat)
@@ -8901,7 +8901,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         -- Derive all distinct readbacks for `primaryTargets` (positive reads and footprint
         -- entries) followed by any uncovered `fallbackTargets`, cleaning `Prod` and
         -- `ArgumentView` projections and transporting `@[cil_input_below]` subterms.
-        let deriveReadbacks (postMem : Expr) (leaveBelow? : Option (Expr × Expr))
+        let rec deriveReadbacks (postMem : Expr) (leaveBelow? : Option (Expr × Expr))
             (primaryTargets fallbackTargets : Array (Expr × Expr × Expr)) :
             TacticM (Array (Expr × Expr)) := do
           let refMatches (a b : Expr) : MetaM Bool := do
@@ -8930,7 +8930,8 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                   if dN + wN ≤ pw then return true
             return false
           let fuel := ctx.hyps.size + ctx.writeEdges.size
-          let tryOne (outRefRaw outWidth outAlign : Expr) : TacticM (Option (Expr × Expr)) := do
+          let rec tryOne (outRefRaw outWidth outAlign : Expr) :
+              TacticM (Option (Expr × Expr)) := do
             let outRef := cleanArgumentViewRef outRefRaw
             let rawRb? : Option Expr ← match leaveBelow? with
               | some (leaveBelow, callerNext) =>
@@ -8970,7 +8971,8 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
               derived := derived.push hit
               derivedKeys := derivedKeys.push (outRef, outWidth, outAlign)
           return derived
-        let collectFallbackTargets (postMem : Expr) : TacticM (Array (Expr × Expr × Expr)) := do
+        let rec collectFallbackTargets (postMem : Expr) :
+            TacticM (Array (Expr × Expr × Expr)) := do
           let mut fallbacks : Array (Expr × Expr × Expr) := #[]
           for (_, wDst, wRef, wBytes, _) in ctx.writeEdges do
             if ← exprMemEq wDst postMem then
@@ -8988,7 +8990,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
           let #[leaveFrameExpr, leaveFinalMem] := leaveApp.getAppArgs | continue
           let posConfined ← positiveConfinedFor postClauses leaveApp
           let mut ordered : Array (Expr × Option Expr) := #[]
-          let pushCand (arr : Array (Expr × Option Expr)) (c : Expr) (fp? : Option Expr) :
+          let rec pushCand (arr : Array (Expr × Option Expr)) (c : Expr) (fp? : Option Expr) :
               MetaM (Array (Expr × Option Expr)) := do
             for (prevC, prevFp?) in arr do
               if ← exprMemEq prevC c then
@@ -9094,7 +9096,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         --    `bitwise_vector_leaf`, `sub_borrow`, or frameless forwarding variants).
         if positiveLeaves.isEmpty then
           let mut framelessCands : Array (Expr × Expr × Option Expr) := #[]
-          let pushFrameless (arr : Array (Expr × Expr × Option Expr))
+          let rec pushFrameless (arr : Array (Expr × Expr × Option Expr))
               (postM callerM : Expr) (fp? : Option Expr) :
               MetaM (Array (Expr × Expr × Option Expr)) := do
             for (pm, cm, pfp?) in arr do
@@ -9483,7 +9485,7 @@ private def cilContractCallElab (holds input : Term) (site? : Option Ident)
     (facts : Array Term) : TacticM Unit := do
   evalTactic (← `(tactic| try apply CIL.Safety.WP.adequate.mpr))
   foldActiveRunPc
-  let tryCall (stepFacts : Array Term) : TacticM Unit := do
+  let rec tryCall (stepFacts : Array Term) : TacticM Unit := do
     match site? with
     | none =>
       evalTactic (← `(tactic| (
@@ -9498,7 +9500,7 @@ private def cilContractCallElab (holds input : Term) (site? : Option Ident)
           (by cil_lookup [$[$stepFacts:term],*]) $(Lean.mkIdent (site.getId ++ `call))
           (by cil_checked_step [$[$stepFacts:term],*]) (by rfl) ?precondition ?_
         cil_name_obligations $holds)))
-  let clearStaleCallAliases (g : MVarId) : MetaM MVarId := do
+  let rec clearStaleCallAliases (g : MVarId) : MetaM MVarId := do
     let mut cur := g
     for aliasName in #[`lastCallPost, `lastCallGrown, `lastCallHomes,
         `lastCallBelow, `lastCall] do
@@ -9507,7 +9509,7 @@ private def cilContractCallElab (holds input : Term) (site? : Option Ident)
         | some d => if isWalkTailAlias d then cur.tryClear d.fvarId else pure cur
         | none => pure cur
     return cur
-  let dischargeAfterCall (stepFacts : Array Term) : TacticM Unit := do
+  let rec dischargeAfterCall (stepFacts : Array Term) : TacticM Unit := do
     let permitted :: rest ← getGoals | return
     let remainingPre ← dischargePreconditionGoal permitted none stepFacts
     let rest' ← match rest with
@@ -9901,7 +9903,7 @@ open Lean Elab Tactic Meta in
     (for non-`HAppend` consumer `numberBytes` wrappers) closes the equality. -/
 private def tryMatchTiledNumberBytes? (actualBytes expectedBytes : Expr) :
     TacticM (Option Expr) := do
-  let boundedDefEqPost (l r : Expr) : MetaM Bool := do
+  let rec boundedDefEqPost (l r : Expr) : MetaM Bool := do
     let savedDef ← saveState
     tryCatchRuntimeEx
       (withTheReader Core.Context
@@ -10010,7 +10012,7 @@ private partial def tryCloseReturnPostTerm (readbacks : Array (Expr × Expr)) (t
   let t := (← instantiateMVars target).consumeMData
   if t.isConstOf ``True then
     return some (mkConst ``True.intro)
-  let boundedDefEqPost (l r : Expr) : MetaM Bool := do
+  let rec boundedDefEqPost (l r : Expr) : MetaM Bool := do
     let savedDef ← saveState
     tryCatchRuntimeEx
       (withTheReader Core.Context

@@ -1422,7 +1422,7 @@ def resolveStaticSite? (body pc : Expr) : TacticM (Option (Expr × Expr)) := wit
     let bodyC := body.consumeMData
     let bodyHead := bodyC.getAppFn
     let bodyArgs := bodyC.getAppArgs
-    let tryStaticThm (thmName : Name) (lvls : List Level) (appArgs : Array Expr) :
+    let rec tryStaticThm (thmName : Name) (lvls : List Level) (appArgs : Array Expr) :
         MetaM (Option (Expr × Expr)) := do
       if !env.contains thmName then return none
       let candidate := mkAppN (mkConst thmName lvls) appArgs
@@ -1847,7 +1847,7 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
           let env ← getEnv
           let bodyHead := bodyC.getAppFn
           let bodyArgs := bodyC.getAppArgs
-          let tryLinkThm (thmName : Name) (lvls : List Level) (appArgs : Array Expr) :
+          let rec tryLinkThm (thmName : Name) (lvls : List Level) (appArgs : Array Expr) :
               MetaM (Option (Expr × Expr)) := do
             if !env.contains thmName then return none
             let candidate := mkAppN (mkConst thmName lvls) appArgs
@@ -1984,7 +1984,7 @@ private def tryFoldedFrameLocalStep (step : Expr) (facts : Array Term) : TacticM
   let optSlotTy := mkApp (mkConst ``Option [Level.zero]) (mkConst ``LocalSlot)
   let someSlot := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``LocalSlot) slot
   let reflAtSlot := mkApp2 (mkConst ``Eq.refl [Level.succ Level.zero]) optSlotTy someSlot
-  let finishWith (stepEq : Expr) : TacticM Bool := do
+  let rec finishWith (stepEq : Expr) : TacticM Bool := do
     let combined ← match homeBridge? with
       | some bridge => mkEqTrans bridge stepEq
       | none => pure stepEq
@@ -2863,7 +2863,7 @@ def prepareOperationFacts (facts : Array Term) : TacticM (Array Term) := withMai
     return answer
   -- `mkAppM` leaves an auto-parameter as a premise of the derived fact, so each width side
   -- condition is decided here; a premise left in place blocks the step the fact states.
-  let narrowStores (width : Nat) (kind : Name) (written : Expr) :
+  let rec narrowStores (width : Nat) (kind : Name) (written : Expr) :
       MetaM (Array (Name × Array Expr)) := do
     let byteWidth := mkNatLit width
     let scalarWidth ← mkDecideProof (mkOr (← mkEq byteWidth (mkNatLit 1))
@@ -3243,7 +3243,7 @@ private def cilRememberOutputFacts (call : Term) : TacticM Unit := withMainConte
           try formedCur? := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proof])
           catch _ => pure ()
         if let some formedCur := formedCur? then
-          let chainAt (prevMem dst : Expr) : MetaM (Option Expr) := do
+          let rec chainAt (prevMem dst : Expr) : MetaM (Option Expr) := do
             let wm := mkApp (mkConst ``Memory.nextIdentity) prevMem
             let mut matching : Array (Expr × Expr × Expr) := #[]
             for (w, a, b, p) in belowEdges do
@@ -5059,7 +5059,7 @@ private def sliceLoadCallSpec? (program methodIdx instruction opcode : Expr)
   let some (_, _, modelRhs) := (← instantiateMVars (← inferType modelFact)).eq? | return none
   let some #[_, modelVal] := argumentsOf? (← whnf modelRhs) ``Option.some 2 | return none
   let modelW ← whnf modelVal
-  let decodeTransferKind (kindExpr : Expr) : MetaM (Option (Nat × Bool × Bool)) := do
+  let rec decodeTransferKind (kindExpr : Expr) : MetaM (Option (Nat × Bool × Bool)) := do
     match (← whnf kindExpr).getAppFnArgs with
     | (``CIL.TransferKind.scalar, #[wExpr, sExpr]) =>
       let some w ← getNatValue? (← whnf wExpr) | return none
@@ -5282,7 +5282,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
   -- Emit `loadValue` or `loadSnapshot` (plus `add` for `ldfld` / offset vector loads) from a
   -- candidate read at `memory`, building kernel terms directly when bounds are concrete so large
   -- `ValidCall` / `read` proofs never round-trip through syntax or `omega`.
-  let emitLoadFromRead (formedExpr? : Option Expr) (readProofExpr baseRef : Expr)
+  let rec emitLoadFromRead (formedExpr? : Option Expr) (readProofExpr baseRef : Expr)
       (fullWidth : Nat) : TacticM (Option (Array Term)) := do
     let some deltaExpr ← cilMatchOutputReference baseRef reference | return none
     let some deltaNat ← getNatValue? (← whnf deltaExpr) | return none
@@ -5371,9 +5371,9 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
         outFacts := outFacts.push addName
       -- Emit the `memoryInstruction (.marshalRead kind false)` step fact from a validated byte
       -- span once a `loadValue` or `loadSnapshot` fact is in scope.
-      let emitMarshalStep (viewExpr : Expr) (loadTransferTerm : Term)
+      let rec emitMarshalStep (viewExpr : Expr) (loadTransferTerm : Term)
           (curFacts : Array Term) : TacticM (Array Term) := do
-        let matchSpanValid (proof rawTy : Expr) : MetaM (Option Expr) := do
+        let rec matchSpanValid (proof rawTy : Expr) : MetaM (Option Expr) := do
           let mut work : Array (Expr × Expr) := #[(proof, rawTy)]
           while !work.isEmpty do
             let (p, t) := work.back!
@@ -5613,7 +5613,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
   let context ← getLCtx
   -- Unpack `And` (via an explicit worklist) and `CallResult` (`framed` + `post`) once for read
   -- transport.
-  let collectHyps (rootProof rootType : Expr) (acc : Array (Expr × Expr)) :
+  let rec collectHyps (rootProof rootType : Expr) (acc : Array (Expr × Expr)) :
       MetaM (Array (Expr × Expr)) := do
     let mut acc := acc
     let mut work : Array (Expr × Expr × Nat) := #[(rootProof, rootType, 3)]
@@ -5970,7 +5970,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
   let findFormedAt (m : Expr) : MetaM (Option Expr) := lookupFormed formedMap formedExtra m
   -- Helpers to prove allocation bounds and interval disjointness for read transport.
   let chainNextLe := chainNextIdentityLe nextLeEdges
-  let proveBoundLt (alloc watermark : Expr) (curRead? : Option (Expr × Expr)) :
+  let rec proveBoundLt (alloc watermark : Expr) (curRead? : Option (Expr × Expr)) :
       TacticM (Option Expr) := do
     let aN ← normAlloc alloc
     let mut bounds : Array (Expr × Expr) := #[]
@@ -6017,7 +6017,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
           if let some leP ← chainNextLe srcMem wMem then
             return some (← mkAppM ``Nat.lt_of_lt_of_le #[lp, leP])
     return none
-  let proveAllocNeLocal (a1 a2 : Expr) : TacticM (Option Expr) := do
+  let rec proveAllocNeLocal (a1 a2 : Expr) : TacticM (Option Expr) := do
     let a1 ← normAlloc a1
     let a2 ← normAlloc a2
     for (l, r, p) in allocNeHyps do
@@ -6078,7 +6078,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
         if let some ltP ← proveBoundLt a2 w none then
           return some (← mkAppM ``Nat.ne_of_gt #[← mkAppM ``Nat.lt_of_lt_of_le #[ltP, leP]])
     return none
-  let proveDisjoint (r1 w1 r2 w2 : Expr) (targetTy : Expr) : TacticM (Option Expr) := do
+  let rec proveDisjoint (r1 w1 r2 w2 : Expr) (targetTy : Expr) : TacticM (Option Expr) := do
     let a1 := mkApp (mkConst ``Reference.allocation) r1
     let a2 := mkApp (mkConst ``Reference.allocation) r2
     if let some neP ← proveAllocNeLocal a1 a2 then
@@ -6125,7 +6125,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
     return none
   -- Transport reads from earlier memories along mixed `Memory` equalities, `MemoryBelow`,
   -- disjoint `write`, and `Confined` edges.
-  let transportReads (source : Array (Expr × Expr × Expr × Nat)) :
+  let rec transportReads (source : Array (Expr × Expr × Expr × Nat)) :
       TacticM (Array (Expr × Expr × Nat)) := do
     let mut out : Array (Expr × Expr × Nat) := #[]
     for (rProof, rMem, baseRef, fullWidth) in source do
@@ -6371,11 +6371,11 @@ private def cilPrepareCallWrite (program methodIdx instruction opcode memory : E
             let bridgeIdent ← introExpr `bigMulStep bridgeExpr
             return facts ++ #[addressed, written, bridgeIdent]
         catch _ => saved.restore
-  let findDirectAccess : MetaM (Option Expr) := do
+  let rec findDirectAccess : MetaM (Option Expr) := do
     let lctx ← getLCtx
     let slotTy := mkConst ``CIL.Safety.LocalSlot
     let optSlotTy := mkApp (mkConst ``Option [Level.zero]) slotTy
-    let tryWritableHomes (whProof whSlots : Expr) : MetaM (Option Expr) := do
+    let rec tryWritableHomes (whProof whSlots : Expr) : MetaM (Option Expr) := do
       for (pos, slot) in ← (try listEntries whSlots catch _ => pure #[]) do
         if let some #[kExpr, hRef] :=
             argumentsOf? (← whnfR slot) ``CIL.Safety.LocalSlot.bytes 2 then
