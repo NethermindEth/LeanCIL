@@ -160,7 +160,9 @@ suite on ARM64 SHA3 hosts.
   request to write the files, or give the rejection, that it gives alone, in both orders, around a
   rejected request and across two assemblies. It also covers readonly statics whose initializer calls a
   generic method: a value computed for one request must reach neither a later request nor a later entry
-  of a `leancil blockers` report.
+  of a `leancil blockers` report. Requests on one assembly with no reference, one, two in either order
+  and one with other bytes must each use exactly their own, a `check` whose recorded reference hash is
+  wrong must fail after one that matched, and a reference replaced while the batch runs must reject it.
   Long-form argument fixtures use a separate batch after writing their modified assembly.
   Expected extraction failures run separately because a batch stops at its first failure.
 - `PrimitiveArrays`, `LayoutEvidence`, `ParameterEvidence`, `GenericEvidence` and

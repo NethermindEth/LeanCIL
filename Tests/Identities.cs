@@ -716,6 +716,7 @@ static void CheckAssemblyCache()
     CheckAppearingSidecar();
     CheckBatchIsolation();
     CheckStaticValueIsolation();
+    CheckReferenceIsolation();
 
     byte[] Create(int keyBytes, string name)
     {
@@ -952,18 +953,77 @@ static void CheckStaticValueIsolation()
         "admission entry");
 }
 
+// A batch keeps the modules of its last request, which the next one may use only for the same references in the same
+// order and with the recorded bytes.
+static void CheckReferenceIsolation()
+{
+    var fixture = new MultiAssemblyFixture("ReferenceIsolation");
+    string Library(string name, int factor) => fixture.Build(name, "ReferenceIsolation.Library",
+        "public static class Library { public static uint Scale(uint value) => value * " + factor + "; }");
+    var library = Library("Library", 3);
+    var changed = Library("Changed", 5);
+    var other = fixture.Build("Other", "ReferenceIsolation.Other", "public static class Other { }");
+    var application = fixture.Build("Application", "ReferenceIsolation.Application", """
+        public static class Application
+        {
+            public static uint Local(uint value) => value + 1;
+            public static uint Calls(uint value) => Library.Scale(value) + 1;
+        }
+        """, references: """<ProjectReference Include="../Library/Library.csproj" />""");
+    string[] Extract(string method, params string[] references) => ["extract", application, "Application::" + method +
+        "(uint)", fixture.Artifact("output"), "scalar", .. references.SelectMany(MultiAssemblyFixture.Reference)];
+
+    var recorded = fixture.Artifact("recorded");
+    var misrecorded = fixture.Artifact("misrecorded");
+    foreach (var output in new[] { recorded, misrecorded })
+    {
+        var request = Extract("Calls", library);
+        request[3] = output;
+        Extractor.RunQuietly(request);
+    }
+    var identityPath = Path.Combine(misrecorded, "identity.json");
+    File.WriteAllText(identityPath, File.ReadAllText(identityPath)
+        .Replace(Sha(library), new string('0', 64), StringComparison.Ordinal));
+
+    var unreferenced = Extract("Calls");
+    string[] mismatched = ["check", misrecorded];
+    RequireIsolated([Extract("Local"), Extract("Local", library), Extract("Local"),
+        Extract("Calls", library), unreferenced, Extract("Calls", changed), Extract("Calls", library),
+        Extract("Calls", library, other), Extract("Calls", other, library), Extract("Calls", library),
+        ["check", recorded], mismatched, Extract("Calls", library)], unreferenced, mismatched);
+
+    // A batch reads each file once, so replaced bytes must reject it rather than reach some of its requests.
+    using (var batch = new Extractor.ExtractionBatch())
+    {
+        Extractor.RunQuietly(Extract("Calls", library), batch);
+        File.Copy(changed, library, overwrite: true);
+        Extractor.RunQuietly(Extract("Calls", library), batch);
+        var rejected = false;
+        try { batch.RequireUnchanged(); }
+        catch (InvalidDataException error)
+        {
+            rejected = error.Message.Contains(Path.GetFileName(library), StringComparison.Ordinal);
+        }
+        if (!rejected)
+            throw new InvalidOperationException("A batch completed although a referenced assembly was replaced");
+    }
+    RequireIsolated([Extract("Calls", library), Extract("Calls", changed)]);
+    Console.WriteLine("PASS batch requests use exactly their own references, in order and with the recorded bytes");
+}
+
 // Every batch request must give the files, or the rejection, that it gives alone, whichever requests ran before it.
 static void RequireIsolated(string[][] requests, params string[][] rejected)
 {
     static string Outcome(string[] request, Extractor.ExtractionBatch? batch)
     {
-        var output = request[3];
+        var output = request[0] == "extract" ? request[3] : null;
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
         try { Extractor.RunQuietly(request, batch); }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException)
         {
             return "rejected: " + error.Message;
         }
+        if (output is null) return "accepted";
         return string.Join('\n', Directory.GetFiles(output).Order(StringComparer.Ordinal).Select(path =>
             Path.GetFileName(path) + " " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))));
     }
