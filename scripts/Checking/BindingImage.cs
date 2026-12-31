@@ -43,8 +43,12 @@ static class BindingImage
             var first = page * PageBytes;
             var present = Math.Min(file.Length - first, PageBytes);
             var chunks = (present + ChunkBytes - 1) / ChunkBytes;
-            var bytes = new byte[chunks * ChunkBytes];
-            file.AsSpan(first, present).CopyTo(bytes);
+            var bytes = file.AsSpan(first, present);
+            if (present % ChunkBytes != 0)
+            {
+                bytes = new byte[chunks * ChunkBytes];
+                file.AsSpan(first, present).CopyTo(bytes);
+            }
             text.Append(CultureInfo.InvariantCulture, $"def page{page} : StrictBinding.ImagePage := ⟨{chunks}, ");
             NumeralCode.Append(text, bytes);
             text.Append("⟩\n\n");
@@ -199,18 +203,22 @@ static class NumeralCode
     internal const int LiteralBytes = 256;
 
     /// <summary>Appends the code of <paramref name="data"/>.</summary>
-    internal static void Append(StringBuilder text, ReadOnlySpan<byte> data)
+    internal static void Append(StringBuilder text, ReadOnlySpan<byte> data) =>
+        Append(text, data, new char[2 * Math.Min(data.Length, LiteralBytes)]);
+
+    static void Append(StringBuilder text, ReadOnlySpan<byte> data, char[] digits)
     {
         if (data.Length <= LiteralBytes)
         {
-            text.Append("0x").Append(Convert.ToHexString(data));
+            Convert.TryToHexString(data, digits, out var written);
+            text.Append("0x").Append(digits, 0, written);
             return;
         }
         var highBytes = (data.Length + LiteralBytes - 1) / LiteralBytes / 2 * LiteralBytes;
         text.Append("(Nat.lor (Nat.shiftLeft ");
-        Append(text, data[..highBytes]);
+        Append(text, data[..highBytes], digits);
         text.Append(CultureInfo.InvariantCulture, $" {8 * (data.Length - highBytes)}) ");
-        Append(text, data[highBytes..]);
+        Append(text, data[highBytes..], digits);
         text.Append(')');
     }
 }
