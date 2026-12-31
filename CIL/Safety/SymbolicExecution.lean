@@ -17,6 +17,7 @@ import CIL.Safety.LoopFacts
 import CIL.TermAccess
 import CIL.Safety.NormalNodes
 import CIL.Safety.ActivationMemory
+import CIL.Safety.StaticReferences
 
 /-!
 # Checked symbolic execution

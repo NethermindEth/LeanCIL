@@ -1,5 +1,5 @@
 import CIL.Safety.AccessRequirements
-import CIL.Safety.StaticReferences
+import CIL.Safety.StaticMemoryLemmas
 
 /-!
 # Access checks and their slices
