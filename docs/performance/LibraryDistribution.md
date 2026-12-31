@@ -11,9 +11,13 @@ runs may donate a library and which artifact a suite job takes.
 ## Format
 
 CI uploads the complete certified library as one `certified-library.tar.zst` file with artifact
-compression disabled. The packer uses the SDK's `ZstandardStream` at level 4 to write one frame
-with a checksum. The PAX tar contains every regular file, including the hidden `.lake` tree. Each hard
-link has independent file contents. Unix permission bits are stored and restored.
+compression disabled. The PAX tar contains every regular file, including the hidden `.lake` tree. Each
+hard link has independent file contents. Unix permission bits are stored and restored.
+
+`scripts/CI/ParallelZstandardStream.cs` cuts the tar into 16 MiB pieces and uses the SDK's
+`ZstandardEncoder` at level 3 to compress each piece into a frame with its own checksum. It compresses
+one frame per processor at a time, up to eight. Any Zstandard decoder reads the consecutive frames as
+one stream.
 
 The producer prints the archive SHA256 in its job log, where
 [donor selection](../CI.md#donors) reads it with the manifest digest.
@@ -21,7 +25,8 @@ The producer prints the archive SHA256 in its job log, where
 1. Restore checks the archive digest before decompression.
 2. Extraction rejects traversal paths, links, special entries and duplicate paths.
 3. After `TarReader` recognises the end marker, the reader requires a full zero block. It
-   accepts whole zero blocks of record padding and rejects bytes after the compressed frame.
+   accepts whole zero blocks of record padding and rejects any other data after them. An archive
+   without its last frame has no complete end marker and is rejected.
 4. Restore checks the manifest digest before publishing the directory.
 
 The library's source, toolchain and file-hash checks run afterward, followed by kernel replay
@@ -124,13 +129,18 @@ Replace `dotnet run --file scripts/LibraryArchive.cs -c Release --` above with
 `dotnet artifacts/archive-driver/LibraryArchive.dll`. Time each process and record its peak
 working set. This includes startup and hashing and excludes compilation and network transfer.
 
-One Windows x64 run with .NET 11 packed 4,063 files totalling 1,559,092,169 bytes from a
-Linux CI library into 393,669,816 bytes.
+Packing time and memory depend on the number of processors. To measure with four, as on a hosted
+runner, start the process with `taskset -c 0-3` on Linux or `start /affinity F` in a Windows
+command prompt.
+
+On a busy Windows x64 development machine with .NET 11 and four logical processors, a library of
+4,458 files totalling 1,560,334,452 bytes packed into 395,293,483 bytes. The table gives medians of
+five packing and ten restoring processes.
 
 | Operation | Elapsed | Peak working set |
 | --- | ---: | ---: |
-| Pack | 9.104 s | 47.6 MiB |
-| Restore | 4.865 s | 54.1 MiB |
+| Pack | 3.5 s | 133.1 MiB |
+| Restore | 4.6 s | 55.6 MiB |
 
 Compare the SHA256 of every restored file with its source and check permissions on Unix.
 
@@ -142,9 +152,9 @@ dotnet run --file scripts/TestLibraryArchive.cs -c Release
 
 The tests cover complete payloads, hidden files, executable permissions, hard-link contents,
 source symlink rejection, an archive inside the library or reached through a link into it,
-missing and wrong digests, truncated frames, extra data, malformed tar endings, raw-directory
-artifacts, traversal, tar links and devices, and duplicate entries. Each unsafe tar has a valid
-manifest and must fail for its specific entry. The Linux tests use the cache's hard-link helper
+missing and wrong digests, missing, truncated and corrupted frames, extra data, malformed tar
+endings, raw-directory artifacts, traversal, tar links and devices, and duplicate entries. Each
+unsafe tar has a valid manifest and must fail for its specific entry. The Linux tests use the cache's hard-link helper
 and reject source symlinks. The archive through a link tries a junction first on Windows and
 reports a skipped junction before trying a directory symlink if that fails. It prints SKIP
 where the filesystem cannot create either link.

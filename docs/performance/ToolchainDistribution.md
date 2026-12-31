@@ -13,10 +13,11 @@ The producer archives elan's launchers and settings and the full installation se
 and contain an executable `bin/leanchecker`. The runner does not need a separate compressor
 or archive utility.
 
-`scripts/CI/ToolchainArchive.cs` streams a PAX tar into one Zstandard frame at level 4 with
-a checksum. The upload action disables additional ZIP compression. The tar retains executable
-permissions and relative symbolic links. On Linux, the packer uses the device and inode from
-the OS's `statx` API to preserve hard links between launchers.
+`scripts/CI/ToolchainArchive.cs` streams a PAX tar into the same consecutive Zstandard frames as
+[the library archive](LibraryDistribution.md#format), each with a checksum. The upload action
+disables additional ZIP compression. The tar retains executable permissions and relative symbolic
+links. On Linux, the packer uses the device and inode from the OS's `statx` API to preserve hard
+links between launchers.
 
 The producer records SHA256 digests for both the compressed bytes and the checkout's
 `lean-toolchain`. Each worker compares both before extraction, uses a fresh staging directory,
@@ -38,13 +39,15 @@ directory. It packs and restores the supplied files without launching them. It p
 bytes, elapsed time for each operation and the peak working set of the measuring process.
 The figures include hashing and exclude compilation and network transfer.
 
-These individual runs used the Linux x64 Lean 4.35.0 installation and .NET SDK 11.0.100 on
-a busy development machine. The Linux run used the WSL Ubuntu filesystem.
+These medians of three runs used the Linux x64 Lean 4.35.0 installation with seven launchers and
+.NET SDK 11.0.100 on a busy development machine, with the process
+[restricted to four logical processors](LibraryDistribution.md#measuring). The Linux runs used a
+self-contained build of the command and the WSL Ubuntu filesystem.
 
 | Measurement host | Archive bytes | Pack | Restore | Peak working set |
 | --- | ---: | ---: | ---: | ---: |
-| Linux x64 | 768,760,453 | 16.92 s | 12.61 s | 71.0 MiB |
-| Windows x64 | 768,753,061 | 11.49 s | 14.59 s | 58.8 MiB |
+| Linux x64 | 770,895,199 | 3.05 s | 11.15 s | 165.6 MiB |
+| Windows x64 | 799,816,637 | 7.72 s | 20.08 s | 147.8 MiB |
 
-The Windows measurement writes each launcher as a separate file. Use a Linux host to measure
-the production hard links and file modes.
+The Windows measurement writes each launcher as a separate file, which makes its archive larger.
+Use a Linux host to measure the production hard links and file modes.

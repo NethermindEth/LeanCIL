@@ -68,8 +68,7 @@ static partial class CertifiedLibraryArchive
 
     static void WriteArchive(string source, Stream output)
     {
-        var options = new ZstandardCompressionOptions { Quality = 4, AppendChecksum = true };
-        using var compressed = new ZstandardStream(output, options, leaveOpen: true);
+        using var compressed = new ParallelZstandardStream(output);
         using var writer = new TarWriter(compressed, TarEntryFormat.Pax, leaveOpen: true);
         foreach (var path in Files(source))
         {

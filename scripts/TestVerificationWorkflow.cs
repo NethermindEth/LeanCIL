@@ -136,6 +136,76 @@ void Coverage()
     Require(File.ReadAllText(output) == "compiler\n```text\ndiff\n```\n", "Incomplete coverage summary");
 }
 
+/// <summary>The lines of a literal YAML block: those after its header that keep the block's indentation.</summary>
+static string Block(string yaml, string header, string indent) => string.Join('\n', yaml.Split(header)[1].Split('\n')
+    .TakeWhile(line => line.StartsWith(indent, StringComparison.Ordinal)).Select(line => line[indent.Length..]));
+
+// Runs the workflow's own step text with a stand-in for dotnet, so no check is built.
+void HelperChecks()
+{
+    if (!OperatingSystem.IsLinux())
+    {
+        Console.WriteLine("SKIP concurrent helper checks: the steps use the Linux runner's xargs and flock");
+        return;
+    }
+    var workflow = File.ReadAllText(".github/workflows/verification.yml").ReplaceLineEndings("\n");
+    var tools = Directory.CreateDirectory(Path.Combine(root, "stand-in")).FullName;
+    void StandIn(string name, string body)
+    {
+        var path = Path.Combine(tools, name);
+        File.WriteAllText(path, "#!/bin/sh\n" + body);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+    }
+    // With a processor for every check, none would be waiting to start when one fails.
+    StandIn("nproc", "echo 2\n");
+    // Concurrent writes longer than a pipe buffer interleave unless the reports exclude each other.
+    const int lines = 20_000;
+    StandIn("dotnet",
+        $"echo \"$*\"\nseq {lines}\necho error >&2\n[ \"dotnet $*\" != \"$FAILING\" ] || exit 255\n");
+    var printed = string.Concat(Enumerable.Range(1, lines).Select(line => line + "\n")) + "error\n";
+    string Report(string command, int status) =>
+        $"::group::{command}: exit status {status}\n{command["dotnet ".Length..]}\n{printed}::endgroup::\n";
+    var environment = new Dictionary<string, string>
+    {
+        ["PATH"] = tools + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
+        ["RUNNER_TEMP"] = root,
+        ["REPORT"] = Block(workflow, "          REPORT: |\n", "            ")
+    };
+    var step = Path.Combine(root, "helper step");
+    (int Code, string Output) Run(string failing)
+    {
+        var start = new ProcessStartInfo("bash") { RedirectStandardOutput = true, ArgumentList = { "-e", step } };
+        foreach (var item in environment) start.Environment[item.Key] = item.Value;
+        start.Environment["FAILING"] = failing;
+        using var process = Process.Start(start) ?? throw new IOException("Could not start bash.");
+        var text = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, text);
+    }
+    var select = workflow[workflow.IndexOf("- name: Test verification helpers", StringComparison.Ordinal)..];
+    foreach (var (text, header) in new[] { (select, "run: |\n"), (workflow, "run: &suite-helper-checks |\n") })
+    {
+        var script = Block(text, header, "          ");
+        File.WriteAllText(step, script);
+        static string[] Commands(string text) => [.. text.Split('\n')
+            .Where(line => line.Contains("dotnet run ", StringComparison.Ordinal))
+            .Select(line => line[line.IndexOf("dotnet ", StringComparison.Ordinal)..].TrimEnd('\''))];
+        var commands = Commands(script);
+        var alone = Commands(script[..script.IndexOf("xargs ", StringComparison.Ordinal)]);
+        Require(commands.Length > 1 && !commands.Except(alone).Contains("dotnet run --file Tests/BatchInputs.cs"),
+            "A check that edits the checkout runs beside checks that read it");
+        foreach (var failing in commands.Prepend(""))
+        {
+            var reports = commands.Where(command => !alone.Contains(failing) || command == failing)
+                .Select(command => Report(command, command == failing ? 255 : 0)).ToArray();
+            var (code, output) = Run(failing);
+            Require((code == 0) == (failing.Length == 0), "Wrong step result when this check fails: " + failing);
+            Require(output.Length == reports.Sum(report => report.Length) && reports.All(output.Contains),
+                "Missing or interleaved check output when this check fails: " + failing);
+        }
+    }
+}
+
 // These checks run before checkout and must work with the runner's extensionless temporary files.
 void Bootstrap()
 {
@@ -149,8 +219,6 @@ void Bootstrap()
     Require(identity >= 0 && identity < workflow.IndexOf("uses: actions/checkout@", StringComparison.Ordinal) &&
         workflow.Split("      - *identity\n      - *verifier").Length == 3 &&
         workflow.Contains("if: needs.plan.result != 'success'"), "Missing check before checkout");
-    string ProgramText(string yaml, string indent) => string.Join('\n', yaml.Split("run: |\n")[1].Split('\n')
-        .TakeWhile(line => line.StartsWith(indent, StringComparison.Ordinal)).Select(line => line[indent.Length..]));
     const string launcher = "shell: dotnet run --file \"{0}\"";
     const string location = "working-directory: ${{ runner.temp }}";
     Require(workflow.Split(launcher + "\n        " + location).Length == 3 &&
@@ -183,7 +251,7 @@ void Bootstrap()
         Require(failure is null ? process.ExitCode == 0 : process.ExitCode != 0 && message.Contains(failure),
             label + ": " + message);
     }
-    File.WriteAllText(script, ProgramText(workflow[identity..], "          "));
+    File.WriteAllText(script, Block(workflow[identity..], "run: |\n", "          "));
     Run("complete library");
     foreach (var (key, value) in new[] { ("SOURCE", ""), ("REVISION", sha + "\n"), ("ID", "01"),
         ("RUN", ""), ("MANIFEST", digest.ToUpperInvariant()), ("ARCHIVE", digest + "\n") })
@@ -195,7 +263,7 @@ void Bootstrap()
     }
     foreach (var key in new[] { "ID", "RUN", "MANIFEST", "ARCHIVE" }) environment[key] = "";
     Run("no donated library");
-    File.WriteAllText(script, ProgramText(setup, "        "));
+    File.WriteAllText(script, Block(setup, "run: |\n", "        "));
     environment["GITHUB_ACTION_PATH"] = Path.GetFullPath(".github/actions/setup");
     environment["GITHUB_OUTPUT"] = output;
     environment["GITHUB_ENV"] = Path.Combine(root, "environment");
@@ -224,6 +292,7 @@ try
     Fixtures(true);
     Extractors();
     Coverage();
+    HelperChecks();
     Bootstrap();
     Console.WriteLine($"PASS all {checks} verification workflow checks");
 }

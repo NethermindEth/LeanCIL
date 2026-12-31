@@ -478,6 +478,7 @@ internal static partial class VerificationSelection
                 "scripts/FindConsumerArtifacts.cs" or "scripts/CI/ConsumerArtifacts.cs" or
                 "scripts/CI/ActionsApi.cs" or "scripts/CI/CertifiedLibraryDonor.cs" or
                 "scripts/CI/ConsumerReuse.cs" or "scripts/CI/CertifiedLibraryArchive.cs" or
+                "scripts/CI/ParallelZstandardStream.cs" or
                 "scripts/Toolchain.cs" or "scripts/CI/ElanInstaller.cs" or "scripts/CI/ToolchainArchive.cs" or
                 "scripts/CI/VerificationSelection.cs" or "scripts/SelectVerification.cs" or
                 "scripts/PrepareLibrary.cs" or "scripts/LibraryArchive.cs" or "Extractor/ProofGates.cs" or

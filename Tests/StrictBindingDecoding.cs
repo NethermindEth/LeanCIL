@@ -62,6 +62,9 @@ partial class Program
     {
         var file = new byte[3 * 4096 + 100];
         new Random(7).NextBytes(file);
+        // The generator rejects its own hash unless the padding is right. It needs a second chunk from 56 bytes on.
+        foreach (var length in new[] { 1, 55, 56, 64, 4096 - 9, 4096 - 8, 4096 })
+            BindingImage.PagedDigestTheorem(file[..length], skipCompileCheck: true);
         var proof = BindingImage.PagedDigestTheorem(file, skipCompileCheck: true);
         var definitions = BindingImage.Definitions(file);
         var lemmas = HashLemma.Count(proof);

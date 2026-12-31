@@ -89,18 +89,17 @@ internal static class ToolchainArchive
                 throw new InvalidDataException("Missing " + name + " from the toolchain.");
     }
 
-    /// <summary>Pack only the selected installation. Publish its digest after the frame is complete.</summary>
+    /// <summary>Pack only the selected installation. Publish its digest after the archive is complete.</summary>
     internal static string Pack(string home, string prefix, string archive)
     {
         home = Path.TrimEndingDirectorySeparator(Path.GetFullPath(home));
         prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(prefix));
         CheckInstallation(home, prefix);
-        var options = new ZstandardCompressionOptions { Quality = 4, AppendChecksum = true };
         var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
             using (output)
-            using (var stream = new ZstandardStream(output, options))
+            using (var stream = new ParallelZstandardStream(output))
             using (var writer = new TarWriter(stream, TarEntryFormat.Pax))
                 WriteInstallation(writer, home, prefix);
             return Digest(archive);
@@ -123,7 +122,7 @@ internal static class ToolchainArchive
             using var input = File.OpenRead(archive);
             using var stream = new ZstandardStream(input, CompressionMode.Decompress, leaveOpen: true);
             TarFile.ExtractToDirectory(stream, stage.FullName, overwriteFiles: false);
-            // TarFile stops after the first end block. Drain the frame and require complete zero padding.
+            // TarFile stops after the first end block. Drain the last frame and require complete zero padding.
             const int blockSize = 512;
             Span<byte> block = stackalloc byte[blockSize];
             stream.ReadExactly(block);

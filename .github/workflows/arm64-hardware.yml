@@ -18,6 +18,7 @@ on:
       - 'scripts/Toolchain.cs'
       - 'scripts/CI/ElanInstaller.cs'
       - 'scripts/CI/ToolchainArchive.cs'
+      - 'scripts/CI/ParallelZstandardStream.cs'
 
 permissions:
   contents: read

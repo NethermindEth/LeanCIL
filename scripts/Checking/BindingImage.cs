@@ -43,8 +43,12 @@ static class BindingImage
             var first = page * PageBytes;
             var present = Math.Min(file.Length - first, PageBytes);
             var chunks = (present + ChunkBytes - 1) / ChunkBytes;
-            var bytes = new byte[chunks * ChunkBytes];
-            file.AsSpan(first, present).CopyTo(bytes);
+            var bytes = file.AsSpan(first, present);
+            if (present % ChunkBytes != 0)
+            {
+                bytes = new byte[chunks * ChunkBytes];
+                file.AsSpan(first, present).CopyTo(bytes);
+            }
             text.Append(CultureInfo.InvariantCulture, $"def page{page} : StrictBinding.ImagePage := ⟨{chunks}, ");
             NumeralCode.Append(text, bytes);
             text.Append("⟩\n\n");
@@ -119,20 +123,27 @@ static class BindingImage
     /// <summary>The hash state before page k, for k up to the page count: the state after the last page.</summary>
     static uint[][] PageStates(byte[] file, int pages)
     {
-        var padding = (int)(64 - (file.LongLength + 9) % 64) % 64;
-        var message = new byte[file.Length + 1 + padding + 8];
-        file.CopyTo(message, 0);
-        message[file.Length] = 0x80;
-        BinaryPrimitives.WriteUInt64BigEndian(message.AsSpan(message.Length - 8), (ulong)file.Length * 8);
+        var wholeChunks = file.Length / ChunkBytes * ChunkBytes;
+        var rest = file.AsSpan(wholeChunks);
+        const int markerAndLength = 1 + sizeof(ulong);
+        var padded = new byte[rest.Length + markerAndLength <= ChunkBytes ? ChunkBytes : 2 * ChunkBytes];
+        rest.CopyTo(padded);
+        padded[rest.Length] = 0x80;
+        BinaryPrimitives.WriteUInt64BigEndian(padded.AsSpan(padded.Length - sizeof(ulong)), (ulong)file.Length * 8);
         var states = new uint[pages + 1][];
-        var state = InitialState;
-        states[0] = state;
+        var schedule = new uint[64];
+        uint[] state = [.. InitialState];
+        states[0] = InitialState;
+        void Hash(ReadOnlySpan<byte> chunks)
+        {
+            for (; !chunks.IsEmpty; chunks = chunks[ChunkBytes..]) Compress(state, schedule, chunks[..ChunkBytes]);
+        }
         for (var page = 0; page < pages; page++)
         {
-            var end = page + 1 < pages ? (page + 1) * PageBytes : message.Length;
-            for (var offset = page * PageBytes; offset < end; offset += ChunkBytes)
-                state = Compress(state, message.AsSpan(offset, ChunkBytes));
-            states[page + 1] = state;
+            var first = page * PageBytes;
+            Hash(file.AsSpan(first, Math.Min(wholeChunks - first, PageBytes)));
+            if (page + 1 == pages) Hash(padded);
+            states[page + 1] = [.. state];
         }
         var final = new byte[32];
         for (var index = 0; index < 8; index++)
@@ -144,9 +155,9 @@ static class BindingImage
 
     static uint Rotate(uint word, int amount) => BitOperations.RotateRight(word, amount);
 
-    static uint[] Compress(uint[] state, ReadOnlySpan<byte> block)
+    /// <summary>Advances the state by one block. Every word of the schedule is overwritten before it is read.</summary>
+    static void Compress(uint[] state, uint[] schedule, ReadOnlySpan<byte> block)
     {
-        Span<uint> schedule = stackalloc uint[64];
         for (var index = 0; index < 16; index++)
             schedule[index] = BinaryPrimitives.ReadUInt32BigEndian(block[(4 * index)..]);
         for (var index = 16; index < 64; index++)
@@ -167,8 +178,14 @@ static class BindingImage
             var second = upperA + ((a & b) ^ (a & c) ^ (b & c));
             (h, g, f, e, d, c, b, a) = (g, f, e, d + first, c, b, a, first + second);
         }
-        uint[] sum = [a, b, c, d, e, f, g, h];
-        return [.. sum.Select((word, index) => state[index] + word)];
+        state[0] += a;
+        state[1] += b;
+        state[2] += c;
+        state[3] += d;
+        state[4] += e;
+        state[5] += f;
+        state[6] += g;
+        state[7] += h;
     }
 }
 
@@ -186,18 +203,22 @@ static class NumeralCode
     internal const int LiteralBytes = 256;
 
     /// <summary>Appends the code of <paramref name="data"/>.</summary>
-    internal static void Append(StringBuilder text, ReadOnlySpan<byte> data)
+    internal static void Append(StringBuilder text, ReadOnlySpan<byte> data) =>
+        Append(text, data, new char[2 * Math.Min(data.Length, LiteralBytes)]);
+
+    static void Append(StringBuilder text, ReadOnlySpan<byte> data, char[] digits)
     {
         if (data.Length <= LiteralBytes)
         {
-            text.Append("0x").Append(Convert.ToHexString(data));
+            Convert.TryToHexString(data, digits, out var written);
+            text.Append("0x").Append(digits, 0, written);
             return;
         }
         var highBytes = (data.Length + LiteralBytes - 1) / LiteralBytes / 2 * LiteralBytes;
         text.Append("(Nat.lor (Nat.shiftLeft ");
-        Append(text, data[..highBytes]);
+        Append(text, data[..highBytes], digits);
         text.Append(CultureInfo.InvariantCulture, $" {8 * (data.Length - highBytes)}) ");
-        Append(text, data[highBytes..]);
+        Append(text, data[highBytes..], digits);
         text.Append(')');
     }
 }
