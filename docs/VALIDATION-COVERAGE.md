@@ -43,11 +43,6 @@ modified output files.
 - Admission finds the locals a body loads or stores by value in one pass over its instructions. In the `core-replay` suite, `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 two-span locals built in place and requires the admission time per local to at most double. It rejects both copying such a local and passing it by value. It also rejects reading a field from a single-span holder's value and passing an inline array of two spans by value, and admits the same field read through an `in` parameter.
 - Validation, emission and exception linting each compute one reachability result per method and
   reuse it within that phase, so no analysis is cached across method mutation or profile changes.
-  The exception is the constant word of a Boolean callee, which is remembered per profile unless a
-  call cycle or a refusal decided it. In the `core-replay` suite, `Tests/ConstantReturns.cs` reads
-  the members of a call cycle in both orders, one feature query under alternating profiles and a
-  refused callee whose body then changes, and requires a chain of callees to be certified in space
-  linear in its length.
   Feature evidence uses the same incoming states as instruction selection.
   `Tests/ExtractionBatch.cs` compares direct and batch output across assemblies, scalar and SIMD
   profiles, feature queries and a loop backedge, and checks source/assembly tampering. Two outputs
