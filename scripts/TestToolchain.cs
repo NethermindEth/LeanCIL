@@ -3,6 +3,7 @@
 #:include Verification/FixtureFailures.cs
 #:include CI/ElanInstaller.cs
 #:include CI/ToolchainArchive.cs
+#:include CI/ParallelZstandardStream.cs
 
 using System.Formats.Tar;
 using System.IO.Compression;
@@ -181,6 +182,33 @@ void Archive()
     }
     catch (Exception error) when (error is InvalidDataException or IOException) { checks++; }
     Require(!Directory.Exists(target), "Published invalid toolchain");
+    using var decoded = new MemoryStream();
+    using (var decoder = new ZstandardStream(new MemoryStream(bytes), CompressionMode.Decompress))
+        decoder.CopyTo(decoded);
+    var contents = decoded.ToArray();
+    const int blockSize = 512;
+    byte[] Frames(int length)
+    {
+        using var frames = new MemoryStream();
+        using (var compressor = new ParallelZstandardStream(frames, workers: 2, blockSize))
+            compressor.Write(contents, 0, length);
+        return frames.ToArray();
+    }
+    // The frames that remain are complete, so only the end of the tar can show that later ones are missing.
+    var split = Frames(contents.Length);
+    var cuts = Enumerable.Range(0, contents.Length / blockSize).Select(kept => Frames(kept * blockSize).Length)
+        .ToArray();
+    foreach (var length in cuts.Concat(Enumerable.Range(cuts[^1] + 1, split.Length - cuts[^1] - 1)))
+    {
+        File.WriteAllBytes(archive, split[..length]);
+        try { Restore(ToolchainArchive.Digest(archive)); }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException) { continue; }
+        throw new InvalidOperationException($"Accepted the first {length} of {split.Length} archive bytes");
+    }
+    Require(!Directory.Exists(target), "Published a toolchain without its last frame");
+    File.WriteAllBytes(archive, split);
+    Restore(ToolchainArchive.Digest(archive));
+    Directory.Delete(target, recursive: true);
     File.WriteAllBytes(archive, bytes);
     Restore(digest);
     Require(File.ReadAllText(Path.Combine(target, "bin", "lean")) == "launcher", "Wrong launcher");

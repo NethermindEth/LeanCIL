@@ -2,6 +2,7 @@
 #:property PublishAot=false
 #:include CI/ElanInstaller.cs
 #:include CI/ToolchainArchive.cs
+#:include CI/ParallelZstandardStream.cs
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;

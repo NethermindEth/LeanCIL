@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include CI/CertifiedLibraryArchive.cs
+#:include CI/ParallelZstandardStream.cs
 #:include Verification/Verification.cs
 #:include Checking/DeepChecks.cs
 #:include Checking/FailureReports.cs
@@ -29,7 +30,7 @@ void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
 }
-void Reject(string name, Action action, string? diagnostic = null, bool decoding = false)
+void RequireRejection(string name, Action action, string? diagnostic = null, bool decoding = false)
 {
     try { action(); }
     catch (Exception error) when (error is InvalidDataException or IOException)
@@ -38,11 +39,28 @@ void Reject(string name, Action action, string? diagnostic = null, bool decoding
         Require(!decoding || error is EndOfStreamException or InvalidDataException,
             "Expected decoder failure: " + error);
         Require(!Directory.Exists(Path.Combine(root, "rejected")), "Rejected archive was published");
-        checks++;
-        Console.WriteLine("PASS " + name);
         return;
     }
     throw new Exception("Invalid archive accepted: " + name);
+}
+void Reject(string name, Action action, string? diagnostic = null, bool decoding = false)
+{
+    RequireRejection(name, action, diagnostic, decoding);
+    checks++;
+    Console.WriteLine("PASS " + name);
+}
+static byte[] Frames(ReadOnlySpan<byte> payload, int workers, int frameBytes)
+{
+    using var buffer = new MemoryStream();
+    using (var compressor = new ParallelZstandardStream(buffer, workers, frameBytes)) compressor.Write(payload);
+    return buffer.ToArray();
+}
+static byte[] Decode(byte[] archive)
+{
+    using var decoded = new MemoryStream();
+    using (var decoder = new ZstandardStream(new MemoryStream(archive), CompressionMode.Decompress))
+        decoder.CopyTo(decoded);
+    return decoded.ToArray();
 }
 try
 {
@@ -108,11 +126,42 @@ try
             compressor.Write(payload);
         return buffer.ToArray();
     }
-    using var tar = new MemoryStream();
-    using (var decoder = new ZstandardStream(new MemoryStream(bytes), CompressionMode.Decompress))
-        decoder.CopyTo(tar);
-    var contents = tar.ToArray();
+    var contents = Decode(bytes);
     const int blockSize = 512;
+    foreach (var workers in new[] { 1, 3 })
+        foreach (var frameBytes in new[] { 1, blockSize - 1, contents.Length - 1, contents.Length })
+            Require(Decode(Frames(contents, workers, frameBytes)).AsSpan().SequenceEqual(contents),
+                $"Changed payload with {workers} workers and frames of {frameBytes} bytes");
+    checks++;
+    Console.WriteLine("PASS payload split across frames");
+    // Random bytes are stored as they are, so only a frame's checksum can reveal a changed one.
+    var noise = new byte[2 * blockSize];
+    new Random(1).NextBytes(noise);
+    var stored = Frames(noise, workers: 2, blockSize);
+    foreach (var changed in new[] { stored.Length / 4, 3 * stored.Length / 4 })
+    {
+        stored[changed] ^= 1;
+        RequireRejection("changed byte in a frame", () => Decode(stored), decoding: true);
+        stored[changed] ^= 1;
+    }
+    checks++;
+    Console.WriteLine("PASS changed bytes in the first and last frame");
+    // The frames that remain are complete, so only the end of the tar can show that later ones are missing.
+    var split = Frames(contents, workers: 2, blockSize);
+    var cuts = Enumerable.Range(0, contents.Length / blockSize)
+        .Select(kept => Frames(contents.AsSpan(0, kept * blockSize), workers: 2, blockSize).Length).ToArray();
+    foreach (var length in cuts.Concat(Enumerable.Range(cuts[^1] + 1, split.Length - cuts[^1] - 1)))
+    {
+        File.WriteAllBytes(archive, split[..length]);
+        RequireRejection($"first {length} of {split.Length} bytes of an archive of several frames",
+            () => Restore(CertifiedLibraryArchive.Digest(archive)), decoding: true);
+    }
+    File.WriteAllBytes(archive, split);
+    var joined = Path.Combine(root, "joined");
+    CertifiedLibraryArchive.Restore(download, joined, manifest, CertifiedLibraryArchive.Digest(archive));
+    Require(File.Exists(Path.Combine(joined, ".lake", "bin", "audit")), "Lost file from an archive of several frames");
+    checks++;
+    Console.WriteLine($"PASS {cuts.Length} archives without their last frames and every truncated last frame");
     File.WriteAllBytes(archive, Compress([.. contents, .. new byte[2 * blockSize]]));
     var padded = Path.Combine(root, "padded");
     CertifiedLibraryArchive.Restore(download, padded, manifest, CertifiedLibraryArchive.Digest(archive));

@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include ../scripts/CI/CertifiedLibraryArchive.cs
+#:include ../scripts/CI/ParallelZstandardStream.cs
 #:include ../scripts/Verification/Verification.cs
 #:include DirectoryLinks.cs
 #:include ../scripts/Checking/DeepChecks.cs

@@ -644,6 +644,7 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
         "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
         "scripts/CI/ActionsApi.cs", "scripts/CI/ConsumerArtifacts.cs", "scripts/FindConsumerArtifacts.cs",
         "scripts/CI/ConsumerReuse.cs", "scripts/CI/CertifiedLibraryArchive.cs",
+        "scripts/CI/ParallelZstandardStream.cs",
         "scripts/Toolchain.cs", "scripts/CI/ElanInstaller.cs", "scripts/CI/ToolchainArchive.cs",
         "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
