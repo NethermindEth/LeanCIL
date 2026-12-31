@@ -86,6 +86,7 @@ static void CheckWorkers()
     finally { ThreadPool.SetMinThreads(workerThreads, completionThreads); }
     if (attempted != count) throw new InvalidOperationException($"Only {attempted} of {count} files were attempted.");
     if (most > Environment.ProcessorCount)
-        throw new InvalidOperationException($"{most} files were read at once on {Environment.ProcessorCount} processors.");
+        throw new InvalidOperationException(
+            $"{most} files were read at once on {Environment.ProcessorCount} processors.");
     Console.WriteLine("PASS file workers are bounded, attempt every file and report the first failure");
 }
