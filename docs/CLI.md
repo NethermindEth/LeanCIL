@@ -1083,6 +1083,11 @@ cached, or downloaded and kernel-replayed into the cache, checks the library's f
 manifest and traces the stage `Opening certified Lean verification library`; a run under
 `--force-full-verify` opens a cached entry the same way.
 
+A run builds a library in the temporary directory and publishes it as a cache entry. It renames the
+directory where the two lie on one volume and no process holds a file of it open, and copies the
+files otherwise. Before it reads the entry it hashes every published file against the manifest. On
+Windows a renamed entry keeps the access rules it inherited from the temporary directory.
+
 An entry of a whole library holds about 1.2 GB; a closure entry holds only its modules. Every
 `verify`, `workspace` and `watch` process that reads an entry in place records its use in the
 entry directory's write time and holds a lock on a file beside the entry (`<key>.use`) until it

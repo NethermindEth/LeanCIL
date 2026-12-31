@@ -617,6 +617,65 @@ try
         throw new Exception("Publishing an entry kept the staging directory or the entry it replaced");
     Console.WriteLine("PASS using or publishing an entry renews it for the retention period");
 
+    // A built library is renamed into place. Where that is refused its files are copied, and a build that cannot
+    // be copied whole stays complete; a directory that exists is neither merged with nor replaced.
+    var moves = NewEvictionRoot();
+    string NewBuild(string name)
+    {
+        var build = Path.Combine(moves, name);
+        Directory.CreateDirectory(Path.Combine(build, ".lake", "build"));
+        for (var index = 0; index < 3; index++)
+            File.WriteAllText(Path.Combine(build, ".lake", "build", index + ".olean"), name + index);
+        return build;
+    }
+    void ExpectRefusal(Action move, string message)
+    {
+        try { move(); }
+        catch (IOException error) when (error.Message.Contains(message, StringComparison.Ordinal)) { return; }
+        throw new Exception("A built library was moved or copied although: " + message);
+    }
+    var renamed = NewBuild("renamed");
+    var renamedFiles = CacheFiles(renamed);
+    MoveOrCopyTree(renamed, renamed + "-entry");
+    if (Directory.Exists(renamed) || !Same(CacheFiles(renamed + "-entry"), renamedFiles))
+        throw new Exception("A built library was not moved whole");
+    var occupied = NewBuild("occupied");
+    var occupant = NewBuild("occupant");
+    File.WriteAllText(Path.Combine(occupant, "kept.txt"), "kept");
+    var (occupiedFiles, occupantFiles) = (CacheFiles(occupied), CacheFiles(occupant));
+    ExpectRefusal(() => MoveOrCopyTree(occupied, occupant), "already exists");
+    if (!Same(CacheFiles(occupied), occupiedFiles) || !Same(CacheFiles(occupant), occupantFiles))
+        throw new Exception("A built library was merged into a directory that already existed");
+    if (OperatingSystem.IsWindows())
+    {
+        // An open file keeps its directory from being renamed; one opened without sharing cannot be read either.
+        var held = NewBuild("held");
+        var heldFiles = CacheFiles(held);
+        var heldFile = Path.Combine(held, ".lake", "build", "1.olean");
+        using (File.Open(heldFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            MoveOrCopyTree(held, held + "-entry");
+        if (!Same(CacheFiles(held + "-entry"), heldFiles) || !Same(CacheFiles(held), heldFiles))
+            throw new Exception("A built library with an open file was not copied whole");
+        using (File.Open(heldFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            ExpectRefusal(() => MoveOrCopyTree(held, held + "-partial"), "being used by another process");
+        if (!Same(CacheFiles(held), heldFiles))
+            throw new Exception("A copy that failed half way changed the library it copied");
+    }
+    else if (Directory.Exists("/dev/shm"))
+    {
+        var across = NewBuild("across");
+        var acrossFiles = CacheFiles(across);
+        var otherVolume = Path.Combine("/dev/shm", "leancil-move-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            MoveOrCopyTree(across, otherVolume);
+            if (!Same(CacheFiles(otherVolume), acrossFiles))
+                throw new Exception("A built library was not copied whole to another volume");
+        }
+        finally { if (Directory.Exists(otherVolume)) Directory.Delete(otherVolume, true); }
+    }
+    Console.WriteLine("PASS a built library is renamed into place, or copied whole where a rename is refused");
+
     // A donor or a cache directory is recognised however its path is spelled.
     var spelled = Path.Combine(renewed, LibraryKeyOf('a'));
     if (!IsEntryOf(renewed, spelled) || !IsEntryOf(renewed + Path.DirectorySeparatorChar, spelled) ||

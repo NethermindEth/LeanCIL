@@ -588,6 +588,21 @@ partial class Program
         }
     }
 
+    /// <summary>
+    /// Moves the tree `source` to `destination`, which must not exist: by a rename where the file system allows
+    /// it, otherwise by copying, which leaves `source` in place. A copy that fails leaves what it wrote.
+    /// </summary>
+    static void MoveOrCopyTree(string source, string destination)
+    {
+        try { Directory.Move(source, destination); }
+        // Another volume or a file that a process still holds open refuses the rename.
+        catch (Exception error) when (!Path.Exists(destination) &&
+            error is IOException or UnauthorizedAccessException)
+        {
+            CopyTree(source, destination);
+        }
+    }
+
     // Generations of one family share most compiled files; cache readers only copy out, so a
     // hard link is never written through. Each candidate is rehashed against the source bytes.
     static void LinkOrCopyTree(string source, string destination, string family)
@@ -1397,7 +1412,9 @@ partial class Program
                     var staging = cached + "." + Guid.NewGuid().ToString("N");
                     try
                     {
-                        CopyTree(library, staging);
+                        // A run that writes into the library keeps its private build beside the entry.
+                        if (writes) CopyTree(library, staging);
+                        else MoveOrCopyTree(library, staging);
                         PublishEntry(staging, cached);
                         publishedLibrary = cached;
                         publishedEntry = true;
@@ -1410,7 +1427,7 @@ partial class Program
                     {
                         libraryStamps = HashedCacheEntry(cached, manifest)
                             ?? throw new InvalidOperationException("Certified cache changed while copying");
-                        Directory.Delete(library, true);
+                        if (Directory.Exists(library)) Directory.Delete(library, true);
                         library = cached;
                         ownsLibrary = false;
                     }
@@ -1654,11 +1671,11 @@ partial class Program
             if (!ClosureManifest(manifest, CommonInputs(libraryOnly: true), modules))
                 throw new InvalidDataException("Library sources changed during preparation");
             WriteLibraryReceipt(build, key, manifest);
-            CopyTree(build, staging);
+            MoveOrCopyTree(build, staging);
             PublishEntry(staging, directory);
             if (!held) UseEntry(directory);
             File.WriteAllText(record, key);
-            // The published copy, not the build, is what the session reads.
+            // The published entry is what the session reads, so its own files are hashed.
             var published = HashedCacheEntry(directory, manifest)
                 ?? throw new InvalidOperationException("Certified cache changed while copying");
             return new(directory, key, modules, manifest, published, Built: true);
