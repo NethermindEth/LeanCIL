@@ -415,7 +415,7 @@ internal static partial class Program
                 importSources.Add(new(sidecar, Path.GetFullPath(implementation), expected, expectedInterface));
             }
         // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
-        importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
+        importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null, batch);
         if (recorded is { } recordedAssumptions &&
             recordedAssumptions.TryGetProperty("interfaceAssumptions", out JsonElement assumed))
         {

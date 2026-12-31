@@ -278,7 +278,7 @@ internal static partial class Blockers
             try
             {
                 List<ImportResolution.Source> sources = [];
-                imports.AddSources(sources, pinned, assemblyPath, module, discover: true);
+                imports.AddSources(sources, pinned, assemblyPath, module, discover: true, batch);
                 using var resolution = new ImportResolution(sources);
                 using var enumMetadata = EnumTypes.BeginScope();
                 methods = MetadataValidation.Validate(module, expectedAssembly ?? identity, signature, profile,

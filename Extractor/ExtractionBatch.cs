@@ -87,6 +87,15 @@ internal static partial class Program
             if (!files.ContainsKey(path)) files.Add(path, FileHash(path));
         }
 
+        /// <summary>Whether no file is at `path`. A file that appears there later rejects the whole batch.</summary>
+        internal bool IsAbsent(string path)
+        {
+            if (files.TryGetValue(path, out var hash)) return hash is null;
+            if (File.Exists(path)) return false;
+            files.Add(path, null);
+            return true;
+        }
+
         internal AssemblySnapshot ReadAssembly(string path)
         {
             var image = ReadImage(path);

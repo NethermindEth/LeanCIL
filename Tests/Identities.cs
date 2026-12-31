@@ -712,6 +712,7 @@ static void CheckEquality(string path, ReaderParameters parameters, IdentityCorp
 static void CheckAssemblyCache()
 {
     CheckPlatformBatch();
+    CheckAppearingSidecar();
     CheckBatchIsolation();
 
     byte[] Create(int keyBytes, string name)
@@ -807,6 +808,42 @@ static void CheckPlatformBatch()
         throw new InvalidOperationException("The batch accepted a changed platform image");
     }
     finally { AppContext.SetData(trustedPaths, previousPaths); }
+}
+
+// A contract sidecar beside the assembly joins an extraction. One written while a batch runs would reach only its
+// later requests, so the batch must not complete.
+static void CheckAppearingSidecar()
+{
+    var directory = At("artifacts/Identities/AppearingSidecar");
+    if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+    Directory.CreateDirectory(directory);
+    var assembly = Path.Combine(directory, "Examples.dll");
+    var image = File.ReadAllBytes(At("Examples/Assembly/bin/Examples.dll"));
+    using var pins = new PinnedAssemblies(image, Convert.ToHexStringLower(SHA256.HashData(image)), []);
+    int Discovered(Extractor.ExtractionBatch batch)
+    {
+        List<ImportResolution.Source> sources = [];
+        new ImportOptions().AddSources(sources, pins, assembly, pins.Selected, discover: true, batch);
+        return sources.Count;
+    }
+    const string sidecar = "System.Runtime.leancil.contracts";
+    using (var batch = new Extractor.ExtractionBatch())
+    {
+        if (Discovered(batch) != 0) throw new InvalidOperationException("Discovered a sidecar that does not exist");
+        batch.RequireUnchanged();
+        File.WriteAllText(Path.Combine(directory, sidecar), "{}");
+        if (Discovered(batch) != 0) throw new InvalidOperationException("Requests of one batch saw different sidecars");
+        var rejected = false;
+        try { batch.RequireUnchanged(); }
+        catch (InvalidDataException error) { rejected = error.Message.Contains(sidecar, StringComparison.Ordinal); }
+        if (!rejected)
+            throw new InvalidOperationException("A batch completed although a sidecar appeared while it ran");
+    }
+    using var later = new Extractor.ExtractionBatch();
+    if (Discovered(later) != 1 || Discovered(later) != 1)
+        throw new InvalidOperationException("A batch did not discover the sidecar beside its assembly");
+    later.RequireUnchanged();
+    Console.WriteLine("PASS a contract sidecar that appears during a batch rejects it");
 }
 
 // A manifest records its profile without the serializer, and a check deserializes it. A capability missing from the
