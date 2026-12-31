@@ -188,7 +188,7 @@ internal static class MetadataValidation
         {
             if (ValueTuples.Is(type) || Nullables.Is(type)) return;
             var definition = LayoutDefinition(type.GetElementType());
-            if (NamedTypes.Of(definition.Module)[definition.FullName].Skip(1).Any())
+            if (EnumTypes.Named(definition.Module, definition.FullName).Skip(1).Any())
                 throw new InvalidDataException("Ambiguous layout identity: " + LayoutEvidence.Identity(type));
         }
 
@@ -359,7 +359,7 @@ internal static class MetadataValidation
             !type.IsValueType || !RuntimeModels.HasRuntimeValueTypeBase(type) ||
             !(type.IsExplicitLayout || type.IsSequentialLayout) || (type.HasGenericParameters && reference is not GenericInstanceType) ||
             type.ClassSize is < -1 or > 65536 || (type.IsExplicitLayout && type.ClassSize <= 0) ||
-            NamedTypes.Of(module)[type.FullName].Count(other => ReferenceEquals(type, other) ||
+            EnumTypes.Named(module, type.FullName).Count(other => ReferenceEquals(type, other) ||
                 StructuralSignatures.Current.Type(type) == StructuralSignatures.Current.Type(other)) != 1)
             throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName}");
 

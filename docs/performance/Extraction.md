@@ -59,6 +59,6 @@ methods. The machine was shared, so CPU time is the range of six measurements, f
 
 | Workload | Methods | Allocated MiB | gen2 | CPU ms |
 | --- | ---: | ---: | ---: | ---: |
-| `cold` | 10 | 263 | 10 | 2,422 to 2,766 |
-| `separate` | 339 | 8,727 to 8,731 | 337 | 7,109 to 8,094 |
-| `batch` | 339 | 247 to 249 | 1 | 1,000 to 1,156 |
+| `cold` | 10 | 263 to 264 | 10 | 2,406 to 2,781 |
+| `separate` | 339 | 8,717 to 8,723 | 337 | 5,609 to 6,344 |
+| `batch` | 339 | 251 to 252 | 1 | 828 to 1,047 |

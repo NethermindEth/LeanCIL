@@ -13,8 +13,17 @@ internal static class EnumTypes
     {
         readonly MetadataScope? previous = activeScope;
         internal readonly Dictionary<(TypeReference Reference, Type Descriptor), object> Descriptors = [];
+        readonly Dictionary<ModuleDefinition, ILookup<string, TypeDefinition>> namedTypes = [];
 
         internal MetadataScope() => activeScope = this;
+
+        internal ILookup<string, TypeDefinition> NamedTypes(ModuleDefinition module)
+        {
+            if (namedTypes.TryGetValue(module, out var names)) return names;
+            names = module.GetTypes().ToLookup(type => type.FullName, StringComparer.Ordinal);
+            namedTypes.Add(module, names);
+            return names;
+        }
 
         public void Dispose() => activeScope = previous;
     }
@@ -30,6 +39,13 @@ internal static class EnumTypes
         scope.Descriptors.Add(key, result);
         return result;
     }
+
+    /// <summary>
+    /// The definitions in <paramref name="module"/>, nested ones included, that <paramref name="fullName"/> names.
+    /// Each request lists the types itself, so none answers from an earlier state of the module.
+    /// </summary>
+    internal static IEnumerable<TypeDefinition> Named(ModuleDefinition module, string fullName) =>
+        activeScope?.NamedTypes(module)[fullName] ?? module.GetTypes().Where(type => type.FullName == fullName);
 
     internal static bool IsEnum(TypeReference type) => type is not TypeSpecification &&
         PinnedAssemblies.Declares(type, type.Module) && type.Resolve() is { IsEnum: true };
@@ -66,7 +82,7 @@ internal static class EnumTypes
     static bool UniqueDefinition(TypeDefinition type)
     {
         bool found = false;
-        foreach (var other in NamedTypes.Of(type.Module)[type.FullName])
+        foreach (var other in Named(type.Module, type.FullName))
         {
             if (ReferenceEquals(other, type)) found = true;
             else if (other.MetadataToken.RID == 0 || Identity(other) == Identity(type)) return false;

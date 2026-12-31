@@ -67,7 +67,7 @@ internal static class StaticData
             reference.FieldType.IsValueType != layout.IsValueType || reference.FieldType.Resolve() != layout ||
             field.Module != module || layout.Module != module || !field.IsStatic || !field.IsInitOnly ||
             field.DeclaringType.Fields.Count(candidate => candidate.FullName == field.FullName) != 1 ||
-            NamedTypes.Of(module)[field.DeclaringType.FullName].Count() != 1 ||
+            EnumTypes.Named(module, field.DeclaringType.FullName).Count() != 1 ||
             (field.Attributes & FieldAttributes.HasFieldRVA) == 0 || field.InitialValue.Length == 0 ||
             field.RVA == 0 || !layout.IsValueType || !RuntimeModels.HasRuntimeValueTypeBase(layout) || layout.HasGenericParameters ||
             !layout.IsExplicitLayout || layout.PackingSize is not (1 or 2 or 4 or 8) || layout.ClassSize != field.InitialValue.Length ||
