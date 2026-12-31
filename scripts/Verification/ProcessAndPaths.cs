@@ -106,8 +106,11 @@ partial class Program : IDisposable
     string ResolveToolchain()
     {
         AwaitToolchainQuery();
+        // A failed answer is given once, so a program that verifies again asks again.
+        var started = toolchainQuery;
+        toolchainQuery = null;
         // An answer given for another release than the selected one names the wrong toolchain.
-        return toolchainQuery is { } query && query.Release == SelectedRelease()
+        return started is { } query && query.Release == SelectedRelease()
             ? query.Prefix.GetAwaiter().GetResult() : QueryToolchain();
     }
     SortedDictionary<string, string>? libraryInputs;

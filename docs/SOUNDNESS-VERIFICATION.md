@@ -152,8 +152,8 @@ stability checks. Certified modules can be exempt only under their authenticated
 The statement display of `verify` runs in a Lean process that imports the proof's modules and so
 executes their initializers, as compiling the proof does. No check reads its output. For a single
 request it runs beside replay and the audit and ends before the final comparison of inputs, sources
-and compiled artifacts, which rejects any change it left. With `--deep-checks` it runs after the
-audit, and that comparison is repeated once it has ended.
+and compiled artifacts, which rejects any change it left. Under `--proof-root` with `--deep-checks`
+it runs after the audit, and that comparison is repeated once it has ended.
 
 Hashes do not contain a malicious build that leaves a process running or replaces tools between
 checks, nor an initializer that changes a file and restores it while the audit runs. Untrusted source

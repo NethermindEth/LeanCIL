@@ -247,9 +247,12 @@ static void CheckToolchainQueries()
         Queries(program =>
         {
             const string missing = "Required command not found: lean";
+            string? reported = null;
             try { _ = program.Toolchain; }
-            catch (InvalidOperationException error) when (error.Message == missing) { return; }
-            throw new Exception("The failure of an early toolchain query was not reported");
+            catch (InvalidOperationException error) { reported = error.Message; }
+            if (reported != missing) throw new Exception("The failure of an early toolchain query was not reported");
+            Environment.SetEnvironmentVariable("PATH", saved["PATH"]);
+            RequirePrefix(program);
         });
     }
     finally
