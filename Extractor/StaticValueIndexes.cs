@@ -9,6 +9,7 @@ internal static partial class StaticValues
     // One validation reads an unchanged compiled module; specialization creates detached clones.
     internal sealed class Context(ModuleDefinition module)
     {
+        readonly Dictionary<(FieldDefinition Field, string Architecture), Value> values = active?.Values ?? [];
         readonly Dictionary<MethodDefinition, ConstructorIndex> constructors = new();
         readonly Dictionary<MethodDefinition, FieldUses> addresses = new();
         readonly Dictionary<MethodDefinition, FieldUses> loads = new();
@@ -36,8 +37,9 @@ internal static partial class StaticValues
                     references.Add(field.Module, home = new Context(field.Module));
                 return home.Resolve(reference, architecture);
             }
-            var values = cache.GetValue(field, _ => new());
-            return values.GetOrAdd(architecture, selected => Compute(field, module, selected, this));
+            if (!values.TryGetValue((field, architecture), out var value))
+                values.Add((field, architecture), value = Compute(field, module, architecture, this));
+            return value;
         }
 
         internal ConstructorIndex Constructor(MethodDefinition method)

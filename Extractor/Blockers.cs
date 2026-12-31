@@ -281,6 +281,7 @@ internal static partial class Blockers
                 imports.AddSources(sources, pinned, assemblyPath, module, discover: true);
                 using var resolution = new ImportResolution(sources);
                 using var enumMetadata = EnumTypes.BeginScope();
+                using var staticValueScope = StaticValues.BeginScope();
                 methods = MetadataValidation.Validate(module, expectedAssembly ?? identity, signature, profile,
                     initializedTypes, blocked, resolution, typeArguments,
                     type => resolution.ValidateByref(type, profile), admission.Rewrites);

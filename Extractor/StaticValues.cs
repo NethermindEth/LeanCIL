@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -68,7 +66,25 @@ internal static partial class StaticValues
     sealed record Snapshot(byte[] Data) : Slot;
     sealed record Self(byte[] Data) : Slot;
 
-    static readonly ConditionalWeakTable<FieldDefinition, ConcurrentDictionary<string, Value>> cache = new();
+    // Evaluating an initializer follows call operands, which validation replaces and a batch restores, so a value
+    // must not outlive the extraction that computed it.
+    [ThreadStatic] static Scope? active;
+
+    sealed class Scope : IDisposable
+    {
+        readonly Scope? previous = active;
+        internal readonly Dictionary<(FieldDefinition Field, string Architecture), Value> Values = [];
+
+        internal Scope() => active = this;
+
+        public void Dispose() => active = previous;
+    }
+
+    /// <summary>
+    /// Shares each computed value until the scope is disposed, so that emission names the initializers validation
+    /// entered. Outside a scope a <see cref="Context"/> shares values only with itself.
+    /// </summary>
+    internal static IDisposable BeginScope() => new Scope();
 
     static InvalidDataException Unsupported(FieldReference field, string reason) =>
         new($"Unsupported static initializer: {field.FullName}\n  {reason}");
