@@ -248,6 +248,10 @@ partial class Program
         return [.. diagnostics];
     }
 
+    /// <summary>The files at a package's root that configure Lake for every proof in it.</summary>
+    static readonly string[] LakeConfigurationFiles =
+        ["lakefile.toml", "lakefile.lean", "lake-manifest.json", "lean-toolchain"];
+
     /// <summary>
     /// The proof's sources in the package: the proof, the package sources its imports reach and the Lake
     /// configuration, by path relative to `root` and hash.
@@ -258,7 +262,7 @@ partial class Program
             .Select(path => (Path: path, Relative: "/" + Path.GetRelativePath(root, path).Replace('\\', '/')))
             .ToArray();
         var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in new[] { "lakefile.toml", "lakefile.lean", "lake-manifest.json", "lean-toolchain" })
+        foreach (var name in LakeConfigurationFiles)
             if (File.Exists(Path.Combine(root, name))) hashes[name] = Sha(Path.Combine(root, name));
         var pending = new Queue<string>([proof]);
         while (pending.TryDequeue(out var path))

@@ -168,6 +168,100 @@ File.Delete(arithmetic);
 Expect(Strings(Plan("--plan", "1", "--changed", arithmetic)["selected"]) is ["id/scalar/production"],
     "A deleted C# source was dropped from the plan");
 Console.WriteLine("PASS changed source with a path-mapped PDB");
+
+// Each proof reaches its helpers through another shape of import graph; none of the methods is extracted.
+var graph = Directory.CreateDirectory(Path.Combine(root, "Graph")).FullName;
+void Source(string path, params string[] imports)
+{
+    var file = Path.Combine(graph, path);
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    File.WriteAllText(file, string.Concat(imports.Select(import => "import " + import + "\n")));
+}
+foreach (var (path, imports) in new (string, string[])[]
+{
+    ("lakefile.toml", []), ("Base.lean", []), ("Left.lean", ["Base"]), ("Right.lean", ["Base"]),
+    ("Diamond.lean", ["Left", "Right"]), ("Enter.lean", ["Around"]), ("Around.lean", ["Enter"]),
+    ("Cycle.lean", ["Enter"]), ("X/Helper.lean", []), ("Y/Helper.lean", []), ("Ambiguous.lean", ["Helper"]),
+    ("Qualified.lean", ["X.Helper"]), ("Dangling.lean", ["Gone.Module", "Right"]), ("Witness.lean", []),
+    ("Refutation.lean", ["Witness"]), ("Unused.lean", ["Base"]), ("Commented.lean", ["Y.Unused -- import Unused"])
+})
+    Source(path, imports);
+string[] graphProofs = ["Diamond", "Cycle", "Ambiguous", "Qualified", "Dangling", "Commented"];
+Write(JsonSerializer.SerializeToNode(new
+{
+    schema = 1, proofRoot = "Graph", outputRoot = "GraphOutputs", defaults = new { assembly },
+    gates = graphProofs.Select(name => new
+    {
+        name, method = "Missing::" + name + "()", profiles = new[] { "scalar" }, proof = name + ".lean",
+        theorem = name + ".correctness",
+        variants = name == "Diamond" ? [new { name = "refuted", assembly, expect = "rejected",
+            refutation = new { proof = "Refutation.lean", theorem = "Refutation.refuted" } }] : Array.Empty<object>()
+    })
+})!.AsObject());
+string[] GraphRows(params string[] changed) => Strings(Plan(["--plan", "1",
+    .. changed.SelectMany(path => new[] { "--changed", Path.Combine(graph, path) })])["selected"]);
+string[] diamond = ["Diamond/scalar/production", "Diamond/scalar/refuted"];
+foreach (var (changed, rows) in new (string, string[])[]
+{
+    ("Base.lean", [.. diamond, "Dangling/scalar/production"]), ("Left.lean", diamond),
+    ("Around.lean", ["Cycle/scalar/production"]), ("Cycle.lean", ["Cycle/scalar/production"]),
+    ("X/Helper.lean", ["Ambiguous/scalar/production", "Qualified/scalar/production"]),
+    ("Y/Helper.lean", ["Ambiguous/scalar/production"]), ("Witness.lean", ["Diamond/scalar/refuted"]),
+    ("Unused.lean", []),
+    ("lakefile.toml", [.. diamond, .. graphProofs[1..].Select(name => name + "/scalar/production")])
+})
+{
+    var selected = GraphRows(changed);
+    Expect(selected.SequenceEqual(rows), $"Changing {changed} selected {string.Join(", ", selected)}");
+}
+Expect(GraphRows("Witness.lean", "Enter.lean").SequenceEqual(["Diamond/scalar/refuted", "Cycle/scalar/production"]),
+    "Two changed helpers did not select the rows of both");
+Console.WriteLine("PASS changed helpers through shared, diamond, cyclic, ambiguous, missing and refutation imports");
+
+// The rows share one assembly, and a copy of it without its PDB, so each file is read for several methods.
+var sources = Directory.CreateDirectory(Path.Combine(root, "Sources")).FullName;
+File.WriteAllText(Path.Combine(sources, "Sources.csproj"), """
+    <Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+    </Project>
+    """);
+foreach (var (name, code) in new[]
+{
+    ("First", "public static class First { public static ulong Id(ulong value) => Second.Id(value); }"),
+    ("Second", "public static class Second { public static ulong Id(ulong value) => value; }"),
+    ("Third", "public static class Third { public static ulong Id() => Limits.Largest; }"),
+    ("Limits", "public static class Limits { public const ulong Largest = 7; }"),
+    ("Spare", "public static class Spare { public static ulong Id(ulong value) => value; }")
+})
+    File.WriteAllText(Path.Combine(sources, name + ".cs"), code);
+build = Execute(["dotnet", "build", Path.Combine(sources, "Sources.csproj"), "-c", "Release"]);
+Expect(build.Code == 0, build.Output);
+var unsourced = Directory.CreateDirectory(Path.Combine(root, "Unsourced")).FullName;
+File.Copy(Path.Combine(sources, "bin", "Sources.dll"), Path.Combine(unsourced, "Sources.dll"));
+Write(JsonSerializer.SerializeToNode(new
+{
+    schema = 1, proofRoot = "Graph", outputRoot = "SourceOutputs",
+    gates = new[]
+    {
+        ("first", "First::Id(ulong)", "Sources/bin"), ("copy", "Second::Id(ulong)", "Unsourced"),
+        ("second", "Second::Id(ulong)", "Sources/bin"), ("third", "Third::Id()", "Sources/bin")
+    }.Select(gate => new
+    {
+        name = gate.Item1, method = gate.Item2, assembly = gate.Item3 + "/Sources.dll", profiles = new[] { "scalar" },
+        proof = "Base.lean", theorem = "Base.correctness"
+    })
+})!.AsObject());
+foreach (var (changed, gates) in new (string, string[])[]
+{
+    ("First", ["first", "copy"]), ("Second", ["first", "copy", "second"]), ("Third", ["copy", "third"]),
+    ("Limits", ["first", "copy", "second", "third"]), ("Spare", ["copy"])
+})
+{
+    var selected = Strings(Plan("--plan", "1", "--changed", Path.Combine(sources, changed + ".cs"))["selected"]);
+    Expect(selected.SequenceEqual(gates.Select(name => name + "/scalar/production")),
+        $"Changing {changed}.cs selected {string.Join(", ", selected)}");
+}
+Console.WriteLine("PASS changed sources through called methods, constants, unreached methods and a missing PDB");
 Write(Manifest());
 var ignored = Plan("--plan", "2", "--changed", Path.Combine(root, "Notes", "Plan.md"));
 Expect(Strings(ignored["selected"]).Length == 0 && Groups(ignored).Length == 0,
