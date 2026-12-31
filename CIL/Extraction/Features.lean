@@ -34,6 +34,9 @@ it cannot make a successful outcome provable, only unreachable.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] numberMemDecidable conditionDecidable
+
 /-- Feature facts use stack order (top first), with the local facts held as `Locals`. `none`
     includes every runtime value; `some` describes exactly a 32-bit evaluation-stack word. -/
 structure FeatureFacts (Locals : Type) where

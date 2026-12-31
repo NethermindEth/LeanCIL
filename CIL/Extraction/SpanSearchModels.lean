@@ -18,8 +18,9 @@ private def signature (writable : Bool) (element : TypeExpr) : OpenSignature :=
 /-- The external identity retains the method type variable from the original MemberRef. -/
 private def operand (writable : Bool) : ModelOperand :=
   let span := if writable then "System.Span`1" else "System.ReadOnlySpan`1"
-  let target := s!"{spanMemoryScope}::System.Int32 System.MemoryExtensions::IndexOfAnyExcept"
-  memoryExtensionsOperand "IndexOfAnyExcept" (signature writable) s!"{target}({span}<!!0>,!!0)"
+  let target := spelled! "{spanMemoryScope}::System.Int32 System.MemoryExtensions::IndexOfAnyExcept"
+  memoryExtensionsOperand "IndexOfAnyExcept" (signature writable)
+    spelled! "{target}({span}<!!0>,!!0)"
 
 /-- The search reads `width` bytes per element of the view. -/
 private def operation (method : MethodRef) : Option MemoryOp := do

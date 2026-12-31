@@ -11,7 +11,7 @@ most 256 bytes with `Nat.lor` and `Nat.shiftLeft`, since the elaborator parses a
 quadratic in its digits, and the kernel keys its caches by a hash that reads only the low 64 bits
 of a numeral, so separate numerals with equal last bytes would collide there. A numeral costs the
 elaborator a few allocations, where a list literal costs a numeral and a cons per byte. The kernel
-recovers the list by splitting the code in halves down to words of at most eight digits, so a
+recovers the list by splitting the code in halves down to words of at most 64 digits, so a
 decode takes a linear number of steps. `fixedDigitsWithin` splits a code into digits of any width;
 the splitter is defined in [FixedDigits](FixedDigits.lean), and this module proves what it reads:
 `fixedDigitsWithin_eq_fixedDigits` ties it to the digit lists of `CIL.Identity`.
@@ -59,10 +59,10 @@ theorem fixedDigitsWithin_spec (width : Nat) :
       radixCode? (2 ^ width) (fixedDigitsWithin width depth count code tail) start =
         radixCode? (2 ^ width) tail (start * (2 ^ width) ^ count + code)
   | 0, count, code, tail, start, bounded => by
-    rw [fixedDigitsWithin]
+    rw [fixedDigitsWithin, evaluateWordDigits_eq]
     exact wordDigits_spec width count code tail start bounded
   | depth + 1, count, code, tail, start, bounded => by
-    rw [fixedDigitsWithin]
+    rw [fixedDigitsWithin, evaluateWordDigits_eq]
     cases Nat.ble count wordDigitCount
     · have power : 2 ^ (width * (count / 2)) = (2 ^ width) ^ (count / 2) := Nat.pow_mul ..
       have positive : 0 < (2 ^ width) ^ (count / 2) := Nat.pow_pos (Nat.two_pow_pos width)

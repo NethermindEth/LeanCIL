@@ -37,8 +37,8 @@ private def poolOperand (operation : ArrayPoolOperation) : ModelOperand :=
       | .shared => ("System.Buffers.ArrayPool`1<!0>", "")
       | .rent => ("!0[]", "System.Int32")
       | .release => ("System.Void", "!0[],System.Boolean")
-    return s!"{runtimeScope}::{result} System.Buffers.ArrayPool`1<{primitive.display}>::" ++
-      s!"{name}({parameters})"
+    return spelled! "{runtimeScope}::{result} System.Buffers.ArrayPool`1<{primitive.display}>::\
+      {name}({parameters})"
 
 /-- The closed owner and complete signature select one supported primitive pool. -/
 private def poolOverload (operation : ArrayPoolOperation) : ModelOverload :=

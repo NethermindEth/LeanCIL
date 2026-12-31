@@ -7,6 +7,8 @@ import Lean.Elab.Tactic.BuiltinTactic
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- Whether a raw local is the whole-vector type eligible for opaque storage. -/
 private def opaqueLocalType : Option TypeExpr → Bool
   | some (.apply (.constructor scope "System.Runtime.Intrinsics.Vector128`1")

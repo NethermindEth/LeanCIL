@@ -24,6 +24,8 @@ External call signatures are compared byte by byte; byte literals below are ASCI
 
 namespace CIL.Extraction
 
+attribute [local instance high] numberMemDecidable conditionDecidable
+
 /-- The evaluation-stack kind of a value, as far as scalar encodings care. -/
 inductive ScalarKind where
   | word32 | word64 | native | reference | nullObject | other
@@ -515,20 +517,45 @@ private def splitTextBytes (separator : List UInt8) :
       current.reverse :: splitTextBytes separator remaining [] (text.drop separator.length)
     else splitTextBytes separator remaining (c :: current) tail
 
+/-- `splitTextBytes` by the recursors of the fuel and of the text, for the kernel. -/
+private noncomputable def evaluateSplit (separator : List UInt8) (fuel : Nat) :
+    List UInt8 → List UInt8 → List (List UInt8) :=
+  Nat.rec (fun current tail => [current.reverse ++ tail])
+    (fun _ split current text => List.rec [current.reverse]
+      (fun unit tail _ => Bool.rec (split (unit :: current) tail)
+        (current.reverse :: split [] ((unit :: tail).drop (measured separator)))
+        (startsWithUnits separator (unit :: tail))) text) fuel
+
+/-- The recursor form splits at the same places; compiled code runs `splitTextBytes`. -/
+@[csimp] private theorem evaluateSplit_eq : evaluateSplit = splitTextBytes := by
+  funext separator fuel
+  induction fuel with
+  | zero => rfl
+  | succ remaining ih =>
+    funext current text
+    cases text with
+    | nil => rfl
+    | cons unit tail =>
+      rw [splitTextBytes, ← ih, ← startsWithUnits_eq, ← measured_eq]
+      change (Bool.rec _ _ (startsWithUnits separator (unit :: tail)) : List (List UInt8)) = _
+      cases startsWithUnits separator (unit :: tail) <;> rfl
+
+#print axioms evaluateSplit_eq
+
 private def splitBytes (text separator : List UInt8) : List (List UInt8) :=
-  splitTextBytes separator (text.length + 1) [] text
+  evaluateSplit separator (measured text + 1) [] text
 
 /-- Replaces every occurrence of `pattern`, scanning left to right without overlap. -/
 private def replaceTextBytes (pattern replacement : List UInt8) : Nat → List UInt8 → List UInt8
   | 0, text => text
   | _ + 1, [] => []
   | remaining + 1, text@(c :: tail) =>
-    if pattern.isPrefixOf text then
-      replacement ++ replaceTextBytes pattern replacement remaining (text.drop pattern.length)
+    if startsWithUnits pattern text then
+      replacement +++ replaceTextBytes pattern replacement remaining (text.drop (measured pattern))
     else c :: replaceTextBytes pattern replacement remaining tail
 
 private def replaceBytes (text pattern replacement : List UInt8) : List UInt8 :=
-  replaceTextBytes pattern replacement (text.length + 1) text
+  replaceTextBytes pattern replacement (measured text + 1) text
 
 private def joinBytes (separator : List UInt8) : List (List UInt8) → List UInt8
   | [] => []
@@ -578,11 +605,12 @@ private def parameterTokens (depth : Nat) (current : List UInt8) :
 private def parameterTypeMatches (token : List UInt8) (type : TypeExpr) : Bool :=
   if scalarTypeBytes type == some token then true
   else match type with
-    | .byref element => [33].isPrefixOf token && ![33, 33].isPrefixOf token &&
+    | .byref element => startsWithUnits [33] token && !startsWithUnits [33, 33] token &&
         token.reverse.head? == some 38 && scalarType element == .other
-    | .pointer element => [33].isPrefixOf token && ![33, 33].isPrefixOf token &&
+    | .pointer element => startsWithUnits [33] token && !startsWithUnits [33, 33] token &&
         token.reverse.head? == some 42 && scalarType element == .other
-    | _ => [33].isPrefixOf token && ![33, 33].isPrefixOf token && scalarType type == .other
+    | _ => startsWithUnits [33] token && !startsWithUnits [33, 33] token &&
+        scalarType type == .other
 
 /-- Substitutes the site's method type arguments for `!!n` and, when the declaring type is
     generic, its type arguments for `!n`. -/
@@ -598,7 +626,7 @@ private def normalizeExternalIdentity (site : CallSite) (identity : List UInt8) 
   | _ :: tail =>
     let suffix := joinBytes [60] tail
     if suffix.reverse.head? != some 62 then none else
-      let arguments ← parameterTokens 0 [] (suffix.take (suffix.length - 1))
+      let arguments ← parameterTokens 0 [] (suffix.take (measured suffix - 1))
       return arguments.zipIdx.reverse.foldl (fun text (name, index) =>
         replaceBytes text (signatureBytes ("!" ++ toString index)) name) normalized
 
@@ -610,17 +638,56 @@ private def balancedParentheses : Nat → List UInt8 → Bool
   | depth + 1, 41 :: tail => balancedParentheses depth tail
   | depth, _ :: tail => balancedParentheses depth tail
 
+/-- `balancedParentheses` by the recursor of the text, for the kernel. -/
+private noncomputable def evaluateBalance (depth : Nat) (text : List UInt8) : Bool :=
+  List.rec (fun depth => Nat.beq depth 0)
+    (fun unit _ rest depth => Bool.rec
+      (Bool.rec (rest depth) (Nat.rec false (fun outer _ => rest outer) depth)
+        (Nat.beq unit.toBitVec.toFin.val 41))
+      (rest (Nat.succ depth)) (Nat.beq unit.toBitVec.toFin.val 40)) text depth
+
+/-- The recursor form accepts the same texts; compiled code runs `balancedParentheses`. -/
+@[csimp] private theorem evaluateBalance_eq : evaluateBalance = balancedParentheses := by
+  funext depth text
+  induction text generalizing depth with
+  | nil => cases depth <;> rfl
+  | cons unit tail ih =>
+    change (Bool.rec (Bool.rec (evaluateBalance depth tail)
+      (Nat.rec false (fun outer _ => evaluateBalance outer tail) depth)
+        (Nat.beq unit.toBitVec.toFin.val 41))
+      (evaluateBalance (Nat.succ depth) tail)
+      (Nat.beq unit.toBitVec.toFin.val 40) : Bool) = _
+    cases opening : Nat.beq unit.toBitVec.toFin.val 40 with
+    | true =>
+      cases (UInt8.toNat_inj.mp (Nat.eq_of_beq_eq_true opening) : unit = 40)
+      cases depth <;> exact ih _
+    | false =>
+      have notOpening : unit ≠ 40 := fun equal => by subst equal; cases opening
+      cases closing : Nat.beq unit.toBitVec.toFin.val 41 with
+      | true =>
+        cases (UInt8.toNat_inj.mp (Nat.eq_of_beq_eq_true closing) : unit = 41)
+        cases depth with
+        | zero => rfl
+        | succ outer => exact ih outer
+      | false =>
+        have notClosing : unit ≠ 41 := fun equal => by subst equal; cases closing
+        change evaluateBalance depth tail = _
+        rw [ih]
+        cases depth <;> simp [balancedParentheses, notOpening, notClosing]
+
+#print axioms evaluateBalance_eq
+
 /-- The parameter list in an external identity's signature names exactly the site's
     parameter types. -/
 private def externalParametersMatch (site : CallSite) (identity : String) : Bool :=
   ((do
     let original := identity.toByteArray.data.toList
-    if !balancedParentheses 0 original then none else
+    if !evaluateBalance 0 original then none else
     let _ :: rest := splitBytes original [40] | none
     let rawTail ← rest.getLast?
     let tail ← normalizeExternalIdentity site rawTail
-    if !balancedParentheses 1 tail || tail.reverse.head? != some 41 then none else
-      let tokens ← parameterTokens 0 [] (tail.take (tail.length - 1))
+    if !evaluateBalance 1 tail || tail.reverse.head? != some 41 then none else
+      let tokens ← parameterTokens 0 [] (tail.take (measured tail - 1))
       return tokens.length == site.parameterTypes.length &&
         (tokens.zip site.parameterTypes).all fun (token, type) =>
           parameterTypeMatches token type) : Option Bool).getD false
@@ -642,10 +709,11 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
     let signature := (splitBytes normalized [58, 58])[1]?.getD []
     match site.returnType with
     | .primitive type =>
-      if (signatureBytes type.display ++ [32]).isPrefixOf signature then scalarType site.returnType
+      if startsWithUnits (signatureBytes type.display +++ [32]) signature then
+        scalarType site.returnType
       else .other
     | .atom _ name _ =>
-      if (signatureBytes name ++ [32]).isPrefixOf signature then scalarType site.returnType
+      if startsWithUnits (signatureBytes name +++ [32]) signature then scalarType site.returnType
       else .other
     | .byref _ =>
       if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then
@@ -655,11 +723,11 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       else .other
     | .enum identity _ =>
       let name := (enumSignatureName? identity).map signatureBytes |>.getD []
-      if !name.isEmpty && (name ++ [32]).isPrefixOf signature then scalarType site.returnType
+      if !name.isEmpty && startsWithUnits (name +++ [32]) signature then scalarType site.returnType
       else .other
     | .apply .. | .array _ =>
       match scalarTypeBytes site.returnType with
-      | some name => if (name ++ [32]).isPrefixOf signature then scalarType site.returnType
+      | some name => if startsWithUnits (name +++ [32]) signature then scalarType site.returnType
           else .other
       | none => .other
     | _ => .other

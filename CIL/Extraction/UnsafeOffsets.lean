@@ -57,7 +57,7 @@ private def Displacement.model (kind : Displacement) (signed : Bool) (width : Na
 private def offsetOverload (name : String) (kind : Displacement) (form : OffsetForm) :
     ModelOverload :=
   let address := if form == .pointer then "System.Void*" else "!!0&"
-  { operand := unsafeOperand name address s!"{address},{form.offsetType.display}"
+  { operand := unsafeOperand name address spelled! "{address},{form.offsetType.display}"
       (unsafeDeclaration form.parameters form.address)
     accepts := form.accepts
     resolve := fun reader method => do

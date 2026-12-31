@@ -11,6 +11,9 @@ Constrained-call dispatch metadata and indexed resolution, equivalent to raw-lis
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- A declared method and its explicit interface-slot overrides, before dispatch resolution. -/
 structure DispatchMethod where
   token : Nat
@@ -560,6 +563,8 @@ private def insertKeys (base : Std.TreeMap Nat (List α)) (value : α) :
     List Nat → Std.TreeMap Nat (List α)
   | [] => base
   | key :: rest => (insertKeys base value rest).insert key (value :: base.getD key [])
+
+attribute [-instance] conditionDecidable in
 /-- Repeated keys add the candidate only once to a bucket. -/
 private theorem insertKeys_get (base : Std.TreeMap Nat (List α)) (value : α)
     (keys : List Nat) (query : Nat) :

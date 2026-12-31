@@ -90,7 +90,7 @@ def unsafeDeclaration (parameters : TypeExpr → List TypeExpr) (result : TypeEx
 /-- The exact external member and open declaration for one Unsafe overload. -/
 def unsafeOperand (name result parameters : String) (declared : OpenSignature) : ModelOperand :=
   let owner := "System.Runtime.CompilerServices.Unsafe"
-  let target := s!"{runtimeScope}::{result} {owner}::{name}({parameters})"
+  let target := spelled! "{runtimeScope}::{result} {owner}::{name}({parameters})"
   .external (fun _ => declared) name (fun _ => some target)
 
 /-- The reserved `call` entry for a single Unsafe overload. -/

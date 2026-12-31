@@ -14,6 +14,8 @@ Ordered type keys and candidate buckets let dispatch and layout tables find entr
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- The assembly scope of the .NET 11 reference assembly that defines the primitive types. -/
 def runtimeScope : String :=
   { toByteArray := ⟨#[

@@ -22,7 +22,7 @@ def staticSpanEntry : ModelEntry :=
   let owner := "System.Runtime.CompilerServices.RuntimeHelpers"
   let name := "CreateSpan"
   let handle := "System.RuntimeFieldHandle"
-  let target := s!"{runtimeScope}::System.ReadOnlySpan`1<!!0> {owner}::{name}({handle})"
+  let target := spelled! "{runtimeScope}::System.ReadOnlySpan`1<!!0> {owner}::{name}({handle})"
   let operand := ModelOperand.external (fun _ => staticSpanSignature (.parameter 0)) name
     (fun _ => some target)
   .single .call (.atom runtimeScope owner .classType) name!"CreateSpan" operand

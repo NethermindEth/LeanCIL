@@ -58,7 +58,7 @@ private def guardEntry (key : MetadataName) (name : String) (kind : GuardKind) :
     | .null => ("System.ArgumentNullException", "System.Object,System.String")
     | .zero _ => ("System.ArgumentOutOfRangeException", "!!0,System.String")
     | .comparison _ => ("System.ArgumentOutOfRangeException", "!!0,!!0,System.String")
-  let target := s!"{runtimeScope}::System.Void {owner}::{name}({parameters})"
+  let target := spelled! "{runtimeScope}::System.Void {owner}::{name}({parameters})"
   let row : ModelOverload :=
     { operand := .external (fun _ => kind.signature (.parameter 0)) name (fun _ => some target)
       accepts := kind.accepts

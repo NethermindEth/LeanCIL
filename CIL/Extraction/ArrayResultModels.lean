@@ -32,7 +32,7 @@ private def toArrayElement (reader : CallLayouts) (method : MethodRef) : Option 
 /-- The static generic `Empty` binds its own declaration and one closed element. -/
 private def emptyOverload : ModelOverload :=
   { operand := .external (fun _ => emptySignature (.parameter 0)) "Empty" fun _ =>
-      some s!"{runtimeScope}::!!0[] System.Array::Empty()"
+      some spelled! "{runtimeScope}::!!0[] System.Array::Empty()"
     accepts := fun method => match method.methodArguments with
       | [element] => method.owner == arrayClass && !method.hasThis && method.genericArity == 1 &&
           method.name == name!"Empty" && method.signature 0x10 == emptySignature element
@@ -45,7 +45,7 @@ private def toArrayOverload (writable : Bool) : ModelOverload :=
       let .apply head element := method.owner | none
       let owner ← spanOwnerName? head
       let name ← spanElementName element
-      return s!"{runtimeScope}::!0[] {owner}<{name}>::ToArray()"
+      return spelled! "{runtimeScope}::!0[] {owner}<{name}>::ToArray()"
     accepts := fun method => match method.owner with
       | .apply head element => head == spanHead writable && method.name == name!"ToArray" &&
           method.hasThis && method.genericArity == 0 && method.methodArguments.isEmpty &&

@@ -9,6 +9,9 @@ Storage and callable representations of resolved metadata types used by extracti
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- The exact `System.Runtime.Intrinsics` assembly identity; `runtimeScope` is in `TypeExpr`. -/
 def intrinsicsScope : String :=
   metadata_text%

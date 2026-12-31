@@ -1,4 +1,5 @@
 import CIL.Identity
+import CIL.Extraction.KernelLists
 
 /-!
 # Assembly identity spelling
@@ -9,14 +10,16 @@ identity. The spelling includes its version, culture and public key token.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- The bytes of a string literal, for comparison with heap entries. -/
-def bytesOf (text : String) : List Nat := text.toByteArray.data.toList.map UInt8.toNat
+def bytesOf (text : String) : List Nat := unitNumbers text.toByteArray.data.toList
 
 /-- The decimal ASCII digits of a number below `10 ^ fuel`. -/
 def decimalDigits : Nat → Nat → List Nat
   | 0, _ => []
   | fuel + 1, value =>
-    if value < 10 then [48 + value] else decimalDigits fuel (value / 10) ++ [48 + value % 10]
+    if value < 10 then [48 + value] else decimalDigits fuel (value / 10) +++ [48 + value % 10]
 
 /-- The 16 lowercase hexadecimal digits of the eight bytes of a public key token. -/
 def hexDigits : List Nat → List Nat
@@ -40,9 +43,9 @@ def nullToken : List Nat := [110, 117, 108, 108]
 def assemblySpelling (name : List Nat) (major minor build revision : Nat)
     (culture token : List Nat) :
     List Nat :=
-  name ++ versionMarker ++ decimalDigits 5 major ++ [46] ++ decimalDigits 5 minor ++ [46] ++
-    decimalDigits 5 build ++ [46] ++ decimalDigits 5 revision ++ cultureMarker ++
-    (if culture.isEmpty then neutralCulture else culture) ++ tokenMarker ++ token
+  name +++ versionMarker +++ decimalDigits 5 major +++ [46] +++ decimalDigits 5 minor +++ [46] +++
+    decimalDigits 5 build +++ [46] +++ decimalDigits 5 revision +++ cultureMarker +++
+    (if culture.isEmpty then neutralCulture else culture) +++ tokenMarker +++ token
 
 /-- The eight bytes of a public key token, in the order an `AssemblyRef` row stores them. -/
 def tokenBytes (token : Nat) : List Nat :=

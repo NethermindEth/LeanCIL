@@ -6,6 +6,7 @@ import StrictBinding.StaticData
 namespace StrictBinding
 
 open CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- ECMA-335 FieldLayout stores the offset and the owning Field. -/
 private def fieldLayoutTable := 0x10

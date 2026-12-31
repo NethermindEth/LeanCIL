@@ -15,6 +15,8 @@ takes at least one byte.
 
 namespace CIL.Extraction
 
+attribute [local instance high] conditionDecidable
+
 mutual
 
 /-- A signature type, with type tokens as the blob writes them. -/
@@ -70,7 +72,7 @@ def explicitThisFlag : Nat := 0x40
 def genericFlag : Nat := 0x10
 
 /-- The offset in the blob of the byte at the front of the remaining bytes. -/
-private def offsetOf (total : Nat) (rest : List Nat) : Nat := total - rest.length
+private def offsetOf (total : Nat) (rest : List Nat) : Nat := total - measured rest
 
 /-- A compressed unsigned integer, or a truncated-signature error. -/
 private def compressed (total : Nat) (bytes : List Nat) :
@@ -157,7 +159,7 @@ end
 /-- A method signature: the convention, the generic arity when the generic flag is set, the
     parameter count, the result and the parameters. Nothing may follow the last parameter. -/
 def decodeMethodSig (blob : List Nat) : Except MetadataError MethodSig := do
-  let total := blob.length
+  let total := measured blob
   let (convention, afterConvention) ← callingConvention total true blob
   let (arity, afterArity) ←
     if convention / genericFlag % 2 == 1 then compressed total afterConvention
@@ -178,8 +180,8 @@ private def finished {α : Type} (total : Nat) (value : α) (rest : List Nat) :
 def decodeFieldSig (blob : List Nat) : Except MetadataError SigType :=
   match blob with
   | 0x06 :: rest => do
-    let (type, tail) ← decodeType blob.length blob.length rest
-    finished blob.length type tail
+    let (type, tail) ← decodeType (measured blob) (measured blob) rest
+    finished (measured blob) type tail
   | first :: _ => .error (.unsupportedSignature 0 first)
   | [] => .error (.truncatedSignature 0)
 
@@ -188,7 +190,7 @@ def decodeFieldSig (blob : List Nat) : Except MetadataError SigType :=
 def decodeLocalSig (blob : List Nat) : Except MetadataError (List SigType) :=
   match blob with
   | 0x07 :: rest => do
-    let total := blob.length
+    let total := measured blob
     let (count, afterCount) ← compressed total rest
     let (types, tail) ← decodeTypes total total count afterCount
     finished total types.toList tail
@@ -197,14 +199,14 @@ def decodeLocalSig (blob : List Nat) : Except MetadataError (List SigType) :=
 
 /-- A `TypeSpec` blob: one type. -/
 def decodeTypeSpec (blob : List Nat) : Except MetadataError SigType := do
-  let (type, tail) ← decodeType blob.length blob.length blob
-  finished blob.length type tail
+  let (type, tail) ← decodeType (measured blob) (measured blob) blob
+  finished (measured blob) type tail
 
 /-- A `MethodSpec` blob: `GENERICINST`, the count and the type arguments. -/
 def decodeMethodSpec (blob : List Nat) : Except MetadataError (List SigType) :=
   match blob with
   | 0x0A :: rest => do
-    let total := blob.length
+    let total := measured blob
     let (count, afterCount) ← compressed total rest
     let (types, tail) ← decodeTypes total total count afterCount
     finished total types.toList tail

@@ -69,7 +69,7 @@ private def MemoryMember.operand (member : MemoryMember) (writable : Bool) : Mod
       | .empty => (owner ++ "<!0>", "")
       | .array => (owner ++ "<!0>", "!0[]")
       | .readOnly => ("System.ReadOnlyMemory`1<!0>", "System.Memory`1<!0>")
-    return s!"{runtimeScope}::{result} {owner}<{name}>::{memberName}({parameters})"
+    return spelled! "{runtimeScope}::{result} {owner}<{name}>::{memberName}({parameters})"
 
 /-- A closed byte memory, this member's name and its closed signature select the overload. -/
 private def MemoryMember.accepts (member : MemoryMember) (writable : Bool) (method : MethodRef) :
@@ -144,7 +144,7 @@ private def constructorOperand (writable counted : Bool) : ModelOperand :=
     let .apply _ element := method.owner | none
     let name ← spanElementName element
     let parameters := if counted then "!0[],System.Int32,System.Int32" else "!0[]"
-    return s!"{runtimeScope}::System.Void {memoryName writable}<{name}>::.ctor({parameters})"
+    return spelled! "{runtimeScope}::System.Void {memoryName writable}<{name}>::.ctor({parameters})"
 
 /-- A constructor builds the array view of the same bounds. -/
 private def memoryConstructor (writable counted : Bool) (reader : CallLayouts)

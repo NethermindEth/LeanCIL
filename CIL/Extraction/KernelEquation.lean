@@ -1,5 +1,6 @@
 import Lean.Elab.Tactic.ElabTerm
 import Lean.Elab.Command
+import CIL.Extraction.KernelLists
 
 /-!
 # Equating names read from bytes with the names an extraction states
@@ -15,6 +16,26 @@ the characters read encode back to exactly the bytes they were read from.
 -/
 
 namespace CIL.Extraction
+
+/-- An interpolated string whose segments are appended from the right, so the kernel visits the
+    bytes of each segment once. `s!` appends from the left and visits a prefix once per segment. -/
+syntax:max "spelled! " interpolatedStr(term) : term
+
+macro_rules
+  | `(spelled! $text) => do
+    let segments ← text.raw.getArgs.filterMapM (β := Lean.Term) fun chunk =>
+      match chunk.isInterpolatedStrLit? with
+      | some literal =>
+        if literal.isEmpty then pure none else pure (some ⟨Lean.Syntax.mkStrLit literal⟩)
+      | none => do
+        let value : Lean.Term := ⟨chunk⟩
+        return some (← `(toString $value))
+    match segments.toList.reverse with
+    | [] => `("")
+    | last :: front =>
+      let spelled : Lean.Term ← front.foldlM (init := last) fun rest segment =>
+        `($segment ++ $rest)
+      return spelled
 
 /-- Whether `byte` is a UTF-8 continuation byte. -/
 private def isContinuation (byte : Nat) : Bool := 0x80 ≤ byte && byte < 0xC0

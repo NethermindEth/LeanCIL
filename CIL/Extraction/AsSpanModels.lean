@@ -33,9 +33,10 @@ private def operand (family : ArrayViewFamily) (range : ArraySpanRange) : ModelO
   let parameters := ",".intercalate ("!!0[]" :: List.replicate (range.argumentCount - 1)
     "System.Int32")
   let target :=
-    s!"{spanMemoryScope}::{family.headSpelling}<!!0> System.MemoryExtensions::{family.spelling}"
+    spelled!
+      "{spanMemoryScope}::{family.headSpelling}<!!0> System.MemoryExtensions::{family.spelling}"
   .external (fun _ => signature family range (.parameter 0)) family.spelling
-    (fun _ => s!"{target}({parameters})")
+    (fun _ => spelled! "{target}({parameters})")
 
 /-- Array storage excludes reference-bearing and byref-like elements from the checked view. -/
 private def operation (range : ArraySpanRange) (reader : CallLayouts) (method : MethodRef) :

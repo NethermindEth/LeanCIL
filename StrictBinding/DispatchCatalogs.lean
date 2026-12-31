@@ -4,6 +4,7 @@ import StrictBinding.GenericConstraints
 
 namespace StrictBinding.ClassDispatch
 open CIL CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- Unsupported metadata leaves coverage partial. A conflicting supported claim is an error. -/
 abbrev Reading := OptionT (Except AuditError)
@@ -703,6 +704,7 @@ end StrictBinding.ClassDispatch
 
 namespace StrictBinding
 open CIL CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- The consumer replays the dispatch coverage bit on the assemblies, methods and imports
     of the same certified extraction. -/

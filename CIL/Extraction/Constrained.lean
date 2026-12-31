@@ -8,6 +8,8 @@ import CIL.Extraction.ListModels
 
 namespace CIL.Extraction
 
+attribute [local instance high] conditionDecidable
+
 /-- The emitted call names the site's method under a `constrained.` prefix on `receiver`, and the
     program entry its link selects is precisely the resolved target, declared by its closed owner
     and instantiated at the site's method type arguments, with a receiver argument exactly when
@@ -27,7 +29,7 @@ private def selectedImplementation (methods : Nat → Option SpecializedMethod) 
       method.arguments == arguments ++ resolved.ownerArguments &&
       method.closed.token == resolved.token &&
       method.closed.ownerArgumentCount == resolved.ownerArguments.length &&
-      method.closed.owner == String.ofList scope ++ "::" ++ String.ofList name &&
+      method.closed.owner == spelled! "{String.ofList scope}::{String.ofList name}" &&
       method.closed.hasThis == resolved.hasThis && !method.closed.explicitThis &&
       method.closed.callingConvention == 0 && method.closed.genericParameters.isEmpty &&
       !method.closed.code.isEmpty && method.closed.attributes == resolved.attributes &&
@@ -388,6 +390,8 @@ def lowerConstrainedRaw (types : List DispatchType) (raw : RawMethod) : RawMetho
     then raw else
   { raw with code :=
       lowerConstrainedCode (DispatchIndex.ofTypes types).resolve raw.code.head? raw.code }
+
+attribute [-instance] conditionDecidable in
 /-- Streaming predecessor lookup preserves lowering even for malformed prefix sequences. -/
 theorem lowerConstrainedRaw_eq_original (types : List DispatchType) (raw : RawMethod) :
     lowerConstrainedRaw types raw =

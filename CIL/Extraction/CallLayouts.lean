@@ -4,6 +4,8 @@ import CIL.Resolution
 
 namespace CIL.Extraction
 
+attribute [local instance high] conditionDecidable
+
 /-- Positional reads into both layout tables during one method's call checks. -/
 structure CallLayouts extends LayoutEnvironment where
   private mk ::

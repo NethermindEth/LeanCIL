@@ -15,6 +15,9 @@ or requires a hole, which cannot be live in a validated method.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 deriving instance DecidableEq for Instruction
 
 /-- The required emission at a method-token site. A linked operation is checked with its target. -/

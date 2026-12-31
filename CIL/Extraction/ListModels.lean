@@ -57,8 +57,8 @@ private def listOperand (operation : ListOperation) : ModelOperand :=
   .external (fun _ => operation.signature (.ownerParameter 0)) operation.text fun method => do
     let .apply _ (.primitive primitive) := method.owner | none
     let (result, parameters) := listSignatureText operation
-    return s!"{collectionsScope}::{result} System.Collections.Generic.List`1<" ++
-      s!"{primitive.display}>::{operation.text}({parameters})"
+    return spelled! "{collectionsScope}::{result} System.Collections.Generic.List`1<\
+      {primitive.display}>::{operation.text}({parameters})"
 
 /-- The closed owner and complete signature select one supported primitive list member. -/
 private def listOverload (operation : ListOperation) : ModelOverload :=

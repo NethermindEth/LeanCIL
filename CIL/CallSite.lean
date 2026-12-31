@@ -11,6 +11,9 @@ the owner's model, its declared type and its metadata name.
 -/
 
 namespace CIL.Extraction
+
+open scoped KernelDecisions
+
 /-- A call target: a method of this module by metadata token, or another assembly's
     method by its `scope::signature` identity. -/
 inductive MethodId where

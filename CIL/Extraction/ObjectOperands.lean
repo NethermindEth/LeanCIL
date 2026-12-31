@@ -13,6 +13,8 @@ Only `sizeof` may name a struct with multiple spans.
 
 namespace CIL.Extraction
 
+attribute [local instance high] numberMemDecidable conditionDecidable
+
 /-- The storage shapes that an object opcode admits. `Int128` has vector storage but no layout
     row, so no object instruction transfers or sizes it. -/
 def objectShapeAdmitted (opcode : Nat) (type : TypeExpr) (shape : ValueShape) : Bool :=

@@ -18,6 +18,9 @@ through indexes built once. The `Decidable` instance of `LayoutsValid` runs it.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- The integer element types a struct's vector field may declare, named by their field kind. -/
 inductive VectorLane where
   | unsigned8 | signed32 | unsigned32 | signed64 | unsigned64
@@ -450,6 +453,7 @@ private theorem bind_if (condition : Prop) [Decidable condition] (left right : O
 
 #print axioms bind_if
 
+attribute [-instance] conditionDecidable in
 /-- Extending an ordered accumulator after placement is the original field step. -/
 private theorem placeField_append (previous : Nat → Option ComputedLayout) (raw : RawLayout)
     (architecture : Architecture) (pack size alignment : Nat) (fields : List FieldLayout)
@@ -473,6 +477,7 @@ private theorem placeField_append (previous : Nat → Option ComputedLayout) (ra
 
 #print axioms placeField_append
 
+attribute [-instance] conditionDecidable in
 /-- Linear field construction is exactly the former append-based layout computation. -/
 theorem computeLayout_eq_append (previous : Nat → Option ComputedLayout) (raw : RawLayout)
     (architecture : Architecture) : computeLayout previous raw architecture = do
@@ -673,21 +678,19 @@ def genericOwnerIdentity (owner : TypeExpr) (arguments : List TypeExpr) : Option
           Prod.mk scope <$> name.signatureName?
         | _ => none
       let names ← arguments.mapM fun argument => match argument with
-        | .primitive type => some (runtimeScope ++ "::" ++ type.display)
-        | .atom scope name _ => some (scope ++ "::" ++ name)
+        | .primitive type => some (spelled! "{runtimeScope}::{type.display}")
+        | .atom scope name _ => some (spelled! "{scope}::{name}")
         | .aggregate identity _ => some identity
         | .enum identity _ => do
-          return (← assemblyScope? identity.assembly) ++ "::" ++ (← enumSignatureName? identity)
+          return spelled! "{← assemblyScope? identity.assembly}::{← enumSignatureName? identity}"
         | .apply (.constructor scope name) (.primitive element)
         | .apply (.objectConstructor scope name) (.primitive element) =>
-          do return scope ++ "::" ++ (← name.signatureName?) ++
-            "<" ++ runtimeScope ++ "::" ++ element.display ++ ">"
+          do return spelled! "{scope}::{← name.signatureName?}<{runtimeScope}::{element.display}>"
         | .apply (.constructor scope name) (.atom elementScope element _)
         | .apply (.objectConstructor scope name) (.atom elementScope element _) =>
-          do return scope ++ "::" ++ (← name.signatureName?) ++
-            "<" ++ elementScope ++ "::" ++ element ++ ">"
+          do return spelled! "{scope}::{← name.signatureName?}<{elementScope}::{element}>"
         | _ => none
-      return scope ++ "::" ++ name ++ "<" ++ String.intercalate "," names ++ ">"
+      return spelled! "{scope}::{name}<{String.intercalate "," names}>"
 
 /-- The exact runtime identity of the value-type constraint. -/
 def valueTypeConstraint : String :=

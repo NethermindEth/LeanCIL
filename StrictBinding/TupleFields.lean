@@ -7,6 +7,7 @@ extraction. -/
 namespace StrictBinding
 
 open CIL CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- The base of the public tuple is System.ValueType in a core assembly. -/
 private def tupleBase (arity : Nat) (image : PreparedImage) (row : Nat) :

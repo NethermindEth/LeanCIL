@@ -17,7 +17,7 @@ private def signature (element : TypeExpr) : OpenSignature :=
 
 /-- The external identity retains the method type variable from the original MemberRef. -/
 private def operand : ModelOperand :=
-  memoryExtensionsOperand "SequenceEqual" signature s!"{spanMemoryScope}::System.Boolean \
+  memoryExtensionsOperand "SequenceEqual" signature spelled! "{spanMemoryScope}::System.Boolean \
     System.MemoryExtensions::SequenceEqual(System.ReadOnlySpan`1<!!0>,System.ReadOnlySpan`1<!!0>)"
 
 /-- The comparison reads `width` bytes per element of each view. -/

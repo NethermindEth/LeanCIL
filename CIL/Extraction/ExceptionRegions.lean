@@ -17,6 +17,8 @@ sort of the clauses plus a constant per instruction and branch target.
 
 namespace CIL.Extraction
 
+attribute [local instance high] numberMemDecidable conditionDecidable
+
 /-- The protected range or the handler of the clause numbered `clause`, as the instruction
     indices `[start, stop)`. -/
 structure ClauseRegion where

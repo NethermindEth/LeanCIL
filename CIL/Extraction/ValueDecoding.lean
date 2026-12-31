@@ -26,6 +26,9 @@ decodes code in one pass that carries it (`Instruction.ofRawCode_getElem?`).
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- One-byte opcodes are below this value; two-byte opcodes `0xFE nn` are `0xFE00 + nn`. -/
 def oneByteOpcodes : Nat := 256
 
@@ -114,6 +117,7 @@ end CIL.Extraction
 namespace CIL
 
 open Extraction
+open scoped Extraction.KernelDecisions
 
 /-- The opcodes `Instruction.ofRaw?` decodes for some operand. -/
 def Instruction.valueOpcode (opcode : Nat) : Bool :=
@@ -403,7 +407,7 @@ private def emit (value : Instruction)
       | rfl
       | exact Nat.beq_refl _
       | exact decide_eq_true (Eq.refl _)
-      | exact @List.instReflBEq Nat _ ⟨Nat.beq_refl _⟩ |>.rfl) :
+      | exact (sameNumbers_iff _ _).mpr rfl) :
     Option DecodedValue := some ⟨value, valid⟩
 
 /-- The value of an instruction with an immediate, branch, slot or absent operand. -/
@@ -1033,6 +1037,8 @@ theorem Instruction.ofRaw?_substitute_instance_field {previous : Option RawInstr
 end CIL
 
 namespace CIL.Extraction
+
+open scoped KernelDecisions
 
 /-- Whether `emitted` is exactly what `raw` decodes to after `previous`, the raw instruction
     before it. -/

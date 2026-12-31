@@ -16,6 +16,8 @@ slot that set implies.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- Metadata storage types, before native widths and aggregate sizes are lowered. -/
 inductive StorageType where
   | field (type : FieldType)
