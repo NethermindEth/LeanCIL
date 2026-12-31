@@ -497,7 +497,8 @@ partial class Program
                     File.Delete(Path.Combine(output, ProofMessagesText));
                     FailureReports.Delete(output);
                 }
-                if (!TheoremNamePattern.IsMatch(theorem)) throw new ArgumentException("Invalid theorem name");
+                if (!TheoremNamePattern.IsMatch(theorem))
+                    throw new ArgumentException("Invalid theorem name");
                 RequireProofSource(proof);
                 if (!Directory.Exists(output))
                 {
