@@ -2734,38 +2734,55 @@ elab_rules : tactic
           | _ => false
         let featureCall := operation == ``CIL.Instruction.call &&
           modelValue?.any (·.isAppOf ``CIL.RuntimeModel.feature)
+        -- A rule stated for another opcode or model fails only after unification has unfolded both
+        -- sides, so a model stated by its constructor selects the rules that can apply.
+        let modelName? ← do
+          let some name := modelValue?.bind (·.consumeMData.getAppFn.constName?) | pure none
+          pure (if (← getEnv).find? name matches some (.ctorInfo _) then some name else none)
+        let called := operation == ``CIL.Instruction.call
+        let models (name : Name) : Bool := called && modelName?.all (· == name)
+        let evaluated := (called, evaluate)
+        let intrinsic := (models ``CIL.RuntimeModel.intrinsic, intrinsic)
+        let feature := (models ``CIL.RuntimeModel.feature, feature)
         let (firstStep, secondStep, thirdStep) :=
-          if featureCall then (feature, intrinsic, evaluate)
-          else if preferIntrinsic then (intrinsic, evaluate, feature)
-          else (evaluate, intrinsic, feature)
+          if featureCall then (feature, intrinsic, evaluated)
+          else if preferIntrinsic then (intrinsic, evaluated, feature)
+          else (evaluated, intrinsic, feature)
         let virtualStep ← if operation == ``CIL.Instruction.callvirt then
             `(tactic| (
               refine Eq.trans (CIL.Safety.step_callvirt_model _ _ _ _ _ $link $model _) ?_
               cil_try_simp_only [cil_step, cil_guard, cil_checked, $[$stepFacts:term],*]
               all_goals rfl))
           else `(tactic| fail)
-        `(tactic| cil_strict (first
-          | $firstStep:tactic
-          | $secondStep:tactic
-          | (apply CIL.Safety.step_call_skipInit_address _ _ _ _ _ $link $model rfl
-             assumption)
-          | $thirdStep:tactic
-          | $virtualStep:tactic
-          | (refine Eq.trans (CIL.Safety.step_call_typedTransfer _ _ _ _ _ $link $model rfl _) ?_
-             cil_simp_only [CIL.Safety.typedTransferCall, CIL.Safety.observedTransfer,
-               CIL.Safety.transferValues, cil_guard, cil_checked, $[$facts:term],*]
-             all_goals cil_checked_side [$facts:term,*])
-          | (refine Eq.trans (CIL.Safety.step_newobj_memory _ _ _ _ _ $link $model rfl _) ?_
-             first
-             | cil_checked_memory_from_fact [$facts:term,*]
-             | cil_checked_step_normalized [$facts:term,*]
-             | cil_checked_memory_by_equations [$facts:term,*])
-          | (refine Eq.trans (CIL.Safety.step_call_model _ _ _ _ _ $link $model rfl _) ?_
-             first
-             | cil_checked_memory_from_fact [$facts:term,*]
-             | cil_checked_step_normalized [$facts:term,*]
-             | cil_checked_memory_by_equations [$facts:term,*])
-          | cil_checked_linked_step_by_equations [$link, $model] [$[$stepFacts:term],*]))
+        let skipInit ← `(tactic| (
+          apply CIL.Safety.step_call_skipInit_address _ _ _ _ _ $link $model rfl
+          assumption))
+        let transfer ← `(tactic| (
+          refine Eq.trans (CIL.Safety.step_call_typedTransfer _ _ _ _ _ $link $model rfl _) ?_
+          cil_simp_only [CIL.Safety.typedTransferCall, CIL.Safety.observedTransfer,
+            CIL.Safety.transferValues, cil_guard, cil_checked, $[$facts:term],*]
+          all_goals cil_checked_side [$facts:term,*]))
+        let memoryStep ← `(tactic| first
+          | cil_checked_memory_from_fact [$facts:term,*]
+          | cil_checked_step_normalized [$facts:term,*]
+          | cil_checked_memory_by_equations [$facts:term,*])
+        let construct ← `(tactic| (
+          refine Eq.trans (CIL.Safety.step_newobj_memory _ _ _ _ _ $link $model rfl _) ?_
+          $memoryStep:tactic))
+        let modelled ← `(tactic| (
+          refine Eq.trans (CIL.Safety.step_call_model _ _ _ _ _ $link $model rfl _) ?_
+          $memoryStep:tactic))
+        let constructs := operation == ``CIL.Instruction.newobj &&
+          modelName?.all (· == ``CIL.RuntimeModel.memory)
+        let rules := #[firstStep, secondStep, (models ``CIL.RuntimeModel.skipInit, skipInit),
+          thirdStep, (operation == ``CIL.Instruction.callvirt, virtualStep),
+          (models ``CIL.RuntimeModel.typedTransfer, transfer), (constructs, construct),
+          (called, modelled)].filterMap fun (applies, rule) => if applies then some rule else none
+        let byEquations ← `(tactic|
+          cil_checked_linked_step_by_equations [$link, $model] [$[$stepFacts:term],*])
+        let strategy ← rules.foldrM (init := byEquations) fun rule others =>
+          `(tactic| first | $rule:tactic | $others:tactic)
+        `(tactic| cil_strict $strategy)
       else if linkedOpcodes.contains operation then
         `(tactic| cil_strict
           (cil_checked_linked_step_by_equations [$[$linkFacts:term],*] [$[$stepFacts:term],*]))
