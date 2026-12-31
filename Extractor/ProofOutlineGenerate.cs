@@ -1022,8 +1022,8 @@ internal static partial class ProofOutline
         internal const int Limit = 100;
         readonly StringBuilder text = new();
 
-        /// <summary>A line, broken when it is too long after a comma inside brackets, or else at a space, or else inside
-        /// a string; the deeper indent of the lines that follow keeps them inside its command or tactic.</summary>
+        /// <summary>A line, broken when it is too long after a comma inside brackets, or else at a space, or else in a
+        /// string; the deeper indent of the lines that follow keeps them inside its command or tactic.</summary>
         internal void Line(string line = "")
         {
             // Text already broken into lines, such as a string gap, is measured line by line.
@@ -1049,7 +1049,8 @@ internal static partial class ProofOutline
                 }
                 var start = line.Length - line.TrimStart().Length;
                 (var length, quoted) = Break(line[start..], Limit - start - 1, ' ', quoted);
-                if (length == 0) throw new InvalidOperationException("Generated line exceeds 100 characters: " + line);
+                // One word can be wider than a line, and Lean reads a longer line as well.
+                if (length == 0) break;
                 text.Append(line[..(start + length)]).Append("\\\n");
                 line = new string(' ', indent) + line[(start + length)..];
             }

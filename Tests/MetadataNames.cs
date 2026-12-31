@@ -292,7 +292,7 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         return RenameParameter(module, "Objects", "CopyTag", 1, "sourceTaggedRecordContainer");
     }),
     // A message of the outline quotes this name.
-    ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "incomingTransactionSignatureValuesArray")),
+    ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "values" + new string('x', 33))),
     ("LongAssembly", module =>
     {
         // The outline names the class of the elements by its assembly, whose version and key already fill half a line.
