@@ -123,7 +123,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
 | `imports` | implementation-bound contract imports, external effect selection and replay, and conditional caller verification |
 | `interfaces` | assumed contracts, conditional verification and selected interface handlers with null, fault and retry checks |
-| `monitor` | compiled lock acquisition, contention, retry, object identity, writable flags and normal, exceptional or missing release |
+| `monitor` | compiled lock acquisition, contention, retry, object identity, writable flags and normal, exceptional or missing release. [Integer field operations](CONTRACT-INTERFACES.md#reading-and-exchanging-an-integer-field) cover reads, matching and mismatching exchanges, two receivers, retry permissions and rejected address escapes. |
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |

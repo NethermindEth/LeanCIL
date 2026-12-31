@@ -756,15 +756,22 @@ Console.WriteLine("PASS a standalone proof gets a package beside it without git 
         throw new InvalidOperationException("A proof that needs the whole library was offered a closure entry.");
     Console.WriteLine("PASS a full audit, contract imports and a package import are never offered a closure entry");
 }
-Console.WriteLine("Watching two proofs of two methods in one package");
+Console.WriteLine("Watching three methods in one package");
 var twiceProof = Path.Combine(package, "TwiceProof.lean");
 File.WriteAllText(twiceProof, "-- written once the module name is known\n");
 var twiceKey = KeyOf(Run([.. cli, "workspace", assembly, twiceMethod, "--profile", "scalar", "--proof", twiceProof,
     "--theorem", "TwiceProof.length"]));
 var thriceProof = Path.Combine(package, "ThriceProof.lean");
 File.WriteAllText(thriceProof, "-- written once the module name is known\n");
-var thriceKey = KeyOf(Run([.. cli, "workspace", assembly, "Workspace.Third::Thrice(ulong)", "--profile", "scalar",
-    "--proof", thriceProof, "--theorem", "ThriceProof.length"]));
+// Two selections can spell the same Windows drive differently from each other or the scratch directory.
+var alternate = assembly;
+if (OperatingSystem.IsWindows() && assembly[1] == ':')
+{
+    var drive = char.IsUpper(assembly[0]) ? char.ToLowerInvariant(assembly[0]) : char.ToUpperInvariant(assembly[0]);
+    alternate = drive + assembly[1..];
+}
+var thriceKey = KeyOf(Run([.. cli, "workspace", alternate, "Workspace.Third::Thrice(ulong)",
+    "--profile", "scalar", "--proof", thriceProof, "--theorem", "ThriceProof.length"]));
 File.WriteAllText(thriceProof, $"""
 import Extracted.{thriceKey}
 namespace ThriceProof
@@ -838,8 +845,7 @@ var (first, firstTime) = WatchOnce(passes: true);
 Expect(first, "Proof.lean", "verified", rechecked: true);
 Expect(first, "TwiceProof.lean", "verified", rechecked: true);
 Expect(first, "ThriceProof.lean", "verified", rechecked: true);
-// Each proof is verified against an extraction made in its own directory, whose recorded assembly path is
-// relative to that directory; a rooted recorded path names itself wherever the extraction lies.
+// Each proof has a private manifest. Its assembly path must resolve from the proof directory.
 foreach (var identity in Directory.EnumerateFiles(Path.Combine(editor, "selections"), "identity.json",
              SearchOption.AllDirectories))
 {
@@ -1088,7 +1094,198 @@ try
 finally
 {
     if (!watcher.HasExited) watcher.Kill(entireProcessTree: true);
+    watcher.WaitForExit();
 }
+
+// Two proofs share one selection. Each keeps its own ordinary verification inputs and certificate.
+void CheckWatchReuse()
+{
+    foreach (var selection in new[] { key, twiceKey })
+        Run([.. cli, "workspace", "--remove", selection, "--proof-root", package]);
+    var replacement = File.ReadAllBytes(assembly);
+    Run(["dotnet", "build", project, "-c", "Release", "--no-incremental"]);
+    var checkedAssembly = Sha(assembly);
+    var profile = Path.Combine(watchTemp, "scalar.json");
+    var scalar = ExtractionIdentity.Read(output).Root.GetProperty("profile").EnumerateObject()
+        .ToDictionary(item => JsonNamingPolicy.CamelCase.ConvertName(item.Name), item => item.Value);
+    File.WriteAllText(profile, JsonSerializer.Serialize(scalar));
+    const string otherFile = "OtherThrice.lean";
+    const string otherTheorem = "OtherThrice.nonempty";
+    const string firstTheorem = "ThriceProof.length";
+    var otherProof = Path.Combine(package, otherFile);
+    File.AppendAllText(thriceProof, "\n-- Recheck both proofs on the first cycle.\n");
+    File.WriteAllText(otherProof, $"""
+        import Extracted.{thriceKey}
+        theorem {otherTheorem} : Extracted.method0.code.length = 999 := by decide
+        #print axioms {otherTheorem}
+        """);
+    var shared = KeyOf(Run([.. cli, "workspace", assembly, "Workspace.Third::Thrice(ulong)", "--profile",
+        "@" + profile, "--proof", otherProof, "--theorem", otherTheorem]));
+    if (shared != thriceKey) throw new InvalidOperationException("The second proof selected a different extraction.");
+    var module = Path.Combine(editor, "Extracted", shared + ".lean");
+    var names = Path.Combine(editor, "ExtractedSymbols", shared + ".lean");
+    var extracted = Sha(module);
+    var editorSymbols = Sha(names);
+
+    var bundled = Path.Combine("verification", "CIL", "ProfileEquivalence.lean");
+    File.Copy(Path.Combine(toolSource, bundled), Path.Combine(toolCopy, bundled), overwrite: true);
+    var tool = Path.Combine(toolCopy, Path.GetFileName(ExtractorPath));
+    var start = new ProcessStartInfo(cli[0]) { RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var (name, value) in watchEnvironment) start.Environment[name] = value;
+    foreach (var argument in new[] { tool, "watch", package, "--format", "json" })
+        start.ArgumentList.Add(argument);
+    using var reports = new BlockingCollection<string>();
+    using var progress = new BlockingCollection<string>();
+    using var live = Process.Start(start)!;
+    live.OutputDataReceived += (_, line) =>
+    {
+        if (line.Data is null) reports.CompleteAdding();
+        else if (line.Data.StartsWith('{')) reports.Add(line.Data);
+    };
+    live.ErrorDataReceived += (_, line) =>
+    {
+        if (line.Data is null) progress.CompleteAdding();
+        else if (line.Data.StartsWith("Watch cycle ", StringComparison.Ordinal) ||
+            line.Data.Contains("Restart leancil watch", StringComparison.Ordinal)) progress.Add(line.Data);
+    };
+    live.BeginOutputReadLine();
+    live.BeginErrorReadLine();
+    var number = 0;
+    JsonElement Next(int prepared, bool passes = true)
+    {
+        if (!reports.TryTake(out var line, TimeSpan.FromMinutes(10)))
+            throw new InvalidOperationException("No watch cycle for the shared extraction.");
+        var cycle = JsonSerializer.Deserialize<JsonElement>(line);
+        var expected = $"Watch cycle {++number}: prepared {prepared}, reused {1 - prepared}";
+        if (!progress.TryTake(out var actual, TimeSpan.FromSeconds(30)) || actual != expected)
+            throw new InvalidOperationException($"Expected '{expected}', got '{actual}' for {cycle}");
+        if (cycle.GetProperty("cycle").GetInt32() != number || cycle.GetProperty("results").GetArrayLength() != 2 ||
+            cycle.GetProperty("passed").GetBoolean() != passes)
+            throw new InvalidOperationException("Unexpected shared selection result: " + cycle);
+        return cycle;
+    }
+    try
+    {
+        var initial = Next(prepared: 1, passes: false);
+        Expect(initial, otherFile, "failed", rechecked: true);
+        Expect(initial, "ThriceProof.lean", "verified", rechecked: true);
+        var copies = Directory.GetDirectories(Path.Combine(editor, "selections", shared, "proofs"))
+            .ToDictionary(directory => JsonSerializer.Deserialize<JsonElement>(
+                File.ReadAllText(Path.Combine(directory, "verification.json"))).GetProperty("theorem").GetString()!);
+        var symbols = Sha(Path.Combine(copies[firstTheorem], "Symbols.lean"));
+        var certificate = Path.Combine(copies[firstTheorem], "verified.json");
+        var checkedAt = File.GetLastWriteTimeUtc(certificate);
+        void CheckCopy(string theorem, bool withSymbols, bool verified = true)
+        {
+            var directory = copies[theorem];
+            var identity = ExtractionIdentity.Read(directory);
+            var path = identity.Root.GetProperty("assemblyPath").GetString()!;
+            var source = Path.Combine(directory, "Symbols.lean");
+            if (ExtractionIdentity.Resolve(directory, path) != Path.GetFullPath(assembly) ||
+                identity.Root.GetProperty("assemblySha256").GetString() != checkedAssembly ||
+                identity.GeneratedSha256 != extracted || Sha(Path.Combine(directory, "Extracted.lean")) != extracted ||
+                File.Exists(source) != withSymbols || (withSymbols && Sha(source) != symbols))
+                throw new InvalidOperationException("Incorrect extraction for " + theorem);
+            var result = Path.Combine(directory, "verified.json");
+            if (File.Exists(result) != verified)
+                throw new InvalidOperationException("Unexpected certificate state for " + theorem);
+            if (!verified) return;
+            var record = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(result));
+            if (record.GetProperty("theorem").GetString() != theorem ||
+                record.GetProperty("assemblySha256").GetString() != checkedAssembly ||
+                record.GetProperty("identitySha256").GetString() != identity.Sha256)
+                throw new InvalidOperationException("Incorrect certificate for " + theorem);
+        }
+        CheckCopy(otherTheorem, withSymbols: true, verified: false);
+        CheckCopy(firstTheorem, withSymbols: true);
+
+        // Generated files are outputs. Only the proof save wakes watch, which must repair all three.
+        File.WriteAllText(module, "axiom forged : False\n");
+        File.WriteAllText(names, "-- stale editor symbols\n");
+        File.WriteAllText(Path.Combine(copies[otherTheorem], "Symbols.lean"), "-- stale proof symbols\n");
+        File.WriteAllText(Path.Combine(copies[otherTheorem], "verification.json"), "{");
+        Edit(otherProof, " = 999 :=", " > 0 :=");
+        var repaired = Next(prepared: 0);
+        Expect(repaired, otherFile, "verified", rechecked: true);
+        Expect(repaired, "ThriceProof.lean", "verified", rechecked: false);
+        if (!Refreshed(repaired).Contains("Extracted." + shared) || Sha(module) != extracted ||
+            Sha(names) != editorSymbols)
+            throw new InvalidOperationException("Watch did not restore the editor modules: " + repaired);
+        CheckCopy(otherTheorem, withSymbols: true);
+
+        File.AppendAllText(otherProof, "\n-- A second proof-only edit.\n");
+        var saved = Next(prepared: 0);
+        Expect(saved, otherFile, "verified", rechecked: true);
+        Expect(saved, "ThriceProof.lean", "verified", rechecked: false);
+        if (Refreshed(saved).Length != 0 || File.GetLastWriteTimeUtc(certificate) != checkedAt)
+            throw new InvalidOperationException("The proof saves rewrote the unchanged proof or modules: " + saved);
+        Console.WriteLine("PASS watch reuses one extraction across proofs and repairs forged modules on proof saves");
+
+        File.AppendAllText(profile, "\n");
+        var equivalent = Next(prepared: 1);
+        Expect(equivalent, otherFile, "verified", rechecked: false);
+        Expect(equivalent, "ThriceProof.lean", "verified", rechecked: false);
+        if (Refreshed(equivalent).Length != 0)
+            throw new InvalidOperationException("An equivalent execution profile changed the modules: " + equivalent);
+        foreach (var directory in copies.Values)
+            File.WriteAllText(Path.Combine(directory, "verification.json"), "{");
+        File.Delete(pdb);
+        var noSymbols = Next(prepared: 1);
+        Expect(noSymbols, otherFile, "verified", rechecked: true);
+        Expect(noSymbols, "ThriceProof.lean", "verified", rechecked: true);
+        if (File.Exists(names) || !Refreshed(noSymbols).Contains("Extracted." + shared))
+            throw new InvalidOperationException("Watch kept stale symbols after PDB removal: " + noSymbols);
+        CheckCopy(firstTheorem, withSymbols: false);
+        CheckCopy(otherTheorem, withSymbols: false);
+
+        // Select the built-in profile before replacing only an unrelated method, with no PDB.
+        var selectionPath = Path.Combine(editor, "selections", shared, "selection.json");
+        var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(selectionPath))!;
+        record["Profile"] = "scalar";
+        File.WriteAllText(selectionPath + ".tmp", record.ToJsonString());
+        File.Move(selectionPath + ".tmp", selectionPath, overwrite: true);
+        var builtIn = Next(prepared: 1);
+        Expect(builtIn, otherFile, "verified", rechecked: false);
+        Expect(builtIn, "ThriceProof.lean", "verified", rechecked: false);
+        var retained = Sha(certificate);
+        File.WriteAllBytes(assembly, replacement);
+        if (Sha(assembly) == checkedAssembly) throw new InvalidOperationException("Expected a different assembly.");
+        var unchanged = Next(prepared: 0);
+        Expect(unchanged, otherFile, "verified", rechecked: false);
+        Expect(unchanged, "ThriceProof.lean", "verified", rechecked: false);
+        if (Refreshed(unchanged).Length != 0)
+            throw new InvalidOperationException("An unrelated method rename refreshed Thrice: " + unchanged);
+        CheckCopy(firstTheorem, withSymbols: false);
+        CheckCopy(otherTheorem, withSymbols: false);
+        File.AppendAllText(otherProof, "\n-- Verify against the replacement assembly.\n");
+        var refreshed = Next(prepared: 1);
+        Expect(refreshed, otherFile, "verified", rechecked: true);
+        Expect(refreshed, "ThriceProof.lean", "verified", rechecked: false);
+        checkedAssembly = Sha(assembly);
+        CheckCopy(otherTheorem, withSymbols: false);
+        if (Sha(certificate) != retained)
+            throw new InvalidOperationException("A new proof relabelled its sibling's certificate.");
+        Console.WriteLine("PASS watch skips unrelated arithmetic changes and binds a new proof to the current DLL");
+
+        File.Move(tool, tool + ".loaded");
+        File.WriteAllText(tool, "replacement tool");
+        if (!live.WaitForExit(TimeSpan.FromSeconds(30)))
+            throw new InvalidOperationException("Watch kept running after its executable changed.");
+        live.WaitForExit();
+        if (live.ExitCode == 0 ||
+            !progress.Any(line => line.Contains("Restart leancil watch", StringComparison.Ordinal)) ||
+            copies.Values.Any(directory => File.Exists(Path.Combine(directory, "verified.json")) ||
+                File.Exists(Path.Combine(directory, "watch.json"))))
+            throw new InvalidOperationException("Watch did not invalidate both proofs after a tool replacement.");
+        Console.WriteLine("PASS replacing the running tool clears both proofs and requires a restart");
+    }
+    finally
+    {
+        if (!live.HasExited) live.Kill(entireProcessTree: true);
+        live.WaitForExit();
+    }
+}
+CheckWatchReuse();
 
 // An edit that moves later bodies leaves their generated evidence unchanged, which the refreshes above rely on.
 Run(["dotnet", "run", "--file", At("Tests/IncrementalEvidence.cs")], streamOutput: true,

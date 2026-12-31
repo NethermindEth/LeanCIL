@@ -28,11 +28,11 @@ const string exit = owner + "::Exit(object)";
 const string acquire = "System.Void System.Threading.Monitor::Enter(System.Object,System.Boolean&)";
 const string release = "System.Void System.Threading.Monitor::Exit(System.Object)";
 
-string Mutate(string name, Action<TypeDefinition> edit)
+string Mutate(string name, Action<TypeDefinition> edit, string typeName = owner)
 {
     string path = Path.Combine(directory, name + ".dll");
     using var module = ModuleDefinition.ReadModule(app);
-    edit(module.GetType(owner));
+    edit(module.GetType(typeName));
     module.Write(path);
     return path;
 }
@@ -128,35 +128,46 @@ File.AppendAllText(selection, " ");
 Reject([.. cli, "check", replay], "External effects manifest digest mismatch");
 Console.WriteLine("PASS Monitor selection requires a reached direct call and replays the exact manifest");
 
-void VerifyCaller(string assembly, string method, string name, params string[] signatures)
+void Verify(string assembly, string method, string name, string[] signatures,
+    string effectsPath, string model, string theorem)
 {
-    const string theorem = "MonitorExample.correctness";
     string output = Path.Combine(directory, name);
-    Run([.. cli, "extract", assembly, method, output, "--external-effects", manifest]);
+    Run([.. cli, "extract", assembly, method, output, "--external-effects", effectsPath]);
     Run([.. cli, "check", output]);
     JsonElement Read(string file) =>
         JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, file)));
     var effects = Read("identity.json").GetProperty("externalEffects");
     var bindings = effects.GetProperty("bindings");
     var reached = bindings.EnumerateArray().Select(binding => binding.GetProperty("signature").GetString());
-    bool hasContract = bindings.EnumerateArray().Any(binding =>
-        binding.GetProperty("contractConstant").ValueKind != JsonValueKind.Null);
-    if (hasContract || !reached.Order(StringComparer.Ordinal).SequenceEqual(signatures.Order(StringComparer.Ordinal)))
-        throw new InvalidOperationException("Unexpected Monitor slots: " + bindings);
+    int slot = 0;
+    foreach (var binding in bindings.EnumerateArray())
+    {
+        var signature = binding.GetProperty("signature").GetString();
+        var identity = binding.GetProperty("assembly").GetString() + "::" + signature;
+        if (binding.GetProperty("slot").GetInt32() != slot++ ||
+            binding.GetProperty("identity").GetString() != identity ||
+            binding.GetProperty("contractConstant").ValueKind != JsonValueKind.Null)
+            throw new InvalidOperationException("Unexpected effect binding: " + binding);
+    }
+    if (!reached.Order(StringComparer.Ordinal).SequenceEqual(signatures.Order(StringComparer.Ordinal)))
+        throw new InvalidOperationException("Unexpected external slots: " + bindings);
 
     string proof = Path.Combine(directory, name + ".lean");
-    File.WriteAllText(proof, File.ReadAllText(Path.Combine(fixture, "MonitorModel.lean")) + "\n" +
+    File.WriteAllText(proof, File.ReadAllText(Path.Combine(fixture, model)) + "\n" +
         File.ReadAllText(Path.Combine(fixture, name + ".lean")));
     Run([.. cli, "verify", output, "--proof", proof, "--theorem", theorem]);
     var report = Read("verified.json");
     var audited = report.GetProperty("externalEffects");
     if (report.GetProperty("theorem").GetString() != theorem ||
         report.GetProperty("axioms").EnumerateArray().Any(axiom => !ApprovedAxioms.Contains(axiom.GetString())) ||
-        audited.TryGetProperty("path", out _) || audited.GetProperty("sha256").GetString() != Sha(manifest) ||
+        audited.TryGetProperty("path", out _) || audited.GetProperty("sha256").GetString() != Sha(effectsPath) ||
         !JsonElement.DeepEquals(bindings, audited.GetProperty("bindings")))
-        throw new InvalidOperationException("Unexpected Monitor proof certificate for " + name);
-    Console.WriteLine("PASS " + name + " verifies against the selected Monitor calls");
+        throw new InvalidOperationException("Unexpected proof certificate for " + name);
+    Console.WriteLine("PASS " + name + " verifies against its selected calls");
 }
+
+void VerifyCaller(string assembly, string method, string name, params string[] signatures) =>
+    Verify(assembly, method, name, signatures, manifest, "MonitorModel.lean", "MonitorExample.correctness");
 
 VerifyCaller(app, divide, "LockSafety", acquire, release);
 VerifyCaller(app, exit, "InvalidExit", release);
@@ -171,3 +182,123 @@ string missing = Mutate("MissingRelease", type =>
     call.Operand = null;
 });
 VerifyCaller(missing, divide, "MissingRelease", acquire);
+
+const string cell = "MonitorExample.AtomicCell";
+const string read = cell + "::Read()";
+const string exchange = cell + "::CompareExchange(int,int)";
+const string readSignature = "System.Int32 System.Threading.Volatile::Read(System.Int32&)";
+const string exchangeSignature =
+    "System.Int32 System.Threading.Interlocked::CompareExchange(System.Int32&,System.Int32,System.Int32)";
+const string addressError = "Unsupported field address on a class instance";
+string atomic = Path.Combine(fixture, "atomic-effects.json");
+void RejectAtomic(string assembly, string method, string diagnostic) =>
+    Reject([.. cli, "extract", assembly, method, unselected, "--external-effects", atomic], diagnostic);
+
+Reject([.. cli, "extract", app, read, unselected], "External managed dependency");
+RejectCaller(app, read, "External managed dependency");
+RejectAtomic(app, divide, "Unsupported type: System.Object");
+Reject([.. cli, "extract", app, cell + "::Address()", unselected], addressError);
+RejectAtomic(app, cell + "::Address()", addressError);
+RejectAtomic(app, cell + "::ReadThenAddress()", addressError);
+RejectAtomic(app, cell + "::ReadReference(int&)", "Selected atomic call requires a live Int32 class field");
+RejectManifest(readSignature.Replace("Int32&", "Int64&"), "integer parameters");
+RejectManifest(exchangeSignature.Replace("::CompareExchange", "::Exchange"), "integer parameters");
+
+string ChangeCall(string name, Action<MethodBody, Instruction> edit, string methodName = "Read") => Mutate(name, type =>
+{
+    var body = type.Methods.Single(method => method.Name == methodName).Body;
+    edit(body, body.Instructions.Single(site => site.OpCode.Code == Code.Call));
+}, cell);
+
+void RejectField(string name, Action<FieldDefinition> edit) =>
+    RejectAtomic(ChangeCall(name, (_, site) => edit((FieldDefinition)site.Previous.Operand)), read, addressError);
+
+RejectField("AtomicStatic", field => field.IsStatic = true);
+RejectField("AtomicReadonly", field => field.IsInitOnly = true);
+RejectField("AtomicLiteral", field => field.IsLiteral = true);
+RejectField("AtomicAccess", field => field.Attributes = FieldAttributes.FieldAccessMask);
+RejectField("AtomicRva", field => field.InitialValue = [1, 0, 0, 0]);
+RejectField("AtomicModifier", field =>
+    field.FieldType = new RequiredModifierType(field.DeclaringType, field.FieldType));
+RejectAtomic(ChangeCall("AtomicMemberRef", (_, site) =>
+{
+    var field = (FieldDefinition)site.Previous.Operand;
+    site.Previous.Operand = new FieldReference(field.Name, field.FieldType, field.DeclaringType);
+}), read, addressError);
+RejectAtomic(ChangeCall("AtomicOtherClass", (body, site) =>
+{
+    var module = body.Method.Module;
+    var other = new TypeDefinition("MonitorExample", "OtherCell", TypeAttributes.Public, module.TypeSystem.Object);
+    module.Types.Add(other);
+    body.Method.DeclaringType.BaseType = other;
+    var field = new FieldDefinition("value", FieldAttributes.Public, module.TypeSystem.Int32);
+    other.Fields.Add(field);
+    site.Previous.Operand = field;
+}), read, addressError);
+RejectAtomic(ChangeCall("AtomicInstance", (body, site) =>
+{
+    body.Instructions.Insert(0, Instruction.Create(OpCodes.Ldarg_0));
+    ((MethodReference)site.Operand).HasThis = true;
+}), read, "External effect assembly or signature mismatch");
+RejectAtomic(ChangeCall("AtomicVarArg", (_, site) =>
+    ((MethodReference)site.Operand).CallingConvention = MethodCallingConvention.VarArg),
+    read, "Unsupported external effect call");
+RejectAtomic(ChangeCall("AtomicVirtual", (_, site) => site.OpCode = OpCodes.Callvirt),
+    read, "callvirt requires an adjacent concrete constrained receiver");
+RejectAtomic(ChangeCall("AtomicOwner", (_, site) =>
+{
+    var type = ((MethodReference)site.Operand).DeclaringType;
+    type.Namespace = "System";
+    type.Name = "Threading.Volatile";
+}), read, "Unsupported external effect call");
+RejectAtomic(ChangeCall("AtomicScopeFlags", (_, site) =>
+{
+    var type = ((MethodReference)site.Operand).DeclaringType;
+    ((AssemblyNameReference)type.Scope).Attributes = AssemblyAttributes.DisableJITCompileOptimizer;
+}), read, "Unsupported assembly identity flags in image row");
+RejectAtomic(ChangeCall("AtomicOlderScope", (_, site) =>
+{
+    var type = ((MethodReference)site.Operand).DeclaringType;
+    var threading = (AssemblyNameReference)type.Scope;
+    var older = new AssemblyNameReference(threading.Name, new Version(10, 0, 0, 0))
+    {
+        PublicKeyToken = threading.PublicKeyToken
+    };
+    type.Module.AssemblyReferences.Add(older);
+    type.Scope = older;
+}), read, "External effect assembly or signature mismatch");
+RejectAtomic(ChangeCall("AtomicEntry", (body, site) =>
+    body.Instructions.Add(Instruction.Create(OpCodes.Br_S, site))), read, addressError);
+RejectAtomic(ChangeCall("AtomicArgumentEntry", (body, site) =>
+    body.Instructions.Add(Instruction.Create(OpCodes.Br_S, site.Previous)), "CompareExchange"), exchange, addressError);
+RejectAtomic(ChangeCall("AtomicNonInteger", (_, site) => site.Previous.OpCode = OpCodes.Ldarg_0,
+    "CompareExchange"), exchange, addressError);
+RejectAtomic(ChangeCall("AtomicCopy", (body, site) =>
+{
+    var il = body.GetILProcessor();
+    il.InsertBefore(site, Instruction.Create(OpCodes.Dup));
+    il.InsertBefore(site, Instruction.Create(OpCodes.Pop));
+}), read, addressError);
+RejectAtomic(ChangeCall("AtomicOffset", (body, site) =>
+{
+    var il = body.GetILProcessor();
+    il.InsertBefore(site, Instruction.Create(OpCodes.Ldc_I4_1));
+    il.InsertBefore(site, Instruction.Create(OpCodes.Add));
+}), read, addressError);
+RejectAtomic(ChangeCall("AtomicLeave", (body, site) =>
+{
+    var il = body.GetILProcessor();
+    var load = Instruction.Create(OpCodes.Ldarg_0);
+    var address = Instruction.Create(OpCodes.Ldflda, (FieldReference)site.Previous.Operand);
+    il.InsertBefore(site, Instruction.Create(OpCodes.Leave_S, load));
+    il.InsertBefore(site, load);
+    il.InsertBefore(site, address);
+}), read, addressError);
+
+void VerifyAtomic(string method, string name, string signature) =>
+    Verify(app, cell + "::" + method, name, [signature], atomic, "AtomicModel.lean", "AtomicExample.correctness");
+
+VerifyAtomic("Read()", "AtomicRead", readSignature);
+VerifyAtomic("ReadFresh()", "AtomicFresh", readSignature);
+VerifyAtomic("CompareExchange(int,int)", "AtomicExchange", exchangeSignature);
+VerifyAtomic("IncrementIfUnchanged()", "AtomicIncrement", exchangeSignature);

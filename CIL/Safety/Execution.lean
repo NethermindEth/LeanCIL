@@ -761,7 +761,7 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
     offset, read-only through a read-only reference. A span field needs a home recording its
     declared span type. A struct-typed class field has its own allocation, addressed at its
-    start. The extractor refuses the address of any other class field. -/
+    start. No other class field becomes an ordinary managed reference. -/
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
@@ -1331,13 +1331,14 @@ def recover (method : Nat) (body : CIL.Method) (pc : Nat) (frame : Frame) (memor
         (index, .raise state.location state.exceptionObject) :: frame.resumptions }, memory)
   | _, _ => .error (unraisedAt method pc frame memory)
 
-/-- A checked step can suspend before its action is consumed by the execution loop. -/
+/-- A checked step can suspend before the execution loop consumes its action. The original
+    operands and memory let a selected handler retain a class field's receiver. -/
 abbrev ExecutionBackend (Computation : Type → Type) :=
-  Nat → Nat → CIL.Instruction → Frame → ExecutionResult FrameAction →
+  Nat → Nat → CIL.Instruction → Frame → List Value → Memory → ExecutionResult FrameAction →
     Computation (ExecutionResult FrameAction)
 
 /-- Ordinary execution consumes each checked step immediately. -/
-def ordinaryExecution : ExecutionBackend Id := fun _ _ _ _ result => result
+def ordinaryExecution : ExecutionBackend Id := fun _ _ _ _ _ _ result => result
 
 /-- Execute checked actions through one call, return, construction and exception-handling loop.
     Fuel retains the recursive accounting of ordinary execution, including the caller's budget
@@ -1354,7 +1355,8 @@ def runExecution [Monad Computation] (backend : ExecutionBackend Computation)
     let some operation := body.code[pc]? |
       throw ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩
     match ← ExceptT.lift
-        (backend method pc operation frame (step body operation pc args frame stack memory)) with
+        (backend method pc operation frame stack memory
+          (step body operation pc args frame stack memory)) with
     | .error fault =>
       let (target, values, nextFrame, updated) ← liftM
         (recover method body pc frame memory

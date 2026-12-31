@@ -318,22 +318,26 @@ empty. For a static effect the caller must use an unprefixed `call` to a nongene
 on a nongeneric type. Parameters and results can be integer primitives, including `bool`,
 `char` and native integers. A method may also return `void`. The two
 [Monitor calls](#checking-a-c-lock) accept an object and, for Enter, a Boolean byref.
-Builtin models and bodies pinned by `--reference`
-take precedence. A valid selection that the caller never reaches adds no import slot.
+Two [integer field operations](#reading-and-exchanging-an-integer-field) accept a
+reference to a specific mutable `Int32` field. Builtin models and bodies pinned by
+`--reference` take precedence. An unused selection adds no import slot.
 
 Each reached target has one slot in `Extracted.imports`. Every use of that imported identity
 in the same method needs a direct link, even when two instructions use different metadata
 tokens. Unreachable instructions have no links, so extraction rejects a method containing
 both live and dead calls to the same import. A dead call to a different member adds no slot.
 
-An effect alone needs no sidecar
-and adds no `Extracted.ImportsHold` premise. Its handler models the dependency, so a proof
-about its responses applies to that model. Contract export and full implementation
-verification require a contract for each reached effect. When the method also has an
-imported contract, both use the same slot. A contract for another method or overload in the
-same assembly leaves the effect independent. An adjacent sidecar on its own does not
-select a contract for an effect. An explicit import or either digest pin triggers the
-ordinary checks for both pins and all caller proof obligations.
+An effect alone needs no sidecar and adds no `Extracted.ImportsHold` premise. Its handler
+models the dependency, so a proof about its responses applies to that model. Contract
+export and full implementation verification require a contract for each reached effect.
+The integer field operations require a handler alone. Extraction rejects an explicit
+contract import or digest pin for their assembly.
+
+Other effects can share a slot with an imported contract for the same method. A contract
+for another method or overload in the same assembly leaves the effect independent.
+An adjacent sidecar on its own does not select a contract for an effect. An explicit
+import or either digest pin triggers the ordinary checks for both pins and all caller
+proof obligations.
 
 Keep the manifest with the extraction. The `externalEffects` entry in `identity.json`
 records its relative path, SHA-256 digest and the resolved assembly, signature, identity,
@@ -375,6 +379,40 @@ competitor's release. These examples establish properties of those finite execut
 They assume no fairness and give no guarantee of eventual acquisition, CLR memory ordering
 or agreement with a particular runtime implementation. Run the compiled examples with
 `dotnet run --file scripts/Test.cs -- --suite monitor`.
+
+### Reading and exchanging an integer field
+
+Use [the field manifest](../Examples/Monitor/atomic-effects.json) with
+`--external-effects` to select the static `System.Threading` 11.0.0.0 overloads
+`Volatile.Read(ref int)` and `Interlocked.CompareExchange(ref int, int, int)`.
+Both return an `int`. The [compiled example](../Examples/Monitor/AtomicCell.cs) passes
+`ref value` as the first argument. The field must be a plain, mutable instance `Int32`
+declared by the caller's own nongeneric class. A byref parameter, a static or readonly
+field, or a field on another declaring type fails extraction.
+
+The `ldflda` and its selected direct call must stay together. The caller can compute
+the replacement and expected values above the field using argument and local loads,
+integer constants, `Int32` field loads, addition and subtraction. Extraction rejects a
+branch into the argument expressions or call, pointer arithmetic on the address and
+attempts to carry the address through a return or `leave`.
+See [field operand checks](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands).
+
+Use `Resumable.invoke` with the extracted program and imports. A null receiver throws
+at `ldflda` before the handler runs. The first element of `call.arguments` is the live
+object. Inspect `call.field` for its declaring type, field index, name and declared type.
+`call.readField` reads the initialized four-byte word. Only an exchange permits
+`call.writeField replacement`, which returns the updated memory. An exchange requires
+both read and write access even when the words differ.
+
+The [example handler](../Examples/Monitor/AtomicModel.lean) compares the previous word
+with the expected value. On a match it returns the updated memory, and on a mismatch
+it keeps the original memory. Both paths return the previous word.
+The [read](../Examples/Monitor/AtomicRead.lean) and
+[exchange](../Examples/Monitor/AtomicExchange.lean) proofs distinguish two receivers
+and check that neighbouring fields keep their values. The caller supplies the handler,
+its serialization policy and the memory for each [retry](#resuming-an-imported-call).
+The proofs give no CLR memory ordering guarantee. A reachable CIL `volatile.` prefix
+remains unsupported.
 
 ### Selecting interface effects
 
@@ -432,6 +470,13 @@ The handler receives the request and world. Return `(nextWorld, none)` to keep t
 pending with its original memory, or supply `some (.returned memory values)` or
 `some (.raised memory fault)` to continue. Pass the saved computation back to `resume`
 to retry just that request. A retry does not restart the caller or replenish its fuel.
+
+If memory changes while the call is pending, pass `Resumable.retryAt memory execution`
+to `resume`. The executor rechecks the retained arguments in that snapshot before
+invoking the handler. A selected field keeps its original receiver and field identity.
+The executor checks its lifetime, readable initialized bytes and any required write
+permission again. Invalid arguments or a wrong-width return fault at the original call
+with the retry memory. A completed execution stays complete.
 
 A raised response carries no exception object. It can run a `finally` handler, but reaching
 a typed `catch` produces `unsupported` even when the exception class matches exactly.

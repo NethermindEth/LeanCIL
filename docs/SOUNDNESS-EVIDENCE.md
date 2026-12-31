@@ -20,7 +20,8 @@ cannot substitute for it.
 | Scalar flow | Complete stack kinds, raw maximum stack, joins/backedges, call arguments/results, homes and returns | Unknown types remain opaque |
 | Scalar translations | Exact literal values, arithmetic, comparisons, conversion flags and branch targets | Other operations require specialized checks or retain stack-effect fallback |
 | Managed/imported calls | Target slot, scoped identity, full signature, argument count, receiver and result | An import slot does not prove its implementation contract |
-| Call links | The emitted link table's keys ascend and are pcs of the code, and the link each pc reads from it, by one walk beside the code, is the one the instruction there implies; so the table is the one the emitted instructions imply, entry by entry | The interpreter does not read the link table, so a link adds no behavioral claim beyond its instruction |
+| Call links | The emitted link table's keys ascend and are pcs of the code. Each entry matches the link its instruction implies. | A direct link to an import selects its slot. The handler or imported contract supplies its behavior. |
+| [Selected integer fields](#selected-integer-field-operands) | Check the raw `ldflda` token, field reference, intervening argument expressions and selected call together | Only the supplied handler models a read or exchange |
 | Declared signature | The method's receiver kind, parameter types and return type equal those of its closed raw method | Faithful raw metadata |
 | Environment | Every method's environment is the program's raw and computed layout tables, which `LayoutsValid` recomputes | Layout correspondence, as for Layouts |
 | Constrained calls | Resolve serialized interface/override declarations to the emitted closed direct target | Complete metadata serialization; no general vtable/boxing model |
@@ -174,6 +175,14 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
 - A token operand is read from the four bytes in the body, looked up in the table, and must
   belong to a metadata table the opcode accepts. A token has one entry, and a field access names
   a static or instance field as its opcode requires.
+- For a C# `static volatile int`, [field binding](../CIL/Extraction/MetadataBinding.lean)
+  checks the same-module FieldDef, non-generic owner, name, field index and static flag.
+  Only the access mask and static flag may be set. The field signature requires one
+  `modreq(System.Runtime.CompilerServices.IsVolatile)` directly on `ELEMENT_TYPE_I4`.
+  Its top-level TypeRef must name the exact namespace and type in the bound `System.Runtime`
+  AssemblyRef. The [body decoder](../CIL/Extraction/BodyDecoding.lean) requires at least one
+  use and checks every use against the decoded bytes. Each must be an `ldsfld` or `stsfld`
+  immediately after `volatile.`. Both instructions must remain unreachable holes.
 
 Only the kernel decides `BodyDecodes`: the elaborator's `decide` is refused at once with `failed to reduce`.
 Extractions prove it per method as `method{n}_body_validated`, whose `bodyMatches` part uses `cil_body_decodes`:
@@ -193,7 +202,7 @@ kernel for assemblies whose digests you state: each body's bytes must be the byt
 offset that the section table gives for the RVA in the image's own MethodDef row for that method.
 The carried rows have that RVA column zeroed, so the audit's comparison of a carried row with the
 image's masks it. What the tokens, the locals and the method definition mean is checked against the
-metadata rows the body carries, as the next section describes.
+metadata rows the body carries, as described under [metadata binding](#metadata-binding).
 
 A closed generic instantiation carries the bytes of its open definition, in its own `method{n}Bytes`,
 and its own metadata slice, so its component names no other method. A token used at several sites
@@ -201,6 +210,39 @@ has one table entry, and the extractor refuses a token whose sites resolve to di
 An external call spells its identity as a materialized name at a reachable site and as a literal
 at an unreachable one; the kernel decides that the two are equal strings, so one entry serves
 both.
+
+### Selected integer field operands
+
+For a reached `Volatile.Read(ref int)` or `Interlocked.CompareExchange(ref int, int, int)`,
+[the extractor](../Extractor/AtomicEffects.cs) checks the static MemberRef, its declaring
+TypeRef, the `System.Threading` AssemblyRef and the raw signature bytes. The first argument
+must come from `ldflda` of a mutable instance field declared by the calling class itself.
+An ordinary byref argument or a MemberRef that resolves to the field gives no such evidence.
+
+Lean checks the selected slot against the direct call's metadata and emitted method.
+[The scalar check](../CIL/Extraction/Scalars.lean) requires the method body evidence to
+authorize a symbolic field. [The body decoder](../CIL/Extraction/BodyDecoding.lean) reads
+the four token bytes after opcode `0x7C` and requires a FieldDef on the caller's declaring
+type. Only field access flags 0 through 6 are allowed. The signature bytes must be
+`06 08` (`FIELD I4`). Static, readonly, literal and modified fields fail these checks.
+[Field binding](../CIL/Extraction/MetadataBinding.lean) checks the owner, index, name and
+type. [The operand check](../CIL/Extraction/AtomicFields.lean) compares all four and the
+instance flag with the emitted `ldflda`.
+
+The operand check walks back from the selected call through the expressions that supply
+its remaining arguments. Each expression consumes only values above the field. Neither
+the argument expressions nor the call can be a branch target or the start of a protected
+range or handler.
+The [resumable executor](../CIL/Safety/ResumableImports.lean) checks the direct link and
+argument sequence again. It retains the receiver, field and selected operation until that
+call. Ordinary execution still refuses a scalar class field address.
+
+The executor checks the receiver's lifetime and class, then reads four initialized bytes.
+Compare-exchange additionally requires write access. `retryAt` repeats these checks in
+the supplied memory before any handler runs. The
+[example handler](../Examples/Monitor/AtomicModel.lean) chooses whether to write and
+which value to return. Its proofs concern the supplied responses and establish no CLR
+memory ordering. Extraction rejects a reachable CIL `volatile.` prefix.
 
 ### Metadata binding
 
@@ -447,8 +489,10 @@ What `MetadataResolution` and `MetadataBinding` check:
   `N.Value` in the empty namespace (#610).
 - A table or signature form the checker does not read is an explicit error: tables other than
   those the checker names, general arrays, `typedref`, pinned locals and vararg conventions,
-  modifiers other than `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return
-  and `modreq(IsExternalInit)` on a `void` return, module references and `AssemblyRef` rows with a public key flag.
+  module references and `AssemblyRef` rows with a public key flag. The supported modifiers are
+  `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return,
+  `modreq(IsExternalInit)` on a `void` return and `modreq(IsVolatile)` on a
+  [static integer field used only by unreachable volatile loads and stores](#method-body-decoding).
 - A public top-level or nested type can be forwarded through one pinned facade. Lean checks the
   caller's TypeRef name and scope at each level. In the facade, each nested ExportedType must name
   its enclosing export. The outer forwarder names the defining assembly through its AssemblyRef.

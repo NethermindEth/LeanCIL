@@ -491,10 +491,12 @@ field keeps its offset in every derived instance. Each `ldfld` and `stfld` carri
 reference its raw operand names, and its step resolves the slot from the field's index and type
 (`Method.fieldShape`); that the raw index counts the fields of the declaring class's bases first
 is metadata the extractor decodes. The model's layout needs no correspondence with CoreCLR's
-layout because code cannot observe it: the extractor refuses a method with `ldflda` on a class
-field at admission, except a [struct-typed field](#struct-typed-class-fields), whose address is
-the start of an allocation of its own; a hand-written body holding one faults as `unsupported`
-when stepped, and object references have no integer form. Each access checks that the field's
+layout because code cannot observe it. A [struct-typed field](#struct-typed-class-fields)
+has its own allocation. For a
+[selected integer field](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands), the
+resumable executor retains the object and field identity without exposing an address.
+Ordinary execution faults as `unsupported` on `ldflda` of a scalar class field, and object
+references have no integer form. Each access checks that the field's
 declaring class is in the allocation's lineage, so a field of a base class is reached on every
 derived instance and a field of an unrelated class on none, and a null receiver throws
 `NullReferenceException`, as `ldfld` and `stfld` do; a null byref keeps its distinct
@@ -658,7 +660,10 @@ against a pinned catalog class that is no interface
 
 Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
 Generic classes are supported as [instance receivers](#closed-generic-class-receivers) and as results of [singleton getters](OPCODES.md#closed-generic-singleton-getters).
-It rejects `newobj` of an abstract class, byrefs to class instances, addresses of class fields other than [struct-typed fields](#struct-typed-class-fields), and element addresses and typed element accesses on arrays of class references.
+It rejects `newobj` of an abstract class, byrefs to class instances, and element addresses
+and typed element accesses on arrays of class references.
+Extraction admits `ldflda` on a class only for [struct-typed fields](#struct-typed-class-fields)
+and [selected integer operands](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands).
 It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types except for those struct-typed fields.
 It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
 It rejects the address of a class receiver, local or argument.
@@ -744,8 +749,8 @@ Each access checks that the slot holds offset 0 of a live heap allocation whose 
 struct's (`fieldStorage`). A null slot is a field the constructor gave no storage and is
 `unsupported`; anything else is an ill-typed state. Lean
 resolves the field's struct and its size from the method's checked layout environment
-(`LayoutEnvironment.classSlot`), and rechecks `ldflda` on a class owner only for a field typed as
-a struct. Which fields get storage is bound to metadata: a class constructor's definition lists
+(`LayoutEnvironment.classSlot`). Only a struct field receives an ordinary managed reference
+from `ldflda` on a class owner. A class constructor's definition lists
 each such field by model index and struct (`RawMethod.objectStructFields`), and Lean resolves the
 signature of every instance field of the class and its bases and requires the list to be exactly
 the fields holding a struct of the class's own assembly whose non-generic layout the extraction

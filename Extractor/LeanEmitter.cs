@@ -453,7 +453,8 @@ internal static class LeanEmitter
                 $"computedLayouts method{n}RawArguments method{n}Reachable method{n} := " +
                 $"Extraction.ParameterHomesValid.of_closed method{n}_decoder_eq");
             FeatureEvidence.Emit(lean, m, n, featureCertificate);
-            ScalarEvidence.Emit(lean, m, n, scalarCertificate, objectProof);
+            bool atomic = importResolution?.Effects?.HasAtomic == true && reachable.Any(importResolution.AtomicCall);
+            ScalarEvidence.Emit(lean, m, n, scalarCertificate, objectProof, atomic);
             // The command states `method{n}_instruction{pc}` for each pc and `method{n}_link{pc}` for each call site,
             // in time linear in the body, so a stepping proof reads a link without evaluating the table lookup.
             lean.AppendLine($"cil_instruction_equations method{n}");

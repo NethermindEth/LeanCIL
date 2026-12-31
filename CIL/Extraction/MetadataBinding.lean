@@ -526,18 +526,41 @@ def cacheFieldCandidate : RawOperand → Bool
   | .field (.apply ..) _ _ _ true => true
   | _ => false
 
+/-- Roslyn's volatile integer is a mutable static FieldDef with a single required modifier.
+    The modifier must be a top-level TypeRef scoped directly to System.Runtime. -/
+private def volatileField (env : MetadataEnv) (frame : Frame) (token : Nat)
+    (declared : ResolvedType) (claimed : TypeExpr) : Except MetadataError Bool := do
+  let .modified true marker (.primitive 0x08) := declared | return false
+  unless metadataTableOf token == Table.field && frame.corlib == some runtimeScopeBytes &&
+      marker.assembly == some runtimeAssembly &&
+      marker.parts == [compilerServicesNamespace, bytesOf "IsVolatile"] &&
+      claimed == .modified true runtimeScope "System.Runtime.CompilerServices.IsVolatile"
+        (.primitive .int32) do return false
+  let index ← env.slice 0 token
+  let field ← index.field token
+  -- Static with a valid access mask and no other flags.
+  unless 0x10 ≤ field.flags && field.flags ≤ 0x16 do return false
+  let blob ← index.blob field.signature
+  let .modified true reference (.primitive 0x08) ← decodeFieldSig blob | return false
+  unless metadataTableOf reference == Table.typeRef do return false
+  -- FIELD, CMOD_REQD and I4 surround the shortest encoding of the TypeDefOrRef.
+  let coded := tokenRow reference * 4 + 1
+  let width := if coded < 0x80 then 1 else if coded < 0x4000 then 2 else 4
+  let scope := (← index.typeRef reference).scope
+  return blob.length == 3 + width && metadataTableOf scope == Table.assemblyRef
+
 /-- Check the field's owner, position, type, static flag and metadata name.
-    The body decoder may defer the ban on generic statics until it checks every use. -/
+    Only the body decoder can check every use of a generic cache or volatile field. -/
 def checkFieldOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (owner : TypeExpr)
     (index : Nat) (fieldType : TypeExpr) (name : MetadataName) (isStatic : Bool)
-    (deferCache : Bool := false) :
+    (deferUses : Bool := false) :
     Except MetadataError TokenFacts := do
   if metadataTableOf token != Table.field && metadataTableOf token != Table.memberRef then
     throw (.unsupportedTable token)
   let site ← env.fieldSite token
   if !name.spells site.name then throw (.operandMismatch token)
   if isStatic && site.owner.arguments.isSome &&
-      !(deferCache && site.definition.isSome &&
+      !(deferUses && site.definition.isSome &&
         cacheFieldCandidate (.field owner index fieldType name isStatic)) then
     throw (.instantiatedStaticField token)
   let classOwner := match owner with
@@ -549,8 +572,11 @@ def checkFieldOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (owner :
   if isStaticFact.any (· != isStatic) then throw (.operandMismatch token)
   if index != expected then throw (.fieldIndexMismatch token index expected)
   if !(frame.admits site.owner owner) then throw (.operandMismatch token)
-  let heldAdmitted := if classOwner && !isStatic then frame.admitsHeld held fieldType
-    else frame.admits held fieldType
+  let heldAdmitted ← if held matches .modified .. then
+      if deferUses && isStatic then volatileField env frame token site.declared fieldType
+      else pure false
+    else if classOwner && !isStatic then pure (frame.admitsHeld held fieldType)
+    else pure (frame.admits held fieldType)
   if !heldAdmitted then throw (.operandMismatch token)
   .ok { staticField := isStaticFact }
 
@@ -994,7 +1020,39 @@ private def MetadataEnv.monitorMethodSite (env : MetadataEnv) (token : Nat)
   if site.parameters != parameters then throw (.operandMismatch token)
   return site
 
-/-- Resolve a selected Monitor call against the platform class, other imports against their
+/-- The selected field operation has an exact top-level platform owner and an unmodified
+    Int32 byref. The ordinary call-reference check also binds the full assembly identity. -/
+private def MetadataEnv.atomicMethodSite (env : MetadataEnv) (token : Nat)
+    (operation : AtomicOperation) : Except MetadataError MethodSite := do
+  if metadataTableOf token != Table.memberRef then throw (.unresolvedMember token)
+  let index ← env.slice 0 token
+  let row ← index.memberRef token
+  if metadataTableOf row.parent != Table.typeRef then throw (.unresolvedMember token)
+  let scope := (← index.typeRef row.parent).scope
+  if metadataTableOf scope != Table.assemblyRef then throw (.unresolvedMember token)
+  let reference ← index.assemblyRef scope
+  let version : Version :=
+    ⟨reference.major, reference.minor, reference.build, reference.revision⟩
+  if version != platformVersion || reference.flags != 0 then throw (.unresolvedMember token)
+  -- DEFAULT, arity, I4, BYREF I4, and the two I4 values of a compare-exchange.
+  let expected := match operation with
+    | .read => [0, 1, 0x08, 0x10, 0x08]
+    | .compareExchange => [0, 3, 0x08, 0x10, 0x08, 0x08, 0x08]
+  if (← index.blob row.signature) != expected then throw (.operandMismatch token)
+  let site ← env.methodSite token
+  let .named owner := site.owner | throw (.unresolvedMember token)
+  let name := if operation == .read then "Volatile" else "Interlocked"
+  if owner.pinned || owner.parts != [bytesOf "System.Threading", bytesOf name] then
+    throw (.unresolvedMember token)
+  let _ ← env.platform.requireNamed token owner (· == .classType)
+  let word : ResolvedType := .primitive 0x08
+  let parameters : List ResolvedType := match operation with
+    | .read => [.byref word]
+    | .compareExchange => [.byref word, word, word]
+  if site.parameters != parameters || site.result != word then throw (.operandMismatch token)
+  return site
+
+/-- Resolve selected threading calls against their platform classes, other imports against their
     opaque owners and ordinary calls against the metadata environment. -/
 def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : CallSite)
     (slot : Option ImportSlot) : Except MetadataError MethodSite :=
@@ -1007,6 +1065,8 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
         throw (.operandMismatch token)
       if let some operation := binding.monitorOperation? then
         return ← env.monitorMethodSite token operation
+      if let some operation := binding.atomicOperation? then
+        return ← env.atomicMethodSite token operation
       env.importMethodSite token frame identity binding.interfaceDispatch
     | some _, _ => throw (.unresolvedMember token)
     | none, .external identity =>
