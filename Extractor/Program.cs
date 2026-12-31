@@ -149,13 +149,7 @@ internal static partial class Program
                 if (args.Length != 2)
                     throw new ArgumentException(ListUsage);
                 stage = "assembly loading";
-                using var listing = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(args[1])));
-                var signatures = listing.GetTypes().SelectMany(type => type.Methods)
-                    .Select(method => method.FullName).Order(StringComparer.Ordinal).ToArray();
-                Console.WriteLine($"Methods in {listing.Assembly?.Name.FullName ?? listing.Name} ({signatures.Length}):");
-                foreach (var signature in signatures)
-                    Console.WriteLine(signature);
-                Console.WriteLine("Discovery only: listing does not establish support. Use extract to validate the method and its reachable dependencies.");
+                List(args[1]);
                 return 0;
             }
             if (args[0] == "lint-exceptions")
@@ -203,485 +197,8 @@ internal static partial class Program
                 return ProofInspection.Run(args[1..]);
             if (args[0] is not ("extract" or "check"))
                 throw new ArgumentException(Usage);
-            var positional = new List<string>();
-            string? expectedAssembly = null;
-            string? assemblyOverride = null;
-            ImportOptions importOptions = new();
-            InterfaceAssumptions interfaceAssumptions = new();
-            string? effectsPath = null;
-            List<string> entryTypeArguments = [];
-            List<string> referencePaths = [];
-            var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
-            var jsonResult = false;
-            for (var index = 1; index < args.Length; index++)
-            {
-                if (ImportOptions.Names(args[index]))
-                {
-                    string option = args[index];
-                    if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
-                    importOptions.Add(option, args[index]);
-                }
-                else if (InterfaceAssumptions.Names(args[index]))
-                {
-                    string option = args[index];
-                    if (option == InterfaceAssumptions.EffectOption && args[0] == "check")
-                        throw new ArgumentException("check replays the recorded interface effects.");
-                    if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
-                    interfaceAssumptions.Add(option, args[index]);
-                }
-                else if (args[0] == "extract" && args[index] == "--external-effects")
-                {
-                    if (effectsPath is not null || ++index == args.Length || string.IsNullOrWhiteSpace(args[index]) ||
-                        args[index].StartsWith("--", StringComparison.Ordinal))
-                        throw new ArgumentException("--external-effects takes one manifest path.");
-                    effectsPath = Path.GetFullPath(args[index]);
-                }
-                else if (args[index] == "--type-argument")
-                {
-                    if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
-                        throw new ArgumentException("--type-argument requires a closed full type name.");
-                    entryTypeArguments.Add(args[index]);
-                }
-                else if (args[index] == "--reference")
-                {
-                    if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
-                        throw new ArgumentException("--reference requires a DLL path.");
-                    referencePaths.Add(Path.GetFullPath(args[index]));
-                }
-                else if (args[index] == "--assume-initialized")
-                {
-                    if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
-                        throw new ArgumentException("--assume-initialized requires a fully qualified type name.");
-                    if (!initializedTypes.Add(args[index]))
-                        throw new ArgumentException("Duplicate initialization assumption: " + args[index]);
-                }
-                else if (args[index] == "--assembly")
-                {
-                    if (expectedAssembly is not null)
-                        throw new ArgumentException("Duplicate --assembly option.");
-                    if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
-                        throw new ArgumentException("--assembly requires an assembly name or full identity.");
-                    expectedAssembly = args[index];
-                }
-                else if (args[index] == "--assembly-path")
-                {
-                    if (assemblyOverride is not null)
-                        throw new ArgumentException("Duplicate --assembly-path option.");
-                    if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
-                        throw new ArgumentException("--assembly-path requires a DLL path.");
-                    assemblyOverride = args[index];
-                }
-                else if (args[index] == "--format" && args[0] == "check")
-                {
-                    if (jsonResult || ++index == args.Length || args[index] != "json")
-                        throw new ArgumentException("check accepts --format json once.");
-                    jsonResult = true;
-                    report = TextWriter.Null;
-                }
-                else if (args[index].StartsWith("--", StringComparison.Ordinal))
-                    throw new ArgumentException($"Unknown option: {args[index]}\n{Usage}");
-                else
-                    positional.Add(args[index]);
-            }
-            var recordedCheck = args[0] == "check" && positional.Count == 1;
-            if ((!recordedCheck && positional.Count is < 3 or > 4) || (assemblyOverride is not null && !recordedCheck))
-                throw new ArgumentException(args[0] == "check" ? CheckUsage : ExtractUsage);
-
-            var output = Path.GetFullPath(recordedCheck ? positional[0] : positional[2]);
-            var identityPath = Path.Combine(output, "identity.json");
-            stage = "extraction integrity";
-            byte[]? identityBytes = args[0] == "check" ? File.ReadAllBytes(identityPath) : null;
-            JsonElement? recorded = identityBytes is null ? null :
-                JsonSerializer.Deserialize<JsonElement>(identityBytes);
-            if (recorded is { } assumptions && assumptions.TryGetProperty("initializedTypes", out var recordedTypes))
-            {
-                var names = recordedTypes.Deserialize<string[]>() ?? throw new InvalidDataException("Missing initialization assumptions.");
-                if (initializedTypes.Count > 0 && !initializedTypes.SetEquals(names))
-                    throw new InvalidDataException("Initialization assumptions differ from the recorded extraction.");
-                initializedTypes.UnionWith(names);
-            }
-            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 4)
-                throw new InvalidDataException("Unsupported extraction manifest schema; run leancil extract again.");
-            var assemblyPath = recordedCheck
-                ? assemblyOverride ?? Path.GetFullPath(recorded!.Value.GetProperty("assemblyPath").GetString()!, output)
-                : positional[0];
-            string entry = recordedCheck ? (recorded!.Value.TryGetProperty("entryDefinition", out JsonElement definition) ?
-                definition.GetString()! : recorded.Value.GetProperty("entry").GetString()!) : positional[1];
-            if (recorded is { } priorSelection && priorSelection.TryGetProperty("entryTypeArguments", out JsonElement savedArguments))
-            {
-                string[] saved = savedArguments.Deserialize<string[]>() ?? throw new InvalidDataException("Missing closed entry arguments.");
-                if (entryTypeArguments.Count > 0 && !entryTypeArguments.SequenceEqual(saved, StringComparer.Ordinal))
-                    throw new InvalidDataException("Closed entry arguments differ from the recorded extraction.");
-                entryTypeArguments = saved.ToList();
-            }
-            FeatureProfile profile = recordedCheck
-                ? recorded!.Value.GetProperty("profile").Deserialize<FeatureProfile>() ?? throw new InvalidDataException("Missing execution profile")
-                : FeatureProfile.Select(positional.Count == 4 ? positional[3] : "scalar");
-            stage = "assembly loading";
-            var assemblySnapshot = batch?.ReadAssembly(assemblyPath);
-            byte[] assembly = assemblySnapshot?.Bytes ?? File.ReadAllBytes(assemblyPath);
-            stage = "metadata and CIL validation";
-            string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-            var assemblyHash = assemblySnapshot?.Hash ?? Hash(assembly);
-            assemblySnapshot ??= new(assembly, assemblyHash);
-            assemblySnapshot.ValidateSignatures();
-            List<PinnedAssemblies.Source> referenceSources = [];
-            JsonElement[] recordedReferences = recorded is { } pinnedGraph &&
-                pinnedGraph.TryGetProperty("references", out JsonElement pinnedRecords)
-                    ? [.. pinnedRecords.EnumerateArray()] : [];
-            if (recorded is not null && referencePaths.Count > 0)
-                throw new ArgumentException(
-                    "check replays the recorded --reference assemblies; do not pass them again.");
-            foreach (JsonElement pin in recordedReferences)
-                referenceSources.Add(new(
-                    global::Program.ExtractionIdentity.Resolve(output, pin.GetProperty("path").GetString()!),
-                    pin.GetProperty("sha256").GetString()!));
-            referenceSources.AddRange(referencePaths.Select(path => new PinnedAssemblies.Source(path)));
-            using var inputs = admission is not null ? null
-                : batch?.Pin(assemblyPath, assemblySnapshot, referenceSources) ??
-                    new PinnedInputs(assemblyPath, assemblySnapshot, referenceSources, batch: null);
-            var pinned = inputs?.Pins ??
-                admission!.RequirePins(args[0], assemblyPath, assemblyHash, referenceSources);
-            ModuleDefinition module = pinned.Selected;
-            foreach ((JsonElement record, var reference) in recordedReferences.Zip(pinned.References))
-                if (record.GetProperty("assemblyIdentity").GetString() != reference.Pin.Identity ||
-                    record.GetProperty("mvid").GetGuid() != reference.Pin.Mvid)
-                    throw new InvalidDataException("Stale or mismatched verification artifact: referenced assembly " +
-                        $"{CliPaths.Display(reference.Path)} is not the recorded " +
-                        $"{record.GetProperty("assemblyIdentity").GetString()}.");
-            string? symbolNotice = null;
-            var symbols = inputs is null ? admission!.Symbols : inputs.ReadSymbols(out symbolNotice);
-            var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
-            stage = "contract import validation";
-            List<ImportResolution.Source> importSources = [];
-            if (recorded is { } recordedGraph && recordedGraph.TryGetProperty("importGraph", out JsonElement graphNodes))
-                foreach (JsonElement node in graphNodes.EnumerateArray())
-                {
-                    string name = AssemblyNameReference.Parse(node.GetProperty("assemblyIdentity").GetString()!).Name;
-                    string sidecar = global::Program.ExtractionIdentity.Resolve(output, node.GetProperty("sidecarPath").GetString()!);
-                    string implementation = importOptions.Implementations.GetValueOrDefault(name) ??
-                        global::Program.ExtractionIdentity.Resolve(output, node.GetProperty("implementationPath").GetString()!);
-                    string expected = importOptions.Sha256.GetValueOrDefault(name) ??
-                        node.GetProperty("implementationSha256").GetString()!;
-                    string expectedInterface = importOptions.InterfaceSha256.GetValueOrDefault(name) ??
-                        (node.TryGetProperty("expectedInterfaceDigest", out JsonElement pinnedInterface) ? pinnedInterface.GetString()! :
-                            throw new InvalidDataException("Import graph has no independent interface digest; extract again with --import-interface-sha256."));
-                    importSources.Add(new(sidecar, Path.GetFullPath(implementation), expected, expectedInterface));
-                }
-            if (recorded is { } recordedImports && recordedImports.TryGetProperty("imports", out JsonElement importRecords))
-                foreach (JsonElement binding in importRecords.EnumerateArray())
-                {
-                    // An assumed method of an extracted assembly is replayed from the recorded contracts file.
-                    if (binding.TryGetProperty("local", out _)) continue;
-                    string sidecar = global::Program.ExtractionIdentity.Resolve(output, binding.GetProperty("sidecarPath").GetString()!);
-                    if (importSources.Any(source => source.SidecarPath == sidecar)) continue;
-                    string name = AssemblyNameReference.Parse(binding.GetProperty("identity").GetString()!.Split("::", 2)[0]).Name;
-                    string implementation = importOptions.Implementations.GetValueOrDefault(name) ??
-                        global::Program.ExtractionIdentity.Resolve(output, binding.GetProperty("implementationPath").GetString()!);
-                    string expected = importOptions.Sha256.GetValueOrDefault(name) ??
-                        binding.GetProperty("implementationSha256").GetString()!;
-                    string expectedInterface = importOptions.InterfaceSha256.GetValueOrDefault(name) ??
-                        (binding.TryGetProperty("interfaceDigest", out JsonElement pinnedInterface) ? pinnedInterface.GetString()! :
-                            throw new InvalidDataException("Import extraction has no independent interface digest; extract again with --import-interface-sha256."));
-                    importSources.Add(new(sidecar, Path.GetFullPath(implementation), expected, expectedInterface));
-                }
-            // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
-            importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
-            if (recorded is { } recordedAssumptions &&
-                recordedAssumptions.TryGetProperty("interfaceAssumptions", out JsonElement assumed))
-            {
-                if (interfaceAssumptions.Contracts.Count + interfaceAssumptions.Sources.Count > 0)
-                    throw new ArgumentException("check replays the recorded assumed interface contracts; do not pass them again.");
-                foreach (JsonElement contract in assumed.GetProperty("contracts").EnumerateArray())
-                    interfaceAssumptions.Add(InterfaceAssumptions.ContractOption,
-                        contract.GetProperty("member").GetString() + "=" + contract.GetProperty("contractConstant").GetString());
-                foreach (JsonElement contractSource in assumed.GetProperty("sources").EnumerateArray())
-                    interfaceAssumptions.Add(InterfaceAssumptions.SourceOption, contractSource.GetProperty("module").GetString() +
-                        "=" + global::Program.ExtractionIdentity.Resolve(output, contractSource.GetProperty("path").GetString()!));
-            }
-            interfaceAssumptions.Validate();
-            JsonElement? recordedEffects = recorded is { } previous &&
-                previous.TryGetProperty("externalEffects", out var effectsFile) ? effectsFile : null;
-            var effects = ExternalEffects.Read(effectsPath, output, recordedEffects, interfaceAssumptions);
-            using ImportResolution imports = new(importSources)
-                { Interfaces = interfaceAssumptions, Effects = effects };
-            using var interfaceScope = interfaceAssumptions.Activate(pinned);
-            string? assumedPath = importOptions.AssumedContracts;
-            JsonElement? recordedAssumed = recorded is { } recordedFile &&
-                recordedFile.TryGetProperty("assumedContractsFile", out JsonElement file) ? file : null;
-            if (recordedAssumed is { } priorFile)
-            {
-                string priorPath = global::Program.ExtractionIdentity.Resolve(output,
-                    priorFile.GetProperty("path").GetString()!);
-                if (assumedPath is not null && assumedPath != priorPath)
-                    throw new InvalidDataException("The assumed contracts file differs from the recorded extraction.");
-                assumedPath = priorPath;
-            }
-            else if (recorded is not null && assumedPath is not null)
-                throw new InvalidDataException("The recorded extraction assumes no contracts.");
-            AssumedContracts? assumedContracts = assumedPath is null ? null : AssumedContracts.Read(assumedPath,
-                [(module, Path.GetFullPath(assemblyPath), assemblyHash),
-                    .. pinned.References.Select(reference =>
-                        (reference.Module, reference.Path, reference.Pin.Sha256))]);
-            if (assumedContracts is not null) imports.Assume(assumedContracts);
-            using var enumMetadata = EnumTypes.BeginScope();
-            stage = "metadata and CIL validation";
-            var callSites = new ResolvedCallSites();
-            List<InitializationAssumption> ownInitialization = [];
-            MethodDefinition[] methods = MetadataValidation.Validate(module, expectedAssembly ?? assemblyIdentity,
-                entry, profile, initializedTypes, imports: imports, typeArguments: entryTypeArguments.ToArray(),
-                importedByref: type => imports.ValidateByref(type, profile),
-                rewrites: inputs?.Rewrites ?? admission!.Rewrites,
-                callSites: callSites, assumptions: ownInitialization);
-            interfaceAssumptions.Complete();
-            foreach (var node in imports.Nodes)
-                if (pinned.References.Any(reference => reference.Pin.Identity == node.AssemblyIdentity))
-                    throw new InvalidDataException(
-                        "An assembly cannot be both a typed import and an extracted reference: " +
-                        node.AssemblyIdentity);
-            StaticIdentityRecord[] staticIdentities = LeanEmitter.StaticIdentities(methods, profile);
-            imports.ValidateStatics(staticIdentities);
-            var extractorHash = batch?.ExtractorHash ??
-                global::Program.Sha(typeof(LeanEmitter).Assembly.Location);
-            if (recorded is { } prior && !refresh)
-            {
-                stage = "extraction integrity";
-                if (prior.GetProperty("assemblySha256").GetString() != assemblyHash)
-                    throw new InvalidDataException($"Stale or mismatched verification artifact: assembly has changed since extraction.\n  Assembly: {CliPaths.Display(assemblyPath)}");
-                if (prior.GetProperty("extractorSha256").GetString() != extractorHash)
-                    throw new InvalidDataException("Stale or mismatched verification artifact: extractor has changed since extraction.");
-            }
-            stage = "metadata and CIL validation";
-            LeanEmitter.Emission emitted = LeanEmitter.Emit(methods, profile, pinned, callSites, imports,
-                staticIdentities, collectOutlines: inspect is not null,
-                templateInputs: checkedTemplate is not null, compareOriginal: gateInput,
-                foldedThrows: admission?.FoldedThrows);
-            string source = emitted.Source;
-            var loadedValues = methods.SelectMany(m => Reachability.Analyze(m, profile)).Where(StaticValues.IsLoad)
-                .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();
-            var staticValues = StaticValues.DisplayNames(loadedValues, module);
-            var opaqueStaticValues = StaticValues.DisplayNames(loadedValues.Where(value => value.Opaque), module);
-            var staticArrays = new SortedSet<string>(loadedValues.Where(value => value.ArrayElement is not null)
-                .Select(value => value.Field.FullName), StringComparer.Ordinal);
-            if (initializedTypes.Count > 0)
-                source += $"""
-
-                    -- Caller assumption: these types completed initialization successfully before invocation.
-                    def Extracted.initializedTypes : List String := {IdentityText.QuoteList(initializedTypes)}
-
-                    """;
-            var initializationAssumptions = InitializationAssumption.Normalize(
-                ownInitialization.Concat(imports.InitializationAssumptions()));
-            if (initializationAssumptions.Length > 0)
-                source += "\n-- Named runtime premises inherited from this assembly and its contract imports.\n" +
-                    "def Extracted.initializationAssumptions : List (String × String) := " +
-                    InitializationAssumption.Lean(initializationAssumptions) + "\n";
-            if (staticValues.Count > 0)
-                source += $"""
-                    -- Caller assumption: these fields keep the values their static constructors stored.
-                    def Extracted.staticValues : List String := {IdentityText.QuoteList(staticValues)}
-
-                    """;
-            if (opaqueStaticValues.Count > 0)
-                source += $"""
-                    -- Not computed by extraction: loads read the caller's static binding.
-                    def Extracted.opaqueStaticValues : List String := {IdentityText.QuoteList(opaqueStaticValues)}
-
-                    """;
-            SortedDictionary<string, string> importModules = imports.InterfaceModules();
-            if (imports.HasContracts) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
-            SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
-                pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
-            string Relative(string path) => Path.GetRelativePath(output, path).Replace('\\', '/');
-            byte[] manifest = ManifestJson.Object(json =>
-            {
-                json.WriteNumber("schema", 4);
-                json.WriteArray("imports", imports.Bindings, binding => JsonSerializer.Serialize(json, binding with
-                {
-                    ImplementationPath = Relative(binding.ImplementationPath),
-                    SidecarPath = Relative(binding.SidecarPath)
-                }, ContractInterface.Json));
-                json.WriteArray("importGraph", imports.Nodes, node => JsonSerializer.Serialize(json, node with
-                {
-                    SidecarPath = Relative(node.SidecarPath),
-                    ImplementationPath = Relative(node.ImplementationPath)
-                }, ContractInterface.Json));
-                json.WriteObjects("interfaceContracts", imports.InterfaceBindings, binding =>
-                {
-                    json.WriteNumber("slot", imports.Bindings.Count + binding.Index);
-                    json.WriteString("identity", binding.Identity);
-                    json.WriteString("member", binding.Member);
-                    json.WriteString("contractConstant", binding.ContractConstant);
-                    json.WriteString("contractKind", "method");
-                    json.WriteNumber("parameterCount", binding.ParameterCount);
-                    json.WriteBoolean("returnsValue", binding.ReturnsValue);
-                });
-                json.WriteStartObject("interfaceAssumptions");
-                json.WriteObjects("contracts", interfaceAssumptions.Contracts, contract =>
-                {
-                    json.WriteString("member", contract.Key);
-                    json.WriteString("contractConstant", contract.Value);
-                });
-                json.WriteObjects("sources", interfaceAssumptions.Sources, contractSource =>
-                {
-                    json.WriteString("module", contractSource.Key);
-                    json.WriteString("path", Relative(contractSource.Value));
-                    json.WriteString("sha256", Hash(File.ReadAllBytes(contractSource.Value)));
-                });
-                json.WriteEndObject();
-                json.WriteStartObject("importModules");
-                foreach ((string name, string hash) in importModuleHashes) json.WriteString(name, hash);
-                json.WriteEndObject();
-                json.WriteString("assemblyPath", recorded?.GetProperty("assemblyPath").GetString()
-                    ?? Relative(Path.GetFullPath(assemblyPath)));
-                json.WriteString("assemblyIdentity", module.Assembly.Name.FullName);
-                json.WriteString("mvid", module.Mvid);
-                json.WriteString("assemblySha256", assemblyHash);
-                json.WriteObjects("references", pinned.References, reference =>
-                {
-                    json.WriteString("path", Relative(reference.Path));
-                    json.WriteString("assemblyIdentity", reference.Pin.Identity);
-                    json.WriteString("mvid", reference.Pin.Mvid);
-                    json.WriteString("sha256", reference.Pin.Sha256);
-                });
-                json.WriteString("entry", methods[0].FullName);
-                json.WriteString("entryDefinition", MethodSpecialization.Definition(methods[0]).FullName);
-                json.WriteStrings("entryTypeArguments", entryTypeArguments);
-                json.WriteStrings("layoutIdentities", emitted.LayoutIdentities);
-                json.WriteProfile("profile", profile);
-                json.WriteStrings("initializedTypes", initializedTypes);
-                json.WriteObjects("initializationAssumptions", initializationAssumptions, assumption =>
-                {
-                    json.WriteString("assemblyIdentity", assumption.AssemblyIdentity);
-                    json.WriteString("typeName", assumption.TypeName);
-                });
-                json.WriteStrings("staticValues", staticValues);
-                json.WriteStrings("opaqueStaticValues", opaqueStaticValues);
-                json.WriteObjects("staticIdentities", staticIdentities, identity =>
-                {
-                    json.WriteString("identity", identity.Identity);
-                    json.WriteString("assemblyIdentity", identity.AssemblyIdentity);
-                    json.WriteString("fieldName", identity.FieldName);
-                });
-                json.WriteString("generatedSha256", Hash(Encoding.UTF8.GetBytes(source)));
-                json.WriteString("extractorSha256", extractorHash);
-                json.WriteObjects("methods", methods, method => json.WriteMethod(method, pinned));
-                json.WriteObjects("layouts", module.GetTypes().Where(type => type.IsValueType &&
-                    type.IsExplicitLayout && type.Fields.Any(field => !field.IsStatic)), json.WriteLayout);
-                // Recorded only when given, so every other extraction keeps its manifest bytes.
-                if (effects is not null)
-                {
-                    var selection = effects.Describe(output, imports.EffectBindings());
-                    if (!refresh && recordedEffects is { } priorEffects &&
-                        !JsonElement.DeepEquals(priorEffects, selection))
-                        throw new InvalidDataException("Stale or mismatched verification artifact: " +
-                            "external effect bindings differ from the selected calls.");
-                    json.WritePropertyName("externalEffects");
-                    selection.WriteTo(json);
-                }
-                if (assumedContracts is not null)
-                {
-                    json.WriteStartObject("assumedContractsFile");
-                    json.WriteString("path", Relative(assumedContracts.Path));
-                    json.WriteString("sha256", assumedContracts.Sha256);
-                    json.WriteString("entryContract", assumedContracts.Find(methods[0])?.Entry.contract);
-                    json.WriteBoolean("handlerFree", methods.All(method => !method.Body.HasExceptionHandlers));
-                    json.WriteStrings("modules", assumedContracts.Modules.Keys);
-                    json.WriteEndObject();
-                }
-            });
-            string leanPath = Path.Combine(output, "Extracted.lean");
-            string symbolPath = Path.Combine(output, "Symbols.lean");
-            string? symbolSource = symbols is null ? null : Symbols.Emit(methods, symbols);
-            if (args[0] == "check" && !refresh)
-            {
-                stage = "extraction integrity";
-                if (File.ReadAllText(leanPath) != source)
-                    throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(leanPath)} differs from regenerated CIL.");
-                foreach ((string name, string content) in importModules)
-                    if (File.ReadAllText(Path.Combine(output, name.Replace('.', Path.DirectorySeparatorChar) + ".lean")) != content)
-                        throw new InvalidDataException("Stale or mismatched contract interface source: " + name);
-                if (!identityBytes.AsSpan().SequenceEqual(manifest))
-                    throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(identityPath)} differs from regenerated assembly, extractor or configuration metadata.");
-                if (symbolSource is not null && File.Exists(symbolPath) && File.ReadAllText(symbolPath) != symbolSource)
-                    throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(symbolPath)} differs from the regenerated PDB names and locations.\n  Assembly: {CliPaths.Display(assemblyPath)}\n  Method: {methods[0].FullName}");
-                report.WriteLine("Valid: extraction artifacts match the assembly and recorded settings.");
-                report.WriteLine($"  Assembly: {assemblyIdentity}");
-                report.WriteLine($"  DLL: {CliPaths.Display(assemblyPath)}");
-                report.WriteLine($"  Entry: {methods[0].FullName}");
-                report.WriteLine($"  Profile: {profile.Name} ({profile.Architecture}, {profile.NativeWidth}-bit, {(profile.LittleEndian ? "little" : "big")}-endian)");
-                report.WriteLine($"  Reachable methods: {methods.Length}");
-                report.WriteLine($"  CIL: {CliPaths.Display(leanPath)}");
-                report.WriteLine($"  Manifest: {CliPaths.Display(identityPath)}");
-                report.WriteLine("  Matched: assembly identity and SHA-256, extractor SHA-256, configuration, metadata and regenerated CIL.");
-                if (File.Exists(symbolPath))
-                    report.WriteLine(symbolSource is null ? "  Symbols: not checked (no matching PDB)" : "  Symbols: matched the PDB");
-            }
-            else
-            {
-                Directory.CreateDirectory(output);
-                File.WriteAllText(leanPath, source, new UTF8Encoding(false));
-                File.WriteAllBytes(identityPath, manifest);
-                foreach ((string name, string content) in importModules)
-                {
-                    string path = Path.Combine(output, name.Replace('.', Path.DirectorySeparatorChar) + ".lean");
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.WriteAllText(path, content, new UTF8Encoding(false));
-                }
-                // Symbols from an earlier build must not outlive its PDB.
-                if (symbolSource is null) File.Delete(symbolPath);
-                else File.WriteAllText(symbolPath, symbolSource, new UTF8Encoding(false));
-                report.WriteLine($"Extracted {methods.Length} reachable method{(methods.Length == 1 ? "" : "s")} into {CliPaths.Display(leanPath)}");
-            }
-            if (symbolNotice is not null) report.WriteLine("  " + symbolNotice);
-            foreach (var name in initializedTypes)
-                report.WriteLine($"  Caller assumption: {name} initialization completed successfully before invocation.");
-            foreach (var assumption in initializationAssumptions.Except(ownInitialization))
-                report.WriteLine($"  Imported caller assumption: {assumption.AssemblyIdentity}::{assumption.TypeName} " +
-                    "initialization completed successfully before invocation.");
-            foreach (var name in staticValues)
-                report.WriteLine(staticArrays.Contains(name)
-                    ? $"  Caller assumption: {name} keeps the array its static constructor stored, " +
-                        "with unchanged elements."
-                    : $"  Caller assumption: {name} keeps the value its static constructor stored.");
-            foreach (var binding in imports.Bindings.Where(binding => binding.Local is not null))
-                report.WriteLine($"  Assumed method contract: {binding.Identity} satisfies " +
-                    $"{binding.ContractConstant}. {AssumedContract.LocalObligation(binding.Local!.Dispatched)} " +
-                    binding.CertificationAssumption);
-            foreach (var binding in imports.InterfaceBindings)
-                report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
-                    $"{binding.ContractConstant}; no implementation, certification or deployment check discharges " +
-                    "it. Each call's result and effect are assumed determined by the receiver, the arguments and the " +
-                    "modelled memory.");
-            foreach (var name in opaqueStaticValues)
-                report.WriteLine($"  Unknown static value: {name} is not computed; " +
-                    "loads read the caller's static binding.");
-            if (checkedTemplate is not null)
-            {
-                var frames = gateInput ? emitted.Templates : global::Program.TemplateVectorFrames(source, emitted.Templates);
-                string[] declarations = [];
-                if (emitted.ImageRows > 0)
-                {
-                    var image = global::Program.ImageRowTemplates(emitted.TemplateInputs, frames.Length,
-                        emitted.ImageRows);
-                    (frames, declarations) = ([.. frames, .. image.Rows], image.Declarations);
-                }
-                checkedTemplate(new(output, assemblyHash, profile, frames)
-                {
-                    DecoderInputs = emitted.TemplateInputs, ImageRows = emitted.ImageRows, Declarations = declarations
-                });
-            }
-            if (admission is not null) admission.DecodedMethods = [.. methods.Select(method => method.FullName)];
-            if (args[0] == "check" && !refresh)
-            {
-                inspect?.Invoke(new(methods, emitted.Outlines, emitted.Views,
-                    emitted.ClassFields.ToDictionary(access => (access.Method, access.Pc), access => access.Operation),
-                    profile.Architecture, emitted.Layouts));
-                var digest = Sha256Digest.Of(identityBytes);
-                checkedManifest?.Invoke(digest);
-                if (jsonResult)
-                    Console.WriteLine(JsonSerializer.Serialize(new { identitySha256 = digest.ToString() }));
-            }
+            Extract(args, ref stage, batch, checkedTemplate, report, inspect, refresh, admission, checkedManifest,
+                gateInput);
         }
         catch (Exception exception)
         {
@@ -692,6 +209,508 @@ internal static partial class Program
             return 1;
         }
         return 0;
+    }
+
+    static void List(string path)
+    {
+        using var listing = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(path)));
+        var signatures = listing.GetTypes().SelectMany(type => type.Methods)
+            .Select(method => method.FullName).Order(StringComparer.Ordinal).ToArray();
+        Console.WriteLine($"Methods in {listing.Assembly?.Name.FullName ?? listing.Name} ({signatures.Length}):");
+        foreach (var signature in signatures)
+            Console.WriteLine(signature);
+        Console.WriteLine("Discovery only: listing does not establish support. " +
+            "Use extract to validate the method and its reachable dependencies.");
+    }
+
+    /// <summary>
+    /// Runs `extract` or `check`; <paramref name="stage"/> names what was being checked when a rejection was thrown.
+    /// It stays out of <see cref="Run"/>, whose whole body is compiled for every command.
+    /// </summary>
+    static void Extract(string[] args, ref string stage, ExtractionBatch? batch,
+        Action<TemplateEmitter.Variant>? checkedTemplate, TextWriter report,
+        Action<ProofOutline.Extraction>? inspect, bool refresh, Blockers.EntryExtraction? admission,
+        Action<Sha256Digest>? checkedManifest, bool gateInput)
+    {
+        var positional = new List<string>();
+        string? expectedAssembly = null;
+        string? assemblyOverride = null;
+        ImportOptions importOptions = new();
+        InterfaceAssumptions interfaceAssumptions = new();
+        string? effectsPath = null;
+        List<string> entryTypeArguments = [];
+        List<string> referencePaths = [];
+        var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
+        var jsonResult = false;
+        for (var index = 1; index < args.Length; index++)
+        {
+            if (ImportOptions.Names(args[index]))
+            {
+                string option = args[index];
+                if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
+                importOptions.Add(option, args[index]);
+            }
+            else if (InterfaceAssumptions.Names(args[index]))
+            {
+                string option = args[index];
+                if (option == InterfaceAssumptions.EffectOption && args[0] == "check")
+                    throw new ArgumentException("check replays the recorded interface effects.");
+                if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
+                interfaceAssumptions.Add(option, args[index]);
+            }
+            else if (args[0] == "extract" && args[index] == "--external-effects")
+            {
+                if (effectsPath is not null || ++index == args.Length || string.IsNullOrWhiteSpace(args[index]) ||
+                    args[index].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--external-effects takes one manifest path.");
+                effectsPath = Path.GetFullPath(args[index]);
+            }
+            else if (args[index] == "--type-argument")
+            {
+                if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--type-argument requires a closed full type name.");
+                entryTypeArguments.Add(args[index]);
+            }
+            else if (args[index] == "--reference")
+            {
+                if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--reference requires a DLL path.");
+                referencePaths.Add(Path.GetFullPath(args[index]));
+            }
+            else if (args[index] == "--assume-initialized")
+            {
+                if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--assume-initialized requires a fully qualified type name.");
+                if (!initializedTypes.Add(args[index]))
+                    throw new ArgumentException("Duplicate initialization assumption: " + args[index]);
+            }
+            else if (args[index] == "--assembly")
+            {
+                if (expectedAssembly is not null)
+                    throw new ArgumentException("Duplicate --assembly option.");
+                if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--assembly requires an assembly name or full identity.");
+                expectedAssembly = args[index];
+            }
+            else if (args[index] == "--assembly-path")
+            {
+                if (assemblyOverride is not null)
+                    throw new ArgumentException("Duplicate --assembly-path option.");
+                if (++index == args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--assembly-path requires a DLL path.");
+                assemblyOverride = args[index];
+            }
+            else if (args[index] == "--format" && args[0] == "check")
+            {
+                if (jsonResult || ++index == args.Length || args[index] != "json")
+                    throw new ArgumentException("check accepts --format json once.");
+                jsonResult = true;
+                report = TextWriter.Null;
+            }
+            else if (args[index].StartsWith("--", StringComparison.Ordinal))
+                throw new ArgumentException($"Unknown option: {args[index]}\n{Usage}");
+            else
+                positional.Add(args[index]);
+        }
+        var recordedCheck = args[0] == "check" && positional.Count == 1;
+        if ((!recordedCheck && positional.Count is < 3 or > 4) || (assemblyOverride is not null && !recordedCheck))
+            throw new ArgumentException(args[0] == "check" ? CheckUsage : ExtractUsage);
+
+        var output = Path.GetFullPath(recordedCheck ? positional[0] : positional[2]);
+        var identityPath = Path.Combine(output, "identity.json");
+        stage = "extraction integrity";
+        byte[]? identityBytes = args[0] == "check" ? File.ReadAllBytes(identityPath) : null;
+        JsonElement? recorded = identityBytes is null ? null :
+            JsonSerializer.Deserialize<JsonElement>(identityBytes);
+        if (recorded is { } assumptions && assumptions.TryGetProperty("initializedTypes", out var recordedTypes))
+        {
+            var names = recordedTypes.Deserialize<string[]>() ?? throw new InvalidDataException("Missing initialization assumptions.");
+            if (initializedTypes.Count > 0 && !initializedTypes.SetEquals(names))
+                throw new InvalidDataException("Initialization assumptions differ from the recorded extraction.");
+            initializedTypes.UnionWith(names);
+        }
+        if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 4)
+            throw new InvalidDataException("Unsupported extraction manifest schema; run leancil extract again.");
+        var assemblyPath = recordedCheck
+            ? assemblyOverride ?? Path.GetFullPath(recorded!.Value.GetProperty("assemblyPath").GetString()!, output)
+            : positional[0];
+        string entry = recordedCheck ? (recorded!.Value.TryGetProperty("entryDefinition", out JsonElement definition) ?
+            definition.GetString()! : recorded.Value.GetProperty("entry").GetString()!) : positional[1];
+        if (recorded is { } priorSelection && priorSelection.TryGetProperty("entryTypeArguments", out JsonElement savedArguments))
+        {
+            string[] saved = savedArguments.Deserialize<string[]>() ?? throw new InvalidDataException("Missing closed entry arguments.");
+            if (entryTypeArguments.Count > 0 && !entryTypeArguments.SequenceEqual(saved, StringComparer.Ordinal))
+                throw new InvalidDataException("Closed entry arguments differ from the recorded extraction.");
+            entryTypeArguments = saved.ToList();
+        }
+        FeatureProfile profile = recordedCheck
+            ? recorded!.Value.GetProperty("profile").Deserialize<FeatureProfile>() ?? throw new InvalidDataException("Missing execution profile")
+            : FeatureProfile.Select(positional.Count == 4 ? positional[3] : "scalar");
+        stage = "assembly loading";
+        var assemblySnapshot = batch?.ReadAssembly(assemblyPath);
+        byte[] assembly = assemblySnapshot?.Bytes ?? File.ReadAllBytes(assemblyPath);
+        stage = "metadata and CIL validation";
+        string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        var assemblyHash = assemblySnapshot?.Hash ?? Hash(assembly);
+        assemblySnapshot ??= new(assembly, assemblyHash);
+        assemblySnapshot.ValidateSignatures();
+        List<PinnedAssemblies.Source> referenceSources = [];
+        JsonElement[] recordedReferences = recorded is { } pinnedGraph &&
+            pinnedGraph.TryGetProperty("references", out JsonElement pinnedRecords)
+                ? [.. pinnedRecords.EnumerateArray()] : [];
+        if (recorded is not null && referencePaths.Count > 0)
+            throw new ArgumentException(
+                "check replays the recorded --reference assemblies; do not pass them again.");
+        foreach (JsonElement pin in recordedReferences)
+            referenceSources.Add(new(
+                global::Program.ExtractionIdentity.Resolve(output, pin.GetProperty("path").GetString()!),
+                pin.GetProperty("sha256").GetString()!));
+        referenceSources.AddRange(referencePaths.Select(path => new PinnedAssemblies.Source(path)));
+        using var inputs = admission is not null ? null
+            : batch?.Pin(assemblyPath, assemblySnapshot, referenceSources) ??
+                new PinnedInputs(assemblyPath, assemblySnapshot, referenceSources, batch: null);
+        var pinned = inputs?.Pins ??
+            admission!.RequirePins(args[0], assemblyPath, assemblyHash, referenceSources);
+        ModuleDefinition module = pinned.Selected;
+        foreach ((JsonElement record, var reference) in recordedReferences.Zip(pinned.References))
+            if (record.GetProperty("assemblyIdentity").GetString() != reference.Pin.Identity ||
+                record.GetProperty("mvid").GetGuid() != reference.Pin.Mvid)
+                throw new InvalidDataException("Stale or mismatched verification artifact: referenced assembly " +
+                    $"{CliPaths.Display(reference.Path)} is not the recorded " +
+                    $"{record.GetProperty("assemblyIdentity").GetString()}.");
+        string? symbolNotice = null;
+        var symbols = inputs is null ? admission!.Symbols : inputs.ReadSymbols(out symbolNotice);
+        var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
+        stage = "contract import validation";
+        List<ImportResolution.Source> importSources = [];
+        if (recorded is { } recordedGraph && recordedGraph.TryGetProperty("importGraph", out JsonElement graphNodes))
+            foreach (JsonElement node in graphNodes.EnumerateArray())
+            {
+                string name = AssemblyNameReference.Parse(node.GetProperty("assemblyIdentity").GetString()!).Name;
+                string sidecar = global::Program.ExtractionIdentity.Resolve(output, node.GetProperty("sidecarPath").GetString()!);
+                string implementation = importOptions.Implementations.GetValueOrDefault(name) ??
+                    global::Program.ExtractionIdentity.Resolve(output, node.GetProperty("implementationPath").GetString()!);
+                string expected = importOptions.Sha256.GetValueOrDefault(name) ??
+                    node.GetProperty("implementationSha256").GetString()!;
+                string expectedInterface = importOptions.InterfaceSha256.GetValueOrDefault(name) ??
+                    (node.TryGetProperty("expectedInterfaceDigest", out JsonElement pinnedInterface) ? pinnedInterface.GetString()! :
+                        throw new InvalidDataException("Import graph has no independent interface digest; extract again with --import-interface-sha256."));
+                importSources.Add(new(sidecar, Path.GetFullPath(implementation), expected, expectedInterface));
+            }
+        if (recorded is { } recordedImports && recordedImports.TryGetProperty("imports", out JsonElement importRecords))
+            foreach (JsonElement binding in importRecords.EnumerateArray())
+            {
+                // An assumed method of an extracted assembly is replayed from the recorded contracts file.
+                if (binding.TryGetProperty("local", out _)) continue;
+                string sidecar = global::Program.ExtractionIdentity.Resolve(output, binding.GetProperty("sidecarPath").GetString()!);
+                if (importSources.Any(source => source.SidecarPath == sidecar)) continue;
+                string name = AssemblyNameReference.Parse(binding.GetProperty("identity").GetString()!.Split("::", 2)[0]).Name;
+                string implementation = importOptions.Implementations.GetValueOrDefault(name) ??
+                    global::Program.ExtractionIdentity.Resolve(output, binding.GetProperty("implementationPath").GetString()!);
+                string expected = importOptions.Sha256.GetValueOrDefault(name) ??
+                    binding.GetProperty("implementationSha256").GetString()!;
+                string expectedInterface = importOptions.InterfaceSha256.GetValueOrDefault(name) ??
+                    (binding.TryGetProperty("interfaceDigest", out JsonElement pinnedInterface) ? pinnedInterface.GetString()! :
+                        throw new InvalidDataException("Import extraction has no independent interface digest; extract again with --import-interface-sha256."));
+                importSources.Add(new(sidecar, Path.GetFullPath(implementation), expected, expectedInterface));
+            }
+        // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
+        importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
+        if (recorded is { } recordedAssumptions &&
+            recordedAssumptions.TryGetProperty("interfaceAssumptions", out JsonElement assumed))
+        {
+            if (interfaceAssumptions.Contracts.Count + interfaceAssumptions.Sources.Count > 0)
+                throw new ArgumentException("check replays the recorded assumed interface contracts; do not pass them again.");
+            foreach (JsonElement contract in assumed.GetProperty("contracts").EnumerateArray())
+                interfaceAssumptions.Add(InterfaceAssumptions.ContractOption,
+                    contract.GetProperty("member").GetString() + "=" + contract.GetProperty("contractConstant").GetString());
+            foreach (JsonElement contractSource in assumed.GetProperty("sources").EnumerateArray())
+                interfaceAssumptions.Add(InterfaceAssumptions.SourceOption, contractSource.GetProperty("module").GetString() +
+                    "=" + global::Program.ExtractionIdentity.Resolve(output, contractSource.GetProperty("path").GetString()!));
+        }
+        interfaceAssumptions.Validate();
+        JsonElement? recordedEffects = recorded is { } previous &&
+            previous.TryGetProperty("externalEffects", out var effectsFile) ? effectsFile : null;
+        var effects = ExternalEffects.Read(effectsPath, output, recordedEffects, interfaceAssumptions);
+        using ImportResolution imports = new(importSources)
+            { Interfaces = interfaceAssumptions, Effects = effects };
+        using var interfaceScope = interfaceAssumptions.Activate(pinned);
+        string? assumedPath = importOptions.AssumedContracts;
+        JsonElement? recordedAssumed = recorded is { } recordedFile &&
+            recordedFile.TryGetProperty("assumedContractsFile", out JsonElement file) ? file : null;
+        if (recordedAssumed is { } priorFile)
+        {
+            string priorPath = global::Program.ExtractionIdentity.Resolve(output,
+                priorFile.GetProperty("path").GetString()!);
+            if (assumedPath is not null && assumedPath != priorPath)
+                throw new InvalidDataException("The assumed contracts file differs from the recorded extraction.");
+            assumedPath = priorPath;
+        }
+        else if (recorded is not null && assumedPath is not null)
+            throw new InvalidDataException("The recorded extraction assumes no contracts.");
+        AssumedContracts? assumedContracts = assumedPath is null ? null : AssumedContracts.Read(assumedPath,
+            [(module, Path.GetFullPath(assemblyPath), assemblyHash),
+                .. pinned.References.Select(reference =>
+                    (reference.Module, reference.Path, reference.Pin.Sha256))]);
+        if (assumedContracts is not null) imports.Assume(assumedContracts);
+        using var enumMetadata = EnumTypes.BeginScope();
+        stage = "metadata and CIL validation";
+        var callSites = new ResolvedCallSites();
+        List<InitializationAssumption> ownInitialization = [];
+        MethodDefinition[] methods = MetadataValidation.Validate(module, expectedAssembly ?? assemblyIdentity,
+            entry, profile, initializedTypes, imports: imports, typeArguments: entryTypeArguments.ToArray(),
+            importedByref: type => imports.ValidateByref(type, profile),
+            rewrites: inputs?.Rewrites ?? admission!.Rewrites,
+            callSites: callSites, assumptions: ownInitialization);
+        interfaceAssumptions.Complete();
+        foreach (var node in imports.Nodes)
+            if (pinned.References.Any(reference => reference.Pin.Identity == node.AssemblyIdentity))
+                throw new InvalidDataException(
+                    "An assembly cannot be both a typed import and an extracted reference: " +
+                    node.AssemblyIdentity);
+        StaticIdentityRecord[] staticIdentities = LeanEmitter.StaticIdentities(methods, profile);
+        imports.ValidateStatics(staticIdentities);
+        var extractorHash = batch?.ExtractorHash ??
+            global::Program.Sha(typeof(LeanEmitter).Assembly.Location);
+        if (recorded is { } prior && !refresh)
+        {
+            stage = "extraction integrity";
+            if (prior.GetProperty("assemblySha256").GetString() != assemblyHash)
+                throw new InvalidDataException($"Stale or mismatched verification artifact: assembly has changed since extraction.\n  Assembly: {CliPaths.Display(assemblyPath)}");
+            if (prior.GetProperty("extractorSha256").GetString() != extractorHash)
+                throw new InvalidDataException("Stale or mismatched verification artifact: extractor has changed since extraction.");
+        }
+        stage = "metadata and CIL validation";
+        LeanEmitter.Emission emitted = LeanEmitter.Emit(methods, profile, pinned, callSites, imports,
+            staticIdentities, collectOutlines: inspect is not null,
+            templateInputs: checkedTemplate is not null, compareOriginal: gateInput,
+            foldedThrows: admission?.FoldedThrows);
+        string source = emitted.Source;
+        var loadedValues = methods.SelectMany(m => Reachability.Analyze(m, profile)).Where(StaticValues.IsLoad)
+            .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();
+        var staticValues = StaticValues.DisplayNames(loadedValues, module);
+        var opaqueStaticValues = StaticValues.DisplayNames(loadedValues.Where(value => value.Opaque), module);
+        var staticArrays = new SortedSet<string>(loadedValues.Where(value => value.ArrayElement is not null)
+            .Select(value => value.Field.FullName), StringComparer.Ordinal);
+        if (initializedTypes.Count > 0)
+            source += $"""
+
+                -- Caller assumption: these types completed initialization successfully before invocation.
+                def Extracted.initializedTypes : List String := {IdentityText.QuoteList(initializedTypes)}
+
+                """;
+        var initializationAssumptions = InitializationAssumption.Normalize(
+            ownInitialization.Concat(imports.InitializationAssumptions()));
+        if (initializationAssumptions.Length > 0)
+            source += "\n-- Named runtime premises inherited from this assembly and its contract imports.\n" +
+                "def Extracted.initializationAssumptions : List (String × String) := " +
+                InitializationAssumption.Lean(initializationAssumptions) + "\n";
+        if (staticValues.Count > 0)
+            source += $"""
+                -- Caller assumption: these fields keep the values their static constructors stored.
+                def Extracted.staticValues : List String := {IdentityText.QuoteList(staticValues)}
+
+                """;
+        if (opaqueStaticValues.Count > 0)
+            source += $"""
+                -- Not computed by extraction: loads read the caller's static binding.
+                def Extracted.opaqueStaticValues : List String := {IdentityText.QuoteList(opaqueStaticValues)}
+
+                """;
+        SortedDictionary<string, string> importModules = imports.InterfaceModules();
+        if (imports.HasContracts) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
+        SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
+            pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
+        string Relative(string path) => Path.GetRelativePath(output, path).Replace('\\', '/');
+        byte[] manifest = ManifestJson.Object(json =>
+        {
+            json.WriteNumber("schema", 4);
+            json.WriteArray("imports", imports.Bindings, binding => JsonSerializer.Serialize(json, binding with
+            {
+                ImplementationPath = Relative(binding.ImplementationPath),
+                SidecarPath = Relative(binding.SidecarPath)
+            }, ContractInterface.Json));
+            json.WriteArray("importGraph", imports.Nodes, node => JsonSerializer.Serialize(json, node with
+            {
+                SidecarPath = Relative(node.SidecarPath),
+                ImplementationPath = Relative(node.ImplementationPath)
+            }, ContractInterface.Json));
+            json.WriteObjects("interfaceContracts", imports.InterfaceBindings, binding =>
+            {
+                json.WriteNumber("slot", imports.Bindings.Count + binding.Index);
+                json.WriteString("identity", binding.Identity);
+                json.WriteString("member", binding.Member);
+                json.WriteString("contractConstant", binding.ContractConstant);
+                json.WriteString("contractKind", "method");
+                json.WriteNumber("parameterCount", binding.ParameterCount);
+                json.WriteBoolean("returnsValue", binding.ReturnsValue);
+            });
+            json.WriteStartObject("interfaceAssumptions");
+            json.WriteObjects("contracts", interfaceAssumptions.Contracts, contract =>
+            {
+                json.WriteString("member", contract.Key);
+                json.WriteString("contractConstant", contract.Value);
+            });
+            json.WriteObjects("sources", interfaceAssumptions.Sources, contractSource =>
+            {
+                json.WriteString("module", contractSource.Key);
+                json.WriteString("path", Relative(contractSource.Value));
+                json.WriteString("sha256", Hash(File.ReadAllBytes(contractSource.Value)));
+            });
+            json.WriteEndObject();
+            json.WriteStartObject("importModules");
+            foreach ((string name, string hash) in importModuleHashes) json.WriteString(name, hash);
+            json.WriteEndObject();
+            json.WriteString("assemblyPath", recorded?.GetProperty("assemblyPath").GetString()
+                ?? Relative(Path.GetFullPath(assemblyPath)));
+            json.WriteString("assemblyIdentity", module.Assembly.Name.FullName);
+            json.WriteString("mvid", module.Mvid);
+            json.WriteString("assemblySha256", assemblyHash);
+            json.WriteObjects("references", pinned.References, reference =>
+            {
+                json.WriteString("path", Relative(reference.Path));
+                json.WriteString("assemblyIdentity", reference.Pin.Identity);
+                json.WriteString("mvid", reference.Pin.Mvid);
+                json.WriteString("sha256", reference.Pin.Sha256);
+            });
+            json.WriteString("entry", methods[0].FullName);
+            json.WriteString("entryDefinition", MethodSpecialization.Definition(methods[0]).FullName);
+            json.WriteStrings("entryTypeArguments", entryTypeArguments);
+            json.WriteStrings("layoutIdentities", emitted.LayoutIdentities);
+            json.WriteProfile("profile", profile);
+            json.WriteStrings("initializedTypes", initializedTypes);
+            json.WriteObjects("initializationAssumptions", initializationAssumptions, assumption =>
+            {
+                json.WriteString("assemblyIdentity", assumption.AssemblyIdentity);
+                json.WriteString("typeName", assumption.TypeName);
+            });
+            json.WriteStrings("staticValues", staticValues);
+            json.WriteStrings("opaqueStaticValues", opaqueStaticValues);
+            json.WriteObjects("staticIdentities", staticIdentities, identity =>
+            {
+                json.WriteString("identity", identity.Identity);
+                json.WriteString("assemblyIdentity", identity.AssemblyIdentity);
+                json.WriteString("fieldName", identity.FieldName);
+            });
+            json.WriteString("generatedSha256", Hash(Encoding.UTF8.GetBytes(source)));
+            json.WriteString("extractorSha256", extractorHash);
+            json.WriteObjects("methods", methods, method => json.WriteMethod(method, pinned));
+            json.WriteObjects("layouts", module.GetTypes().Where(type => type.IsValueType &&
+                type.IsExplicitLayout && type.Fields.Any(field => !field.IsStatic)), json.WriteLayout);
+            // Recorded only when given, so every other extraction keeps its manifest bytes.
+            if (effects is not null)
+            {
+                var selection = effects.Describe(output, imports.EffectBindings());
+                if (!refresh && recordedEffects is { } priorEffects &&
+                    !JsonElement.DeepEquals(priorEffects, selection))
+                    throw new InvalidDataException("Stale or mismatched verification artifact: " +
+                        "external effect bindings differ from the selected calls.");
+                json.WritePropertyName("externalEffects");
+                selection.WriteTo(json);
+            }
+            if (assumedContracts is not null)
+            {
+                json.WriteStartObject("assumedContractsFile");
+                json.WriteString("path", Relative(assumedContracts.Path));
+                json.WriteString("sha256", assumedContracts.Sha256);
+                json.WriteString("entryContract", assumedContracts.Find(methods[0])?.Entry.contract);
+                json.WriteBoolean("handlerFree", methods.All(method => !method.Body.HasExceptionHandlers));
+                json.WriteStrings("modules", assumedContracts.Modules.Keys);
+                json.WriteEndObject();
+            }
+        });
+        string leanPath = Path.Combine(output, "Extracted.lean");
+        string symbolPath = Path.Combine(output, "Symbols.lean");
+        string? symbolSource = symbols is null ? null : Symbols.Emit(methods, symbols);
+        if (args[0] == "check" && !refresh)
+        {
+            stage = "extraction integrity";
+            if (File.ReadAllText(leanPath) != source)
+                throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(leanPath)} differs from regenerated CIL.");
+            foreach ((string name, string content) in importModules)
+                if (File.ReadAllText(Path.Combine(output, name.Replace('.', Path.DirectorySeparatorChar) + ".lean")) != content)
+                    throw new InvalidDataException("Stale or mismatched contract interface source: " + name);
+            if (!identityBytes.AsSpan().SequenceEqual(manifest))
+                throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(identityPath)} differs from regenerated assembly, extractor or configuration metadata.");
+            if (symbolSource is not null && File.Exists(symbolPath) && File.ReadAllText(symbolPath) != symbolSource)
+                throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(symbolPath)} differs from the regenerated PDB names and locations.\n  Assembly: {CliPaths.Display(assemblyPath)}\n  Method: {methods[0].FullName}");
+            report.WriteLine("Valid: extraction artifacts match the assembly and recorded settings.");
+            report.WriteLine($"  Assembly: {assemblyIdentity}");
+            report.WriteLine($"  DLL: {CliPaths.Display(assemblyPath)}");
+            report.WriteLine($"  Entry: {methods[0].FullName}");
+            report.WriteLine($"  Profile: {profile.Name} ({profile.Architecture}, {profile.NativeWidth}-bit, {(profile.LittleEndian ? "little" : "big")}-endian)");
+            report.WriteLine($"  Reachable methods: {methods.Length}");
+            report.WriteLine($"  CIL: {CliPaths.Display(leanPath)}");
+            report.WriteLine($"  Manifest: {CliPaths.Display(identityPath)}");
+            report.WriteLine("  Matched: assembly identity and SHA-256, extractor SHA-256, configuration, metadata and regenerated CIL.");
+            if (File.Exists(symbolPath))
+                report.WriteLine(symbolSource is null ? "  Symbols: not checked (no matching PDB)" : "  Symbols: matched the PDB");
+        }
+        else
+        {
+            Directory.CreateDirectory(output);
+            File.WriteAllText(leanPath, source, new UTF8Encoding(false));
+            File.WriteAllBytes(identityPath, manifest);
+            foreach ((string name, string content) in importModules)
+            {
+                string path = Path.Combine(output, name.Replace('.', Path.DirectorySeparatorChar) + ".lean");
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, content, new UTF8Encoding(false));
+            }
+            // Symbols from an earlier build must not outlive its PDB.
+            if (symbolSource is null) File.Delete(symbolPath);
+            else File.WriteAllText(symbolPath, symbolSource, new UTF8Encoding(false));
+            report.WriteLine($"Extracted {methods.Length} reachable method{(methods.Length == 1 ? "" : "s")} into {CliPaths.Display(leanPath)}");
+        }
+        if (symbolNotice is not null) report.WriteLine("  " + symbolNotice);
+        foreach (var name in initializedTypes)
+            report.WriteLine($"  Caller assumption: {name} initialization completed successfully before invocation.");
+        foreach (var assumption in initializationAssumptions.Except(ownInitialization))
+            report.WriteLine($"  Imported caller assumption: {assumption.AssemblyIdentity}::{assumption.TypeName} " +
+                "initialization completed successfully before invocation.");
+        foreach (var name in staticValues)
+            report.WriteLine(staticArrays.Contains(name)
+                ? $"  Caller assumption: {name} keeps the array its static constructor stored, " +
+                    "with unchanged elements."
+                : $"  Caller assumption: {name} keeps the value its static constructor stored.");
+        foreach (var binding in imports.Bindings.Where(binding => binding.Local is not null))
+            report.WriteLine($"  Assumed method contract: {binding.Identity} satisfies " +
+                $"{binding.ContractConstant}. {AssumedContract.LocalObligation(binding.Local!.Dispatched)} " +
+                binding.CertificationAssumption);
+        foreach (var binding in imports.InterfaceBindings)
+            report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
+                $"{binding.ContractConstant}; no implementation, certification or deployment check discharges " +
+                "it. Each call's result and effect are assumed determined by the receiver, the arguments and the " +
+                "modelled memory.");
+        foreach (var name in opaqueStaticValues)
+            report.WriteLine($"  Unknown static value: {name} is not computed; " +
+                "loads read the caller's static binding.");
+        if (checkedTemplate is not null)
+        {
+            var frames = gateInput ? emitted.Templates : global::Program.TemplateVectorFrames(source, emitted.Templates);
+            string[] declarations = [];
+            if (emitted.ImageRows > 0)
+            {
+                var image = global::Program.ImageRowTemplates(emitted.TemplateInputs, frames.Length,
+                    emitted.ImageRows);
+                (frames, declarations) = ([.. frames, .. image.Rows], image.Declarations);
+            }
+            checkedTemplate(new(output, assemblyHash, profile, frames)
+            {
+                DecoderInputs = emitted.TemplateInputs, ImageRows = emitted.ImageRows, Declarations = declarations
+            });
+        }
+        if (admission is not null) admission.DecodedMethods = [.. methods.Select(method => method.FullName)];
+        if (args[0] == "check" && !refresh)
+        {
+            inspect?.Invoke(new(methods, emitted.Outlines, emitted.Views,
+                emitted.ClassFields.ToDictionary(access => (access.Method, access.Pc), access => access.Operation),
+                profile.Architecture, emitted.Layouts));
+            var digest = Sha256Digest.Of(identityBytes);
+            checkedManifest?.Invoke(digest);
+            if (jsonResult)
+                Console.WriteLine(JsonSerializer.Serialize(new { identitySha256 = digest.ToString() }));
+        }
     }
 
     // Outline only an extraction the ordinary check has matched, while its methods are still loaded.
