@@ -117,36 +117,6 @@ theorem unprotected_of_none {program : CIL.Program} {method : Nat}
 
 #print axioms unprotected_of_none
 
-/-- Only `endfinally` raises a recorded exception again, so no step of a body without exception
-    clauses produces a `raise`. -/
-theorem step_ne_raise {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
-    {args : List Value} {frame : Frame} {stack : List Value} {m : Memory}
-    {location : LocatedFault} {object : Option Reference} {raised : Frame} {after : Memory}
-    (empty : body.handlers = [])
-    (h : step body operation pc args frame stack m = .ok (.raise location object raised after)) :
-    False := by
-  unfold step referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructHolder constructObject modelStep observedCall runModel featureCall
-    typedTransferCall skipInitCall initializeSpanHome spanInPlaceCall at h
-  split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  all_goals repeat' first
-    | (cases h; done)
-    | (rw [leaveStep_of_handlers_nil empty] at h; cases h; done)
-    | (rw [endFinallyStep_of_handlers_nil empty] at h; cases h; done)
-    | unfold calliStep at h
-    | unfold callbackCall at h
-    | unfold stringCreateStep at h
-    | unfold returnFrom at h
-    | unfold localAllocation at h
-    | unfold initializeSpanHome at h
-    | unfold intrinsicCall at h
-    | unfold referenceCompareCall at h
-    | unfold referenceSubtractCall at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-    | split at h
-
-#print axioms step_ne_raise
-
 /-- Replacing a method of a program without exception clauses by a body without them keeps the
     program free of them. -/
 theorem HandlerFree.set {program : CIL.Program} (free : HandlerFree program) {body : CIL.Method}

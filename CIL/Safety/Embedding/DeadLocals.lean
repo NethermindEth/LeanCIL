@@ -1,5 +1,6 @@
 import CIL.Safety.Embedding.Outcomes
 import CIL.Safety.Embedding.AppendLocals
+import CIL.Safety.StepFlow
 
 /-!
 # Refinement modulo dead locals

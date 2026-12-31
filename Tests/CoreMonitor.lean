@@ -1,6 +1,7 @@
 import CIL.Extraction.DecodedMethod
 import CIL.Safety.StepComposition
 import CIL.Safety.CheckedMemoryFacts
+import CIL.Safety.HandlerSteps
 import CIL.Runtime.Net11WinX64.CoreLib
 
 /-!
