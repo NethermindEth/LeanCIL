@@ -826,20 +826,38 @@ internal static partial class ProofOutline
         lean.Doc($"The element of `{array.Name}`, as the extraction names its type.");
         lean.Line($"@[reducible] def {array.ArrayElement} : CIL.ArrayElement :=");
         var term = array.ElementDefinition!;
-        var rest = "  " + (term.StartsWith('(') ? term[1..^1] : term);
-        var quoted = false;
-        while (rest.Length > Writer.Limit)
+        var rest = term.StartsWith('(') ? term[1..^1] : term;
+        var (indent, quoted) = ("  ", false);
+        while (indent.Length + rest.Length > Writer.Limit)
         {
-            var cut = rest.LastIndexOf(' ', Writer.Limit - 2);
-            // A gap continues only a string, so the break must fall inside the quoted identity.
-            quoted ^= cut > 0 && rest[..cut].Count(character => character == '"') % 2 == 1;
-            if (!quoted)
+            (var length, quoted) = Break(rest, Writer.Limit - indent.Length - 1, ' ', quoted);
+            if (length == 0)
                 throw Unsupported($"the element of `{array.Name}` has a term the outline cannot wrap: {term}");
-            lean.Line(rest[..(cut + 1)] + "\\");
-            rest = "    " + rest[(cut + 1)..];
+            lean.Line(indent + rest[..length] + (quoted ? "\\" : ""));
+            (indent, rest) = ("    ", rest[length..]);
         }
-        lean.Line(rest);
+        lean.Line(indent + rest);
         lean.Line();
+    }
+
+    /// <summary>How much of `term`, at most `room` characters, a line holds before a break, and whether the break
+    /// falls inside a string, where it needs a gap: up to the last `separator`, or else as much of a string as fits.
+    /// `quoted` tells whether `term` starts inside a string. The length is 0 when `term` has no such break.</summary>
+    static (int Length, bool Quoted) Break(string term, int room, char separator, bool quoted)
+    {
+        (int Length, bool Quoted) separated = default, filled = default;
+        for (var next = 0; next < term.Length;)
+        {
+            var first = term[next];
+            next += !quoted || first != '\\' ? 1 : term[next + 1] == 'u' ? 6 : 2;
+            if (next > room) break;
+            if (first == '"') quoted = !quoted;
+            // A gap would take a space after it, and UTF-8 cannot hold half of a surrogate pair.
+            if (next == term.Length || term[next] == ' ' || char.IsLowSurrogate(term[next])) continue;
+            if (first == separator) separated = (next, quoted);
+            if (quoted) filled = (next, true);
+        }
+        return separated.Length > 0 ? separated : filled;
     }
 
     /// <summary>Why the outline leaves a body to the author: the first argument or operation that

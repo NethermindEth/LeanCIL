@@ -256,6 +256,25 @@ var refused = ordinary.AsParallel().AsOrdered().Select(item => Generate(item.Nam
 if (refused.Length == 0)
     Console.WriteLine($"PASS {ordinary.Length} methods whose names are keywords or resemble generated ones");
 
+// An outline breaks the full name of a struct element over lines. A name of 46 characters fills the line it starts
+// on, and a break must split no escape.
+string[] elements = [.. new[] { 46, 47, 48, 300 }.Select(length => new string('n', length)),
+    new string('"', 100), "n" + new string('"', 100)];
+var wrapped = elements.AsParallel().AsOrdered().Select((element, index) =>
+{
+    var (_, outline, _, failure) = Generate($"Element{index}", module =>
+    {
+        module.GetType("Examples.AggregateArrays/Pair").Name = element;
+        return Method(module, "AggregateArrays", "ConstructedLength");
+    });
+    // An outline that names another type can still elaborate. A string gap reads as no text.
+    var name = $"::Examples.AggregateArrays/{element}";
+    return failure ?? (StringGap.Replace(outline, "").Contains(IdentityText.Quote(name)[1..], StringComparison.Ordinal)
+        ? null : $"The outline does not name the element {name}:\n{outline}");
+}).Where(failure => failure is not null).ToArray();
+if (wrapped.Length == 0)
+    Console.WriteLine($"PASS {elements.Length} long names of struct elements are written over lines");
+
 // The generator rewrites these words and breaks lines at these spaces and commas, except inside a name. The outline
 // must say what it says of the field's own name.
 const string Words = " initial, stored1--(b,c)";
@@ -327,7 +346,7 @@ var unlisted = !tokens.Contains("theorem") ? "Lean lists no token `theorem`"
 if (unlisted is null)
     Console.WriteLine($"PASS {tokens.Length} tokens shaped like identifiers are written in guillemets");
 
-string?[] problems = [.. failures, .. collisions, .. refused, .. changed, unread, unlisted];
+string?[] problems = [.. failures, .. collisions, .. refused, .. wrapped, .. changed, unread, unlisted];
 if (problems.Any(problem => problem is not null))
     throw new InvalidOperationException(string.Join("\n", problems.Where(problem => problem is not null)));
 
@@ -346,6 +365,9 @@ partial class Program
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spacing { get; }
+
+    [GeneratedRegex(@"\\\n\s*")]
+    private static partial Regex StringGap { get; }
 
     // Generated comments hold no nested ones, because the generator encodes both delimiters.
     [GeneratedRegex(@"--[^\n]*|/-[\s\S]*?-/")]
