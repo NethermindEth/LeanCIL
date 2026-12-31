@@ -12,8 +12,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-if (args is not ([] or ["--audit-only"] or ["--results-only"] or ["--diagnostics-only"]))
-    throw new ArgumentException("Usage: JointReplay.cs [--audit-only|--results-only|--diagnostics-only]");
+if (args is not ([] or ["--audit-only"] or ["--results-only"] or ["--diagnostics-only"] or ["--search-path-only"]))
+    throw new ArgumentException(
+        "Usage: JointReplay.cs [--audit-only|--results-only|--diagnostics-only|--search-path-only]");
 CheckSeparateReplayResults();
 CheckReplayDiagnostics();
 CheckReplayWorkers();
@@ -475,8 +476,71 @@ string[] SharedRootPaths()
     foreach (var artifact in Directory.EnumerateFiles(Path.Combine(proofs, "JointRoot"), "*Interface.*"))
         if (Path.GetExtension(artifact) != ".lean")
             File.Move(artifact, Path.Combine(interfaces, "JointRoot", Path.GetFileName(artifact)));
+    string Search(params string[] entries) => string.Join(Path.PathSeparator, entries);
     // Either entry may come first: the proof is then missed, or the interfaces it imports are.
-    return sharedRootPaths = [interfaces + Path.PathSeparator + proofs, proofs + Path.PathSeparator + interfaces];
+    return sharedRootPaths = [Search(interfaces, proofs), Search(proofs, interfaces),
+        Search(interfaces, Path.Combine(root, "Missing"), proofs, Respelled(interfaces), ToolchainModules())];
+}
+
+string ToolchainModules() => Path.Combine(verification.Toolchain, "lib", "lean");
+
+static string Respelled(string directory) =>
+    Path.Combine(directory, "..", Path.GetFileName(directory));
+
+// A directory that LEAN_PATH repeats, as `lake env` does the toolchain's, holds nothing its first entry lacks. Two
+// directories holding one module are both read, and the module comes from the first of them.
+void CheckSearchDirectories()
+{
+    SharedRootPaths();
+    var interfaces = Path.Combine(root, "SharedRoot", "Interfaces");
+    var proofs = Path.Combine(root, "SharedRoot", "Proofs");
+    // Compiled modules lie in a directory of one name, `lean`, in every package.
+    var copies = Path.Combine(root, "SharedRoot", "Copies", "Proofs");
+    var missing = Path.Combine(root, "Missing");
+    var toolchain = ToolchainModules();
+    if (!Directory.Exists(copies)) CopyTree(proofs, copies);
+    const string proof = "JointRoot.Proof";
+    (string[] Entries, string[] Directories, (string Module, string Directory)[] Found)[] cases =
+    [
+        ([interfaces, proofs, toolchain], [interfaces, proofs, toolchain], [(proof, proofs)]),
+        ([toolchain, missing, interfaces, Respelled(toolchain), proofs, interfaces, Respelled(proofs), toolchain],
+            [toolchain, interfaces, proofs], [(proof, proofs)]),
+        ([Respelled(interfaces), interfaces, proofs], [Respelled(interfaces), proofs], [(proof, proofs)]),
+        ([proofs, interfaces, proofs], [proofs, interfaces],
+            [("JointRoot.Interface", interfaces), ("JointRoot.ModuleInterface", interfaces)]),
+        ([interfaces, proofs, copies], [interfaces, proofs, copies], [(proof, proofs)]),
+        ([interfaces, copies, proofs], [interfaces, copies, proofs], [(proof, copies)]),
+        ([proofs, copies], [proofs, copies], [])
+    ];
+    var script = Path.Combine(root, "SearchDirectories.lean");
+    File.WriteAllText(script, File.ReadAllText(At("CIL/Replay.lean")) + $$"""
+
+        #eval show IO Unit from do
+          let cases <- IO.ofExcept <| (Lean.Json.parse {{JsonSerializer.Serialize(
+              JsonSerializer.Serialize(cases.Select(test => test.Entries)))}}).bind Lean.fromJson?
+          for entries in (cases : Array (List System.FilePath)) do
+            Lean.searchPathRef.set entries
+            let found := (<- CIL.Replay.sharedRootArtifacts).toList.map fun (module, artifacts) =>
+              (module.toString, artifacts.toArrays[0]![0]!)
+            IO.println (Lean.toJson ((<- CIL.Replay.searchDirectories), found)).compress
+        """);
+    var printed = Run([verification.LeanExecutable, script], root, environment: environment);
+    var expected = cases.Select(test => JsonSerializer.Serialize(new object[]
+    {
+        test.Directories,
+        test.Found.Select(found => new[]
+        {
+            found.Module, Path.Combine([found.Directory, .. found.Module.Split('.')]) + ".olean"
+        })
+    }));
+    static JsonElement[] Rows(IEnumerable<string> lines) =>
+        [.. lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line))];
+    var actual = Rows(printed.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    foreach (var (index, (row, wanted)) in actual.Zip(Rows(expected)).Index())
+        if (!JsonElement.DeepEquals(row, wanted))
+            throw new InvalidOperationException($"Search path {index} was read as {row} instead of {wanted}");
+    if (actual.Length != cases.Length) throw new InvalidOperationException("A search path was not read: " + printed);
+    Console.WriteLine("PASS replay scans a repeated search directory once and every distinct one");
 }
 
 void CheckSharedModuleRoot(bool native)
@@ -751,6 +815,8 @@ try
 }
 finally { verification.bootstrapReplaySource[0] = originalReplayByte; }
 Console.WriteLine("PASS bootstrap replay source must match its initial snapshot");
+CheckSearchDirectories();
+if (args is ["--search-path-only"]) return;
 
 if (args is ["--audit-only"]) verification.Library(Inputs(At("CIL.lean")));
 else
