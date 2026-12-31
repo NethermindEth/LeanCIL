@@ -316,6 +316,14 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         RenameFields(module, ("Account::Balance", "a\"" + new string('x', 100)));
         return Method(module, "Objects", "BalanceOf");
     }),
+    ("NegativeArgument", module =>
+    {
+        // The helper takes this constant widened to 64 bits.
+        var entry = Method(module, "GenericOwners", "Combined");
+        var constant = entry.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ldc_I4_0);
+        constant.OpCode = OpCodes.Ldc_I4_M1;
+        return entry;
+    }),
     // A message of the outline quotes this name.
     ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "values" + new string('x', 33))),
     ("LongAssembly", module =>
@@ -329,6 +337,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         // Read as one string, the name of the class would be `de` in the namespace `Examples.No`.
         module.GetType("Examples.Node").Name = "No.de";
         return Method(module, "NodeArrays", "Pair");
+    }),
+    ("LongElement", module =>
+    {
+        // Lean's default recursion limit covers a class name of about 75 characters.
+        module.GetType("Examples.Node").Name = new string('n', 150);
+        return Method(module, "Objects", "CopyAndRead");
     }),
     // Lean refuses a field that starts left of the first of its record, and these types are named by records.
     ("NestedElement", module => PairNested(module, "No.de")),

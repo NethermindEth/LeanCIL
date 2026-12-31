@@ -70,6 +70,8 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("FillWordsDown", "Loops::FillWordsDown(ulong&,ulong,int)", "control"),
     ("CopyUntilZero", "Loops::CopyUntilZero(System.ReadOnlySpan`1<System.UInt32>,uint&)", "control"),
     ("Choose", "Arithmetic::Choose(bool,ulong,ulong)", "control"),
+    // A constant argument is widened to the parameter of the helper it is passed to.
+    ("WidenedConstant", "GenericOwners::Combined(uint)", "control"),
     // A SizeOf call steps as the constant of its element's size, alone and tested by a branch.
     ("SizeOfInt", "UnsafeLayouts::Size6()", "control"),
     ("SizeOfBranch", "Arithmetic::WordAdjusted(int)", "control"),
@@ -188,6 +190,9 @@ var catalog = new (string Name, string Selector, string Group)[]
     // A generic read specialized to a word, whose typed `ldelem` steps from the element type's shape fact.
     ("TypedReadUInt32", "PrimitiveArrays::ReadGeneric(T[],int)", "buffers"),
     ("TypedReadUInt64", "PrimitiveArrays::ReadGeneric(T[],int)", "buffers"),
+    // Bodies the outline does not step still state the elements of the array or span they read.
+    ("ArrayLengthOnly", "PrimitiveArrays::Length(int[])", "buffers"),
+    ("SpanReadOnly", "MemorySpans::Read(System.ReadOnlySpan`1<System.Int32>,int)", "buffers"),
     ("ArraySum", "Loops::SumIndexed(ulong[])", "buffers"),
     ("ArrayFill", "Loops::FillIndexed(uint[],uint)", "buffers"),
     // The receiver of a class instance method beside the array it indexes.
@@ -224,7 +229,8 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
     "HelperThrows", "HelperObjectThrows", "HelperWordsInTurn", "LinkedValueAfterHelpers", "ElementAfterHelpers",
     "ElementStampAfterHelper", "CopyAndRead", "HelperBranchCall", "HelperBranchStore",
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
-    "SpanFill", "TypedReadUInt32", "ArraySum", "SampleCount", "TileRelane", "PairLength"
+    "SpanFill", "TypedReadUInt32", "ArrayLengthOnly", "SpanReadOnly", "WidenedConstant", "ArraySum", "SampleCount",
+    "TileRelane", "PairLength"
 };
 var outlined = catalog.Where(entry =>
     (group is null || (group == "core" ? coreCases.Contains(entry.Name) : entry.Group == group)) &&

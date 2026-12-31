@@ -543,9 +543,13 @@ internal static partial class ProofOutline
                 .Any(pc => body.Method.CallAt(pc) is { Kind: CallKind.Static }) &&
             ObjectStraightLine(extraction, spec, body, lean, stubsOnly: true) is { } composed)
             return composed;
-        Header(lean, spec, paths is null ? ["CIL.Verification", "CIL.Safety.SymbolicExecution"]
-                : ["CIL.Verification", "CIL.Safety.SymbolicExecution", "CIL.Safety.LoopObligations"],
-            steppable || split || paths is not null ? "`postcondition`" : null);
+        string[] imports = ["CIL.Verification", "CIL.Safety.SymbolicExecution"];
+        if (paths is not null) imports = [.. imports, "CIL.Safety.LoopObligations"];
+        // The statement gives the elements of a span or array the body only reads.
+        if (spec.Parameters.Any(parameter => !parameter.Writable &&
+            parameter.Shape is ParameterShape.Span or ParameterShape.WordArray))
+            imports = [.. imports, "CIL.Safety.SpanContents"];
+        Header(lean, spec, imports, steppable || split || paths is not null ? "`postcondition`" : null);
         spec.Placeholders(lean);
         spec.Statement(lean);
         if (steppable) SteppedRun(lean, spec, "  ", "", "Postcondition of the returned value");
@@ -634,6 +638,13 @@ internal static partial class ProofOutline
         return true;
     }
 
+    /// <summary>The longest name of a fresh array's element class that Lean's default <c>maxRecDepth</c> is left
+    /// to cover; it runs out at about 70 characters.</summary>
+    const int DefaultDepthClassName = 48;
+
+    /// <summary>Recursion depth allowed per character of a longer name; stepping its array takes about six.</summary>
+    const int RecursionDepthPerCharacter = 16;
+
     /// <summary>A straight-line body over object arguments: stepped when it loads fields and stores at most one
     /// before it returns, otherwise one hole naming where the walk stopped. With `stubsOnly`, for a body over
     /// words, null unless the walk steps it, each call through a stub contract or the contract of a helper that
@@ -699,6 +710,11 @@ internal static partial class ProofOutline
             call.Callee.Walk.Flattened.Any(step => step is Thrown));
         if (stubbed.Length > 0 || thrown) imports = [.. imports, "CIL.Safety.LoopObligations"];
         Header(lean, spec, imports, stepped ? "`postcondition`" : null);
+        if (fresh is { Name.Length: > DefaultDepthClassName and var length })
+        {
+            lean.Line($"set_option maxRecDepth {RecursionDepthPerCharacter * length}");
+            lean.Line();
+        }
         if (stepped)
         {
             // A helper can use the proved contract of a leaf. Bind that contract before its caller.
