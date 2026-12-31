@@ -102,13 +102,21 @@ theorem constrainedSiteWindow_unentered (resolve : TypeExpr → CallSite → Opt
         emitted link targeted pc =
       constrainedSiteWindow resolve virtualValid castable methods current previous next live
         nextLive emitted link other pc := by
-  unfold constrainedSiteWindow
   rcases unentered with rfl | agrees | unprefixed
-  · repeat' split
-    all_goals simp_all
-  · simp only [agrees]
-  · repeat' split
-    all_goals simp_all
+  · cil_kernel_rfl
+  · -- The window applies its lookup to `pc` alone.
+    have here (lookup : Nat → Bool) :
+        constrainedSiteWindow resolve virtualValid castable methods current previous next live
+            nextLive emitted link lookup pc =
+          constrainedSiteWindow resolve virtualValid castable methods current previous next live
+            nextLive emitted link (fun _ => lookup pc) pc := by cil_kernel_rfl
+    rw [here targeted, here other, agrees]
+  · unfold constrainedSiteWindow
+    -- Evaluating the opcode test at a record with variables would count the opcode in unary.
+    have other_opcode (raw : RawInstruction) (before : previous = some raw) :
+        raw.opcode ≠ 65046 := fun equal => by
+      simp [before, equal] at unprefixed
+    repeat' first | with_reducible rfl | exact absurd rfl (other_opcode _ rfl) | split
 
 #print axioms constrainedSiteWindow_unentered
 
