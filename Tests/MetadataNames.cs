@@ -1,0 +1,330 @@
+#!/usr/bin/env dotnet
+#:property PublishAot=false
+#:package Mono.Cecil
+#:include ../scripts/Verification/Verification.cs
+#:include ../scripts/Checking/DeepChecks.cs
+#:include ../scripts/Checking/FailureReports.cs
+#:include ../scripts/Checking/LeanDiagnostics.cs
+#:include ../scripts/Checking/BindingImage.cs
+#:include ../scripts/Checking/DeepCheckInputs.cs
+
+using System.Text.RegularExpressions;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Nethermind.LeanCIL;
+
+// Metadata and PDBs allow any text as a name. Copied as they are, these names would end the Lean comment or
+// identifier that holds them and leave a command for Lean to run.
+
+// Ends a line comment before the command and hides what follows it.
+const string EndsLine = "\n#eval 7\n--";
+const string EndsComment = "-/" + EndsLine;
+const string EndsIdentifier = "»" + EndsComment;
+
+// A bidirectional override makes a reader see text in another order than Lean does.
+const char Override = '\u202E';
+
+// A selector is one line, and allows no whitespace, parentheses or colon in the entry's name.
+const string EndsEntry = "-/#eval42/-";
+const string EndsEntryType = "»-/ #eval 42 /-«";
+const string EncodedEntry = @"-\/#eval42/\-";
+
+var source = At("Examples/Assembly/bin/Examples.dll");
+var root = At("artifacts/MetadataNames");
+if (Directory.Exists(root)) DeleteTree(root);
+using var verification = new Program();
+var libraryPath = verification.CheckoutLeanPath();
+
+// Extracts the entry `edit` returns from an edited copy of the examples, writes its outline and elaborates both.
+Generated Generate(string name, Func<ModuleDefinition, MethodDefinition> edit)
+{
+    var directory = Path.Combine(root, name);
+    Directory.CreateDirectory(directory);
+    var assembly = Path.Combine(directory, "Examples.dll");
+    string selector;
+    using (var module = ModuleDefinition.ReadModule(source, new ReaderParameters { ReadSymbols = true }))
+    {
+        var entry = edit(module);
+        var parameters = string.Join(',', entry.Parameters.Select(parameter => parameter.ParameterType.FullName));
+        selector = $"{entry.DeclaringType.FullName}::{entry.Name}({parameters})";
+        module.Write(assembly, new WriterParameters { WriteSymbols = true });
+    }
+    var extraction = Path.Combine(directory, "Extraction");
+    var proof = Path.Combine(directory, "Proof.lean");
+    Run(["dotnet", ExtractorPath, "extract", assembly, selector, extraction]);
+    var holes = Run(["dotnet", ExtractorPath, "new-proof", extraction, proof])
+        .Split('\n').Single(line => line.StartsWith("  Holes: ", StringComparison.Ordinal));
+    var extracted = File.ReadAllText(Path.Combine(extraction, "Extracted.lean"));
+    var outline = File.ReadAllText(proof);
+
+    var elaborated = Execute([verification.LeanExecutable, "--root=" + extraction, "-o",
+        Path.Combine(directory, "Extracted.olean"), Path.Combine(extraction, "Extracted.lean")],
+        leanPath: libraryPath);
+    if (elaborated.Code != 0 || ExpectedOutput.Replace(elaborated.Output, "").Trim().Length != 0)
+        return new(extracted, outline, holes,
+            $"The {name} extraction prints more than its axioms:\n{elaborated.Output}");
+
+    // The outline imports a keyed module that re-exports the extraction.
+    var key = KeyedImport.Match(outline).Groups["key"].Value;
+    var keyed = Path.Combine(directory, "Extracted", key + ".lean");
+    Directory.CreateDirectory(Path.GetDirectoryName(keyed)!);
+    File.WriteAllText(keyed, "import Extracted\n");
+    var searchPath = directory + Path.PathSeparator + libraryPath;
+    Run([verification.LeanExecutable, "--root=" + directory, "-o", Path.ChangeExtension(keyed, ".olean"), keyed],
+        leanPath: searchPath);
+    var proved = Execute([verification.LeanExecutable, proof], leanPath: searchPath);
+    return new(extracted, outline, holes,
+        proved.Code != 0 || ExpectedOutput.Replace(proved.Output, "").Trim().Length != 0
+            ? $"The {name} outline prints more than its holes and axioms:\n{proved.Output}" : null);
+}
+
+// Gives the entry, its parameters and source file, and the listed types, fields and callees hostile names.
+static MethodDefinition Rename(ModuleDefinition module, string owner, string method, string[] others)
+{
+    var declaring = module.GetType("Examples." + owner);
+    var entry = declaring.Methods.Single(candidate => candidate.Name == method);
+    foreach (var document in entry.DebugInformation.SequencePoints.Select(point => point.Document).Distinct())
+        document.Url += EndsLine;
+    foreach (var parameter in entry.Parameters) parameter.Name += Override + EndsComment;
+    var signature = entry.FullName;
+    foreach (var other in others)
+    {
+        var parts = other.Split("::");
+        var type = module.GetType("Examples." + parts[0]);
+        // The initial alone keeps generated lines within their limit.
+        if (parts.Length == 1)
+            type.Name = type.Name[0] + (signature.Contains(type.FullName) ? EndsEntryType : EndsIdentifier);
+        else if (type.Fields.SingleOrDefault(field => field.Name == parts[1]) is { } field)
+            field.Name = field.Name[0] + EndsIdentifier;
+        else
+        {
+            var callee = type.Methods.Single(candidate => candidate.Name == parts[1]);
+            callee.Name = callee.Name[0] + EndsComment;
+        }
+    }
+    entry.Name += EndsEntry;
+    return entry;
+}
+
+// One method for each kind of outline, with the types, fields and callees its extraction or outline names.
+var cases = new (string Owner, string Method, string[] Others)[]
+{
+    ("Objects", "Detach", ["Node::Next"]),
+    ("Objects", "SecondValue", ["Node"]),
+    ("Objects", "SetLimit", ["Account::Limit"]),
+    ("Objects", "Withdraw", []),
+    ("Objects", "Fresh", ["Tally"]),
+    ("NodeArrays", "First", ["Bucket", "Bucket::Items"]),
+    ("Gauge", "RaisedLevel", ["Gauge::Raise"]),
+    ("Gauge", "Current", ["Gauge::Saturate"]),
+    ("Gauge", "Total", []),
+    ("Loops", "CountCalls", ["Loops::Decrement"]),
+    ("Loops", "FillThrough", ["Loops::Put"]),
+    ("CheckedArithmetic", "Add", []),
+    ("PrimitiveArrays", "ReadInt32", []),
+    ("Counter", "WriteRead", []),
+    ("OutlineCountdown", "Drain", []),
+    ("NarrowTotals", "ReadSum", [])
+};
+var failures = cases.AsParallel().AsOrdered().Select(item =>
+{
+    var (owner, method, others) = item;
+    var (extracted, outline, _, failure) = Generate(owner + method,
+        module => Rename(module, owner, method, others));
+    if (failure is not null) return failure;
+    // Dropping a hostile name would also elaborate, but would hide from the reader what the metadata holds.
+    if (!outline.Contains(method + EncodedEntry, StringComparison.Ordinal))
+        return $"The {owner}{method} outline does not name its method:\n{outline}";
+    return (extracted + outline).Contains(Override) ? $"{owner}{method} writes a bidirectional override" : null;
+}).Where(failure => failure is not null).ToArray();
+if (failures.Length == 0)
+    Console.WriteLine($"PASS {cases.Length} methods with hostile metadata names extract and outline to inert text");
+
+// Two fields whose names an encoder could write alike must still have a descriptor each: Lean refuses a second
+// declaration of one name, and a shared one would state a field's facts of the other.
+var similar = new (string Name, string First, string Second)[]
+{
+    ("Guillemet", "a»", @"a\u00BB"),
+    ("LineBreak", "a\n", @"a\u000A"),
+    ("Backslash", @"a\\", @"a\"),
+    ("Shared", "a»", "a»")
+};
+var collisions = similar.AsParallel().AsOrdered().Select(item =>
+{
+    var (name, first, second) = item;
+    var (extracted, _, _, failure) = Generate("Fields" + name, module =>
+    {
+        var node = module.GetType("Examples.Node");
+        node.Fields.Single(field => field.Name == "Value").Name = first;
+        node.Fields.Single(field => field.Name == "Next").Name = second;
+        return module.GetType("Examples.Objects").Methods.Single(method => method.Name == "SecondValue");
+    });
+    if (failure is not null) return failure;
+    var descriptors = FieldDescriptor.Matches(extracted)
+        .ToDictionary(match => match.Groups["offset"].Value, match => match.Groups["name"].Value);
+    return descriptors.Count == 2 && descriptors.Values.Distinct(StringComparer.Ordinal).Count() == 2 ? null
+        : $"{name}: fields at offsets " +
+            string.Join(", ", descriptors.Select(pair => $"{pair.Key} as {pair.Value}"));
+}).Where(failure => failure is not null).ToArray();
+if (collisions.Length == 0)
+    Console.WriteLine($"PASS {similar.Length} pairs of similar field names keep distinct descriptors");
+
+// Gives each `Type::Field` its new name.
+static void RenameFields(ModuleDefinition module, params (string Field, string Name)[] renames)
+{
+    foreach (var (field, name) in renames)
+    {
+        var parts = field.Split("::");
+        module.GetType("Examples." + parts[0]).Fields.Single(candidate => candidate.Name == parts[1]).Name = name;
+    }
+}
+
+static MethodDefinition Method(ModuleDefinition module, string owner, string name) =>
+    module.GetType("Examples." + owner).Methods.Single(method => method.Name == name);
+
+// Gives the fields and the parameters and locals of the methods, the entry first, names Lean reserves.
+static MethodDefinition RenameToKeywords(ModuleDefinition module, string owner, string[] methods, string[] fields)
+{
+    var keywords = new Queue<string>(["prefix", "until", "_", "notation", "repeat", "axiom", "bind_loop", "sorry",
+        "export", "try"]);
+    RenameFields(module, [.. fields.Select(field => (field, keywords.Dequeue()))]);
+    foreach (var method in methods.Select(name => Method(module, owner, name)))
+    {
+        foreach (var parameter in method.Parameters) parameter.Name = keywords.Dequeue();
+        foreach (var local in method.DebugInformation.GetScopes().SelectMany(scope => scope.Variables))
+            local.Name = keywords.Dequeue();
+    }
+    return Method(module, owner, methods[0]);
+}
+
+// C# allows these names. An outline that reads one as a keyword, or gives two fields one fact, does not elaborate.
+var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[]
+{
+    ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
+    ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
+        ["Node::Value", "Node::Next"])),
+    ("KeywordWordCallee", module => RenameToKeywords(module, "Loops", ["CountCalls", "Decrement"], [])),
+    ("KeywordSpanCallee", module => RenameToKeywords(module, "Loops", ["FillThrough", "Put"], [])),
+    ("OffsetName", module =>
+    {
+        // The second field, at offset 8, needs guillemets, and the first has the name its facts would get.
+        RenameFields(module, ("Account::Limit", "größe"), ("Account::Balance", "Field8"));
+        return Method(module, "Account", "get_Headroom");
+    }),
+    ("OffsetNameStart", module =>
+    {
+        // The fact of the first field, whose name needs guillemets, adds `Entered` to its name on entry.
+        RenameFields(module, ("WordReader::Position", "größe"), ("WordReader::Remaining", "Field0_Entered"));
+        return Method(module, "WordReader", "Read");
+    }),
+    ("OffsetDigits", module =>
+    {
+        // The eighth store to the field at offset 8 numbers its fact, which must not become the one at offset 88.
+        var reader = module.GetType("Examples.WordReader");
+        FieldDefinition Padding(int index) => new($"padding{index}", FieldAttributes.Public, module.TypeSystem.UInt64);
+        reader.Fields.Insert(0, Padding(0));
+        for (var index = 1; index < 10; index++) reader.Fields.Insert(index + 1, Padding(index));
+        RenameFields(module, ("WordReader::Position", "größe"), ("WordReader::Remaining", "länge"));
+        var increment = Method(module, "WordReader", "Advance").Body.Instructions.SkipLast(1).ToArray();
+        var entry = Method(module, "WordReader", "RangeEnd");
+        var (body, first) = (entry.Body.GetILProcessor(), entry.Body.Instructions[0]);
+        foreach (var instruction in Enumerable.Repeat(increment, 8).SelectMany(copy => copy))
+        {
+            var copied = Instruction.Create(OpCodes.Nop);
+            (copied.OpCode, copied.Operand) = (instruction.OpCode, instruction.Operand);
+            body.InsertBefore(first, copied);
+        }
+        return entry;
+    })
+};
+var refused = ordinary.AsParallel().AsOrdered().Select(item => Generate(item.Name, item.Edit).Failure)
+    .Where(failure => failure is not null).ToArray();
+if (refused.Length == 0)
+    Console.WriteLine($"PASS {ordinary.Length} methods whose names are keywords or resemble generated ones");
+
+// The generator rewrites these words and breaks lines at these spaces and commas, except inside a name. The outline
+// must say what it says of the field's own name.
+const string Words = " initial, stored1--(b,c)";
+var worded = new (string Owner, string Method, string Field, int Offset, string Words)[]
+{
+    ("SampleArrays", "ReadAfterEcho", "Account::Limit", 8, Words),
+    ("Objects", "BumpBoth", "Account::Balance", 0, Words),
+    ("WordReader", "ReadSaved", "WordReader::Position", 0, " stored1"),
+    ("Gauge", "Recorded", "Gauge::Level", 0, Words + " and several more words"),
+    ("Gauge", "Recorded", "Gauge::Level", 0, " sorry -- not outlined: b")
+};
+var changed = worded.AsParallel().AsOrdered().Select((item, index) =>
+{
+    var (owner, method, field, offset, words) = item;
+    var name = field[(field.IndexOf("::", StringComparison.Ordinal) + 2)..];
+    var plain = Generate($"Plain{index}", module => Method(module, owner, method));
+    var spelled = Generate($"Words{index}", module =>
+    {
+        RenameFields(module, (field, name + words));
+        return Method(module, owner, method);
+    });
+    if ((plain.Failure ?? spelled.Failure) is { } failure) return failure;
+    // The field's facts are named by its offset, because its own name cannot be part of an identifier.
+    var restored = spelled.Outline.Replace($"«{name}{words}»", name).Replace($"Field{offset}_", name);
+    return Code(restored) == Code(plain.Outline) && spelled.Holes == plain.Holes ? null
+        : $"{owner}.{method} says something else of `{name}{words}`:\n{spelled.Holes}\n{spelled.Outline}";
+}).Where(failure => failure is not null).ToArray();
+if (changed.Length == 0)
+    Console.WriteLine($"PASS {worded.Length} field names holding words and breaks of the generator's own");
+
+// A source without its comments and spacing, which a longer name moves.
+static string Code(string source) => Spacing.Replace(LeanComment.Replace(source, ""), "");
+
+// Lean reads a token as a keyword wherever it stands, so a new one shaped like an identifier needs guillemets too.
+var sources = Directory.EnumerateFiles(root, "*.lean", SearchOption.AllDirectories).Select(File.ReadAllText).ToArray();
+var library = sources.SelectMany(text => LibraryImport.Matches(text)).Select(match => match.Groups["module"].Value)
+    .Prepend("CIL").Distinct();
+var opened = sources.SelectMany(text => LibraryScope.Matches(text)).Select(match => match.Value.TrimEnd()).Distinct();
+var listing = Path.Combine(root, "Tokens.lean");
+File.WriteAllText(listing, string.Join("\n", library.Select(module => "import " + module).Concat(opened)) + """
+
+    run_cmd for token in (Lean.Parser.getTokenTable (← Lean.getEnv)).values do IO.println token
+
+    """);
+var tokens = Run([verification.LeanExecutable, listing], leanPath: libraryPath)
+    .Split('\n', StringSplitOptions.TrimEntries).Where(IdentityText.IsPlain).ToArray();
+var unquoted = tokens.Except(IdentityText.Keywords, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+var unlisted = !tokens.Contains("theorem") ? "Lean lists no token `theorem`"
+    : unquoted.Length != 0 ? "Add these tokens to IdentityText.Keywords: " + string.Join(' ', unquoted) : null;
+if (unlisted is null)
+    Console.WriteLine($"PASS {tokens.Length} tokens shaped like identifiers are written in guillemets");
+
+string?[] problems = [.. failures, .. collisions, .. refused, .. changed, unlisted];
+if (problems.Any(problem => problem is not null))
+    throw new InvalidOperationException(string.Join("\n", problems.Where(problem => problem is not null)));
+
+// The sources generated for an entry, the holes `new-proof` counts in the outline, and what is wrong with them.
+sealed record Generated(string Extraction, string Outline, string Holes, string? Failure);
+
+partial class Program
+{
+    [GeneratedRegex(@"\Aimport Extracted\.(?<key>\w+)\n")]
+    private static partial Regex KeyedImport { get; }
+
+    // A command that left its comment prints something else, or is a syntax error.
+    [GeneratedRegex(@"^(?:.*: warning: declaration uses `sorry`|'[^']+' (?:does not depend on any axioms|" +
+        @"depends on axioms: \[[^\]]*\]))\r?$", RegexOptions.Multiline)]
+    private static partial Regex ExpectedOutput { get; }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spacing { get; }
+
+    // Generated comments hold no nested ones, because the generator encodes both delimiters.
+    [GeneratedRegex(@"--[^\n]*|/-[\s\S]*?-/")]
+    private static partial Regex LeanComment { get; }
+
+    [GeneratedRegex(@"^import (?<module>CIL\.\S+)\r?$", RegexOptions.Multiline)]
+    private static partial Regex LibraryImport { get; }
+
+    [GeneratedRegex("^ *open CIL.*$", RegexOptions.Multiline)]
+    private static partial Regex LibraryScope { get; }
+
+    [GeneratedRegex(@"^@\[reducible\] def (?<name>.+) : Safety\..+ := ⟨type, (?<offset>\d+)⟩\r?$",
+        RegexOptions.Multiline)]
+    private static partial Regex FieldDescriptor { get; }
+}

@@ -90,14 +90,14 @@ internal static partial class ProofOutline
                 "CIL.Safety.LoopCallerFacts"], "`invariant`, `measure` and `postcondition`");
             var binders = spec.Parameters.Select(parameter => (parameter.Name, parameter.Lean)).ToArray();
             lean.Quiet();
-            Line("/-- Caller assumptions beyond the stated field access and initialization facts. -/");
+            lean.Doc("Caller assumptions beyond the stated field access and initialization facts.");
             lean.Wrapped("def Precondition", Grouped(binders.Append(("initial", "Memory"))), ": Prop := sorry");
             lean.Quiet();
-            Line("/-- The required result and final caller-memory contents. -/");
+            lean.Doc("The required result and final caller-memory contents.");
             lean.Wrapped("def Postcondition", Grouped(binders.Concat([("initial", "Memory"), ("final", "Memory")])
                 .Concat(spec.Result is null ? [] : [("result", "W64")])), ": Prop := sorry");
             Line();
-            Line("/-- Field values and the memory facts needed to execute another iteration. -/");
+            lean.Doc("Field values and the memory facts needed to execute another iteration.");
             Line($"structure State ({receiver} : Reference) (initial : Memory) where");
             Line("  memory : Memory");
             foreach (var field in fields) Line($"  {field.Name} : W64");
@@ -111,15 +111,15 @@ internal static partial class ProofOutline
             }
             Line($"  confined : Confined {Footprint} initial memory");
             Line();
-            Line("/-- The checked cutpoint just before the loop condition loads its fields. -/");
+            lean.Doc("The checked cutpoint just before the loop condition loads its fields.");
             Line($"def header ({receiver} : Reference) (initial : Memory) (state : {StateType}) : LoopState :=");
             Line($"  ⟨{header}, ⟨initial.nextIdentity, [], [], 0, []⟩, [], state.memory⟩");
             lean.Quiet();
-            Line("/-- The property preserved at the loop condition. -/");
+            lean.Doc("The property preserved at the loop condition.");
             lean.Wrapped("def invariant", Grouped(binders.Concat([("initial", "Memory"), ("state", StateType)])),
                 ": Prop := sorry");
             lean.Quiet();
-            Line("/-- A natural number strictly decreasing on each continuing iteration. -/");
+            lean.Doc("A natural number strictly decreasing on each continuing iteration.");
             lean.Wrapped("def measure", Grouped(binders.Concat([("initial", "Memory"), ("state", StateType)])),
                 ": Nat := sorry");
             lean.Wrapped("theorem correctness", Grouped(binders), ": Ensures Extracted.program 0");

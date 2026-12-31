@@ -34,6 +34,8 @@ internal static class VerificationSuites
         new("Tests/InstructionIndexes.cs", "Instruction index checks"),
         new("Tests/TemplateIndexes.cs", "Template index checks"),
         new("Tests/OutlineStops.cs", "Outline stop checks"),
+        new("Tests/MetadataNames.cs", "Metadata name checks",
+            "hostile metadata and PDB names kept inside generated comments and identifiers"),
         new("Tests/ImportIndexes.cs", "Import index checks"),
         new("Tests/StaticValueIndexes.cs", "Static value index checks",
             "instruction indexes and prefix target rejection"),

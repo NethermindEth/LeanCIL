@@ -213,7 +213,8 @@ Test("test entry points", () =>
     Equal(Select(["Tests/ProgramClosures/Proof.lean"]), ["closures"]);
     Equal(Select(["Tests/SkipInitialization.cs"]), ["unsafe"]);
     Equal(Select(["Tests/NullReferences.cs"]), ["unsafe"]);
-    foreach (var name in new[] { "BatchVerification", "VerificationCache", "VerificationReuse", "SummaryCalls" })
+    foreach (var name in new[]
+        { "BatchVerification", "MetadataNames", "VerificationCache", "VerificationReuse", "SummaryCalls" })
         Equal(Select([$"Tests/{name}.cs"]), ["core-replay"]);
     Equal(Select(["Tests/PinnedIndexScaling/Construction.lean"]), ["core"]);
     Equal(Select(["Tests/StaticScalarValues.cs"]), ["evidence-memory"]);
