@@ -53,8 +53,10 @@ internal static partial class ClassViews
     /// </summary>
     internal static View[] Views(IEnumerable<Access> accesses, MetadataValidation.LayoutContext layouts)
     {
-        var classes = accesses.GroupBy(access => access.Owner.FullName, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
+        // Two classes can have one full name, in two assemblies or when a name holds a `.`, but not one type.
+        var classes = accesses.GroupBy(access => access.Operation.Owner, StringComparer.Ordinal)
+            .OrderBy(group => group.First().Owner.FullName, StringComparer.Ordinal)
+            .ThenBy(group => group.Key, StringComparer.Ordinal).ToArray();
         var shortNames = classes.GroupBy(group => ShortName(group.First().Owner), StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         string PathOf(TypeReference type, string suffix = "")
@@ -89,7 +91,7 @@ internal static partial class ClassViews
                     return new Field(name, operation.Offset, operation.Kind, operation.Width, operation.Element,
                         Methods(false), Methods(true));
                 }).ToArray();
-            return new View(type.FullName, path, GenericEvidence.ObjectType(type), fields);
+            return new View(type.FullName, path, owner.Key, fields);
         })];
     }
 
@@ -100,7 +102,7 @@ internal static partial class ClassViews
     internal static string Emit(IEnumerable<Access> accesses, View[] views, bool instructionFacts)
     {
         if (views.Length == 0) return "";
-        var first = accesses.GroupBy(access => (access.Owner.FullName, access.Operation.Offset))
+        var first = accesses.GroupBy(access => (access.Operation.Owner, access.Operation.Offset))
             .ToDictionary(group => group.Key,
                 group => group.OrderBy(access => access.Method).ThenBy(access => access.Pc).First());
         var lean = new StringBuilder();
@@ -113,7 +115,7 @@ internal static partial class ClassViews
             lean.AppendLine($"@[reducible] def type : Extraction.TypeExpr := {view.Type}");
             foreach (var field in view.Fields)
             {
-                var access = first[(view.FullName, field.Offset)];
+                var access = first[(view.Type, field.Offset)];
                 var descriptor = field.Kind switch
                 {
                     FieldKind.Word => $"Safety.WordField {field.Width}",

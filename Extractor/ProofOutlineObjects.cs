@@ -16,7 +16,7 @@ internal static partial class ProofOutline
     sealed record ViewField(string Lean, string Stem, ClassViews.FieldKind Kind, int? Width, Arrays.Element? Element,
         int Offset, bool Stored, int[] Loaders, int[] Storers);
 
-    /// <summary>The fields an extraction's `Extracted.Classes` names, by the full name of their class, and whether
+    /// <summary>The fields an extraction's `Extracted.Classes` names, by the type of their class, and whether
     /// any of its methods stores each.</summary>
     sealed class FieldViews
     {
@@ -29,7 +29,7 @@ internal static partial class ProofOutline
             string[] plain = [.. extraction.Views.SelectMany(view => view.Fields).Select(field => field.Name)
                 .Where(IdentityText.IsPlain).Select(Capitalized)];
             foreach (var view in extraction.Views)
-                classes[view.FullName] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
+                classes[view.Type] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
                     IdentityText.IsPlain(field.Name) ? field.Name : OffsetStem(field.Offset, plain), field.Kind,
                     field.Width, field.Element, field.Offset, field.Storers.Length > 0, field.Loaders,
                     field.Storers))];
@@ -55,7 +55,7 @@ internal static partial class ProofOutline
         /// <summary>The named fields of an instance of `type`: its class's and its bases', nearest first.</summary>
         internal ViewField[] Of(TypeReference type) =>
             [.. new[] { type }.Concat(ObjectTypes.Bases(type))
-                .SelectMany(owner => classes.GetValueOrDefault(owner.FullName) ?? [])];
+                .SelectMany(owner => classes.GetValueOrDefault(GenericEvidence.ObjectType(owner)) ?? [])];
     }
 
     /// <summary>The premise an object argument gives each named field: `Owned` when some method stores it.</summary>

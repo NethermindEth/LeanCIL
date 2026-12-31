@@ -243,6 +243,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         owner.NestedTypes.Add(node);
         (account.Namespace, account.Name) = ("Examples.Owner", "Leaf");
     })),
+    ("SharedFullName", module => ReadBoth(module, (node, account) =>
+    {
+        // Two classes can have one full name when the name of one holds a `.`.
+        (node.Namespace, node.Name) = ("Examples.Owner", "Leaf");
+        (account.Namespace, account.Name) = ("Examples", "Owner.Leaf");
+    })),
     ("DottedElement", module =>
     {
         // Read as one string, the name of the class would be `de` in the namespace `Examples.No`.
