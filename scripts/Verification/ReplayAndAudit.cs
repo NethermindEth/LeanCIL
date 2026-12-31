@@ -368,15 +368,51 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     static string ModuleName(string artifact) => artifact.Split(".olean", 2)[0].Replace('/', '.');
 
+    /// <summary>The modules a Lean source imports, in order, as its header names them.</summary>
+    /// <remarks>Imports end at the first command. A comment, or a string after the header, can hold the words of an
+    /// import, and in a generated outline those can be a name from the assembly.</remarks>
+    static IEnumerable<string> SourceImports(string source) => HeaderPart.Matches(WithoutComments(source))
+        .Select(part => part.Groups["module"]).Where(module => module.Success).Select(module => module.Value);
 
-    // Read the module name, not the whole line: a trailing comment does not change an import.
-    // Shared by standalone proofs and consumer dependency traversal.
-    [GeneratedRegex(@"^[ \t]*(?:(?:public|meta)[ \t]+)*import[ \t]+(?:all[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)(?=[ \t]*(?:--|/-|\r?$))", RegexOptions.Multiline)]
-    private static partial Regex SourceImport { get; }
+    [GeneratedRegex(@"\G\s*(?:(?:module|prelude)(?!\S)|(?:(?:public|meta)\s+)*import\s+(?:all\s+)?" +
+        @"(?<module>(?:«[^»]*»|[^\s«])+))")]
+    private static partial Regex HeaderPart { get; }
+
+    /// <summary>A Lean source with every character of its comments except line breaks replaced by a space.</summary>
+    static string WithoutComments(string source)
+    {
+        var text = source.ToCharArray();
+        var blockDepth = 0;
+        var lineComment = false;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] == '\n') { lineComment = false; continue; }
+            var current = source[index];
+            var next = index + 1 < text.Length ? source[index + 1] : '\0';
+            if (!lineComment && current == '/' && next == '-')
+            {
+                blockDepth++;
+                text[index] = text[index + 1] = ' ';
+                index++;
+            }
+            else if (!lineComment && blockDepth > 0 && current == '-' && next == '/')
+            {
+                blockDepth--;
+                text[index] = text[index + 1] = ' ';
+                index++;
+            }
+            else
+            {
+                if (blockDepth == 0 && current == '-' && next == '-') lineComment = true;
+                if (blockDepth > 0 || lineComment) text[index] = ' ';
+            }
+        }
+        return new(text);
+    }
 
     // Proofs opt in to PDB names and locations with `import ExtractedSymbols` or its keyed form.
-    static bool ImportsSymbols(string proof) => SourceImport.Matches(proof).Any(import =>
-        import.Groups[1].Value is var module && (module == "ExtractedSymbols" || SelectionModules.IsSymbols(module)));
+    static bool ImportsSymbols(string proof) => SourceImports(proof).Any(module =>
+        module == "ExtractedSymbols" || SelectionModules.IsSymbols(module));
 
     static string SymbolsFor(string output) => Path.Combine(output, "Symbols.lean") is var path && File.Exists(path) ? path
         : throw new InvalidOperationException(MissingSymbols(output));

@@ -194,7 +194,7 @@ partial class Program
     /// </summary>
     StatementView? ViewStatement(string directory, string olean, string leanPath, string proofSource, string theorem)
     {
-        var imports = SourceImport.Matches(proofSource).Select(import => import.Groups[1].Value)
+        var imports = SourceImports(proofSource)
             .Concat(["Lean", "Extracted", StatementModule]).Distinct(StringComparer.Ordinal);
         var source = Path.Combine(directory, "LeanCILStatement.lean");
         var result = Path.Combine(directory, StatementViewFile);
@@ -627,16 +627,14 @@ partial class Program
     {
         if (!importClosureFirst || fullImportAudit is not null || forceFullVerification ||
             extraction.Sources.Count > 0 || HasContractImports(extraction)) return null;
-        static IEnumerable<string> Imports(string source) =>
-            SourceImport.Matches(source).Select(import => import.Groups[1].Value);
-        var proofImports = Imports(proofSource).ToArray();
+        var proofImports = SourceImports(proofSource).ToArray();
         static bool Generated(string module) =>
             module is "Extracted" or "ExtractedSymbols" || SelectionModules.Is(module);
         if (proofImports.Any(module => !Generated(module) && !IsFrameworkModule(module) &&
                 module.Split('.')[0] is not ("Init" or "Lean" or "Std")))
             return null;
-        return [.. proofImports.Concat(Imports(File.ReadAllText(Path.Combine(output, "Extracted.lean"))))
-            .Concat(symbolsSource is null ? [] : Imports(File.ReadAllText(symbolsSource)))
+        return [.. proofImports.Concat(SourceImports(File.ReadAllText(Path.Combine(output, "Extracted.lean"))))
+            .Concat(symbolsSource is null ? [] : SourceImports(File.ReadAllText(symbolsSource)))
             .Concat([StatementModule, ObservedProof.Module]).Where(IsFrameworkModule).Distinct(StringComparer.Ordinal)];
     }
 
@@ -712,8 +710,7 @@ partial class Program
             return digest;
         }
         referenceOnlyAuthoring = ReferenceOnlyImports(extraction);
-        string[] selected = SelectionModules.Selected(
-            SourceImport.Matches(proofSource).Select(import => import.Groups[1].Value), extraction.Root, proof);
+        string[] selected = SelectionModules.Selected(SourceImports(proofSource), extraction.Root, proof);
         IReadOnlyList<DeepCheckInputs.Pin>? matchedPins = null;
         if (deepRun is not null)
         {
