@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -1481,7 +1482,8 @@ internal sealed partial class SourceCopies(string directory)
     /// <summary>Exception.Data key holding the session's copies when verification fails.</summary>
     internal const string Key = "LeanCIL.SourceCopies";
 
-    readonly Dictionary<string, string> originals = new(Program.LocationComparer);
+    // Sources are copied and recorded concurrently.
+    readonly ConcurrentDictionary<string, string> originals = new(Program.LocationComparer);
     readonly Dictionary<string, string> modules = new(StringComparer.Ordinal);
     // An observed copy's line holding the inserted import, by the copy's path.
     readonly Dictionary<string, int> observedLines = new(Program.LocationComparer);
