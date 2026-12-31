@@ -174,8 +174,8 @@ partial class Program
             Reject(package, "first/Module.lean", "a cycle of links");
             Console.WriteLine("PASS a cycle of links is rejected");
         }
-        // A recursive delete removes a link without entering the directory it names.
-        finally { Directory.Delete(work, true); }
+        // Links are removed without entering the directories they name.
+        finally { DeleteTree(work); }
     }
 
     /// <summary>
