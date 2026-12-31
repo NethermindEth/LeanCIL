@@ -13,16 +13,18 @@ namespace Nethermind.LeanCIL;
 /// </summary>
 internal sealed class MetadataImage
 {
-    readonly ImmutableArray<byte> bytes;
+    // A view of the image's own bytes; only a reader over a stream has to copy them.
+    readonly ReadOnlyMemory<byte> bytes;
     readonly byte[] tableHeader;
     string? decodedHeader;
 
     internal MetadataImage(PEReader image)
     {
         Reader = image.GetMetadataReader();
-        bytes = image.GetMetadata().GetContent();
+        bytes = image.GetEntireImage().GetContent().AsMemory()
+            .Slice(image.PEHeaders.MetadataStartOffset, image.PEHeaders.MetadataSize);
         // Read before any row, so an image whose table stream is refused yields no rows either.
-        tableHeader = ReadTableHeader(bytes.AsSpan());
+        tableHeader = ReadTableHeader(bytes.Span);
     }
 
     internal MetadataReader Reader { get; }
@@ -47,7 +49,7 @@ internal sealed class MetadataImage
     {
         int size = Reader.GetHeapSize(HeapIndex.String);
         if ((uint)offset >= (uint)size) throw new BadImageFormatException("String offset outside its heap");
-        return bytes[Reader.GetHeapMetadataOffset(HeapIndex.String) + offset];
+        return bytes.Span[Reader.GetHeapMetadataOffset(HeapIndex.String) + offset];
     }
 
     /// <summary>A raw named row's own columns and its immediate nesting or assembly edge.</summary>
@@ -196,7 +198,7 @@ internal sealed class MetadataImage
         var table = (TableIndex)(token >> 24);
         var size = Reader.GetTableRowSize(table);
         var at = Reader.GetTableMetadataOffset(table) + ((int)(token & 0xFFFFFF) - 1) * size;
-        var row = bytes.AsSpan(at, size).ToArray();
+        var row = bytes.Span.Slice(at, size).ToArray();
         // A MethodDef row's first column is the body's address, which moves whenever an earlier body changes
         // size; the carried row has it zeroed so that no method's evidence depends on another method's body.
         if (table == TableIndex.MethodDef) row.AsSpan(0, sizeof(uint)).Clear();
@@ -209,9 +211,9 @@ internal sealed class MetadataImage
         var size = Reader.GetHeapSize(HeapIndex.String);
         if ((uint)offset >= (uint)size) throw new BadImageFormatException("String offset outside its heap");
         var start = Reader.GetHeapMetadataOffset(HeapIndex.String) + offset;
-        var length = bytes.AsSpan(start, size - offset).IndexOf((byte)0);
+        var length = bytes.Span.Slice(start, size - offset).IndexOf((byte)0);
         if (length < 0) throw new BadImageFormatException("String entry without a terminator in its heap");
-        return bytes.AsSpan(start, length + 1).ToArray();
+        return bytes.Span.Slice(start, length + 1).ToArray();
     }
 
     /// <summary>A <c>#Blob</c> or <c>#US</c> entry with its compressed length.</summary>
@@ -221,8 +223,8 @@ internal sealed class MetadataImage
             throw new BadImageFormatException("Sized entry requires a blob or user-string heap");
         var size = Reader.GetHeapSize(heap);
         if ((uint)offset >= (uint)size) throw new BadImageFormatException("Sized offset outside its heap");
-        var start = Reader.GetHeapMetadataOffset(heap) + offset;
-        var first = bytes[start];
+        var entry = bytes.Span.Slice(Reader.GetHeapMetadataOffset(heap) + offset, size - offset);
+        var first = entry[0];
         var header = first switch
         {
             < 0x80 => 1,
@@ -235,11 +237,11 @@ internal sealed class MetadataImage
         var length = header switch
         {
             1 => first,
-            2 => ((first & 0x3F) << 8) | bytes[start + 1],
-            _ => ((first & 0x1F) << 24) | (bytes[start + 1] << 16) | (bytes[start + 2] << 8) | bytes[start + 3]
+            2 => ((first & 0x3F) << 8) | entry[1],
+            _ => ((first & 0x1F) << 24) | (entry[1] << 16) | (entry[2] << 8) | entry[3]
         };
         if (length > remaining - header) throw new BadImageFormatException("Sized entry crosses its heap boundary");
-        return bytes.AsSpan(start, header + length).ToArray();
+        return entry[..(header + length)].ToArray();
     }
 
     /// <summary>
