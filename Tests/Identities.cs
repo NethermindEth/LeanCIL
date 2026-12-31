@@ -19,6 +19,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using IdentityExtractor::Nethermind.LeanCIL;
@@ -49,6 +50,11 @@ if (args.Contains("--assembly-cache-only", StringComparer.Ordinal))
     CheckAssemblyCache();
     return;
 }
+if (args.Contains("--manifest-profile-only", StringComparer.Ordinal))
+{
+    CheckManifestProfile();
+    return;
+}
 if (args.Contains("--heap-bounds-only", StringComparer.Ordinal))
 {
     CheckHeapBounds();
@@ -74,6 +80,7 @@ CheckScaling();
 CheckCodeCost();
 if (args.Contains("--scaling-only", StringComparer.Ordinal)) return;
 CheckHeapBounds();
+CheckManifestProfile();
 CheckAssemblyCache();
 CheckFieldReferences();
 CheckPairSignatures();
@@ -800,6 +807,29 @@ static void CheckPlatformBatch()
         throw new InvalidOperationException("The batch accepted a changed platform image");
     }
     finally { AppContext.SetData(trustedPaths, previousPaths); }
+}
+
+// A manifest records its profile without the serializer, and a check deserializes it. A capability missing from the
+// record would read back as absent and replay the extraction for other hardware.
+static void CheckManifestProfile()
+{
+    var indented = new JsonSerializerOptions { WriteIndented = true };
+    var plain = JsonSerializer.SerializeToNode(FeatureProfile.Scalar)!.AsObject();
+    var capabilities = plain.Where(property => property.Key != nameof(FeatureProfile.LittleEndian) &&
+        property.Value!.GetValueKind() is JsonValueKind.True or JsonValueKind.False)
+        .Select(property => property.Key).ToArray();
+    foreach (var capability in capabilities)
+    {
+        var fields = plain.DeepClone().AsObject();
+        fields[capability] = true;
+        var profile = fields.Deserialize<FeatureProfile>()!;
+        var written = ManifestJson.Object(json => json.WriteProfile("profile", profile));
+        if (!written.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(new { profile }, indented)))
+            throw new InvalidOperationException("The manifest misrecords a profile with " + capability);
+    }
+    if (capabilities.Length != Enum.GetValues<Feature>().Length)
+        throw new InvalidOperationException("A profile has a capability that no feature names");
+    Console.WriteLine($"PASS manifests record each of {capabilities.Length} profile capabilities as serialized");
 }
 
 // Requests share modules, whose operands an extraction rewrites. Whatever ran before it in the batch, a request

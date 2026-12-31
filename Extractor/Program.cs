@@ -492,74 +492,83 @@ internal static partial class Program
             if (imports.HasContracts) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
             SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
                 pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
-            var manifestRecord = new
+            string Relative(string path) => Path.GetRelativePath(output, path).Replace('\\', '/');
+            byte[] manifest = ManifestJson.Object(json =>
             {
-                schema = 4,
-                imports = imports.Bindings.Select(binding => JsonSerializer.SerializeToElement(binding with
+                json.WriteNumber("schema", 4);
+                json.WriteArray("imports", imports.Bindings, binding => JsonSerializer.Serialize(json, binding with
                 {
-                    ImplementationPath = Path.GetRelativePath(output, binding.ImplementationPath).Replace('\\', '/'),
-                    SidecarPath = Path.GetRelativePath(output, binding.SidecarPath).Replace('\\', '/')
-                }, ContractInterface.Json)),
-                importGraph = imports.Nodes.Select(node => JsonSerializer.SerializeToElement(node with
+                    ImplementationPath = Relative(binding.ImplementationPath),
+                    SidecarPath = Relative(binding.SidecarPath)
+                }, ContractInterface.Json));
+                json.WriteArray("importGraph", imports.Nodes, node => JsonSerializer.Serialize(json, node with
                 {
-                    SidecarPath = Path.GetRelativePath(output, node.SidecarPath).Replace('\\', '/'),
-                    ImplementationPath = Path.GetRelativePath(output, node.ImplementationPath).Replace('\\', '/')
-                }, ContractInterface.Json)),
-                interfaceContracts = imports.InterfaceBindings.Select(binding => new
+                    SidecarPath = Relative(node.SidecarPath),
+                    ImplementationPath = Relative(node.ImplementationPath)
+                }, ContractInterface.Json));
+                json.WriteObjects("interfaceContracts", imports.InterfaceBindings, binding =>
                 {
-                    slot = imports.Bindings.Count + binding.Index, identity = binding.Identity, member = binding.Member,
-                    contractConstant = binding.ContractConstant, contractKind = "method",
-                    parameterCount = binding.ParameterCount, returnsValue = binding.ReturnsValue
-                }),
-                interfaceAssumptions = new
+                    json.WriteNumber("slot", imports.Bindings.Count + binding.Index);
+                    json.WriteString("identity", binding.Identity);
+                    json.WriteString("member", binding.Member);
+                    json.WriteString("contractConstant", binding.ContractConstant);
+                    json.WriteString("contractKind", "method");
+                    json.WriteNumber("parameterCount", binding.ParameterCount);
+                    json.WriteBoolean("returnsValue", binding.ReturnsValue);
+                });
+                json.WriteStartObject("interfaceAssumptions");
+                json.WriteObjects("contracts", interfaceAssumptions.Contracts, contract =>
                 {
-                    contracts = interfaceAssumptions.Contracts.Select(pair =>
-                        new { member = pair.Key, contractConstant = pair.Value }),
-                    sources = interfaceAssumptions.Sources.Select(pair => new
-                    {
-                        module = pair.Key, path = Path.GetRelativePath(output, pair.Value).Replace('\\', '/'),
-                        sha256 = Hash(File.ReadAllBytes(pair.Value))
-                    })
-                },
-                importModules = importModuleHashes,
-                assemblyPath = recorded?.GetProperty("assemblyPath").GetString()
-                    ?? Path.GetRelativePath(output, Path.GetFullPath(assemblyPath)).Replace('\\', '/'),
-                assemblyIdentity = module.Assembly.Name.FullName, mvid = module.Mvid,
-                assemblySha256 = assemblyHash,
-                references = pinned.References.Select(reference => new
+                    json.WriteString("member", contract.Key);
+                    json.WriteString("contractConstant", contract.Value);
+                });
+                json.WriteObjects("sources", interfaceAssumptions.Sources, contractSource =>
                 {
-                    path = Path.GetRelativePath(output, reference.Path).Replace('\\', '/'),
-                    assemblyIdentity = reference.Pin.Identity, mvid = reference.Pin.Mvid, sha256 = reference.Pin.Sha256
-                }),
-                entry = methods[0].FullName,
-                entryDefinition = MethodSpecialization.Definition(methods[0]).FullName, entryTypeArguments,
-                layoutIdentities = emitted.LayoutIdentities, profile, initializedTypes,
-                initializationAssumptions = JsonSerializer.SerializeToElement(initializationAssumptions, ContractInterface.Json),
-                staticValues,
-                opaqueStaticValues,
-                staticIdentities = staticIdentities.Select(identity => JsonSerializer.SerializeToElement(identity, ContractInterface.Json)),
-                generatedSha256 = Hash(Encoding.UTF8.GetBytes(source)),
-                extractorSha256 = extractorHash,
-                // Where each body sits in the image is recorded here, outside the Lean evidence, for the strict audit.
-                // A method's assembly is its pin index: 0 the selected assembly, k its k-th reference.
-                methods = methods.Select(m => new { signature = m.FullName, assembly = pinned.Index(m.Module),
-                    token = m.MetadataToken.ToInt32(),
-                    bodyAddress = ((MethodDefinition)pinned.Original(m.Module).LookupToken(m.MetadataToken)).RVA,
-                    specialization = MethodSpecialization.Source(m),
-                    locals = m.Body.Variables.Select(v => v.VariableType.FullName),
-                    instructions = m.Body.Instructions.Select(i => i.ToString()) }),
-                layouts = module.GetTypes().Where(t => t.IsValueType && t.IsExplicitLayout && t.Fields.Any(f => !f.IsStatic))
-                    .Select(t => new { name = t.FullName, size = t.ClassSize,
-                        fields = t.Fields.Where(f => !f.IsStatic).Select(f => new { name = f.Name, offset = f.Offset, type = f.FieldType.FullName }) })
-            };
-            JsonSerializerOptions indented = new() { WriteIndented = true };
-            string manifest;
-            if (assumedContracts is null && effects is null)
-                manifest = JsonSerializer.Serialize(manifestRecord, indented);
-            else
-            {
+                    json.WriteString("module", contractSource.Key);
+                    json.WriteString("path", Relative(contractSource.Value));
+                    json.WriteString("sha256", Hash(File.ReadAllBytes(contractSource.Value)));
+                });
+                json.WriteEndObject();
+                json.WriteStartObject("importModules");
+                foreach ((string name, string hash) in importModuleHashes) json.WriteString(name, hash);
+                json.WriteEndObject();
+                json.WriteString("assemblyPath", recorded?.GetProperty("assemblyPath").GetString()
+                    ?? Relative(Path.GetFullPath(assemblyPath)));
+                json.WriteString("assemblyIdentity", module.Assembly.Name.FullName);
+                json.WriteString("mvid", module.Mvid);
+                json.WriteString("assemblySha256", assemblyHash);
+                json.WriteObjects("references", pinned.References, reference =>
+                {
+                    json.WriteString("path", Relative(reference.Path));
+                    json.WriteString("assemblyIdentity", reference.Pin.Identity);
+                    json.WriteString("mvid", reference.Pin.Mvid);
+                    json.WriteString("sha256", reference.Pin.Sha256);
+                });
+                json.WriteString("entry", methods[0].FullName);
+                json.WriteString("entryDefinition", MethodSpecialization.Definition(methods[0]).FullName);
+                json.WriteStrings("entryTypeArguments", entryTypeArguments);
+                json.WriteStrings("layoutIdentities", emitted.LayoutIdentities);
+                json.WriteProfile("profile", profile);
+                json.WriteStrings("initializedTypes", initializedTypes);
+                json.WriteObjects("initializationAssumptions", initializationAssumptions, assumption =>
+                {
+                    json.WriteString("assemblyIdentity", assumption.AssemblyIdentity);
+                    json.WriteString("typeName", assumption.TypeName);
+                });
+                json.WriteStrings("staticValues", staticValues);
+                json.WriteStrings("opaqueStaticValues", opaqueStaticValues);
+                json.WriteObjects("staticIdentities", staticIdentities, identity =>
+                {
+                    json.WriteString("identity", identity.Identity);
+                    json.WriteString("assemblyIdentity", identity.AssemblyIdentity);
+                    json.WriteString("fieldName", identity.FieldName);
+                });
+                json.WriteString("generatedSha256", Hash(Encoding.UTF8.GetBytes(source)));
+                json.WriteString("extractorSha256", extractorHash);
+                json.WriteObjects("methods", methods, method => json.WriteMethod(method, pinned));
+                json.WriteObjects("layouts", module.GetTypes().Where(type => type.IsValueType &&
+                    type.IsExplicitLayout && type.Fields.Any(field => !field.IsStatic)), json.WriteLayout);
                 // Recorded only when given, so every other extraction keeps its manifest bytes.
-                var node = JsonSerializer.SerializeToNode(manifestRecord)!.AsObject();
                 if (effects is not null)
                 {
                     var selection = effects.Describe(output, imports.EffectBindings());
@@ -567,20 +576,20 @@ internal static partial class Program
                         !JsonElement.DeepEquals(priorEffects, selection))
                         throw new InvalidDataException("Stale or mismatched verification artifact: " +
                             "external effect bindings differ from the selected calls.");
-                    node["externalEffects"] = JsonSerializer.SerializeToNode(selection);
+                    json.WritePropertyName("externalEffects");
+                    selection.WriteTo(json);
                 }
                 if (assumedContracts is not null)
-                    node["assumedContractsFile"] = new System.Text.Json.Nodes.JsonObject
-                    {
-                        ["path"] = Path.GetRelativePath(output, assumedContracts.Path).Replace('\\', '/'),
-                        ["sha256"] = assumedContracts.Sha256,
-                        ["entryContract"] = assumedContracts.Find(methods[0])?.Entry.contract,
-                        ["handlerFree"] = methods.All(method => !method.Body.HasExceptionHandlers),
-                        ["modules"] = new System.Text.Json.Nodes.JsonArray(
-                            [.. assumedContracts.Modules.Keys.Select(name => (System.Text.Json.Nodes.JsonNode)name)])
-                    };
-                manifest = node.ToJsonString(indented);
-            }
+                {
+                    json.WriteStartObject("assumedContractsFile");
+                    json.WriteString("path", Relative(assumedContracts.Path));
+                    json.WriteString("sha256", assumedContracts.Sha256);
+                    json.WriteString("entryContract", assumedContracts.Find(methods[0])?.Entry.contract);
+                    json.WriteBoolean("handlerFree", methods.All(method => !method.Body.HasExceptionHandlers));
+                    json.WriteStrings("modules", assumedContracts.Modules.Keys);
+                    json.WriteEndObject();
+                }
+            });
             string leanPath = Path.Combine(output, "Extracted.lean");
             string symbolPath = Path.Combine(output, "Symbols.lean");
             string? symbolSource = symbols is null ? null : Symbols.Emit(methods, symbols);
@@ -592,7 +601,7 @@ internal static partial class Program
                 foreach ((string name, string content) in importModules)
                     if (File.ReadAllText(Path.Combine(output, name.Replace('.', Path.DirectorySeparatorChar) + ".lean")) != content)
                         throw new InvalidDataException("Stale or mismatched contract interface source: " + name);
-                if (!identityBytes.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(manifest)))
+                if (!identityBytes.AsSpan().SequenceEqual(manifest))
                     throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(identityPath)} differs from regenerated assembly, extractor or configuration metadata.");
                 if (symbolSource is not null && File.Exists(symbolPath) && File.ReadAllText(symbolPath) != symbolSource)
                     throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(symbolPath)} differs from the regenerated PDB names and locations.\n  Assembly: {CliPaths.Display(assemblyPath)}\n  Method: {methods[0].FullName}");
@@ -612,7 +621,7 @@ internal static partial class Program
             {
                 Directory.CreateDirectory(output);
                 File.WriteAllText(leanPath, source, new UTF8Encoding(false));
-                File.WriteAllText(identityPath, manifest, new UTF8Encoding(false));
+                File.WriteAllBytes(identityPath, manifest);
                 foreach ((string name, string content) in importModules)
                 {
                     string path = Path.Combine(output, name.Replace('.', Path.DirectorySeparatorChar) + ".lean");
