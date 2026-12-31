@@ -3,6 +3,7 @@ import CIL.Safety.LocalStoreRenaming
 import CIL.Safety.PureStepRenaming
 import CIL.Safety.MemoryInstructionRenaming
 import CIL.Safety.SpanConstructionLemmas
+import CIL.Safety.StepComposition
 
 /-!
 # Relocated local steps
@@ -24,8 +25,7 @@ theorem Frame.Renamed.stepLdloc {indices : LocalIndexMap} {mapping : AllocationR
       (step sourceBody (.ldloc position) pc arguments sourceFrame stack source)
       (step targetBody (.ldloc (indices.index position)) pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false]
+  rw [step_ldloc_eq, step_ldloc_eq]
   have slots := frames.locals.getElem?_all position
   generalize sourceFound : sourceFrame.locals[position]? = sourceSlot at slots ⊢
   generalize targetFound : targetFrame.locals[indices.index position]? = targetSlot at slots ⊢
@@ -51,8 +51,7 @@ theorem Frame.Renamed.stepLdloca {indices : LocalIndexMap} {mapping : Allocation
       (step sourceBody (.ldloca position) pc arguments sourceFrame stack source)
       (step targetBody (.ldloca (indices.index position)) pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false]
+  rw [step_ldloca_eq, step_ldloca_eq]
   have slots := frames.locals.getElem?_all position
   generalize sourceFound : sourceFrame.locals[position]? = sourceSlot at slots ⊢
   generalize targetFound : targetFrame.locals[indices.index position]? = targetSlot at slots ⊢
@@ -78,8 +77,7 @@ theorem Frame.Renamed.stepStloc {indices : LocalIndexMap} {mapping : AllocationR
       (step targetBody (.stloc (indices.index position)) pc
         (arguments.map mapping.value) targetFrame ((value :: rest).map (indices.value mapping))
         target) := by
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false, List.map_cons]
+  rw [List.map_cons, step_stloc_eq, step_stloc_eq]
   have slots := frames.locals.getElem?_all position
   generalize sourceFound : sourceFrame.locals[position]? = sourceSlot at slots ⊢
   generalize targetFound : targetFrame.locals[indices.index position]? = targetSlot at slots ⊢

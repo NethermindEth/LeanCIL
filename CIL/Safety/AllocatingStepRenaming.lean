@@ -461,7 +461,8 @@ theorem Memory.Renamed.stepLocalloc {indices : LocalIndexMap} {mapping : Allocat
         (step sourceBody .localloc pc arguments sourceFrame stack source)
         (step targetBody .localloc pc (arguments.map mapping.value)
           targetFrame (stack.map (indices.value mapping)) target) := by
-  simp only [step, declared, indices.unspecifiedOperands mapping] at observable ⊢
+  unfold step at observable ⊢
+  simp only [declared, indices.unspecifiedOperands mapping] at observable ⊢
   split at observable
   · cases observable
   · rename_i guard
@@ -723,15 +724,27 @@ theorem Memory.Renamed.stepNewarr {indices : LocalIndexMap} {mapping : Allocatio
           targetFrame (stack.map (indices.value mapping)) target) := by
   have shaped : targetBody.elementShape element = sourceBody.elementShape element := by
     simp only [CIL.Method.elementShape, metadata.environment]
-  simp only [step, indices.unspecifiedOperands mapping] at observable ⊢
-  split at observable
-  · cases observable
-  · rename_i guard
-    simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
-    split at observable <;> try contradiction
-    · rename_i length rest same
-      cases same
-      simp only [List.map_cons, LocalIndexMap.value, shaped]
+  rcases stack with _ | ⟨first, rest⟩
+  · exact False.elim observable
+  cases first
+  case scalar length =>
+    have arm (body : CIL.Method) (arguments : List Value) (frame : Frame) (rest : List Value)
+        (memory : Memory) :
+        step body (.newarr element) pc arguments frame (.scalar length :: rest) memory =
+          if unspecifiedOperands 1 (.scalar length :: rest) then
+            .error (.unsupported "Instruction observes unspecified vector bits")
+          else do
+            let (array, memory) ← allocateElements (body.elementShape element) length memory
+            return .next (pc + 1) (array :: rest) frame memory := by
+      cil_kernel_rfl
+    simp only [List.map_cons, LocalIndexMap.value, arm, shaped] at observable ⊢
+    have guarded : unspecifiedOperands 1 (.scalar length :: rest.map (indices.value mapping)) =
+        unspecifiedOperands 1 (.scalar length :: rest) := rfl
+    rw [guarded]
+    split at observable
+    · cases observable
+    · rename_i guard
+      simp only [guard, Bool.false_eq_true, ite_false]
       have restBounds : ∀ value ∈ rest, value.Below mapping.sourceLimit :=
         fun value member => bounds value (List.mem_cons_of_mem _ member)
       generalize sourceBody.elementShape element = shape at observable ⊢
@@ -794,9 +807,7 @@ theorem Memory.Renamed.stepNewarr {indices : LocalIndexMap} {mapping : Allocatio
                  (frames.extend mapping.allocate_extends (fun _ _ scope => scope))))
       | method signature => exact ⟨mapping, .refl mapping, .error _⟩
       | unsupported reason => exact ⟨mapping, .refl mapping, .error _⟩
-    · rw [show pureArity (.newarr element) = none from rfl] at observable
-      simp only [instruction] at observable
-      split at observable <;> cases observable
+  all_goals exact False.elim observable
 
 #print axioms Memory.Renamed.stepNewarr
 

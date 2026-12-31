@@ -1,6 +1,7 @@
 import CIL.Safety.NumericLocalLoad
 import CIL.Safety.HomeProgress
 import CIL.Safety.FrameMemoryBelow
+import CIL.Safety.StepComposition
 import CIL.Safety.UnknownHomes
 
 /-!
@@ -24,22 +25,9 @@ theorem make_numeric_local (memory : Memory) (activation : Nat)
       read result reference (localWidth kind) 1 = .ok (numberBytes number (localWidth kind)) ∧
       access result reference (localWidth kind) 1 true = .ok () ∧
       MemoryBelow memory.nextIdentity memory result := by
-  have numeric : kind ≠ .reference := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
   have modeled : value ≠ .unmodeled := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-  have notSpan : ∀ width writable, kind ≠ .span width writable := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-  have notArray : ∀ element, kind ≠ .array element := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-  have notPointer : ∀ signature, kind ≠ .methodPointer signature := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-  have notTable : ∀ signature, kind ≠ .methodTable signature := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-  have notObject : kind ≠ .object := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-  have notStruct : ∀ size spans, kind ≠ .structWithSpans size spans := by
-    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
+    rintro rfl
+    cases kind <;> cases fits
   have bounded : localWidth kind < nativeLimit := by
     cases kind <;> simp only [localWidth, nativeLimit] <;>
       first | exact CIL.NarrowKind.width_lt _ | simp
@@ -50,7 +38,12 @@ theorem make_numeric_local (memory : Memory) (activation : Nat)
     store_numeric_local kind value number fits ready.access
   have created : makeLocal activation kind value memory =
       .ok (.bytes kind reference, [reference.allocation], result) := by
-    cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    cases kind
+    -- A kind without a numeric home stores no number.
+    case structWithSpans | span | array | methodPointer | methodTable | object | reference =>
+      cases value <;> cases fits
+    all_goals simp only [makeLocal, home, modeled, ite_false, stored, Bind.bind, Except.bind,
+      Pure.pure, Except.pure]
   exact ⟨reference, result, created, readback, (ready.after_write written).access,
     makeLocal_preserves_caller_memory _ _ _ _ _ _ _ created⟩
 
@@ -64,8 +57,8 @@ theorem step_load_numeric_local {body : CIL.Method} {pc index : Nat} {args stack
       .ok (numberBytes number (localWidth kind))) :
     step body (.ldloc index) pc args frame stack memory =
       .ok (.next (pc + 1) (.scalar (localResult kind value) :: stack) frame memory) := by
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false, slot,
+  rw [step_ldloc_eq]
+  simp only [slot,
     load_numeric_local kind value number fits loaded,
     Bind.bind, Except.bind, Pure.pure, Except.pure]
 
@@ -92,8 +85,8 @@ theorem step_store_numeric_local {body : CIL.Method} {pc index : Nat} {args rest
       rfl
     · simp only [List.getElem?_set_ne same]
   refine ⟨result, ?_, written, readback⟩
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false, slot, stored, unchanged,
+  rw [step_stloc_eq]
+  simp only [slot, stored, unchanged,
     Bind.bind, Except.bind, Pure.pure, Except.pure]
 
 #print axioms make_numeric_local

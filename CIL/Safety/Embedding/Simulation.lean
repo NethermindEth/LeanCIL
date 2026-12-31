@@ -199,7 +199,8 @@ theorem continues_of_invocation {body : CIL.Method} {op : CIL.Instruction} {pc :
   case call method prefixes =>
     cases tail : prefixes.tail
     · simp [CIL.Instruction.continues, tail]
-    · simp only [step, observedCall, tail, ite_true] at h
+    · unfold step at h
+      simp only [observedCall, tail, ite_true] at h
       repeat' first
         | contradiction
         | exact resumes.elim
@@ -210,7 +211,8 @@ theorem continues_of_invocation {body : CIL.Method} {op : CIL.Instruction} {pc :
   case calli signature tail =>
     cases tail
     · rfl
-    · simp only [step, calliStep] at h
+    · unfold step calliStep at h
+      dsimp only at h
       repeat' first
         | contradiction
         | exact resumes.elim

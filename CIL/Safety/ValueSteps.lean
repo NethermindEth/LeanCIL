@@ -79,6 +79,8 @@ elab_rules : command
         `sub_ovf_un, `mul_ovf, `mul_ovf_un, `conv_ovf, `conv_ovf_un].contains op.getId
       let select := if checked then checkedSelect else select
       let cleanup := if checked then checkedCleanup else cleanup
+      -- A faulting op reduces once, over operands of unknown width, for all its shapes.
+      let mut overValues : Option (Expr × Expr) := none
       for shape in widths do
         let names := (if shape.length = 1 then [`v] else [`b, `a]).take shape.length |>.map mkIdent
         let opName := mkIdent (instructionTypeName ++ op.getId)
@@ -115,8 +117,11 @@ elab_rules : command
         -- On fixed-width operands `whnf` and the kernel evaluate an unsigned overflow bound
         -- `2 ^ width` in unary, so faulting ops reduce over `Value`s and are instantiated.
         let (type, value) ← if checked then
-            let (generalType, generalProof) ←
-              reduceEquation (← instantiateMVars (← Term.elabType (← statementOver true)))
+            let (generalType, generalProof) ← match overValues with
+              | some reduced => pure reduced
+              | none =>
+                reduceEquation (← instantiateMVars (← Term.elabType (← statementOver true)))
+            overValues := some (generalType, generalProof)
             forallTelescope specific fun xs _ => do
               let fixed := xs.size - shape.length
               let mut arguments := xs.extract 0 fixed
@@ -184,7 +189,8 @@ theorem step_checked_result {operation : CIL.Instruction} {kind : CIL.CheckedBin
   cases operation <;> simp only [CIL.Instruction.checkedKind?, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at selected
   all_goals obtain ⟨rfl, rfl⟩ := selected
-  all_goals simp [step, observerCount, unspecifiedOperands, Value.hasUnspecified,
+  all_goals unfold step
+  all_goals simp [observerCount, unspecifiedOperands, Value.hasUnspecified,
     leftKnown, rightKnown, calculated, checked, Except.mapError,
     Bind.bind, Except.bind, Pure.pure, Except.pure]
 
@@ -201,7 +207,8 @@ theorem step_conv_ovf_result {target : CIL.ConvTarget} {input value : CIL.Value}
       step body (.conv_ovf target) pc args frame (.scalar input :: rest) memory =
         .ok (.next (pc + 1) (.scalar value :: rest) frame memory) := by
   intro body pc args frame rest
-  simp [step, observerCount, unspecifiedOperands, Value.hasUnspecified,
+  unfold step
+  simp [observerCount, unspecifiedOperands, Value.hasUnspecified,
     inputKnown, calculated, checked, Except.mapError,
     Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_conv_ovf_result
@@ -217,7 +224,8 @@ theorem step_conv_ovf_un_result {target : CIL.ConvTarget} {input value : CIL.Val
       step body (.conv_ovf_un target) pc args frame (.scalar input :: rest) memory =
         .ok (.next (pc + 1) (.scalar value :: rest) frame memory) := by
   intro body pc args frame rest
-  simp [step, observerCount, unspecifiedOperands, Value.hasUnspecified,
+  unfold step
+  simp [observerCount, unspecifiedOperands, Value.hasUnspecified,
     inputKnown, calculated, checked, Except.mapError,
     Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_conv_ovf_un_result
