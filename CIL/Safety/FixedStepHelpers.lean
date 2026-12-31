@@ -1,9 +1,11 @@
+import CIL.Safety.OperandSteps
 import CIL.Safety.StepTransport
 import CIL.Safety.PureStepRenaming
 import CIL.Safety.InstructionRenaming
 import CIL.Safety.NativeMethodTableRenaming
 
-/-!+# Fixed-allocation checked steps
+/-!
+# Fixed-allocation checked steps
 
 Reference observations and numeric computations preserve the current allocation correspondence.
 Fresh allocation instructions are handled separately by the extending step simulation.
@@ -192,241 +194,348 @@ theorem ResultRenamed.ofUnsupportedGuard {mapping : AllocationRenaming} {relatio
   | true => exact False.elim observable
 #print axioms ResultRenamed.ofUnsupportedGuard
 
-set_option hygiene false in
-/-- Resolve dispatcher fallback patterns without unfolding the checked fallback computation. -/
-macro "fixed_fallback" : tactic => `(tactic| (
-  let originalStack := stack
-  have fallback := related.stepFallback frames formed operation pc sourceBody.profile
-    stack bounds observable
-  try rw [metadata.profile]
-  first
-  | (have referenceCases := referenceStepOperation operation family
-     cases referenceCases)
-  | (cases operation <;> try cases family)
-  -- A hole has its own faulting arm, so the fallback arm excludes it.
-  all_goals try exact False.elim (unadmitted _ rfl)
-  all_goals try exact fallback
-  all_goals cases stack with
-  | nil =>
-    exact fallback
-  | cons first rest =>
-    cases first
-    all_goals try exact fallback
-    all_goals cases rest with
-    | nil =>
-      first
-      | exact fallback
-      | contradiction
-    | cons second rest =>
-      cases second
-      all_goals first
-      | exact fallback
-      | contradiction
-      | (exfalso
-         have excluded : ∀ (offset : CIL.Value) (reference : ManagedReference) (tail : List Value),
-             CIL.Instruction.add = CIL.Instruction.add →
-             originalStack = Value.scalar offset :: Value.reference reference :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (reference : ManagedReference) (offset : CIL.Value) (tail : List Value),
-             CIL.Instruction.add = CIL.Instruction.add →
-             originalStack = Value.reference reference :: Value.scalar offset :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (offset : CIL.Value) (reference : ManagedReference) (tail : List Value),
-             CIL.Instruction.add = CIL.Instruction.add →
-             originalStack =
-               Value.scalar offset :: Value.readOnlyReference reference :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (reference : ManagedReference) (offset : CIL.Value) (tail : List Value),
-             CIL.Instruction.add = CIL.Instruction.add →
-             originalStack =
-               Value.readOnlyReference reference :: Value.scalar offset :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (offset : CIL.Value) (table : CIL.MethodTable) (tail : List Value),
-             CIL.Instruction.add = CIL.Instruction.add →
-             originalStack = Value.scalar offset :: Value.methodTable table :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (table : CIL.MethodTable) (offset : CIL.Value) (tail : List Value),
-             CIL.Instruction.add = CIL.Instruction.add →
-             originalStack = Value.methodTable table :: Value.scalar offset :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (offset : CIL.Value) (reference : ManagedReference) (tail : List Value),
-             CIL.Instruction.sub = CIL.Instruction.sub →
-             originalStack = Value.scalar offset :: Value.reference reference :: tail → False :=
-           by assumption
-         exact excluded _ _ _ rfl rfl)
-      | (exfalso
-         have excluded : ∀ (offset : CIL.Value) (reference : ManagedReference) (tail : List Value),
-             CIL.Instruction.sub = CIL.Instruction.sub →
-             originalStack = Value.scalar offset :: Value.readOnlyReference reference :: tail →
-               False := by assumption
-         exact excluded _ _ _ rfl rfl)
-))
+section DispatchTests
+
+variable {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
+  {sourceFrame targetFrame : Frame} {stack : List Value}
+  {tail tailTarget : ExecutionResult FrameAction}
+  {resume resumeTarget : Bool → List Value → ExecutionResult FrameAction}
+  {relation : FrameAction → FrameAction → Prop}
+
+/-- Steps behind the same unspecified-bits guard are related when their computations are. -/
+theorem ResultRenamed.specified (operation : CIL.Instruction)
+    (observable : SuccessOrThrow (Dispatch.specified operation stack tail))
+    (next : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget) :
+    ResultRenamed mapping relation (Dispatch.specified operation stack tail)
+      (Dispatch.specified operation (stack.map (indices.value mapping)) tailTarget) := by
+  unfold Dispatch.specified at observable ⊢
+  rw [indices.unspecifiedOperands mapping]
+  exact ofUnsupportedGuard observable next
+
+/-- The shared tail preserves corresponding frames and checked result stacks. -/
+theorem Memory.Renamed.sharedTail (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (formed : source.WellFormed) (operation : CIL.Instruction) (pc : Nat)
+    (profile : CIL.FeatureProfile) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow
+      (Dispatch.sharedTail profile operation pc sourceFrame stack source)) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (Dispatch.sharedTail profile operation pc sourceFrame stack source)
+      (Dispatch.sharedTail profile operation pc targetFrame
+        (stack.map (indices.value mapping)) target) :=
+  related.stepFallback frames formed operation pc profile stack bounds observable
+
+/-- A branch takes the same target on both sides. -/
+theorem Memory.Renamed.branchTo (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (first second : Nat)
+    (holds : Bool) (rest : List Value) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (Dispatch.branchTo sourceFrame source first second holds rest)
+      (Dispatch.branchTo targetFrame target first second holds
+        (rest.map (indices.value mapping))) :=
+  .ok (.next related frames)
+#print axioms Memory.Renamed.branchTo
+
+/-- A test pushes the same number on both sides. -/
+theorem Memory.Renamed.pushTest (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (next : Nat)
+    (holds : Bool) (rest : List Value) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (Dispatch.pushTest sourceFrame source next holds rest)
+      (Dispatch.pushTest targetFrame target next holds (rest.map (indices.value mapping))) :=
+  .ok (.next related frames)
+#print axioms Memory.Renamed.pushTest
+
+/-- Both sides answer a comparison of corresponding references or objects alike. -/
+abbrev ComparedAlike (mapping : AllocationRenaming)
+    (compare compareTarget : ManagedReference → ManagedReference → ExecutionResult Bool) : Prop :=
+  ∀ left right, left.Below mapping.sourceLimit → right.Below mapping.sourceLimit →
+    ResultRenamed mapping Eq (compare left right)
+      (compareTarget (mapping.managedReference left) (mapping.managedReference right))
+
+/-- Both sides answer a test of corresponding references or objects alike. -/
+abbrev TestedAlike (mapping : AllocationRenaming)
+    (test testTarget : ManagedReference → ExecutionResult Bool) : Prop :=
+  ∀ value, value.Below mapping.sourceLimit →
+    ResultRenamed mapping Eq (test value) (testTarget (mapping.managedReference value))
+
+-- Each lemma below relates one operand test over a stack and over the stack it is renamed to.
+-- Operands the test does not name leave the related tails.
 
 set_option hygiene false in
-/-- Compose fixed-map primitives after selecting one checked dispatcher family. -/
-macro "allocation_fixed_step" following:tactic : tactic => `(tactic| (
-  unfold CIL.Safety.step referenceCompareCall referenceSubtractCall at observable ⊢
-  change SuccessOrThrow (if unspecifiedOperands (observerCount operation) stack then _ else _)
-    at observable
-  change ResultRenamed mapping _
-    (if unspecifiedOperands (observerCount operation) stack then _ else _)
-    (if unspecifiedOperands (observerCount operation) (stack.map (indices.value mapping))
-      then _ else _)
-  rw [indices.unspecifiedOperands mapping]
-  apply ResultRenamed.ofUnsupportedGuard observable
-  · clear observable
-    intro observable
-    split at observable
-    -- The catch-all's exclusions are named so the arms' own names stay the newest inaccessible
-    -- ones; `fixed_fallback` reads the hole and table-offset exclusions and the boundary arm the
-    -- call exclusion, and the others are cleared.
-    -- `split` states the exclusions of the arms that ignore the stack first.
-    all_goals try (
-      rename_i typeToken loadsField addressesField storesField addressHome localAllocation loadsStatic
-        addressesStatic tokensStatic storesStatic loadsObject storesObject copiesObject
-        resetsObject objectSize loadsTyped storesTyped addressesTyped calls constructs
-        unadmitted offsetBeforeTable
-        tableBeforeOffset addOvf addOvfUn subOvf subOvfUn mulOvf mulOvfUn div divUn rem remUn
-        convOvf convOvfUn typesEqual typesBranchEqual typesBranchUnequal
-        objectsEqual objectsBranchEqual objectsBranchUnequal objectAbove objectBranchFalse
-        objectBranchTrue castClass isInst storeHome allocatedArray
-      guard_hyp loadsField : ∀ (field : CIL.Extraction.FieldRef), operation = .ldfld field → False
-      guard_hyp addressesField : ∀ (field : CIL.Extraction.FieldRef), operation = .ldflda field →
-        False
-      guard_hyp storesField : ∀ (field : CIL.Extraction.FieldRef), operation = .stfld field → False
-      guard_hyp addressHome : ∀ (index : Nat), operation = .ldarga index → False
-      guard_hyp localAllocation : operation = .localloc → False
-      guard_hyp loadsStatic : ∀ field, operation = .ldsfld field → False
-      guard_hyp addressesStatic : ∀ field, operation = .ldsflda field → False
-      guard_hyp tokensStatic : ∀ field, operation = .ldtoken (.field field) → False
-      guard_hyp storesStatic : ∀ field, operation = .stsfld field → False
-      guard_hyp loadsTyped : ∀ element, operation = .ldelem_any element → False
-      guard_hyp storesTyped : ∀ element, operation = .stelem_any element → False
-      guard_hyp addressesTyped : ∀ element readOnly, operation = .ldelema element readOnly → False
-      guard_hyp calls : ∀ method prefixes, operation = .call method prefixes → False
-      guard_hyp constructs : ∀ constructor, operation = .newobj constructor → False
-      guard_hyp unadmitted : ∀ (opcode : Nat), operation = .unadmitted opcode → False
-      guard_hyp storeHome : ∀ (index : Nat) (value : Value) (rest : List Value),
-        operation = .starg index → stack = value :: rest → False
-      guard_hyp allocatedArray : ∀ (element : CIL.Extraction.TypeExpr) (length : CIL.Value)
-        (rest : List Value), operation = .newarr element → stack = Value.scalar length :: rest →
-        False
-      guard_hyp tableBeforeOffset : ∀ (table : CIL.MethodTable) (offset : CIL.Value)
-        (rest : List Value), operation = .add →
-        stack = Value.methodTable table :: Value.scalar offset :: rest → False
-      guard_hyp div : ∀ (y x : CIL.Value) (rest : List Value), operation = .div →
-        stack = Value.scalar y :: Value.scalar x :: rest → False
-      guard_hyp objectsEqual : ∀ (right left : ManagedReference) (rest : List Value),
-        operation = .ceq → stack = Value.object right :: Value.object left :: rest → False
-      guard_hyp isInst : ∀ (type : CIL.Extraction.TypeExpr) (value : ManagedReference)
-        (rest : List Value), operation = .isinst type → stack = Value.object value :: rest → False
-      clear addOvf addOvfUn subOvf subOvfUn mulOvf mulOvfUn div divUn rem remUn convOvf
-        convOvfUn typeToken typesEqual typesBranchEqual typesBranchUnequal objectsEqual objectsBranchEqual objectsBranchUnequal objectAbove
-        objectBranchFalse objectBranchTrue castClass isInst storeHome allocatedArray addressHome
-        localAllocation loadsField addressesField storesField loadsStatic addressesStatic
-        tokensStatic storesStatic loadsObject storesObject copiesObject resetsObject objectSize
-        loadsTyped storesTyped addressesTyped constructs
-      split at observable)
-    all_goals try solve | cases family
-    all_goals try simp only [List.map_cons, AllocationRenaming.value, LocalIndexMap.value,
-      metadata.profile, metadata.returnsValue, metadata.returnNarrow]
-    all_goals try exact (related.stepFallback frames formed operation pc sourceBody.profile
-      stack bounds observable)
-    -- Only the dispatcher's final arm excludes `calli`, so the guard skips every other arm
-    -- and fails if no arm is left to select.
-    any_goals
-      first
-        | (have excludesCalli : ∀ signature tail, operation = .calli signature tail → False := by assumption
-           clear excludesCalli)
-        | fail "not the dispatcher's fallback arm"
-      first
-      | (have boundary : fixedStepFamily operation = .boundary := family
-         have noCalli : ∀ sig tail, operation = .calli sig tail → False := by assumption
-         have noLdftn : ∀ id sig, operation = .ldftn id sig → False := by assumption
-         have noArgument : ∀ position, operation = .ldarg position → False := by assumption
-         have noCall : ∀ method prefixes, operation = .call method prefixes → False := by
-           assumption
-         have noThrow : ∀ exception, operation = .throw exception → False := by assumption
-         have noReturn : operation = .ret → False := by assumption
-         cases operation <;> try cases boundary
-         all_goals try exact False.elim (noCalli _ _ rfl)
-         all_goals try exact False.elim (noLdftn _ _ rfl)
-         all_goals try exact False.elim (noArgument _ rfl)
-         all_goals try exact False.elim (noCall _ _ rfl)
-         all_goals try exact False.elim (noThrow _ rfl)
-         all_goals try exact False.elim (noReturn rfl)
-         all_goals simp only [pureArity, CIL.Safety.instruction] at observable
-         all_goals repeat first | cases observable | split at observable)
-      | (have numeric : fixedStepFamily operation = .numeric := family
-         cases operation <;> try cases numeric
-         all_goals simp only [pureArity, CIL.Safety.instruction] at observable
-         all_goals repeat first | cases observable | split at observable)
-      | fixed_fallback
-    all_goals try solve | repeat first | contradiction | cases observable | split at observable
-    all_goals try solve |
-      apply (related.referenceAddInstructionResult 1 true _ bounds
-        (SuccessOrThrow.bind_left observable)).bind
-      intro first second same
-      obtain ⟨memory, values⟩ := first
-      obtain ⟨otherMemory, otherValues⟩ := second
-      obtain ⟨memories, rfl⟩ := same
-      exact .ok (.next memories frames)
-    all_goals try solve | exact related.nativeTableAddition frames formed _ _ _ _ observable
-    all_goals clear observable
-    all_goals try simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
-    all_goals repeat' rcases bounds with ⟨_, bounds⟩
-    all_goals repeat first
-      | exact .ok (.next related frames)
-      | exact .error _
-      | (apply (mapping.runtimeTypeEqual _ _).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.referenceSubtract _ (by assumption) _).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.referenceDifference _ _ (by assumption) (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.referenceLess _ _ (by assumption) (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.referenceEqual _ _ (by assumption) (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.referenceNonNull _ (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.objectEqual _ _ (by assumption) (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.objectNonNull _ (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-      | (apply (related.objectAboveNull _ _ (by assumption)).bind
-         intro first second same
-         subst second
-         exact .ok (.next related frames))
-    all_goals ($following:tactic)
-))
+/-- Relates an operand test at every kind of its first two operands: `arm` proves the operands
+    the test names, with `firstBound` and `secondBound` for their references. -/
+local macro "operand_test" "(" arm:tacticSeq ")" : tactic => `(tactic| (
+  rcases stack with _ | ⟨first, _ | ⟨second, rest⟩⟩
+  · exact tails observable
+  · have firstBound := bounds first List.mem_cons_self
+    cases first <;> first | exact tails observable | ($arm)
+  · have firstBound := bounds first List.mem_cons_self
+    have secondBound := bounds second (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases first <;> first
+      | exact tails observable
+      | (cases second <;> first | exact tails observable | ($arm))
+      | ($arm)))
+
+/-- Comparisons of type identities and of objects agree on both sides. -/
+theorem ResultRenamed.comparedValues
+    {types : Extraction.TypeExpr → Extraction.TypeExpr → ExecutionResult Bool}
+    {objects objectsTarget : ManagedReference → ManagedReference → ExecutionResult Bool}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (typesAlike : ∀ left right, ResultRenamed mapping Eq (types left right) (types left right))
+    (objectsAlike : ComparedAlike mapping objects objectsTarget)
+    (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
+      (resumeTarget holds (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.comparedValues types objects resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.comparedValues types objects resume tail stack)
+      (Dispatch.comparedValues types objectsTarget resumeTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (first
+    | exact (typesAlike _ _).bind _ _ fun _ _ same => same ▸ resumes _ _
+    | exact (objectsAlike _ _ secondBound firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
+
+/-- Comparisons of objects agree on both sides. -/
+theorem ResultRenamed.comparedObjects
+    {objects objectsTarget : ManagedReference → ManagedReference → ExecutionResult Bool}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (objectsAlike : ComparedAlike mapping objects objectsTarget)
+    (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
+      (resumeTarget holds (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.comparedObjects objects resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.comparedObjects objects resume tail stack)
+      (Dispatch.comparedObjects objectsTarget resumeTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (exact (objectsAlike _ _ secondBound firstBound).bind _ _ fun _ _ same =>
+    same ▸ resumes _ _)
+#print axioms ResultRenamed.comparedObjects
+
+/-- Comparisons of references agree on both sides. -/
+theorem ResultRenamed.comparedReferences
+    {references referencesTarget : ManagedReference → ManagedReference → ExecutionResult Bool}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (referencesAlike : ComparedAlike mapping references referencesTarget)
+    (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
+      (resumeTarget holds (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.comparedReferences references resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.comparedReferences references resume tail stack)
+      (Dispatch.comparedReferences referencesTarget resumeTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (exact (referencesAlike _ _ secondBound firstBound).bind _ _ fun _ _ same =>
+      same ▸ resumes _ _)
+#print axioms ResultRenamed.comparedReferences
+
+/-- Tests of an object agree on both sides. -/
+theorem ResultRenamed.testedObject
+    {objects objectsTarget : ManagedReference → ExecutionResult Bool}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (objectsAlike : TestedAlike mapping objects objectsTarget)
+    (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
+      (resumeTarget holds (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.testedObject objects resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.testedObject objects resume tail stack)
+      (Dispatch.testedObject objectsTarget resumeTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (exact (objectsAlike _ firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
+#print axioms ResultRenamed.testedObject
+
+/-- Tests of a reference agree on both sides. -/
+theorem ResultRenamed.testedReference
+    {references referencesTarget : ManagedReference → ExecutionResult Bool}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (referencesAlike : TestedAlike mapping references referencesTarget)
+    (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
+      (resumeTarget holds (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.testedReference references resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.testedReference references resume tail stack)
+      (Dispatch.testedReference referencesTarget resumeTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (exact (referencesAlike _ firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
+#print axioms ResultRenamed.testedReference
+
+/-- A computation over two references is related where the operands are references. -/
+theorem ResultRenamed.referencePair
+    {pair pairTarget : ExecutionResult FrameAction}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (pairs : SuccessOrThrow pair → ResultRenamed mapping relation pair pairTarget)
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.referencePair pair tail stack)) :
+    ResultRenamed mapping relation (Dispatch.referencePair pair tail stack)
+      (Dispatch.referencePair pairTarget tailTarget (stack.map (indices.value mapping))) := by
+  operand_test (exact pairs observable)
+#print axioms ResultRenamed.referencePair
+
+/-- A computation over a reference and a number is related where the operands are. -/
+theorem ResultRenamed.referenceOffset
+    {offset offsetTarget : ExecutionResult FrameAction}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (offsets : SuccessOrThrow offset → ResultRenamed mapping relation offset offsetTarget)
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.referenceOffset offset tail stack)) :
+    ResultRenamed mapping relation (Dispatch.referenceOffset offset tail stack)
+      (Dispatch.referenceOffset offsetTarget tailTarget (stack.map (indices.value mapping))) := by
+  operand_test (exact offsets observable)
+#print axioms ResultRenamed.referenceOffset
+
+/-- Offsets of a reference and differences of two agree on both sides. -/
+theorem ResultRenamed.referenceSubtraction
+    {offset offsetTarget : ExecutionResult FrameAction}
+    {difference differenceTarget :
+      ManagedReference → ManagedReference → List Value → ExecutionResult FrameAction}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (offsets : SuccessOrThrow offset → ResultRenamed mapping relation offset offsetTarget)
+    (differences : ∀ left right rest, left.Below mapping.sourceLimit →
+      right.Below mapping.sourceLimit → ResultRenamed mapping relation (difference left right rest)
+        (differenceTarget (mapping.managedReference left) (mapping.managedReference right)
+          (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.referenceSubtraction offset difference tail stack)) :
+    ResultRenamed mapping relation (Dispatch.referenceSubtraction offset difference tail stack)
+      (Dispatch.referenceSubtraction offsetTarget differenceTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (first
+    | exact offsets observable
+    | exact differences _ _ _ secondBound firstBound)
+
+/-- Offsets of a native table agree on both sides. -/
+theorem ResultRenamed.tableOffset
+    {advance advanceTarget :
+      CIL.Value → CIL.MethodTable → List Value → ExecutionResult FrameAction}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (advances : ∀ offset table rest, SuccessOrThrow (advance offset table rest) →
+      ResultRenamed mapping relation (advance offset table rest)
+        (advanceTarget offset table (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.tableOffset advance tail stack)) :
+    ResultRenamed mapping relation (Dispatch.tableOffset advance tail stack)
+      (Dispatch.tableOffset advanceTarget tailTarget (stack.map (indices.value mapping))) := by
+  operand_test (exact advances _ _ _ observable)
+
+/-- Arithmetic over two numbers agrees on both sides. -/
+theorem ResultRenamed.arithmeticPair
+    {operate : CIL.Value → CIL.Value → Except CIL.ArithmeticFault CIL.Value}
+    {push pushTarget : Except CIL.ArithmeticFault CIL.Value → List Value →
+      ExecutionResult FrameAction}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (pushes : ∀ result rest, ResultRenamed mapping relation (push result rest)
+      (pushTarget result (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.arithmeticPair operate push tail stack)) :
+    ResultRenamed mapping relation (Dispatch.arithmeticPair operate push tail stack)
+      (Dispatch.arithmeticPair operate pushTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (exact pushes _ _)
+#print axioms ResultRenamed.arithmeticPair
+
+/-- Conversions of one number agree on both sides. -/
+theorem ResultRenamed.convertedNumber
+    {convert : CIL.Value → Except CIL.ArithmeticFault CIL.Value}
+    {push pushTarget : Except CIL.ArithmeticFault CIL.Value → List Value →
+      ExecutionResult FrameAction}
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (pushes : ∀ result rest, ResultRenamed mapping relation (push result rest)
+      (pushTarget result (rest.map (indices.value mapping))))
+    (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
+    (observable : SuccessOrThrow (Dispatch.convertedNumber convert push tail stack)) :
+    ResultRenamed mapping relation (Dispatch.convertedNumber convert push tail stack)
+      (Dispatch.convertedNumber convert pushTarget tailTarget
+        (stack.map (indices.value mapping))) := by
+  operand_test (exact pushes _ _)
+#print axioms ResultRenamed.convertedNumber
+
+/-- A reference comparison pushes the same answer on both sides. -/
+theorem Memory.Renamed.referenceCompareCall (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (comparison : CIL.ReferenceRelation) (pc : Nat)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (referenceCompareCall comparison pc sourceFrame stack source)) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (referenceCompareCall comparison pc sourceFrame stack source)
+      (referenceCompareCall comparison pc targetFrame (stack.map (indices.value mapping))
+        target) := by
+  cases comparison with
+  | same =>
+    have view (frame : Frame) (stack : List Value) (memory : Memory) :
+        CIL.Safety.referenceCompareCall .same pc frame stack memory =
+          Dispatch.comparedReferences (CIL.Safety.referenceEqual memory)
+            (Dispatch.pushTest frame memory (pc + 1)) (.error .invalidState) stack := by
+      cil_kernel_rfl
+    rw [view] at observable ⊢
+    rw [view]
+    exact .comparedReferences bounds related.referenceEqual
+      (related.pushTest frames _) (fun _ => .error _) observable
+  | less =>
+    have view (frame : Frame) (stack : List Value) (memory : Memory) :
+        CIL.Safety.referenceCompareCall .less pc frame stack memory =
+          Dispatch.comparedReferences (CIL.Safety.referenceLess memory)
+            (Dispatch.pushTest frame memory (pc + 1)) (.error .invalidState) stack := by
+      cil_kernel_rfl
+    rw [view] at observable ⊢
+    rw [view]
+    exact .comparedReferences bounds related.referenceLess
+      (related.pushTest frames _) (fun _ => .error _) observable
+  | greater =>
+    have view (frame : Frame) (stack : List Value) (memory : Memory) :
+        CIL.Safety.referenceCompareCall .greater pc frame stack memory =
+          Dispatch.comparedReferences
+            (fun left right => CIL.Safety.referenceLess memory right left)
+            (Dispatch.pushTest frame memory (pc + 1)) (.error .invalidState) stack := by
+      cil_kernel_rfl
+    rw [view] at observable ⊢
+    rw [view]
+    exact .comparedReferences bounds (fun left right leftBound rightBound =>
+      related.referenceLess right left rightBound leftBound)
+      (related.pushTest frames _) (fun _ => .error _) observable
+
+/-- A reference moves back by the same offset on both sides. -/
+theorem Memory.Renamed.referenceSubtractCall
+    (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (pc : Nat)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (referenceSubtractCall pc sourceFrame stack source)
+      (referenceSubtractCall pc targetFrame (stack.map (indices.value mapping)) target) := by
+  rcases stack with _ | ⟨offset, _ | ⟨reference, rest⟩⟩
+  · exact .error _
+  · cases offset <;> exact .error _
+  have bound := bounds reference (by simp)
+  cases offset with
+  | scalar offset =>
+    cases reference with
+    | reference _ | readOnlyReference _ =>
+      exact (related.referenceSubtract _ bound _).bind _ _ fun _ _ same =>
+        same ▸ .ok (.next related frames)
+    | _ => exact .error _
+  | _ => exact .error _
+#print axioms Memory.Renamed.referenceSubtractCall
+
+/-- The checked result of faulting arithmetic is pushed alike on both sides. -/
+theorem Memory.Renamed.pushArithmetic (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (pc : Nat)
+    (result : Except CIL.ArithmeticFault CIL.Value) (rest : List Value) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (Dispatch.pushArithmetic pc sourceFrame source result rest)
+      (Dispatch.pushArithmetic pc targetFrame target result
+        (rest.map (indices.value mapping))) := by
+  refine (ResultRenamed.arithmetic mapping result).bind _ _ ?_
+  rintro value _ rfl
+  refine (related.checkedValue (.scalar value) trivial).bindWithSuccess _ _ ?_
+  rintro checked _ checkedStep rfl
+  rw [indices.push_of_not_home mapping rest (checkedValue_not_spanHome checkedStep)]
+  exact .ok (.next related frames)
+
+end DispatchTests
+
+#print axioms ResultRenamed.specified
+#print axioms Memory.Renamed.sharedTail
+#print axioms ResultRenamed.comparedValues
+#print axioms ResultRenamed.referenceSubtraction
+#print axioms ResultRenamed.tableOffset
+#print axioms Memory.Renamed.referenceCompareCall
+#print axioms Memory.Renamed.pushArithmetic
 
 end CIL.Safety

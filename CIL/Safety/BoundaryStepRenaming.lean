@@ -7,6 +7,7 @@ import CIL.Safety.CollectionRenaming
 import CIL.Safety.ArrayResultRenaming
 import CIL.Safety.SpanFieldRenaming
 import CIL.Safety.StringRenaming
+import CIL.Safety.StepComposition
 
 /-! Argument loads, calls and returns preserve checked values and control flow. -/
 
@@ -42,9 +43,9 @@ theorem Memory.Renamed.calliStep {indices : LocalIndexMap} {mapping : Allocation
   all_goals try simp only [List.length_map, ← List.map_take, ← List.map_reverse, ← List.map_drop]
   all_goals repeat' first
     | exact .error _
-    | exact .ok (.next related frames)
-    | exact .ok (.call related)
-    | exact .ok (.tailCall related)
+    | exact .ok (FrameAction.Renamed.next related frames)
+    | exact .ok (FrameAction.Renamed.call related)
+    | exact .ok (FrameAction.Renamed.tailCall related)
     | (simp only [Bool.false_eq_true, Bool.true_eq, ite_false, ite_true] at observable ⊢)
     | contradiction
     | (apply (frames.callArguments related _ (by
@@ -203,28 +204,39 @@ private theorem Memory.Renamed.stepTypeTest {indices : LocalIndexMap}
       (step sourceBody operation pc arguments sourceFrame stack source)
       (step targetBody operation pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
-  rcases tests with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (
-    simp only [step, observerCount, indices.unspecifiedOperands mapping]
-    by_cases guard : unspecifiedOperands 1 stack = true
-    · simp only [guard, ite_true]
-      exact .error _
-    · simp only [guard, Bool.false_eq_true, ite_false]
-      match stack, bounds with
-      | .object reference :: rest, bounds =>
-        have below : reference.Below mapping.sourceLimit := bounds _ List.mem_cons_self
-        simp only [List.map_cons, LocalIndexMap.value]
-        refine (related.objectTest reference below type _).bind _ _ ?_
-        intro left right same
-        subst same
-        exact .ok (.next related frames)
-      | [], _ => exact .error _
-      | .scalar _ :: _, _ | .methodPointer _ :: _, _ | .methodTable _ :: _, _
-      | .reference _ :: _, _ | .readOnlyReference _ :: _, _ | .span .. :: _, _
-      | .typeHandle _ :: _, _ | .runtimeType _ :: _, _
-      | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ | .holder .. :: _, _ =>
-        dsimp only [pureArity, CIL.Safety.instruction]
-        simp only [indices.unspecifiedOperands mapping]
-        split <;> exact .error _)
+  have faults (first : Value) (rest : List Value) (other : ∀ reference, first ≠ .object reference)
+      (operation : CIL.Instruction)
+      (either : operation = .castclass type ∨ operation = .isinst type) :
+      ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+        (step sourceBody operation pc arguments sourceFrame (first :: rest) source)
+        (step targetBody operation pc (arguments.map mapping.value)
+          targetFrame ((first :: rest).map (indices.value mapping)) target) := by
+    cases first
+    case object reference => exact (other reference rfl).elim
+    case scalar value =>
+      rcases either with rfl | rfl <;> cases value <;> exact ResultRenamed.error _
+    all_goals rcases either with rfl | rfl <;> exact ResultRenamed.error _
+  match stack, bounds with
+  | [], _ => rcases tests with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> exact ResultRenamed.error _
+  | first :: rest, bounds =>
+    by_cases tested : ∃ reference, first = .object reference
+    · obtain ⟨reference, rfl⟩ := tested
+      have below : reference.Below mapping.sourceLimit := bounds _ List.mem_cons_self
+      have arm (body : CIL.Method) (arguments : List Value) (frame : Frame)
+          (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+          step body operation pc arguments frame (.object reference :: rest) memory = (do
+            let result ← CIL.Safety.objectTest memory type throwing reference
+            return .next (pc + 1) (.object result :: rest) frame memory) := by
+        rcases tests with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cil_kernel_rfl
+      rw [List.map_cons, arm]
+      simp only [LocalIndexMap.value]
+      rw [arm]
+      refine (related.objectTest reference below type _).bind _ _ ?_
+      intro left right same
+      subst same
+      exact .ok (.next related frames)
+    · exact faults first rest (fun reference same => tested ⟨reference, same⟩) operation
+        (tests.imp And.left And.left)
 #print axioms Memory.Renamed.stepTypeTest
 
 
@@ -378,7 +390,9 @@ theorem typeFromHandle_stepRenamed : CIL.RuntimeModel.typeFromHandle.FixedStepRe
   · exact .error _
   cases stack with
   | nil => exact .error _
-  | cons head rest => cases head <;> first | exact .error _ | exact .ok (.next related frames)
+  | cons head rest => cases head <;> first
+    | exact .error _
+    | exact .ok (FrameAction.Renamed.next related frames)
 
 #print axioms typeFromHandle_stepRenamed
 
@@ -899,7 +913,8 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
       (step sourceBody (.callvirt method) pc arguments sourceFrame stack source)
       (step targetBody (.callvirt method) pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
-  simp only [step, indices.unspecifiedOperands mapping, List.length_map, metadata.linkAt pc,
+  unfold step at observable ⊢
+  simp only [indices.unspecifiedOperands mapping, List.length_map, metadata.linkAt pc,
     metadata.environment,
     ← List.map_take, ← List.map_drop, ← List.map_reverse] at observable ⊢
   by_cases guard : unspecifiedOperands (observerCount (.callvirt method)) stack = true
@@ -1115,7 +1130,8 @@ private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
       (step targetBody (.call method prefixes) pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
   have unobserved : unspecifiedOperands 0 stack = false := rfl
-  simp only [step, observerCount, unobserved, Bool.false_eq_true, ite_false,
+  unfold step at observable ⊢
+  simp only [observerCount, unobserved, Bool.false_eq_true, ite_false,
     observedCall, indices.unspecifiedOperands mapping, List.length_map, metadata.linkAt pc,
     metadata.environment, ← List.map_take, ← List.map_drop, ← List.map_reverse] at observable ⊢
   generalize sourceBody.linkAt pc = link at observable ⊢
@@ -1238,6 +1254,42 @@ theorem StepMetadata.addressArgument_target {sourceBody targetBody : CIL.Method}
   simp only [addressArgument, targetAccess]
 #print axioms StepMetadata.addressArgument_target
 
+/-- A return checks its arity alike and returns the renamed values. -/
+private theorem Memory.Renamed.returnFrom {indices : LocalIndexMap} {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (narrow : Option NarrowKind)
+    (returnsValue : Bool) (stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (returnFrom narrow returnsValue stack source)
+      (returnFrom narrow returnsValue (stack.map (indices.value mapping)) target) := by
+  cases narrow with
+  | none =>
+    simp only [CIL.Safety.returnFrom, List.length_map]
+    by_cases sized : stack.length = if returnsValue then 1 else 0
+    · rw [ite_eq_left sized, ite_eq_left sized]
+      refine (related.checkedStack stack bounds).bind _ _ ?_
+      rintro _ _ rfl
+      exact .ok (.returned related)
+    · rw [ite_eq_right sized, ite_eq_right sized]
+      exact .error .invalidState
+  | some kind =>
+    rcases stack with _ | ⟨value, _ | ⟨second, rest⟩⟩
+    · exact .error .invalidState
+    · cases value with
+      | scalar number =>
+        cases number with
+        | i32 bits =>
+          cases returnsValue with
+          | true => exact .ok (.returned related)
+          | false => exact .error .invalidState
+        | _ => exact .error .invalidState
+      | _ => exact .error .invalidState
+    · cases value with
+      | scalar number => cases number <;> exact .error .invalidState
+      | _ => exact .error .invalidState
+#print axioms Memory.Renamed.returnFrom
+
 /-- Argument loads, calls and returns preserve their checked values and control flow; argument
     stores and addresses cannot succeed or throw without a home. -/
 theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : AllocationRenaming}
@@ -1277,8 +1329,6 @@ theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : Allocat
         (.error (CIL.Safety.throwFault target (stack.map (indices.value mapping))))
       rw [related.throwFault stack bounds]
       exact .error _
-  have noThrow (folded : Option ExceptionType) : operation ≠ .throw folded :=
-    fun equal => raising ⟨folded, equal⟩
   by_cases isAddress : ∃ identity signature, operation = .ldftn identity signature
   · rcases isAddress with ⟨identity, signature, rfl⟩
     exact .ok (.next related frames)
@@ -1300,79 +1350,41 @@ theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : Allocat
   · rcases testing with ⟨type, rfl⟩
     exact related.stepTypeTest frames sourceBody targetBody _ type false (.inr ⟨rfl, rfl⟩) pc
       arguments stack bounds
-  ·
-    allocation_fixed_step (
-      first
-      | exact False.elim (noThrow _ rfl)
-      | exact False.elim (isAddress ⟨_, _, rfl⟩)
-      | exact False.elim (indirect ⟨_, _, rfl⟩)
-      | exact False.elim (direct ⟨_, _, rfl⟩)
-      | exact False.elim (receiverChecked ⟨_, rfl⟩)
-      | exact False.elim (casting ⟨_, rfl⟩)
-      | exact False.elim (testing ⟨_, rfl⟩)
-      -- Both bodies read every argument without a home, so a store or an address faults alike.
-      | (simp only [metadata.storeArgument_source, metadata.storeArgument_target,
-           metadata.addressArgument_source, metadata.addressArgument_target, Bind.bind,
-           Except.bind]
-         exact .error _)
-      | (rename_i position
-         obtain ⟨_, sourceAccess, targetAccess⟩ := metadata.arguments position
-         apply (related.loadArgument sourceAccess targetAccess arguments
-           argumentBounds).bindWithSuccess
-         intro first second loaded same
-         subst second
-         rw [indices.push_of_not_home mapping stack (loadArgument_not_spanHome loaded)]
-         exact .ok (.next related frames))
-      | (try simp only [List.length_map, ← List.map_take, ← List.map_drop, ← List.map_reverse]
-         repeat first
-         | exact .error _
-         | exact .ok (.returned related)
-         | exact .ok (.call related)
-         | exact .ok (.tailCall related)
-         | (apply (related.checkedStack _ (by assumption)).bind
-            intro first second same
-            subst second)
-         | (apply (frames.callArguments related _ (by assumption)).bind
-            intro first second same
-            subst second)
-         | (apply (frames.callArguments related _ (by
-              intro value member
-              exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))).bind
-            intro first second same
-            subst second)
-         | (apply (frames.callArguments related _ (by
-              intro value member
-              exact bounds value (List.mem_reverse.mp member))).bind
-            intro first second same
-            subst second)
-         | (apply (related.scalarChecks _).bindWithSuccess
-            intro first second checkedStep same
-            subst second
-            try rw [← indices.values_of_not_home mapping (checkedValues_not_spanHome checkedStep)])
-         | (split <;> try simp only [*, Bool.false_eq_true, ite_false])
-         skip)
-      all_goals
-        cases narrowing : sourceBody.returnNarrow with
-        | none =>
-          simp only [narrowing, returnFrom, List.length_map]
-          by_cases sized : stack.length = (if sourceBody.returnsValue then 1 else 0)
-          · simp only [sized, ↓reduceIte]
-            apply (related.checkedStack stack bounds).bind
-            intro first second same
-            subst second
-            exact .ok (.returned related)
-          · simp only [sized, ↓reduceIte]
-            exact .error .invalidState
-        | some kind =>
-          cases stack with
-          | nil => exact .error .invalidState
-          | cons value rest =>
-            cases value <;> try exact .error .invalidState
-            rename_i scalar
-            cases scalar <;> cases rest <;> try exact .error .invalidState
-            simp only [returnFrom, List.map_cons, List.map_nil,
-              LocalIndexMap.value]
-            split <;> first | exact .ok (.returned related) | exact .error .invalidState)
+  cases operation <;> try cases family
+  case ldarg.refl position =>
+    rw [step_ldarg_eq] at observable ⊢
+    rw [step_ldarg_eq]
+    obtain ⟨_, sourceAccess, targetAccess⟩ := metadata.arguments position
+    refine (related.loadArgument sourceAccess targetAccess arguments
+      argumentBounds).bindWithSuccess _ _ ?_
+    rintro first _ loaded rfl
+    rw [indices.push_of_not_home mapping stack (loadArgument_not_spanHome loaded)]
+    exact .ok (.next related frames)
+  -- Both bodies read every argument without a home, so a store or an address faults alike.
+  case starg.refl position =>
+    cases stack with
+    | nil => exact False.elim observable
+    | cons value rest =>
+      rw [List.map_cons, step_starg_eq, step_starg_eq, metadata.storeArgument_source,
+        metadata.storeArgument_target]
+      exact .error _
+  case ldarga.refl position =>
+    rw [step_ldarga_eq, step_ldarga_eq, metadata.addressArgument_source,
+      metadata.addressArgument_target]
+    exact .error _
+  case ret.refl =>
+    rw [step_ret_eq, step_ret_eq, indices.unspecifiedOperands mapping, metadata.returnNarrow,
+      metadata.returnsValue]
+    split
+    · exact .error _
+    exact related.returnFrom sourceBody.returnNarrow sourceBody.returnsValue stack bounds
+  case call.refl method prefixes => exact (direct ⟨_, _, rfl⟩).elim
+  case callvirt.refl method => exact (receiverChecked ⟨_, rfl⟩).elim
+  case throw.refl folded => exact (raising ⟨_, rfl⟩).elim
+  case ldftn.refl identity signature => exact (isAddress ⟨_, _, rfl⟩).elim
+  case calli.refl signature tail => exact (indirect ⟨_, _, rfl⟩).elim
+  case castclass.refl type => exact (casting ⟨_, rfl⟩).elim
+  case isinst.refl type => exact (testing ⟨_, rfl⟩).elim
 #print axioms Memory.Renamed.stepBoundary
 
 end CIL.Safety

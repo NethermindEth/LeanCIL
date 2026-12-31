@@ -254,9 +254,10 @@ These regressions cover the extractor's own C# indexes:
 
 ### Allocation reference-step proof search
 
-`fixed_fallback` normalizes mapped stack constructors definitionally and rewrites the target
-profile once, without asking the simplifier to discharge the large dispatcher's negative match
-conditions. Reference operations use a proved finite classification before stack case analysis.
+`Memory.Renamed.stepReference` rewrites both steps by the operand equations of
+`CIL.Safety.OperandSteps` and relates their tests one at a time, without asking the simplifier to
+discharge the large dispatcher's negative match conditions. Reference operations use a proved
+finite classification first.
 
 ### Core example batches
 
