@@ -330,6 +330,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         module.GetType("Examples.Node").Name = "No.de";
         return Method(module, "NodeArrays", "Pair");
     }),
+    ("LongElement", module =>
+    {
+        // Lean's default recursion limit covers a class name of about 75 characters.
+        module.GetType("Examples.Node").Name = new string('n', 150);
+        return Method(module, "Objects", "CopyAndRead");
+    }),
     // Lean refuses a field that starts left of the first of its record, and these types are named by records.
     ("NestedElement", module => PairNested(module, "No.de")),
     ("LongNestedElement", module => PairNested(module, "No." + new string('d', 150))),

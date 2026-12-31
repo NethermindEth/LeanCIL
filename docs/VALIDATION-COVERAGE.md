@@ -897,6 +897,7 @@ must elaborate with no output beyond axioms and open holes. Fields whose names d
 they spell an escape, or not at all, must keep distinct descriptors. The same must elaborate:
 
 - fields, parameters and locals named by keywords, also in an object, word or span callee;
+- a new array of a class whose name has 150 characters;
 - a field named like the offset-based name of another field's facts;
 - a field whose name holds words, spaces, commas and comment marks the generator acts on elsewhere.
   The outline must equal that of the unrenamed method except for the field's name.
