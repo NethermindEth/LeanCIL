@@ -12,8 +12,8 @@ internal static partial class Program
         string[]? InitializedTypes, string[]? TypeArguments = null, string[]? Imports = null,
         string[]? References = null);
 
-    // Assembly and PDB bytes and platform modules cross requests. Validation rewrites the operands of pinned
-    // modules only, and symbols attach readers to them, so every request owns fresh pinned modules.
+    // Assembly and PDB bytes and platform modules cross requests. Consecutive requests on one assembly and one
+    // reference list also share its pinned modules, whose rewritten operands are restored after each request.
     internal sealed class ExtractionBatch : IDisposable
     {
         internal sealed record AssemblySnapshot(byte[] Bytes, string Hash)
@@ -59,6 +59,8 @@ internal static partial class Program
         readonly Dictionary<string, string?> files = new(StringComparer.Ordinal);
         readonly Dictionary<string, Symbols.PdbFile?> pdbFiles = new(StringComparer.Ordinal);
         readonly bool preloadSymbols;
+        // Inputs no request holds; a request on another assembly releases them.
+        PinnedInputs? idle;
 
         internal string ExtractorHash { get; }
 
@@ -129,8 +131,31 @@ internal static partial class Program
             catch { reader.Dispose(); throw; }
         }
 
+        /// <summary>The pinned inputs of one request, which returns them by disposing them.</summary>
+        internal PinnedInputs Pin(string assemblyPath, AssemblySnapshot image,
+            IReadOnlyList<PinnedAssemblies.Source> references)
+        {
+            var kept = idle;
+            idle = null;
+            if (kept?.Serves(assemblyPath, image.Hash, references) == true)
+            {
+                kept.Pins.Activate();
+                return kept;
+            }
+            kept?.Pins.Dispose();
+            return new(assemblyPath, image, references, this);
+        }
+
+        internal void Keep(PinnedInputs inputs)
+        {
+            idle?.Pins.Dispose();
+            idle = inputs;
+        }
+
         public void Dispose()
         {
+            idle?.Pins.Dispose();
+            idle = null;
             foreach (var platform in platforms.Values) platform.Dispose();
             platforms.Clear();
         }

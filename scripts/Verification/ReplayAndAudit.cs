@@ -418,8 +418,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         string[]? InitializedTypes = null, string[]? TypeArguments = null, string[]? Imports = null,
         string[]? References = null);
 
-    // Shares assembly bytes, signature validation and platform modules, retaining fresh pinned modules per
-    // request and the extractor's final check that every assembly, symbol and profile input is unchanged.
+    // Shares assembly bytes, signature validation, platform modules and, between requests on one assembly, its
+    // pinned modules. The extractor still checks at the end that no assembly, symbol or profile input changed.
     static void ExtractBatch(string mode, string? identity, IEnumerable<GeneratedExtraction> requests,
         string? extractor = null)
     {

@@ -42,7 +42,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     [ThreadStatic]
     static PinnedAssemblies? active;
 
-    readonly PinnedAssemblies? previous;
+    PinnedAssemblies? previous;
     readonly Program.ExtractionBatch? batch;
     readonly Dictionary<AssemblyName, ModuleDefinition> modules = [];
     // One platform assembly per identity, so two references to one platform type resolve to one definition.
@@ -101,7 +101,6 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     {
         this.batch = batch;
         Signatures = new(this);
-        previous = active;
         try
         {
             snapshot.ValidateSignatures();
@@ -135,9 +134,23 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
                 AddOriginal(module, bytes);
                 references.Add((new(identity, module.Mvid, hash), Path.GetFullPath(source.Path), module));
             }
-            active = this;
+            Activate();
         }
         catch { Dispose(); throw; }
+    }
+
+    /// <summary>Makes this the pinned set of the current extraction until <see cref="Deactivate"/>.</summary>
+    internal void Activate()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        (previous, active) = (active, this);
+    }
+
+    /// <summary>Makes the set that was current before <see cref="Activate"/> current again.</summary>
+    internal void Deactivate()
+    {
+        if (active == this) active = previous;
+        previous = null;
     }
 
     ModuleDefinition Read(byte[] bytes)
@@ -469,7 +482,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     {
         if (disposed) return;
         disposed = true;
-        if (active == this) active = previous;
+        Deactivate();
         foreach (PEReader reader in readers.Values) reader.Dispose();
         foreach (var image in identityImages.Values)
             if (image.Owned) image.Reader.Dispose();

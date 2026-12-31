@@ -802,26 +802,34 @@ static void CheckPlatformBatch()
     finally { AppContext.SetData(trustedPaths, previousPaths); }
 }
 
-// Requests share modules, and an extraction rewrites operands and registers images in them. Whatever ran before
-// it in the batch, a request must write the files, or give the rejection, that it gives alone.
+// Requests share modules, whose operands an extraction rewrites. Whatever ran before it in the batch, a request
+// must write the files, or give the rejection, that it gives alone.
 static void CheckBatchIsolation()
 {
-    var assembly = At("Examples/Assembly/bin/Examples.dll");
-    var output = At("artifacts/Identities/BatchIsolation");
-    (string Entry, string Profile)[] accepted =
+    var directory = At("artifacts/Identities/BatchIsolation");
+    var output = Path.Combine(directory, "Output");
+    var examples = At("Examples/Assembly/bin/Examples.dll");
+    var copy = Path.Combine(directory, "Examples.dll");
+    Directory.CreateDirectory(directory);
+    foreach (var extension in new[] { ".dll", ".pdb" })
+        File.Copy(Path.ChangeExtension(examples, extension), Path.ChangeExtension(copy, extension), overwrite: true);
+    (string Assembly, string Entry, string Profile)[] accepted =
     [
-        ("GenericMethods::Repeated(ulong)", "scalar"), ("GenericMethods::Repeated(ulong)", "arm64-advsimd"),
-        ("GenericLayouts::Nested(uint,uint)", "x64-v3"), ("GenericLayouts::Nested(uint,uint)", "scalar"),
-        ("Capabilities::Flags()", "scalar"), ("Capabilities::Flags()", "x64-v3")
+        (examples, "GenericMethods::Repeated(ulong)", "scalar"),
+        (examples, "GenericMethods::Repeated(ulong)", "arm64-advsimd"),
+        (examples, "GenericLayouts::Nested(uint,uint)", "x64-v3"),
+        (examples, "GenericLayouts::Nested(uint,uint)", "scalar"),
+        (examples, "Capabilities::Flags()", "scalar"), (examples, "Capabilities::Flags()", "x64-v3")
     ];
-    (string Entry, string Profile) rejected = ("Arithmetic::Unsupported(int)", "scalar");
+    // Its diagnostic spells the generic call as compiled, so an operand left rewritten changes the message.
+    var rejected = (Assembly: examples, Entry: "GenericMethods::RejectRecursion(int)", Profile: "scalar");
 
-    string Outcome((string Entry, string Profile) request, Extractor.ExtractionBatch? batch)
+    string Outcome((string Assembly, string Entry, string Profile) request, Extractor.ExtractionBatch? batch)
     {
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
         try
         {
-            Extractor.RunQuietly(["extract", assembly, request.Entry, output, request.Profile], batch);
+            Extractor.RunQuietly(["extract", request.Assembly, request.Entry, output, request.Profile], batch);
         }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException)
         {
@@ -831,13 +839,15 @@ static void CheckBatchIsolation()
             Path.GetFileName(path) + " " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))));
     }
 
-    var alone = accepted.Append(rejected).ToDictionary(request => request, request => Outcome(request, null));
-    if (alone.Count(pair => pair.Value.StartsWith("rejected: ", StringComparison.Ordinal)) != 1 ||
-        !alone[rejected].StartsWith("rejected: ", StringComparison.Ordinal))
-        throw new InvalidOperationException("Batch isolation needs accepted requests around one rejected request");
     var interleaved = accepted.SelectMany(request => new[] { request, rejected, request }).ToArray();
-    foreach (var order in new[] { accepted, [.. Enumerable.Reverse(accepted)], interleaved,
-        [.. Enumerable.Reverse(interleaved)] })
+    // Each change of assembly disposes the pins that first read the shared platform modules.
+    var alternating = accepted.SelectMany(request => new[] { request, request with { Assembly = copy } }).ToArray();
+    var alone = interleaved.Concat(alternating).Distinct().ToDictionary(request => request,
+        request => Outcome(request, null));
+    if (alone.Any(pair => pair.Value.StartsWith("rejected: ", StringComparison.Ordinal) != (pair.Key == rejected)))
+        throw new InvalidOperationException("Batch isolation needs accepted requests around one rejected request");
+    foreach (var order in new[] { accepted, interleaved, alternating }
+        .SelectMany(order => new[] { order, [.. Enumerable.Reverse(order)] }))
     {
         using var batch = new Extractor.ExtractionBatch();
         foreach (var request in order)
@@ -846,7 +856,8 @@ static void CheckBatchIsolation()
                     $"An earlier request of the batch changed {request.Entry} under {request.Profile}");
         batch.RequireUnchanged();
     }
-    Console.WriteLine("PASS batch requests match extraction alone, in either order and around a rejected request");
+    Console.WriteLine("PASS batch requests match extraction alone, in either order, around a rejected request " +
+        "and across two assemblies");
 }
 
 static void CheckHeapBounds()

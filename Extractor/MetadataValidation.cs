@@ -651,7 +651,7 @@ internal static class MetadataValidation
     internal static MethodDefinition[] Validate(ModuleDefinition module, string assemblyIdentity, string entrySignature, FeatureProfile profile,
         IReadOnlyCollection<string>? initializedTypes = null, List<Blocked>? blocked = null, ImportResolution? imports = null,
         string[]? typeArguments = null, Func<TypeReference, bool>? importedByref = null,
-        List<(Instruction Instruction, object Operand)>? rewrites = null, ResolvedCallSites? callSites = null,
+        OperandRewrites? rewrites = null, ResolvedCallSites? callSites = null,
         List<InitializationAssumption>? assumptions = null)
     {
         profile.Validate();
@@ -983,8 +983,8 @@ internal static class MetadataValidation
                         (!specialized.IsConstructor || !specialized.HasThis ||
                          !IsAggregate(MethodSpecialization.DeclaringType(specialized), module)))
                         throw Call("Unsupported generic newobj constructor", reference, method, instruction);
-                    rewrites?.Add((instruction, instruction.Operand));
-                    instruction.Operand = specialized;
+                    if (rewrites is null) instruction.Operand = specialized;
+                    else rewrites.Replace(instruction, specialized);
                     callSites?.Add(instruction, specialized);
                     Enter(specialized, reference, instruction);
                     return;
