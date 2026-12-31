@@ -1157,14 +1157,6 @@ partial class Program
             static bool RetainScopedAudit(string? error) => error is null || error.StartsWith(
                 "Theorem dependency is outside its request's import closure:", StringComparison.Ordinal);
             RequireDeepStable();
-            string ReceiptDirectory(int i) => Path.Combine(session, "certified-result-" + i);
-            StatementView? ViewConsumerStatement(int i) => ViewStatement(ReceiptDirectory(i), ProofModule(i) + ".olean",
-                leanPath, File.ReadAllText(Path.Combine(session, requestModules[i] + ".lean")), requests[i].Theorem);
-            // The display of a single request runs beside replay and audit; it feeds no check.
-            var displaysBesideChecks = viewsStatement && deep is null && members.Length == 1;
-            if (displaysBesideChecks) Directory.CreateDirectory(ReceiptDirectory(proceeding[0]));
-            using var display = displaysBesideChecks
-                ? new RunningDisplay(() => ViewConsumerStatement(members[0])) : null;
             if (replayTargets.Length > 0 && fullImportAudit is null &&
                 (members.Length == 1 || completeConsumerReplay) &&
                 proceeding.All(index => (requests[index].ExportAudit is null || members.Length == 1) &&
@@ -1323,8 +1315,6 @@ partial class Program
             extractionAudit += certificateText;
             proceeding = Pending(proceeding);
             if (proceeding.Length == 0) return;
-            // Code run by the display may have changed what the guards below read.
-            display?.WaitForExit();
             Recheck(proceeding);
             proceeding = Pending(proceeding);
             if (proceeding.Length == 0) return;
@@ -1421,12 +1411,14 @@ partial class Program
                 finally { if (collected is not null && Directory.Exists(collected)) Directory.Delete(collected, true); }
             }
             if (deep is null) PublishSupport();
-            // The receipt caches the proof's messages and statement display with the result.
+            // Read from the audited proof module after every check above; the receipt caches it with the result.
             void ShowConsumerProof(int i, string receipt)
             {
                 File.WriteAllText(Path.Combine(receipt, ProofMessagesFile),
                     JsonSerializer.Serialize(outcomes[i].Messages));
-                if (viewsStatement) outcomes[i].Statement = display is null ? ViewConsumerStatement(i) : display.Result;
+                if (viewsStatement)
+                    outcomes[i].Statement = ViewStatement(receipt, ProofModule(i) + ".olean", leanPath,
+                        File.ReadAllText(Path.Combine(session, requestModules[i] + ".lean")), requests[i].Theorem);
             }
             foreach (var i in proceeding)
             {
@@ -1456,7 +1448,7 @@ partial class Program
                     statementIdentity: requests[i].Statement is null ? null : Identity(audits[i].Proof),
                     refutation: audits[i].Refutation, assumedContracts: AssumedContractsOrNull(extraction),
                     localContractDigests: baseUnchanged ? LocalContractDigests(extractions[i], checkedClosures) : null);
-                var receipt = ReceiptDirectory(i);
+                var receipt = Path.Combine(session, "certified-result-" + i);
                 Directory.CreateDirectory(receipt);
                 File.WriteAllText(Path.Combine(receipt, "report.json"), JsonSerializer.Serialize(report, Json));
                 ShowConsumerProof(i, receipt);

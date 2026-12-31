@@ -1020,9 +1020,7 @@ Kernel replay and the theorem audit run the pinned toolchain's `leanchecker` and
 `leancil-audit` directly, with the `LEAN_PATH` that `lake env` resolves after the build and
 `LEAN_SYSROOT` set to that toolchain. The audit reads
 the replayed oleans and elaborates no consumer source. The resolved import paths are compared
-with those resolved before the build. For a single request the statement printed by `verify` is
-produced beside replay and the audit, in its own Lean process, which ends before the inputs,
-sources and compiled artifacts are compared again.
+with those resolved before the build.
 
 ## Batch verification
 

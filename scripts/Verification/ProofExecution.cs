@@ -189,27 +189,6 @@ partial class Program
     static string LeanString(string value) => Nethermind.LeanCIL.IdentityText.Quote(value);
 
     /// <summary>
-    /// A statement display running beside other checks. Its process runs code of the proof's imports, so it must
-    /// have exited before the guards that follow those checks and before its files are deleted.
-    /// </summary>
-    sealed class RunningDisplay(Func<StatementView?> view) : IDisposable
-    {
-        readonly Task<StatementView?> viewing = Task.Run(view);
-
-        /// <summary>The printed statement, or the exception that ended the display.</summary>
-        public StatementView? Result => viewing.GetAwaiter().GetResult();
-
-        /// <summary>Returns once the display's process has exited, also when the display failed.</summary>
-        public void WaitForExit()
-        {
-            try { viewing.Wait(); }
-            catch (AggregateException) { }
-        }
-
-        public void Dispose() => WaitForExit();
-    }
-
-    /// <summary>
     /// Prints `theorem` from the checked proof module `olean` with only its imports' notation, writing the
     /// view to `directory`: the proof's own declarations are added without its extensions, so proof code
     /// cannot change the text. Display only; returns null when Lean cannot print it.
@@ -1083,8 +1062,8 @@ partial class Program
             var statementView = Path.Combine(fresh, StatementViewFile);
             var statementCached = proofRestored && File.Exists(statementView);
             var proofOlean = Path.Combine(fresh, "Proof.olean");
-            using var display = viewsStatement && !statementCached
-                ? new RunningDisplay(() => ViewStatement(fresh, proofOlean, leanPath, proofSource, theorem)) : null;
+            var viewing = viewsStatement && !statementCached
+                ? Task.Run(() => ViewStatement(fresh, proofOlean, leanPath, proofSource, theorem)) : null;
             StatementView? viewed;
             try
             {
@@ -1158,8 +1137,13 @@ partial class Program
                 RequireStagedProofSources();
                 audited ??= AuditOleans(leanPath, auditModules, proofAudits, ImportPremise(extraction));
             }
-            finally { display?.WaitForExit(); }
-            viewed = display?.Result;
+            finally
+            {
+                // The display process must exit before the artifact guard below and before its files are deleted.
+                try { viewing?.Wait(); }
+                catch (AggregateException) { }
+            }
+            viewed = viewing?.GetAwaiter().GetResult();
             RequireStagedProofSources();
             if (!Same(built, OleanHashes(fresh, session)))
                 throw new InvalidOperationException("Compiled artifacts changed during verification");

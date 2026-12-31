@@ -149,17 +149,10 @@ replay follows the pinned Lean checker, including private parts, and uses separa
 environments. The driver binds compiled inputs, replayed files and audited files with identity and
 stability checks. Certified modules can be exempt only under their authenticated closure policy.
 
-The statement display of `verify` runs in a Lean process that imports the proof's modules and so
-executes their initializers, as compiling the proof does. No check reads its output. For a single
-request it runs beside replay and the audit and ends before the final comparison of inputs, sources
-and compiled artifacts, which rejects any change it left. Under `--proof-root` with `--deep-checks`
-it runs after the audit, and that comparison is repeated once it has ended.
-
 Hashes do not contain a malicious build that leaves a process running or replaces tools between
-checks, nor an initializer that changes a file and restores it while the audit runs. Untrusted source
-needs a disposable container/account, restricted writable state and process-tree termination before
-verification continues. Nothing that build could modify may be trusted afterwards. Printed theorem
-text also needs care: notation is disabled, but numeral instances can affect interpretation; exact
-statements are guaranteed only where structural audit explicitly checks the expected type. A type
-whose builtin notation, such as `-1`, `/` or `bif`, has no formatter without imported attributes is
-printed as the raw expression instead.
+checks. Untrusted source needs a disposable container/account, restricted writable state and
+process-tree termination before verification continues. Nothing that build could modify may be
+trusted afterwards. Printed theorem text also needs care: notation is disabled, but numeral
+instances can affect interpretation; exact statements are guaranteed only where structural audit
+explicitly checks the expected type. A type whose builtin notation, such as `-1`, `/` or `bif`,
+has no formatter without imported attributes is printed as the raw expression instead.
