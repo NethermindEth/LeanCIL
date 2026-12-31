@@ -373,12 +373,25 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// import, and in a generated outline those can be a name from the assembly. Each module is one Lean identifier, so
     /// writing it into another header adds nothing else.</remarks>
     static IEnumerable<string> SourceImports(string source) => HeaderPart.Matches(WithoutComments(source))
-        .Select(part => part.Groups["module"]).Where(module => module.Success).Select(module => module.Value);
+        .Select(part => part.Groups["module"]).Where(module => module.Success)
+        .Select(module => QuotedComponent.Replace(module.Value, Unquoted));
 
-    // Lean ends a plain component at any ASCII character that is no letter, digit, `_`, `'`, `!` or `?`.
-    const string ModuleComponent = @"(?:«[^»]*»|[A-Za-z0-9_'!?\u0080-\uFFFF-[\s«»]]+)";
+    // Lean gives `CIL` and `«CIL»` one name, so callers can compare names as text.
+    static string Unquoted(Match component) => component.Groups["name"].Value is var name &&
+        Nethermind.LeanCIL.IdentityText.Identifier(name) == name ? name : component.Value;
 
-    [GeneratedRegex(@"\G\s*(?:(?:module|prelude)(?!\S)|(?:(?:public|meta)\s+)*import\b\s*(?:all\b\s*)?" +
+    [GeneratedRegex("«(?<name>[^»]*)»")]
+    private static partial Regex QuotedComponent { get; }
+
+    // The characters of Lean's `isIdFirst` and those `isIdRest` adds, but for the letters beyond 16 bits.
+    const string NameStart = @"A-Za-z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u017F\u0391-\u039F\u03A1\u03A2\u03A4-\u03A9" +
+        @"\u03B1-\u03BA\u03BC-\u03FB\u1F00-\u1FFE\u2100-\u214F";
+    const string NameRest = @"0-9'!?\u1D62-\u1D6A\u2080-\u2089\u2090-\u209C\u2C7C";
+    const string WideLetter = @"\uD835[\uDC9C-\uDD9F]";
+    const string ModuleComponent = "(?:«[^»]*»|(?:[" + NameStart + "]|" + WideLetter + ")(?:[" + NameStart + NameRest +
+        "]|" + WideLetter + ")*)";
+
+    [GeneratedRegex(@"\G\s*(?:(?:module|prelude)(?!\S)|(?:(?:public|meta)\s+)*import(?=[\s«])\s*(?:all(?=[\s«])\s*)?" +
         "(?<module>" + ModuleComponent + @"(?:\." + ModuleComponent + ")*))")]
     private static partial Regex HeaderPart { get; }
 

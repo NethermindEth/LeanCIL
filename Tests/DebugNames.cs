@@ -30,8 +30,9 @@ string[] header = [.. SourceImports("/- first -/ module\nprelude import A /- c -
 if (!header.SequenceEqual(["A", "B.\u00ABc d\u00BB", "C", "D"]))
     throw new InvalidOperationException("Wrong header imports: " + string.Join(", ", header));
 // A quoted name can hold comment marks, and a command can follow a module's name without a space.
-header = [.. SourceImports("import\u00ABa--b\u00BB\nimport \u00ABc/-d\u00BB.E\nimport F#eval 0\nimport G")];
-if (!header.SequenceEqual(["\u00ABa--b\u00BB", "\u00ABc/-d\u00BB.E", "F"]))
+header = [.. SourceImports("import\u00ABa--b\u00BB\nimport \u00ABc/-d\u00BB.\u00ABE\u00BB\n" +
+    "import all'\nimport F#eval 0\nimport G")];
+if (!header.SequenceEqual(["\u00ABa--b\u00BB", "\u00ABc/-d\u00BB.E", "all'", "F"]))
     throw new InvalidOperationException("Wrong bounds of an imported name: " + string.Join(", ", header));
 
 string Source(string inserted) => string.Join("\n",
