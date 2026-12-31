@@ -543,9 +543,13 @@ internal static partial class ProofOutline
                 .Any(pc => body.Method.CallAt(pc) is { Kind: CallKind.Static }) &&
             ObjectStraightLine(extraction, spec, body, lean, stubsOnly: true) is { } composed)
             return composed;
-        Header(lean, spec, paths is null ? ["CIL.Verification", "CIL.Safety.SymbolicExecution"]
-                : ["CIL.Verification", "CIL.Safety.SymbolicExecution", "CIL.Safety.LoopObligations"],
-            steppable || split || paths is not null ? "`postcondition`" : null);
+        string[] imports = ["CIL.Verification", "CIL.Safety.SymbolicExecution"];
+        if (paths is not null) imports = [.. imports, "CIL.Safety.LoopObligations"];
+        // The statement gives the elements of a span or array the body only reads.
+        if (spec.Parameters.Any(parameter => !parameter.Writable &&
+            parameter.Shape is ParameterShape.Span or ParameterShape.WordArray))
+            imports = [.. imports, "CIL.Safety.SpanContents"];
+        Header(lean, spec, imports, steppable || split || paths is not null ? "`postcondition`" : null);
         spec.Placeholders(lean);
         spec.Statement(lean);
         if (steppable) SteppedRun(lean, spec, "  ", "", "Postcondition of the returned value");
