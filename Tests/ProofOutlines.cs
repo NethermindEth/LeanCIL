@@ -722,7 +722,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Postcondition (value result : W32) : Prop := sorry",
             "def Postcondition (value result : W32) : Prop :=\n" +
             "  result = if 0 < value.toInt then value + value else value"),
-        ("    sorry -- `boostContract.pre` at the call at OutlineHelpers.cs:129, from `assumed`", "    trivial"),
+        ("    sorry -- `boostContract.pre` at the call at OutlineHelpers.cs:133, from `assumed`", "    trivial"),
         (helperHole, "  exact post1.2")]),
     ("HelperBranchStore", [
         ("Gauge.Level.Owned memory gauge ∧ sorry", "Gauge.Level.Owned memory gauge ∧ True"),
@@ -744,7 +744,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
           (if value.toInt ≤ 0 then final = initial.enterActivation.enterActivation
             else Gauge.Level.Holds final gauge value) ∧ result = value
         """),
-        ("    sorry -- `recordContract.pre` at the call at OutlineHelpers.cs:138, from `assumed`", "    trivial"),
+        ("    sorry -- `recordContract.pre` at the call at OutlineHelpers.cs:142, from `assumed`", "    trivial"),
         (helperHole, "  exact post1")]),
     // Each `pre` names the activation count of the memory its call runs in, which the caller proves from the
     // empty memory it enters and from the first helper's `post`.
