@@ -91,8 +91,11 @@ internal static partial class ProofOutline
     [GeneratedRegex(Unquoted + @"(?<![`\w])sorry(?![`\w])")]
     private static partial Regex SorryToken { get; }
 
-    [GeneratedRegex(Unquoted + "-- " + NotOutlined)]
-    private static partial Regex UnoutlinedPath { get; }
+    // Strings, quoted names and comments hold metadata and PDB names, which can spell a hole.
+    [GeneratedRegex("""
+        "(?:[^"\\]|\\.)*"|«[^»]*»|/-.*?-/|--[^\n]*
+        """, RegexOptions.Singleline)]
+    private static partial Regex Inert { get; }
 
     /// <summary>The words no binder of an outline can be: Lean's keywords and the names the outline declares or
     /// introduces itself.</summary>
@@ -169,9 +172,8 @@ internal static partial class ProofOutline
                 string.Join(", ", loops.Select(loop => Location(method, loop.Latch))) + ", one inside another; " +
                 "new-proof chains loops in sequence only");
         source = $"import {module}\n" + source;
-        var holes = SorryToken.Count(source);
-        var paths = UnoutlinedPath.Count(source);
-        return new(method.FullName, source, holes - paths, paths);
+        var holes = SorryToken.Count(Inert.Replace(source, " "));
+        return new(method.FullName, source, holes - lean.Unoutlined, lean.Unoutlined);
     }
 
     /// <summary>`parameters` with the array a loop stores into, by index or through a writable span over it,
@@ -1084,9 +1086,13 @@ internal static partial class ProofOutline
 
         void Marked(string indent, string encoded) => Words(indent + "-- ", indent + "-- ", encoded);
 
+        /// <summary>The holes written so far that stand for a path the outline could not step.</summary>
+        internal int Unoutlined { get; private set; }
+
         /// <summary>`code` with a trailing `--` note, or the note on comment lines above it when long.</summary>
         internal void Noted(string indent, string code, string note)
         {
+            if (note.StartsWith(NotOutlined, StringComparison.Ordinal)) Unoutlined++;
             var encoded = IdentityText.Comment(note);
             if ((indent + code + " -- " + encoded).Length <= Limit) Line(indent + code + " -- " + encoded);
             else

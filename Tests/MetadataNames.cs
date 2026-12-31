@@ -328,6 +328,22 @@ var changed = worded.AsParallel().AsOrdered().Select((item, index) =>
 if (changed.Length == 0)
     Console.WriteLine($"PASS {worded.Length} field names holding words and breaks of the generator's own");
 
+// A helper and a source file can have the names of holes, also where a comment wraps before the file's name.
+var plainly = Generate("PlainHoles", module => Method(module, "Loops", "CountCalls"));
+var named = Generate("NamedHoles", module =>
+{
+    var entry = Method(module, "Loops", "CountCalls");
+    Method(module, "Loops", "Decrement").Name = "sorry";
+    foreach (var document in entry.DebugInformation.SequencePoints.Select(point => point.Document).Distinct())
+        document.Url = new string('x', 94) + " not outlined: sorry.cs";
+    return entry;
+});
+var miscounted = plainly.Failure ?? named.Failure ??
+    (!named.Outline.Contains("\n-- not outlined: sorry.cs", StringComparison.Ordinal)
+        ? "No comment line starts like a path that is not outlined:\n" + named.Outline
+    : named.Holes != plainly.Holes ? $"Names count as holes:\n{plainly.Holes}\n{named.Holes}" : null);
+if (miscounted is null) Console.WriteLine("PASS names that spell a hole are not counted as one");
+
 // A source without its comments and spacing, which a longer name moves.
 static string Code(string source) => Spacing.Replace(LeanComment.Replace(source, ""), "");
 
@@ -362,7 +378,7 @@ var unlisted = !tokens.Contains("theorem") ? "Lean lists no token `theorem`"
 if (unlisted is null)
     Console.WriteLine($"PASS {tokens.Length} tokens shaped like identifiers are written in guillemets");
 
-string?[] problems = [.. failures, .. collisions, .. refused, .. wrapped, .. changed, unread, unlisted];
+string?[] problems = [.. failures, .. collisions, .. refused, .. wrapped, .. changed, miscounted, unread, unlisted];
 if (problems.Any(problem => problem is not null))
     throw new InvalidOperationException(string.Join("\n", problems.Where(problem => problem is not null)));
 
