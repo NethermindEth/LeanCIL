@@ -64,6 +64,10 @@ internal static partial class Program
 
         internal string ExtractorHash { get; }
 
+        /// <summary>The runtime's trusted platform assemblies by simple name, listed once per batch.</summary>
+        internal IReadOnlyDictionary<MetadataName, string> PlatformPaths { get; } =
+            PinnedAssemblies.TrustedPlatformPaths();
+
         // Blocker reports load symbols separately so they can report even an unreadable PDB.
         internal ExtractionBatch(bool preloadSymbols = true)
         {

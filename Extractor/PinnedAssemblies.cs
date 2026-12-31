@@ -48,7 +48,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     // One platform assembly per identity, so two references to one platform type resolve to one definition.
     readonly Dictionary<AssemblyName, AssemblyDefinition> platformAssemblies = [];
     readonly Dictionary<MetadataName, AssemblyDefinition> platformByName = [];
-    readonly Dictionary<MetadataName, string> platformPaths = PlatformPaths();
+    readonly IReadOnlyDictionary<MetadataName, string> platformPaths;
     readonly Dictionary<AssemblyNameReference, IdentityRow> identityRows = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<MetadataImage, Dictionary<uint, IdentityRow>> rowsByImage = [];
     sealed record Registration(AssemblyNameReference[] Names, StructuralSignatures.Primitive[] Primitives);
@@ -100,6 +100,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
         Program.ExtractionBatch? batch)
     {
         this.batch = batch;
+        platformPaths = batch?.PlatformPaths ?? TrustedPlatformPaths();
         Signatures = new(this);
         try
         {
@@ -402,7 +403,8 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
             throw new InvalidDataException("Trusted platform assembly identity mismatch: " + requested.ToDisplay());
     }
 
-    static Dictionary<MetadataName, string> PlatformPaths()
+    /// <summary>The runtime's trusted platform assemblies by simple name.</summary>
+    internal static IReadOnlyDictionary<MetadataName, string> TrustedPlatformPaths()
     {
         var paths = new Dictionary<MetadataName, string>();
         if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not string trusted) return paths;
