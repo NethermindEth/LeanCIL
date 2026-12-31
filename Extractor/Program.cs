@@ -425,6 +425,7 @@ internal static partial class Program
                         (reference.Module, reference.Path, reference.Pin.Sha256))]);
             if (assumedContracts is not null) imports.Assume(assumedContracts);
             using var enumMetadata = EnumTypes.BeginScope();
+            using var staticValueScope = StaticValues.BeginScope();
             stage = "metadata and CIL validation";
             var callSites = new ResolvedCallSites();
             List<InitializationAssumption> ownInitialization = [];
