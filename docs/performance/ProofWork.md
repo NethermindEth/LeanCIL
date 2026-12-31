@@ -55,9 +55,9 @@ Close impossible operand cases before inspecting the next operand. A padding pro
 the dispatcher-tail theorem as soon as the first operand is invalid. When a bind succeeds,
 extract its result so the remaining proof only covers the successful branch.
 
-In `step_observers`, unfold `observerCount` with `dsimp`. The hypotheses produced by
-`observer_ok` and `observer_thrown` already describe the result, so only the goal needs the
-observer guard simplified.
+In `step_observers`, `observer_ok` and `observer_thrown` already say that the observer check of
+the given step is false. Close the check in the goal with `observer_if_false` instead of unfolding
+`observerCount`.
 
 Use a memory instruction's dispatch equation to rewrite its step directly. In
 `instructionResult`, rewrite the outer guard and try the write correspondence first. Trying the
