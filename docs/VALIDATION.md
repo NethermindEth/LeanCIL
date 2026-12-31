@@ -117,7 +117,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | Suite | Checks |
 | --- | --- |
 | `core` | example proofs and their rejections, the shared Lean test libraries and public proof surface, decoded methods, method selectors, metadata restrictions, certificate schema and feature profiles |
-| `core-replay` | library, extraction and verification caches, summary calls, batched extraction, joint kernel replay, allocation imports, initialized types, decoded opcodes, index and local scaling |
+| `core-replay` | library, extraction and verification caches, summary calls, batched extraction, joint kernel replay, allocation imports, initialized types, decoded opcodes, index and local scaling, hostile metadata names |
 | `core-packages` | consumer packages and support candidates, binding catalogs and certified integer binding families, proof measurement imports, gate plans and required results |
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |

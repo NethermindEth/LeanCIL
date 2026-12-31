@@ -183,12 +183,11 @@ internal static partial class ProofOutline
             if (field.Stored) field.Owned = names.Claim(receiver + Capitalized(field.Name) + "Owned", "fieldOwned");
         }
         lean.Quiet();
-        lean.Line("/-- Replace with what callers must guarantee about the arguments, or `True`. -/");
+        lean.Doc("Replace with what callers must guarantee about the arguments, or `True`.");
         lean.Wrapped("def Precondition", Grouped(binders.Append(("initial", "Memory"))), ": Prop := sorry");
         lean.Line();
         lean.Quiet();
-        lean.Line($"/-- Replace with what `{spec.Method.Name}` guarantees about its result and the caller's " +
-            "memory. -/");
+        lean.Doc($"Replace with what `{spec.Method.Name}` guarantees about its result and the caller's memory.");
         var post = binders.Concat([("initial", "Memory"), ("final", "Memory")]);
         if (spec.Result is not null) post = post.Append(("result", spec.Result.Lean));
         lean.Wrapped("def Postcondition", Grouped(post), ": Prop := sorry");
@@ -230,8 +229,9 @@ internal static partial class ProofOutline
         lean.Line($"  rintro args initial ⟨rfl, wellFormed, {string.Join(", ", facts)}, assumed⟩");
         if (!stepped)
         {
-            lean.Line("  -- Step the body with `cil_checked_steps [facts]`, giving each field access its `add` and");
-            lean.Line("  -- `loadValue` facts and the store its `write`.");
+            lean.Comment("  ",
+                "Step the body with `cil_checked_steps [facts]`, giving each field access its `add` and");
+            lean.Comment("  ", "`loadValue` facts and the store its `write`.");
             lean.Noted("  ", "sorry", $"{NotOutlined}the body meets {walk.Stopped}; prove its run and Postcondition");
             Footer(lean);
             return lean.ToString();

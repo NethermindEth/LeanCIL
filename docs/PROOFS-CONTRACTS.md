@@ -974,6 +974,12 @@ the class and the model offset the extractor validated. Each descriptor has a th
 field slot. Methods with named instruction and operand-shape equations use those proofs to check
 the descriptor's owner, offset and width or element. A field name serves as a label.
 
+A class or field name that is no plain Lean identifier, such as `<>c__DisplayClass1_0`, or that is a
+keyword of Lean or of the CIL library, such as `prefix`, is written between guillemets. Inside them
+a guillemet, a line break and any other invisible character are written as their codes, such as
+`\u000A`, and a backslash is doubled, so distinct names stay distinct and no name in the assembly's
+metadata ends its identifier.
+
 `CIL.Safety.ObjectFields` gives each descriptor its predicates and lemmas:
 
 | Name | Meaning |

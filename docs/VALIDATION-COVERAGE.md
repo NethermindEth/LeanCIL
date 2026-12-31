@@ -873,6 +873,20 @@ The outline suites check `new-proof` outlines:
   without it fails naming null.
 - Mutations to arithmetic, indexes, element types and loop progress are rejected.
 
+In the `core-replay` suite, `Tests/MetadataNames.cs` gives types, fields, methods, parameters and
+PDB source files of the examples names that hold a line break, a comment delimiter or a closing
+guillemet followed by a Lean command. The extraction and the outline of one method per outline shape
+must elaborate with no output beyond axioms and open holes. Fields whose names differ only in how
+they spell an escape, or not at all, must keep distinct descriptors. The same must elaborate:
+
+- fields, parameters and locals named by keywords, also in an object, word or span callee;
+- a field named like the offset-based name of another field's facts;
+- a field whose name holds words, spaces, commas and comment marks the generator acts on elsewhere.
+  The outline must equal that of the unrenamed method except for the field's name.
+
+The identifiers in Lean's token table, with the library modules the generated files import, must all
+be in the extractor's keyword list.
+
 The addition theorem proves modular arithmetic correctness for arbitrary 64-bit inputs in the
 checked execution model. The unsigned-short theorem proves reduction modulo 65,536 for arbitrary
 32-bit inputs. The invalid-access and expired-reference theorems classify faults and rule out

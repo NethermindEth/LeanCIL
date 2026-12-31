@@ -112,7 +112,7 @@ internal static partial class ProofOutline
             lean.Line("    cil_contract_steps [loadedAgain]");
         }
         spec.Postcondition(lean, "    ", $"Postcondition of `{array.ElementsName}[{index.Name}.toNat]`");
-        lean.Line($"  · -- `{array.Name}[{index.Name}]` throws outside the array, which the precondition must " +
+        lean.Noted("  ", "·", $"`{array.Name}[{index.Name}]` throws outside the array, which the precondition must " +
             "rule out");
         lean.Line("    exfalso");
         lean.Noted("    ", "sorry", $"Precondition excludes an index outside `{array.Name}`");

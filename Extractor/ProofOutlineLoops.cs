@@ -441,7 +441,8 @@ internal static partial class ProofOutline
                 CalleeContract(lean, read, name);
                 return;
             }
-            var single = inputs.Length == 1 ? Variable(declared[0].Name) : "input";
+            var variables = Variables(declared.Select(parameter => parameter.Name));
+            var single = inputs.Length == 1 ? variables[0] : "input";
             string Input(int position) => inputs.Length == 1 ? single : Projection("input", position, inputs.Length);
             var inputType = inputs.Length == 0 ? "Unit" : Product(inputs.Select(input => input.Type));
             var outputType = output is { } width ? WordType(width) : "Unit";
@@ -449,19 +450,19 @@ internal static partial class ProofOutline
             var spanStore = SpanStores(extraction, index);
             if (store is not null)
             {
-                lean.Line($"/-- `{callee.Name}` stores its argument through its reference, given write authority over");
-                lean.Line("    the element, and touches nothing else: the contract its body meets. -/");
+                lean.Doc($"`{callee.Name}` stores its argument through its reference, given write authority over",
+                    "the element, and touches nothing else: the contract its body meets.");
             }
             else if (spanStore is not null)
             {
-                lean.Line($"/-- `{callee.Name}` stores its argument into the first element of a nonempty");
-                lean.Line("    writable span, and touches nothing outside the span's bytes: the contract its body");
-                lean.Line("    meets. -/");
+                lean.Doc($"`{callee.Name}` stores its argument into the first element of a nonempty",
+                    "writable span, and touches nothing outside the span's bytes: the contract its body",
+                    "meets.");
             }
             else
             {
-                lean.Line($"/-- `{callee.Name}` at its calls from the loop: replace `pre` and `post`, and widen");
-                lean.Line("    `footprint` if it changes more of the caller's memory. -/");
+                lean.Doc($"`{callee.Name}` at its calls from the loop: replace `pre` and `post`, and widen",
+                    "`footprint` if it changes more of the caller's memory.");
             }
             lean.Line($"def {name}Contract : MethodContract {inputType} {outputType} where");
             var arguments = string.Join(", ", inputs.Select((input, position) =>
@@ -507,16 +508,15 @@ internal static partial class ProofOutline
             {
                 0 => "-",
                 1 => single,
-                _ => "⟨" + string.Join(", ", declared.Select(parameter => Variable(parameter.Name))) + "⟩"
+                _ => "⟨" + string.Join(", ", variables) + "⟩"
             };
-            lean.Line($"/-- `{callee.Name}` meets its contract; the loop proof uses only the contract. -/");
+            lean.Doc($"`{callee.Name}` meets its contract; the loop proof uses only the contract.");
             lean.Line($"theorem {name}_holds : {name}Contract.Holds Extracted.program {name} := by");
             if (steppable || Branches(extraction, index))
-                WordCalleeProof(lean, extraction, index, name, pattern,
-                    declared.Select(parameter => Variable(parameter.Name)).ToArray(), kept: false);
+                WordCalleeProof(lean, extraction, index, name, pattern, variables, kept: false);
             else if (store is { } body)
             {
-                var value = Variable(declared[body.Value].Name);
+                var value = variables[body.Value];
                 lean.Line($"  rintro {pattern} memory writable");
                 lean.Line($"  dsimp only [{name}Contract] at writable");
                 lean.Line($"  obtain ⟨after, wrote, formed, confined, filled⟩ := writable.enterActivation.write_one {value}");
@@ -526,7 +526,7 @@ internal static partial class ProofOutline
                 lean.Line($"  cil_checked_steps [{body.Lemma} wrote, formed]");
             }
             else if (spanStore is { } spanBody)
-                SpanStoreContract(lean, index, name, pattern, Variable(declared[1].Name), spanBody.Lemma);
+                SpanStoreContract(lean, index, name, pattern, variables[1], spanBody.Lemma);
             else
             {
                 var reason = inputs.Any(input => input.Reference) ? "it writes through a reference"
@@ -694,7 +694,7 @@ internal static partial class ProofOutline
                 }
                 else if (op is Code.Throw)
                 {
-                    lean.Comment($"{indent}-- ", $"{indent}-- ", $"`{callee.Name}` throws at " +
+                    lean.Comment(indent, $"`{callee.Name}` throws at " +
                         $"{ProofOutline.Location(callee, pc)}{Where()}, which its precondition must rule out");
                     lean.Line($"{indent}exfalso");
                     lean.Line($"{indent}cil_loop_obligation [{name}Contract]");
@@ -719,7 +719,7 @@ internal static partial class ProofOutline
                     {
                         var next = holds == takenWhenTrue ? taken : pc + 1;
                         var text = holds ? $"`{condition}`" : $"not `{condition}`";
-                        lean.Line($"{indent}· -- {text}");
+                        lean.Noted(indent, "·", text);
                         BranchedCallee(lean, extraction, index, name, arguments, next, [.. rest],
                             [.. facts, (fact, text)], indent + "  ", ref sides, kept);
                     }
@@ -729,8 +729,13 @@ internal static partial class ProofOutline
             }
         }
 
-        static string Variable(string name) =>
-            VariableName.IsMatch(name) && !Reserved.Contains(name) ? name : "argument";
+        /// <summary>A distinct binder for each parameter of a callee, its own name where Lean allows it.</summary>
+        static string[] Variables(IEnumerable<string> parameters)
+        {
+            var names = new Names();
+            return [.. parameters.Select(parameter => names.Distinct(
+                VariableName.IsMatch(parameter) && !Reserved.Contains(parameter) ? parameter : "argument"))];
+        }
 
         IEnumerable<(string Name, string Type)> EntryBinders =>
             (spec.Symbolic ? new[] { ("memory", "Memory") } : [])
@@ -854,7 +859,7 @@ internal static partial class ProofOutline
                 .Concat(Writes ? [$"(written : {Footprint})"] : [])
                 .Concat(Homes.Length > 0 ? [$"({string.Join(" ", Homes)} : Reference)"] : [])
                 .Append($"(state : {StateType("memory")})");
-            lean.Line($"-- The cutpoint is the loop's back-edge test at {Location(loop.Latch)}.");
+            lean.Comment("", $"The cutpoint is the loop's back-edge test at {Location(loop.Latch)}.");
             lean.Wrapped($"bind_cutpoint header{suffix}", binders, ":=");
             var mnemonic = latch.Kind.ToString().ToLowerInvariant();
             lean.Line($"  Extracted.method0 at loop{suffix}.latch matching (· matches .{mnemonic} _)");
@@ -879,13 +884,13 @@ internal static partial class ProofOutline
             explicitBinders.Add($"(state : {StateType("memory")})");
             var ordinal = active + 1;
             lean.Quiet();
-            lean.Line(loops.Count == 1 ? "/-- Replace with what holds at every loop head. -/"
-                : $"/-- Replace with what holds at every head of loop {ordinal}, tested at {Location(loop.Latch)}. -/");
+            lean.Doc(loops.Count == 1 ? "Replace with what holds at every loop head."
+                : $"Replace with what holds at every head of loop {ordinal}, tested at {Location(loop.Latch)}.");
             lean.Wrapped($"def invariant{suffix}", explicitBinders, ": Prop := sorry");
             lean.Line();
             lean.Quiet();
-            lean.Line(loops.Count == 1 ? "/-- Replace with a quantity each iteration decreases. -/"
-                : $"/-- Replace with a quantity each iteration of loop {ordinal} decreases. -/");
+            lean.Doc(loops.Count == 1 ? "Replace with a quantity each iteration decreases."
+                : $"Replace with a quantity each iteration of loop {ordinal} decreases.");
             lean.Wrapped($"def measure{suffix}", explicitBinders, ": Nat := sorry");
             lean.Line();
         }
@@ -1028,7 +1033,7 @@ internal static partial class ProofOutline
             var name = array.Name;
             var storage = $"(ArrayView.storage {Destructured(array)})";
             lean.Line($"  rcases {name} with ⟨_ | {name}Base, {name}Length, {name}ElementType⟩");
-            lean.Line($"  · -- a null `{name}` throws at its length, which Precondition rules out");
+            lean.Noted("  ", "·", $"a null `{name}` throws at its length, which Precondition rules out");
             lean.Line("    exfalso");
             lean.Line("    first");
             lean.Line("    | cil_loop_obligation [Precondition]");
@@ -1054,7 +1059,7 @@ internal static partial class ProofOutline
         void Iteration(Writer lean, string indent)
         {
             lean.Line($"{indent}rintro ⟨{Pattern()}, current, frame⟩ holds recurse");
-            lean.Comment($"{indent}-- ", $"{indent}-- ", "`holds` is the invariant at this loop head and `assumed` " +
+            lean.Comment(indent, "`holds` is the invariant at this loop head and `assumed` " +
                 "the Precondition; each side below names the test it took, such as `guard`.");
             var iteration = Initial(component => component.Part switch
             {
@@ -1367,9 +1372,9 @@ internal static partial class ProofOutline
                 var same = Side(equalTaken ? target : pc + 1, fact);
                 var different = Side(equalTaken ? pc + 1 : target, fact);
                 lean.Line($"{indent}by_cases {fact} : {identity}");
-                lean.Line($"{indent}· -- {Describe(same.Pc)}");
+                lean.Noted(indent, "·", Describe(same.Pc));
                 Walk(lean, same, indent + "  ");
-                lean.Line($"{indent}· -- {Describe(different.Pc)}");
+                lean.Noted(indent, "·", Describe(different.Pc));
                 Walk(lean, different, indent + "  ");
                 return;
             }
@@ -1389,9 +1394,9 @@ internal static partial class ProofOutline
             var holds = Side(takenWhenTrue ? target : pc + 1, fact);
             var fails = Side(takenWhenTrue ? pc + 1 : target, fact);
             lean.Line($"{indent}by_cases {fact} : {condition}");
-            lean.Line($"{indent}· -- {Describe(holds.Pc)}");
+            lean.Noted(indent, "·", Describe(holds.Pc));
             Walk(lean, holds, indent + "  ");
-            lean.Line($"{indent}· -- {Describe(fails.Pc)}");
+            lean.Noted(indent, "·", Describe(fails.Pc));
             Walk(lean, fails, indent + "  ");
         }
 

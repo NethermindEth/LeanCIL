@@ -913,6 +913,12 @@ The `Holes` line counts these paths apart from the obligations. The unedited fil
 warnings that a declaration uses `sorry`, and `leancil verify` rejects it at the theorem audit for
 `sorryAx` until every hole is filled.
 
+Comments give methods, parameters and source files the names the assembly and its PDB hold. A line
+break or other invisible character in a name is written as its code, such as `\u000A`, and `-/` and
+`/-` as `-\/` and `/\-`, so no name ends its comment. Inside a quoted instruction a line break is `\n`. A parameter or local whose name is a keyword
+or no plain Lean identifier is bound under another name. Facts about a field whose name is no plain
+identifier are named by the field's offset, such as `accountField8_`.
+
 `new-proof` writes this outline for the countdown:
 
 ```lean extracted
