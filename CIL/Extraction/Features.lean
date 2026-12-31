@@ -516,16 +516,18 @@ theorem fixedRole_matches (layouts : Array RawLayout) (method : RawMethod)
   | typeHead | typeOperand | result | typeBranch | parameterName =>
     exact valueEncodingMatches_iff
   | argument | tailCall | blocked => exact fixed.elim
-  | head | interior =>
-    by_cases null : raw.opcode = 20 <;> by_cases valid : raw.operand = .none <;>
-      cases emitted <;> simp [featureOpMatchesAt, Instruction.ofRole?, null, valid]
-  | raise =>
-    cases emitted <;> first | exact Iff.rfl | simp [featureOpMatchesAt, Instruction.ofRole?]
-  | interpolation | freshString =>
-    cases emitted <;> simp [featureOpMatchesAt, Instruction.ofRole?]
-  | consumed =>
-    by_cases address : raw.opcode = 18 <;> by_cases wide : raw.opcode = 65037 <;>
-      cases emitted <;> simp [featureOpMatchesAt, Instruction.ofRole?, address, wide]
+  | head | interior | raise | interpolation | freshString | consumed =>
+    constructor
+    · intro checked
+      cases emitted <;> first
+        | exact absurd checked Bool.false_ne_true
+        | simp_all [featureOpMatchesAt, Instruction.ofRole?]
+    · intro decoded
+      unfold Instruction.ofRole? at decoded
+      dsimp only at decoded
+      repeat' split at decoded
+      all_goals cases decoded
+      all_goals simp_all [featureOpMatchesAt]
 
 #print axioms fixedRole_matches
 
