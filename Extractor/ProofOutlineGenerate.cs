@@ -1052,7 +1052,7 @@ internal static partial class ProofOutline
                 var start = line.Length - line.TrimStart().Length;
                 (var length, quoted) = Break(line[start..], Limit - start - 1, ' ', quoted);
                 // One word can be wider than a line, and Lean reads a longer line as well.
-                if (length == 0) break;
+                if (length == 0 || !quoted) break;
                 text.Append(line[..(start + length)]).Append("\\\n");
                 line = new string(' ', indent) + line[(start + length)..];
             }
