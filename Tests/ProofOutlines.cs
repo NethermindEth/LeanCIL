@@ -84,6 +84,10 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("PopulationU32", "Bits::PrimitivePopulationU32(uint)", "control"),
     ("Deposit", "Account::Deposit(System.UInt64)", "objects"),
     ("Headroom", "Account::get_Headroom()", "objects"),
+    // The constructor and the base constructor it calls store fields of two classes.
+    ("BaseConstructor", "Circle::.ctor(ulong,ulong)", "objects"),
+    // A constant added to a struct's field.
+    ("StructIncrement", "CounterValue::Increment()", "objects"),
     ("SetLimit", "Objects::SetLimit(Examples.Account,System.UInt32)", "objects"),
     ("Replace", "Objects::Replace(Examples.Account,System.UInt64)", "objects"),
     ("SecondValue", "Objects::SecondValue(Examples.Node)", "objects"),
@@ -125,6 +129,12 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("HelperBranchStore", "Gauge::Recorded(int)", "objects"),
     // Two helpers in turn from a caller over words: each `pre` is stated at the memory its call runs in.
     ("HelperWordsInTurn", "Gauge::DoubledSmaller(int,int)", "control"),
+    // Steps given a helper's contract take every call over words that uses it, so the first call of a helper called
+    // twice must end them. In a frame the contracts of earlier calls stay known as well.
+    ("HelperCalledTwice", "GenericMethods::Repeated(ulong)", "control"),
+    ("HelpersAlternate", "Gauge::Alternated(int,int)", "control"),
+    // Loads from the second of two cleared structs run through every write before them.
+    ("ClearedStructs", "Nested::Copy(ulong)", "control"),
     // A helper's result kept in a numeric local, by a caller over an object and by one over words alone, whose
     // frame makes its statement speak of any well-formed memory.
     ("HelperLocal", "Gauge::Slack()", "objects"),
@@ -230,7 +240,8 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
     "ElementStampAfterHelper", "CopyAndRead", "HelperBranchCall", "HelperBranchStore",
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
     "SpanFill", "TypedReadUInt32", "ArrayLengthOnly", "SpanReadOnly", "WidenedConstant", "ArraySum", "SampleCount",
-    "TileRelane", "PairLength"
+    "TileRelane", "PairLength", "HelperCalledTwice", "HelpersAlternate", "ClearedStructs", "BaseConstructor",
+    "StructIncrement"
 };
 var outlined = catalog.Where(entry =>
     (group is null || (group == "core" ? coreCases.Contains(entry.Name) : entry.Group == group)) &&

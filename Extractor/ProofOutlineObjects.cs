@@ -155,8 +155,12 @@ internal static partial class ProofOutline
     /// object `Passed` for it, the contract's `Input` at the call and `Where` the call is.</remarks>
     sealed record CallStep(Callee Callee, int Stores, int FieldMemory, Access[] Needs, Reached[] Live,
         Access? Writes, int Number,
-        FieldTarget[] Found, (Reached Callee, Reached Passed)[] Passed)
+        FieldTarget[] Found, (Reached Callee, Reached Passed)[] Passed) : IContractCall
     {
+        public required int Executed { get; init; }
+        string IContractCall.Contract => Callee.Name;
+        string IContractCall.Result => Callee.Spec.Result?.Lean ?? "Unit";
+        bool IContractCall.OnlyWords => Passed.Length == 0;
         internal string? Input { get; init; }
         internal string? Where { get; init; }
     }
@@ -173,7 +177,26 @@ internal static partial class ProofOutline
     /// <summary>A call through a stub's contract after `Stores` writes, which stores nothing and only enters its
     /// activation: `Input` is the contract's input at the call and `Number` names its result and postcondition.
     /// </summary>
-    sealed record StubCall(Stub Stub, string Input, int Stores, int Number, string Where);
+    sealed record StubCall(Stub Stub, string Input, int Stores, int Number, string Where, int Executed)
+        : IContractCall
+    {
+        string IContractCall.Contract => Stub.Name;
+        string IContractCall.Result => WordType(Stub.Result);
+        bool IContractCall.OnlyWords => true;
+    }
+
+    /// <summary>A call composed through a contract, whose final memory and output of type `Result` are named after
+    /// `Stores` and `Number`.</summary>
+    interface IContractCall
+    {
+        string Contract { get; }
+        string Result { get; }
+        bool OnlyWords { get; }
+        int Stores { get; }
+        int Number { get; }
+        /// <summary>How many instructions of the path have run once the call returns.</summary>
+        int Executed { get; }
+    }
 
     /// <summary>The end of a callee's path that throws at `Where`; its contract's `pre` must exclude the path.
     /// </summary>
@@ -286,6 +309,8 @@ internal static partial class ProofOutline
         int fieldMemory;
         int calls;
         int splits;
+        // Instructions run on the path so far, with the current one.
+        int executed;
         object[] previous = [];
 
         /// <summary>The steps on this path, from the start of the body.</summary>
@@ -301,8 +326,10 @@ internal static partial class ProofOutline
 
         /// <summary>The steps on every path through the body, each side of a split after the steps before it.
         /// </summary>
-        internal IEnumerable<object> Flattened => Steps.SelectMany(step => step is Split split
-            ? split.Holds.Walk.Flattened.Concat(split.Fails.Walk.Flattened) : new[] { step });
+        internal IEnumerable<object> Flattened => Flatten(Steps);
+
+        internal static IEnumerable<object> Flatten(IEnumerable<object> steps) => steps.SelectMany(step =>
+            step is Split split ? split.Holds.Walk.Flattened.Concat(split.Fails.Walk.Flattened) : new[] { step });
 
         internal IEnumerable<Access> Accesses => Flattened.SelectMany(step => step switch
         {
@@ -391,6 +418,7 @@ internal static partial class ProofOutline
                     return true;
                 }
                 if (!visited.Add(pc)) return Stop("a backward jump");
+                executed = visited.Count;
                 var branchSite = emitted.BranchAt(pc);
                 if (emitted.ArgumentAt(pc) is int argument && MethodArguments.Plain(spec.Method, argument))
                 {
@@ -711,7 +739,7 @@ internal static partial class ProofOutline
                             terms[position] = term;
                         }
                         var input = terms.Length == 1 ? Operand(terms[0]) : $"({string.Join(", ", terms)})";
-                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc)));
+                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc), executed));
                         stack.Add(new Word($"output{calls}", stub.Result));
                         continue;
                     }
@@ -939,7 +967,7 @@ internal static partial class ProofOutline
             }
             Steps.Add(new CallStep(callee, stores, fieldMemory,
                 [.. needs], [.. live.Distinct()], writes, ++calls, [.. found],
-                [.. objects.Select(pair => (pair.Key, pair.Value))]));
+                [.. objects.Select(pair => (pair.Key, pair.Value))]) { Executed = executed });
             if (writes is not null) fieldMemory = ++stores;
             else stores++;
             return null;
@@ -1581,6 +1609,10 @@ internal static partial class ProofOutline
             ? "(initial.enterActivation_setup.wellFormed wellFormed)" : "wellFormed";
 
         int localReads;
+        // Instructions run by the last call, the contracts used so far, and whether a later call uses one again.
+        int composed;
+        HashSet<string> used = [];
+        bool counted;
         readonly Dictionary<string, ViewField> fieldEqualities = entryFields ?? [];
 
         bool PureCall(int level) => stored[level - 1] is StubCall or CallStep { Writes: null };
@@ -1755,8 +1787,15 @@ internal static partial class ProofOutline
 
         internal void Write(ObjectWalk walk)
         {
-            foreach (var step in walk.Steps)
+            foreach (var (index, step) in walk.Steps.Index())
             {
+                if (step is IContractCall current)
+                {
+                    used.Add(current.Contract);
+                    var seen = used.ToHashSet();
+                    counted = ObjectWalk.Flatten(walk.Steps.Skip(index + 1)).OfType<IContractCall>()
+                        .Any(later => !seen.Add(later.Contract) && later.OnlyWords);
+                }
                 if (step is ObjectFrameEntry entered)
                 {
                     Enter(entered);
@@ -1778,7 +1817,7 @@ internal static partial class ProofOutline
                         // A side of a framed body goes on from the homes, loads and field values of the path so far.
                         var path = new ObjectPath(lean, spec, owns, ownedSlots, widen, returns, indent + "  ",
                             new(known), [.. stored], [.. facts, split.Fact], [.. branches, $"`{split.Fact}` {outcome}"],
-                            frame) { localReads = localReads };
+                            frame) { localReads = localReads, composed = composed, used = [.. used] };
                         foreach (var (equality, field) in fieldEqualities) path.fieldEqualities.Add(equality, field);
                         path.Write(side);
                     }
@@ -2087,9 +2126,7 @@ internal static partial class ProofOutline
             else Add($"frameFacts{call.Stores}.wellFormed");
             var number = call.Number;
             // Each call returns a memory with a fresh activation identity.
-            var after = $"stored{call.Stores + 1}";
-            WriteFacts($"{indent}cil_contract_steps", facts, "");
-            lean.Line($"{indent}  with {after} output{number} call{number}");
+            StepThrough(call);
             if (frame is null) facts.Clear();
             Add(call.Callee.Name + "Contract");
             // A conditional store gives the caller a postcondition with two cases, not a single field value.
@@ -2170,8 +2207,7 @@ internal static partial class ProofOutline
             Add($"{name}Contract");
             if (frame is null) Add("leaveFrame");
             else Add($"frameFacts{call.Stores}.wellFormed");
-            WriteFacts($"{indent}cil_contract_steps", facts, "");
-            lean.Line($"{indent}  with stored{call.Stores + 1} output{number} call{number}");
+            StepThrough(call);
             // A frame's entry and homes are stepped again from the start, so its facts stay.
             if (frame is null) facts.Clear();
             Add($"{name}Contract");
@@ -2180,6 +2216,30 @@ internal static partial class ProofOutline
             // The contract's memory equation stays `kept`, which carries allocation facts across the call.
             lean.Line($"{indent}obtain ⟨kept{number}, post{number}⟩ := post{number}");
             KeepCall(call, call.Stores, number, name);
+        }
+
+        /// <summary>Steps through a call and names its final memory, output and result. Loading an object for a later
+        /// call needs facts of the memory this one leaves, which ends the steps. Words need none, so the steps would
+        /// also take a later call of the same contract, and a count ends them instead. Uncounted steps end somewhere
+        /// past their call, so every call before a counted one is counted too.</summary>
+        void StepThrough(IContractCall call)
+        {
+            var (memory, output, result) =
+                ($"stored{call.Stores + 1}", $"output{call.Number}", $"call{call.Number}");
+            if (counted)
+            {
+                WriteFacts($"{indent}cil_contract_steps {call.Executed - composed}", facts, "");
+                lean.Line($"{indent}clear lastCall");
+                lean.Line($"{indent}rename Memory => {memory}");
+                lean.Line($"{indent}rename {call.Result} => {output}");
+                lean.Line($"{indent}rename CallResult .. => {result}");
+            }
+            else
+            {
+                WriteFacts($"{indent}cil_contract_steps", facts, "");
+                lean.Line($"{indent}  with {memory} {output} {result}");
+            }
+            composed = call.Executed;
         }
 
         void KeepCall(object call, int previous, int number, string contract)
