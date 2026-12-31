@@ -20,8 +20,20 @@ foreach (var import in new[] { "import ExtractedSymbols", "  import ExtractedSym
     "import ExtractedSymbols.Calls_Sum_0123abcd" })
     if (!ImportsSymbols(import)) throw new InvalidOperationException("Missed PDB import: " + import);
 foreach (var import in new[] { "-- import ExtractedSymbols", "import ExtractedSymbolsExtra",
-    "import Extracted.Calls_Sum_0123abcd", "import ExtractedSymbols'" })
+    "import Extracted.Calls_Sum_0123abcd", "import ExtractedSymbols'",
+    // A name in a comment, or in a string continued on the next line, can spell an import.
+    "/-! /- nested -/\n    import ExtractedSymbols\n-/",
+    "import CIL\ndef text := \"\\\n  import ExtractedSymbols\n\"" })
     if (ImportsSymbols(import)) throw new InvalidOperationException("Spurious PDB import: " + import);
+string[] header = [.. SourceImports("/- first -/ module\nprelude import A /- c -/ public " +
+    "import B.\u00ABc d\u00BB -- e\nmeta import all C import D\nopen E\nimport F")];
+if (!header.SequenceEqual(["A", "B.\u00ABc d\u00BB", "C", "D"]))
+    throw new InvalidOperationException("Wrong header imports: " + string.Join(", ", header));
+// A quoted name can hold comment marks, and a command can follow a module's name without a space.
+header = [.. SourceImports("import\u00ABa--b\u00BB\nimport \u00ABc/-d\u00BB.\u00ABE\u00BB\n" +
+    "import all'\nimport F#eval 0\nimport G")];
+if (!header.SequenceEqual(["\u00ABa--b\u00BB", "\u00ABc/-d\u00BB.E", "all'", "F"]))
+    throw new InvalidOperationException("Wrong bounds of an imported name: " + string.Join(", ", header));
 
 string Source(string inserted) => string.Join("\n",
     "namespace Names;",

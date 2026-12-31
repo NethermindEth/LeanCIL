@@ -43,11 +43,6 @@ modified output files.
 - Admission finds the locals a body loads or stores by value in one pass over its instructions. In the `core-replay` suite, `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 two-span locals built in place and requires the admission time per local to at most double. It rejects both copying such a local and passing it by value. It also rejects reading a field from a single-span holder's value and passing an inline array of two spans by value, and admits the same field read through an `in` parameter.
 - Validation, emission and exception linting each compute one reachability result per method and
   reuse it within that phase, so no analysis is cached across method mutation or profile changes.
-  The exception is the constant word of a Boolean callee, which is remembered per profile unless a
-  call cycle or a refusal decided it. In the `core-replay` suite, `Tests/ConstantReturns.cs` reads
-  the members of a call cycle in both orders, one feature query under alternating profiles and a
-  refused callee whose body then changes, and requires a chain of callees to be certified in space
-  linear in its length.
   Feature evidence uses the same incoming states as instruction selection.
   `Tests/ExtractionBatch.cs` compares direct and batch output across assemblies, scalar and SIMD
   profiles, feature queries and a loop backedge, and checks source/assembly tampering. Two outputs
@@ -883,6 +878,21 @@ The outline suites check `new-proof` outlines:
 - An indexed array loop's outline states the null exclusion in `Precondition`, and a precondition
   without it fails naming null.
 - Mutations to arithmetic, indexes, element types and loop progress are rejected.
+
+In the `core-replay` suite, `Tests/MetadataNames.cs` gives types, fields, methods, parameters and
+PDB source files of the examples names that hold a line break, a comment delimiter or a closing
+guillemet followed by a Lean command. The extraction and the outline of one method per outline shape
+must elaborate with no output beyond axioms and open holes. Fields whose names differ only in how
+they spell an escape, or not at all, must keep distinct descriptors. The same must elaborate:
+
+- fields, parameters and locals named by keywords, also in an object, word or span callee;
+- a field named like the offset-based name of another field's facts;
+- a field whose name holds words, spaces, commas and comment marks the generator acts on elsewhere.
+  The outline must equal that of the unrenamed method except for the field's name.
+
+A parameter name that puts `import Examples.Support` at the start of a comment line must not count
+as an import. The identifiers in Lean's token table, with the library modules the generated files
+import, must all be in the extractor's keyword list.
 
 The addition theorem proves modular arithmetic correctness for arbitrary 64-bit inputs in the
 checked execution model. The unsigned-short theorem proves reduction modulo 65,536 for arbitrary

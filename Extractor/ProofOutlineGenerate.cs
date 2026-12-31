@@ -85,25 +85,25 @@ internal static partial class ProofOutline
     /// <summary>The comment that starts every hole the outline could not step, so it can be found.</summary>
     const string NotOutlined = "not outlined: ";
 
-    [GeneratedRegex(@"(?<![`\w])sorry(?![`\w])")]
+    // Text between guillemets is part of a field's or class's name, not of the term around it.
+    const string Unquoted = @"(?<!«[^»\n]*)";
+
+    [GeneratedRegex(Unquoted + @"(?<![`\w])sorry(?![`\w])")]
     private static partial Regex SorryToken { get; }
 
-    [GeneratedRegex("-- " + NotOutlined)]
+    [GeneratedRegex(Unquoted + "-- " + NotOutlined)]
     private static partial Regex UnoutlinedPath { get; }
 
-    static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
+    /// <summary>The words no binder of an outline can be: Lean's keywords and the names the outline declares or
+    /// introduces itself.</summary>
+    static readonly HashSet<string> Reserved = new(IdentityText.Keywords, StringComparer.Ordinal)
     {
-        "at", "by", "do", "else", "end", "fun", "from", "have", "if", "in", "let", "match", "then", "with",
-        "show", "open", "theorem", "def", "where", "import", "namespace", "section", "case", "this",
         "entry", "loop", "State", "header", "invariant", "measure", "Precondition", "Postcondition",
         "correctness", "args", "initial", "final", "memory", "results", "result", "assumed", "wellFormed",
-        "current", "frame", "holds", "recurse", "start", "entered", "setup", "entryFrame", "guard",
-        "output", "permitted", "input", "calledFrame", "calledFormed", "returned", "footprint", "written",
-        "stored", "framed", "held", "instance", "class", "structure", "inductive", "abbrev", "example",
-        "for", "return", "mut", "unless", "variable", "universe", "deriving", "extends", "private",
-        "protected", "partial", "mutual", "macro", "syntax", "notation", "calc", "nomatch", "nofun",
-        "export", "attribute", "opaque", "axiom", "Type", "Prop", "Sort", "middle", "values", "post",
-        "confined", "target", "objectEntry", "entryMemory", "entryFrames", "exited", "enter"
+        "current", "frame", "holds", "recurse", "start", "entered", "setup", "entryFrame", "guard", "output",
+        "permitted", "input", "calledFrame", "calledFormed", "returned", "footprint", "written", "stored",
+        "framed", "held", "middle", "values", "post", "confined", "target", "objectEntry", "entryMemory",
+        "entryFrames", "exited", "enter"
     };
 
     // `module` is the keyed extraction module the outline imports, ahead of the library modules its form needs.
@@ -355,7 +355,7 @@ internal static partial class ProofOutline
                 : Binders.Select(binder => entries.Any(entry => MentionsParameter(entry.Entry, binder.Name))
                     || spans.Contains(binder.Name) ? binder : ("_", binder.Type));
             lean.Wrapped("def footprint", Grouped(binders), ": List (Reference × Nat) :=");
-            if (references) lean.Line($"  sorry -- caller memory the {writer} may write");
+            if (references) lean.Noted("  ", "sorry", $"caller memory the {writer} may write");
             else lean.Line("  " + string.Join(" ++ ", (entries.Length > 0 || spans.Length == 0
                 ? ["[" + string.Join(", ", entries.Select(entry => entry.Entry)) + "]"] : Array.Empty<string>())
                 .Concat(lent.Select(parameter => parameter.FootprintTerm))));
@@ -442,7 +442,7 @@ internal static partial class ProofOutline
             var binders = Grouped(Binders.Concat(Symbolic ? [("initial", "Memory")] : []));
             if (NonNull.Length == 0)
             {
-                lean.Line("/-- Replace with what callers must guarantee about the arguments, or `True`. -/");
+                lean.Doc("Replace with what callers must guarantee about the arguments, or `True`.");
                 lean.Wrapped("def Precondition", binders, ": Prop := sorry");
             }
             else
@@ -450,7 +450,7 @@ internal static partial class ProofOutline
                 lean.Doc("Replace `sorry` with what else callers must guarantee about the arguments, or `True`.");
                 lean.Wrapped("def Precondition", binders, ": Prop :=");
                 foreach (var array in NonNull)
-                    lean.Comment("  -- ", "  -- ", $"`{array.Name}` is not null: " +
+                    lean.Comment("  ", $"`{array.Name}` is not null: " +
                         $"`{array.Source ?? array.Name}.Length` throws on a null array.");
                 lean.Conjunction("  ", NonNull.Select(array => $"{array.Name}.reference ≠ .null").Append("sorry"), "");
             }
@@ -458,13 +458,9 @@ internal static partial class ProofOutline
             var subject = Symbolic ? "its result and the caller's memory" : "its result";
             lean.Quiet();
             // A specialized method's name carries its type arguments, so the sentence may need two lines.
-            var guarantee = $"/-- Replace with what `{Method.Name}` guarantees about {subject}. -/";
-            if (guarantee.Length <= 100) lean.Line(guarantee);
-            else
-            {
-                lean.Line($"/-- Replace with what `{Method.Name}` guarantees about");
-                lean.Line($"    {subject}. -/");
-            }
+            var guarantee = $"Replace with what `{Method.Name}` guarantees about";
+            if (Writer.FitsDoc($"{guarantee} {subject}.")) lean.Doc($"{guarantee} {subject}.");
+            else lean.Doc(guarantee, $"{subject}.");
             var results = Binders.Concat(Symbolic ? [("initial", "Memory"), ("final", "Memory")] : []);
             if (Result is not null) results = results.Append(("result", Result.Lean));
             lean.Wrapped("def Postcondition", Grouped(results), ": Prop := sorry");
@@ -556,15 +552,15 @@ internal static partial class ProofOutline
             {
                 var where = "where " + string.Join(" and ", booleans.Select((parameter, index) =>
                     $"`{parameter.Name}` is {((side >> (booleans.Length - 1 - index) & 1) == 1 ? "true" : "false")}"));
-                lean.Line($"  · -- {where}");
+                lean.Noted("  ", "·", where);
                 SteppedRun(lean, spec, "    ", (side + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
                     $"Postcondition of the returned value {where}");
             }
         }
         else
         {
-            lean.Line("  -- Choose a fuel bound and step the body with `cil_checked_steps [facts]`,");
-            lean.Line("  -- splitting cases where it branches.");
+            lean.Comment("  ", "Choose a fuel bound and step the body with `cil_checked_steps [facts]`,");
+            lean.Comment("  ", "splitting cases where it branches.");
             lean.Noted("  ", "sorry", $"{NotOutlined}{Unstepped(spec.Method, body.Method, spec.Parameters)}; " +
                 "prove its run and Postcondition");
         }
@@ -721,8 +717,9 @@ internal static partial class ProofOutline
         if (stepped) ObjectBody(lean, spec, walk, "simp [footprint]");
         else
         {
-            lean.Line("  -- Choose a fuel bound and step the body with `cil_checked_steps [facts]`, giving a store");
-            lean.Line("  -- its `Owned.store`; a scalar field's load is read from its fact in the context.");
+            lean.Comment("  ",
+                "Choose a fuel bound and step the body with `cil_checked_steps [facts]`, giving a store");
+            lean.Comment("  ", "its `Owned.store`; a scalar field's load is read from its fact in the context.");
             var reason = walk.Stopped ?? Unstepped(spec.Method, body.Method, spec.Parameters);
             lean.Noted("  ", "sorry", $"{NotOutlined}the body meets {reason}; prove its run and Postcondition");
         }
@@ -886,7 +883,7 @@ internal static partial class ProofOutline
         return SourceLine(method, offset) ?? $"IL_{offset:x4}";
     }
 
-    /// <summary>Cecil's instruction and its source line, with embedded line breaks escaped for a comment.</summary>
+    /// <summary>Cecil's instruction, with embedded line breaks written `\n`, and its source line.</summary>
     static string InstructionAt(MethodDefinition method, int pc)
     {
         var instruction = method.Body.Instructions[pc];
@@ -904,11 +901,11 @@ internal static partial class ProofOutline
         lean.Line();
         var selected = tags is null ? ""
             : $" The tactics leave obligations tagged {tags}, which the holes select with `case`.";
-        lean.Comment("/-! ", "    ", $"A starting proof of `{spec.Method.Name}`, generated by " +
+        lean.ModuleDoc($"A starting proof of `{spec.Method.Name}`, generated by " +
             "`leancil new-proof` from its extraction. Each `sorry` is a hole: `leancil verify --goals` prints " +
             "the goal at each, and `leancil verify` rejects " +
             $"the file until none remains. A hole commented `{NotOutlined.TrimEnd()}` marks a path the " +
-            $"outline could not step.{selected}{Renamed(spec)} -/");
+            $"outline could not step.{selected}{Renamed(spec)}");
         lean.Line();
         lean.Line("open CIL.Safety");
         lean.Line("open CIL (W32 W64)");
@@ -943,8 +940,13 @@ internal static partial class ProofOutline
         internal string Claim(string? wanted, string fallback)
         {
             // A parameter named like a generated hypothesis would be captured by the names the proof introduces.
-            var name = wanted is not null && VariableName.IsMatch(wanted) && !Generated.IsMatch(wanted)
-                ? wanted : fallback;
+            return Distinct(wanted is not null && VariableName.IsMatch(wanted) && !Generated.IsMatch(wanted)
+                ? wanted : fallback);
+        }
+
+        /// <summary>`name`, with a number when it is reserved or already claimed.</summary>
+        internal string Distinct(string name)
+        {
             var candidate = name;
             for (var suffix = 1; !used.Add(candidate); suffix++) candidate = name + suffix;
             return candidate;
@@ -954,7 +956,7 @@ internal static partial class ProofOutline
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]*\z")]
     private static partial Regex VariableName { get; }
 
-    [GeneratedRegex(@"(?<![\w.])[A-Za-z_]\w*(?!\w)")]
+    [GeneratedRegex(Unquoted + @"(?<![\w.])[A-Za-z_]\w*(?!\w)")]
     private static partial Regex UnqualifiedName { get; }
 
     /// <summary>A whole identifier names a parameter unless a dot qualifies it as a field.</summary>
@@ -976,6 +978,8 @@ internal static partial class ProofOutline
     private static partial Regex Generated { get; }
 
     /// <summary>Lean source with two-space indentation and lines kept under 100 characters.</summary>
+    /// <remarks>Every comment is written by `Doc`, `ModuleDoc`, `Comment` or `Noted`, which encode its text, so no
+    /// metadata or PDB name in it ends the comment. `Line` takes code.</remarks>
     sealed class Writer
     {
         internal const int Limit = 100;
@@ -1006,32 +1010,59 @@ internal static partial class ProofOutline
         {
             var depth = 0;
             var best = -1;
+            var quoted = false;
             for (var index = 0; index < Limit && index < line.Length; index++)
             {
-                if (line[index] is '(' or '[' or '⟨') depth++;
+                // A break between guillemets would change the name they quote.
+                if (line[index] is '«' or '»') quoted = line[index] == '«';
+                else if (quoted) continue;
+                else if (line[index] is '(' or '[' or '⟨') depth++;
                 else if (line[index] is ')' or ']' or '⟩') depth--;
-                else if (line[index] == ',' && depth > 0 && !line[..index].Contains("--")) best = index;
+                // Nothing after a comment's start can continue on the next line.
+                else if (line[index] == '-' && index > 0 && line[index - 1] == '-') break;
+                else if (line[index] == ',' && depth > 0) best = index;
             }
             return best;
         }
-
 
         /// <summary>Keeps the next definition, whose binders its users fix, from an unused-variable warning for
         /// each binder the author's body leaves out.</summary>
         internal void Quiet() => Line("set_option linter.unusedVariables false in");
 
-        /// <summary>A doc comment wrapped at word boundaries.</summary>
-        internal void Doc(string text) => Words("/-- ", "    ", text + " -/");
+        const string DocOpener = "/-- ";
+        const string BlockCloser = " -/";
 
-        internal void Comment(string first, string rest, string text) => Words(first, rest, text);
+        /// <summary>A doc comment wrapped at word boundaries, each of `lines` starting a new line.</summary>
+        internal void Doc(params string[] lines) => Block(DocOpener, lines);
+
+        /// <summary>Whether `Doc` writes `text` on one line.</summary>
+        internal static bool FitsDoc(string text) =>
+            DocOpener.Length + IdentityText.Comment(text).Length + BlockCloser.Length <= Limit;
+
+        /// <summary>The module's doc comment, wrapped at word boundaries.</summary>
+        internal void ModuleDoc(string text) => Block("/-! ", text);
+
+        void Block(string opener, params string[] lines)
+        {
+            const string continuation = "    ";
+            for (var index = 0; index < lines.Length; index++)
+                Words(index == 0 ? opener : continuation, continuation,
+                    IdentityText.Comment(lines[index]) + (index + 1 < lines.Length ? "" : BlockCloser));
+        }
+
+        /// <summary>`text` on `--` comment lines at `indent`, wrapped at word boundaries.</summary>
+        internal void Comment(string indent, string text) => Marked(indent, IdentityText.Comment(text));
+
+        void Marked(string indent, string encoded) => Words(indent + "-- ", indent + "-- ", encoded);
 
         /// <summary>`code` with a trailing `--` note, or the note on comment lines above it when long.</summary>
         internal void Noted(string indent, string code, string note)
         {
-            if ((indent + code + " -- " + note).Length <= Limit) Line(indent + code + " -- " + note);
+            var encoded = IdentityText.Comment(note);
+            if ((indent + code + " -- " + encoded).Length <= Limit) Line(indent + code + " -- " + encoded);
             else
             {
-                Words(indent + "-- ", indent + "-- ", note);
+                Marked(indent, encoded);
                 Line(indent + code);
             }
         }
@@ -1052,6 +1083,8 @@ internal static partial class ProofOutline
                 while (current.Length + remaining.Length > Limit)
                 {
                     var count = Limit - current.Length;
+                    // UTF-8 cannot hold half of a surrogate pair. A line must still take a character, or this never ends.
+                    if (count > 1 && char.IsHighSurrogate(remaining[count - 1])) count--;
                     Line(string.Concat(current, remaining[..count]));
                     current = rest;
                     remaining = remaining[count..];

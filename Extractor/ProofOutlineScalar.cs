@@ -196,20 +196,20 @@ internal static partial class ProofOutline
                     var index = ++checks;
                     var location = Location(spec.Method, check.Pc);
                     lean.Line($"{indent}by_cases fits{index} : {check.Fits}");
-                    lean.Line($"{indent}· -- the checked {check.Operation} at {location} fits");
+                    lean.Noted(indent, "·", $"the checked {check.Operation} at {location} fits");
                     // A fact at the stepped instruction's level; the step reduces with it where the bounds recurse.
                     lean.Line($"{indent}  have checked{index} := {check.Lemma} fits{index}");
                     Emit(check.Next, indent + "  ", [.. facts, $"checked{index}"], where);
-                    lean.Line($"{indent}· -- it overflows and throws at {location}, which Precondition must rule out");
+                    lean.Noted(indent, "·", $"it overflows and throws at {location}, which Precondition must rule out");
                     lean.Line($"{indent}  exfalso");
                     lean.Line($"{indent}  cil_loop_obligation [Precondition]");
                     break;
                 case ScalarSplit split:
                     var branch = $"branch{++splits}";
                     lean.Line($"{indent}by_cases {branch} : {split.Condition}");
-                    lean.Line($"{indent}· -- `{branch}` holds: continues at {Location(spec.Method, split.HoldsPc)}");
+                    lean.Noted(indent, "·", $"`{branch}` holds: continues at {Location(spec.Method, split.HoldsPc)}");
                     Emit(split.Holds, indent + "  ", [.. facts, branch], Joined(where, $"`{branch}` holds"));
-                    lean.Line($"{indent}· -- `{branch}` fails: continues at {Location(spec.Method, split.FailsPc)}");
+                    lean.Noted(indent, "·", $"`{branch}` fails: continues at {Location(spec.Method, split.FailsPc)}");
                     Emit(split.Fails, indent + "  ", [.. facts, branch], Joined(where, $"`{branch}` fails"));
                     break;
             }

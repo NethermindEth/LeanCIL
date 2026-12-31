@@ -9,13 +9,12 @@ namespace Nethermind.LeanCIL;
 // object argument, and the straight-line walk that steps field loads, stores, calls and numeric locals.
 internal static partial class ProofOutline
 {
-    /// <summary>A field an extraction names, as `Path.Name`: a word of `Width` bytes, an object reference, or the
-    /// origin of a whole array of `Element`, a Lean `ArrayElement` term.</summary>
-    sealed record ViewField(string Path, string Name, ClassViews.FieldKind Kind, int? Width, Arrays.Element? Element,
-        int Offset, bool Stored, int[] Loaders, int[] Storers)
-    {
-        internal string Lean => Path + "." + Name;
-    }
+    /// <summary>A field an extraction names by the Lean term `Lean`: a word of `Width` bytes, an object reference,
+    /// or the origin of a whole array of `Element`, a Lean `ArrayElement` term.</summary>
+    /// <remarks>`Stem` names the field inside longer names, such as its facts, so it is always a plain identifier:
+    /// the field's name, or `Field` and its offset, which starts no other field's name.</remarks>
+    sealed record ViewField(string Lean, string Stem, ClassViews.FieldKind Kind, int? Width, Arrays.Element? Element,
+        int Offset, bool Stored, int[] Loaders, int[] Storers);
 
     /// <summary>The fields an extraction's `Extracted.Classes` names, by the full name of their class, and whether
     /// any of its methods stores each.</summary>
@@ -27,10 +26,22 @@ internal static partial class ProofOutline
         internal FieldViews(Extraction extraction)
         {
             fieldSites = extraction.ClassFields;
+            string[] plain = [.. extraction.Views.SelectMany(view => view.Fields).Select(field => field.Name)
+                .Where(IdentityText.IsPlain).Select(Capitalized)];
             foreach (var view in extraction.Views)
-                classes[view.FullName] = [.. view.Fields.Select(field => new ViewField(view.Path, field.Lean,
-                    field.Kind, field.Width, field.Element, field.Offset, field.Storers.Length > 0, field.Loaders,
+                classes[view.FullName] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
+                    IdentityText.IsPlain(field.Name) ? field.Name : OffsetStem(field.Offset, plain), field.Kind,
+                    field.Width, field.Element, field.Offset, field.Storers.Length > 0, field.Loaders,
                     field.Storers))];
+        }
+
+        // Fact names continue a stem with digits or words. An object's fields differ in offset, also from its bases',
+        // and `_` ends the offset's digits, so only a `plain` name can start like this one.
+        static string OffsetStem(int offset, string[] plain)
+        {
+            var stem = $"Field{offset}_";
+            while (plain.Any(name => name.StartsWith(stem, StringComparison.Ordinal))) stem += "_";
+            return stem;
         }
 
         /// <summary>The reachable field load or store used to generate the named class view at this site.</summary>
@@ -53,7 +64,7 @@ internal static partial class ProofOutline
 
     /// <summary>The fact naming an object argument's field.</summary>
     static string FieldFact(Parameter parameter, ViewField field) =>
-        parameter.Name + char.ToUpperInvariant(field.Name[0]) + field.Name[1..];
+        parameter.Name + Capitalized(field.Stem);
 
     /// <summary>The objects and arrays a straight-line body reaches, the facts its statement assumes of each, the
     /// binders of those fields hold, and the footprint it writes, as the walk of the body finds them.</summary>
@@ -570,7 +581,7 @@ internal static partial class ProofOutline
                         return Stop($"a load of `{field.Lean}` after a store, whose target the statement names " +
                             "in the caller's memory");
                     // Loads of one field on any path reach one target, since no store comes before them.
-                    var name = instance.Object.Name + Capitalized(field.Name);
+                    var name = instance.Object.Name + Capitalized(field.Stem);
                     var reached = Objects.FirstOrDefault(other => other.Name == name + "Target");
                     if (reached is null)
                     {
@@ -613,7 +624,7 @@ internal static partial class ProofOutline
                         return Stop($"a load of `{field.Lean}` after a store, whose array the statement names " +
                             "in the caller's memory");
                     // Loads of one field on any path reach one array, since no store comes before them.
-                    var name = instance.Object.Name + Capitalized(field.Name);
+                    var name = instance.Object.Name + Capitalized(field.Stem);
                     var held = Arrays.FirstOrDefault(array => array.Name == name + "Array");
                     if (held is null)
                         Arrays.Add(held = new HeldArray(name + "Array", name + "Length", field.Lean + ".elementType",
@@ -951,7 +962,7 @@ internal static partial class ProofOutline
                 return last is Access { Target: { } stored } access && access.Object == holder && access.Field == field
                     ? (new(stored, $"held{access.Stores + 1}", holder, field, access.Stores + 1), false) : null;
             }
-            var name = holder.Name + Capitalized(field.Name);
+            var name = holder.Name + Capitalized(field.Stem);
             var reached = Objects.FirstOrDefault(other => other.Name == name + "Target");
             if (reached is null)
                 Objects.Add(reached = new Reached(name + "Target", fields, name + "Held", holder.Name));
@@ -1159,7 +1170,7 @@ internal static partial class ProofOutline
             return plan;
         }
 
-        internal static string Fact(Reached reached, ViewField field) => reached.Name + Capitalized(field.Name);
+        internal static string Fact(Reached reached, ViewField field) => reached.Name + Capitalized(field.Stem);
 
         /// <summary>The fact an array argument's location and formation are read from: its first element
         /// fact, or its `Live` premise when the body touches no element.</summary>
@@ -1172,8 +1183,12 @@ internal static partial class ProofOutline
     /// <summary>A term's words, keeping each short innermost parenthesized group such as `(by decide)` whole, as
     /// parts the writer may wrap between. A longer group splits so no part outgrows the line.</summary>
     static string[] Terms(this string term) =>
-        [.. InnermostGroup
-            .Replace(term, group => group.Length <= ShortGroup ? group.Value.Replace(' ', Glue) : group.Value)
+        Spaced(InnermostGroup
+            .Replace(term, group => group.Length <= ShortGroup ? group.Value.Replace(' ', Glue) : group.Value));
+
+    /// <summary>A term broken at its spaces, except those inside a name between guillemets.</summary>
+    static string[] Spaced(string term) =>
+        [.. QuotedName.Replace(term, name => name.Value.Replace(' ', Glue))
             .Split(' ').Select(part => part.Replace(Glue, ' '))];
 
     const int ShortGroup = 40;
@@ -1182,10 +1197,13 @@ internal static partial class ProofOutline
     [GeneratedRegex(@"\([^()]*\)")]
     private static partial Regex InnermostGroup { get; }
 
-    [GeneratedRegex(@"\bstored\d+\b")]
+    [GeneratedRegex("«[^»]*»")]
+    private static partial Regex QuotedName { get; }
+
+    [GeneratedRegex(Unquoted + @"(?<![.\w])stored\d+\b")]
     private static partial Regex StoredMemory { get; }
 
-    [GeneratedRegex(@"\binitial\b")]
+    [GeneratedRegex(Unquoted + @"(?<![.\w])initial\b")]
     private static partial Regex InitialMemory { get; }
 
     /// <summary>A contract read from a callee's body. An open contract may test named words and
@@ -1230,7 +1248,7 @@ internal static partial class ProofOutline
             if (walk.Flattened.Any(step => step is CallStep)) return null;
             if (walk.Accesses.Count(access => access.Kind == AccessKind.Store) >
                     (walk.Objects.Any(reached => reached.Holder is not null) ? 0 : 1) ||
-                (walk.Returned ?? "").Contains("stored", StringComparison.Ordinal) ||
+                StoredMemory.IsMatch(walk.Returned ?? "") ||
                 (spec.Result is not null && walk.Returned is null))
                 return null;
             return new Callee(index, name, spec, walk, walk.Plan());
@@ -1285,7 +1303,7 @@ internal static partial class ProofOutline
             : "(" + string.Join(", ", inputs.Select(input => Used(input.Name, body))) + ")";
         // An open contract may refer to any input in its author-supplied body.
         string Used(string name, string body) =>
-            body.Contains("sorry", StringComparison.Ordinal) || MentionsParameter(body, name)
+            SorryToken.IsMatch(body) || MentionsParameter(body, name)
                 ? name : "_";
         var inputType = inputs.Length == 1 ? inputs[0].Lean
             : "(" + string.Join(" × ", inputs.Select(input => input.Lean)) + ")";
@@ -1341,7 +1359,7 @@ internal static partial class ProofOutline
         lean.Line($"  args := fun {Pattern(arguments)} => {arguments}");
         lean.Line(spec.Result is { } result ? $"  results result := [{result.Encode("result")}]" : "  results _ := []");
         // A term that fits on its own continuation line stays whole; a longer one breaks at its spaces.
-        static string[] Parts(string term) => term.Length + 6 <= 100 ? [term] : term.Split(' ');
+        static string[] Parts(string term) => term.Length + 6 <= 100 ? [term] : Spaced(term);
         lean.Wrapped($"  pre := fun {Pattern(pre)} {Used("memory", pre)} =>", Parts(pre.Length == 0 ? "True" : pre),
             "");
         lean.Wrapped($"  footprint := fun {Pattern(footprint)} =>", [footprint], "");
@@ -1474,11 +1492,11 @@ internal static partial class ProofOutline
                     }
                 }
             }
+            const string storable = "storableIn initial";
             foreach (var (name, statement) in premises.Where(p =>
-                p.Statement.StartsWith("storableIn initial ", StringComparison.Ordinal)))
+                p.Statement.StartsWith(storable + " ", StringComparison.Ordinal)))
                 lean.Wrapped($"  have {name} :",
-                    statement.Replace("storableIn initial ", "storableIn initial.enterActivation ",
-                        StringComparison.Ordinal).Terms(), $":= {name}");
+                    (storable + ".enterActivation" + statement[storable.Length..]).Terms(), $":= {name}");
             // Entry forms each array argument in the caller's memory; the entered element fact below shadows
             // the caller's, so the caller's formation is kept under its own name.
             foreach (var array in spec.Arrays.Where(array => known[(array.Name + "Live", 0)] != array.Name + "Live"))
@@ -1754,7 +1772,7 @@ internal static partial class ProofOutline
                     foreach (var (where, side, outcome) in new[] { (split.Holds.Where, split.Holds.Walk, "holds"),
                         (split.Fails.Where, split.Fails.Walk, "fails") })
                     {
-                        lean.Line($"{indent}· -- `{split.Fact}` {outcome}: continues at {where}");
+                        lean.Noted(indent, "·", $"`{split.Fact}` {outcome}: continues at {where}");
                         // A side of a framed body goes on from the homes, loads and field values of the path so far.
                         var path = new ObjectPath(lean, spec, owns, ownedSlots, widen, returns, indent + "  ",
                             new(known), [.. stored], [.. facts, split.Fact], [.. branches, $"`{split.Fact}` {outcome}"],
@@ -1767,7 +1785,7 @@ internal static partial class ProofOutline
                 if (step is Thrown thrown)
                 {
                     // Nothing has stepped to the throw, so the facts so far must already contradict.
-                    lean.Comment($"{indent}-- ", $"{indent}-- ", $"`{spec.Method.Name}` throws at {thrown.Where}" +
+                    lean.Comment(indent, $"`{spec.Method.Name}` throws at {thrown.Where}" +
                         (branches.Count == 0 ? "" : " where " + string.Join(" and ", branches)) +
                         ", which its precondition must rule out");
                     lean.Line($"{indent}exfalso");

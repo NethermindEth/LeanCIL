@@ -1539,8 +1539,8 @@ partial class Program
         {
             if (!closure.Add(module)) continue;
             if (module == "CIL" || !sources.ContainsKey(ModuleSource(module))) return null;
-            foreach (Match import in SourceImport.Matches(read(ModuleSource(module))))
-                if (IsFrameworkModule(import.Groups[1].Value)) pending.Enqueue(import.Groups[1].Value);
+            foreach (var import in SourceImports(read(ModuleSource(module))).Where(IsFrameworkModule))
+                pending.Enqueue(import);
         }
         return [.. closure];
     }

@@ -118,7 +118,7 @@ internal static partial class ProofOutline
         lean.Line($"  generalize {name}Count : {name}.length = count at {name}Checked");
         lean.Line("  cases count with");
         lean.Line("  | zero =>");
-        lean.Line($"    -- `{name}[0]` throws on an empty span, which the precondition must rule out");
+        lean.Comment("    ", $"`{name}[0]` throws on an empty span, which the precondition must rule out");
         lean.Line("    exfalso");
         lean.Noted("    ", "sorry", $"Precondition excludes an empty `{name}`");
         lean.Line($"  | succ {name}Rest =>");

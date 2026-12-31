@@ -271,7 +271,7 @@ partial class Program
             if (hashes.ContainsKey(relative) || !File.Exists(path)) continue;
             hashes[relative] = Sha(path);
             // Every source a module name could resolve to counts, so an ambiguous import only widens the set.
-            foreach (var import in ConsumerSourceImports(File.ReadAllText(path)))
+            foreach (var import in SourceImports(File.ReadAllText(path)))
             {
                 var module = "/" + import.Replace('.', '/') + ".lean";
                 foreach (var source in sources.Where(source =>
@@ -622,7 +622,7 @@ partial class Program
     static string? CheckoutDependencyAdvice(string proof)
     {
         if (!File.Exists(proof)) return null;
-        var helper = ConsumerSourceImports(File.ReadAllText(proof)).FirstOrDefault(module =>
+        var helper = SourceImports(File.ReadAllText(proof)).FirstOrDefault(module =>
             !IsCertifiedLibraryModule(module) && !SelectionModules.Is(module) &&
             module.Split('.')[0] is not ("Extracted" or "ExtractedSymbols" or "Init" or "Lean" or "Std"));
         return helper is null ? null : $"Checkout verification checks one proof file. Move the definitions from " +

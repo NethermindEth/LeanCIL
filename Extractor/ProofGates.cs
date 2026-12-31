@@ -461,7 +461,7 @@ partial class Program
         while (pending.TryDequeue(out var path))
         {
             if (!File.Exists(path) || !reached.Add(path)) continue;
-            foreach (var import in ConsumerSourceImports(File.ReadAllText(path)).Distinct(StringComparer.Ordinal))
+            foreach (var import in SourceImports(File.ReadAllText(path)).Distinct(StringComparer.Ordinal))
             {
                 // Every source a module name could resolve to counts, so an ambiguous import only widens the set.
                 var module = "/" + import.Replace('.', '/') + ".lean";

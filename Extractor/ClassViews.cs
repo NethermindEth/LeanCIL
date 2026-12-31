@@ -29,7 +29,7 @@ internal static partial class ClassViews
         int[] Storers)
     {
         /// <summary>The name as a Lean identifier.</summary>
-        internal string Lean => Identifier(Name);
+        internal string Lean => IdentityText.Identifier(Name);
     }
 
     /// <summary>A class's `Extracted.Classes` namespace: its full name, Lean path and named fields.</summary>
@@ -61,8 +61,8 @@ internal static partial class ClassViews
         {
             var type = owner.First().Owner;
             var shortName = ShortName(type);
-            var path = shortNames[shortName] == 1 ? Identifier(shortName)
-                : string.Join('.', type.FullName.Split('.', '/').Select(Identifier));
+            var path = shortNames[shortName] == 1 ? IdentityText.Identifier(shortName)
+                : string.Join('.', type.FullName.Split('.', '/').Select(IdentityText.Identifier));
             var used = new HashSet<string>(["type"], StringComparer.Ordinal);
             var fields = owner.GroupBy(access => access.Field)
                 .OrderBy(group => layouts.ClassFieldIndex(type, group.Key))
@@ -70,7 +70,10 @@ internal static partial class ClassViews
                 {
                     var wanted = FieldName(group.Key);
                     var name = wanted;
-                    for (var suffix = 1; !used.Add(name); suffix++) name = wanted + suffix;
+                    // A field's descriptor and its `_accessed` theorem share the namespace with those of the others.
+                    string[] Declared() => [IdentityText.Identifier(name), IdentityText.Identifier(name + "_accessed")];
+                    for (var suffix = 1; used.Overlaps(Declared()); suffix++) name = wanted + suffix;
+                    used.UnionWith(Declared());
                     var operation = group.First().Operation;
                     int[] Methods(bool store) => [.. group.Where(access => access.Operation.Store == store)
                         .Select(access => access.Method).Distinct().Order()];
@@ -95,7 +98,8 @@ internal static partial class ClassViews
         lean.AppendLine("namespace Classes");
         foreach (var view in views)
         {
-            lean.AppendLine($"-- The fields of `{view.FullName}` this extraction's methods load or store.");
+            lean.AppendLine("-- " + IdentityText.Comment(
+                $"The fields of `{view.FullName}` this extraction's methods load or store."));
             lean.AppendLine($"namespace {view.Path}");
             lean.AppendLine($"@[reducible] def type : Extraction.TypeExpr := {view.Type}");
             foreach (var field in view.Fields)
@@ -107,15 +111,16 @@ internal static partial class ClassViews
                     FieldKind.Array => $"Safety.ArrayField {field.Element!.Expression}",
                     _ => "Safety.ReferenceField"
                 };
-                lean.AppendLine($"/-- `{access.Field.FieldType.FullName} {view.FullName}::{access.Field.Name}`, " +
-                    $"at model offset {field.Offset}. -/");
+                var described = $"`{access.Field.FieldType.FullName} {view.FullName}::{access.Field.Name}`, " +
+                    $"at model offset {field.Offset}.";
+                lean.AppendLine($"/-- {IdentityText.Comment(described)} -/");
                 lean.AppendLine($"@[reducible] def {field.Lean} : {descriptor} := ⟨type, {field.Offset}⟩");
                 var method = $"method{access.Method}";
                 var store = access.Operation.Store ? "true" : "false";
                 var proof = instructionFacts ?
                     $"{field.Lean}.accessedBy_of_shape {store} {method}_instruction{access.Pc} rfl " +
                     $"({access.Operand}_shape {method}_environment)" : LeanEmitter.Decide;
-                lean.AppendLine($"theorem {Identifier(field.Name + "_accessed")} : " +
+                lean.AppendLine($"theorem {IdentityText.Identifier(field.Name + "_accessed")} : " +
                     $"({method}.code[{access.Pc}]?).any " +
                     $"({field.Lean}.accessedBy {method}) = true := {proof}");
             }
@@ -133,20 +138,4 @@ internal static partial class ClassViews
 
     [GeneratedRegex(@"\A<([A-Za-z_][A-Za-z0-9_]*)>k__BackingField\z")]
     private static partial Regex BackingField { get; }
-
-    // Metadata names may hold characters Lean identifiers cannot, such as a closure class's `<>c__DisplayClass1_0`.
-    static string Identifier(string name) =>
-        LeanIdentifier.IsMatch(name) && !Keywords.Contains(name) ? name : $"«{name}»";
-
-    static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
-    {
-        "at", "by", "do", "else", "end", "fun", "from", "have", "if", "in", "let", "match", "then", "with",
-        "show", "open", "theorem", "def", "where", "import", "namespace", "section", "case", "this", "deriving",
-        "instance", "class", "structure", "inductive", "abbrev", "example", "universe", "variable", "mutual",
-        "private", "protected", "partial", "unsafe", "noncomputable", "macro", "syntax", "set_option", "Type",
-        "Prop", "Sort", "forall", "exists", "calc", "suffices", "obtain", "local", "scoped", "attribute"
-    };
-
-    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_']*\z")]
-    private static partial Regex LeanIdentifier { get; }
 }
