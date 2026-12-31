@@ -206,7 +206,7 @@ partial class Program
         {
             if (imports.TryGetValue(path, out var names)) return names;
             var source = SnapshotText(path, snapshot["consumer:" + path]);
-            names = SourceImport.Matches(source).Select(match => match.Groups[1].Value).ToArray();
+            names = SourceImports(source).ToArray();
             imports.Add(path, names);
             return names;
         }
@@ -662,40 +662,6 @@ partial class Program
     }
 
     // Source imports schedule work only; compiled import headers decide what can be shared.
-    [GeneratedRegex(@"(?<!\S)(?:(?:public|meta)\s+)*import\s+(?:all\s+)?([A-Za-z_][A-Za-z0-9_'.]*)")]
-    private static partial Regex ConsumerImportCommand { get; }
-
-    static IEnumerable<string> ConsumerSourceImports(string source)
-    {
-        var text = source.ToCharArray();
-        var blockDepth = 0;
-        var lineComment = false;
-        for (var index = 0; index < text.Length; index++)
-        {
-            if (text[index] == '\n') { lineComment = false; continue; }
-            var current = source[index];
-            var next = index + 1 < text.Length ? source[index + 1] : '\0';
-            if (!lineComment && current == '/' && next == '-')
-            {
-                blockDepth++;
-                text[index] = text[index + 1] = ' ';
-                index++;
-            }
-            else if (!lineComment && blockDepth > 0 && current == '-' && next == '/')
-            {
-                blockDepth--;
-                text[index] = text[index + 1] = ' ';
-                index++;
-            }
-            else
-            {
-                if (blockDepth == 0 && current == '-' && next == '-') lineComment = true;
-                if (blockDepth > 0 || lineComment) text[index] = ' ';
-            }
-        }
-        return ConsumerImportCommand.Matches(new string(text)).Select(import => import.Groups[1].Value);
-    }
-
     static string[] ConsumerSupportCandidates(IEnumerable<string> proofs, string[] sourceDirectories,
         IEnumerable<string> generatedModules, string toolchainModules)
     {
@@ -707,7 +673,7 @@ partial class Program
         var imports = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var pending = new Queue<string>();
         foreach (var proof in proofs)
-            foreach (var import in ConsumerSourceImports(File.ReadAllText(proof)))
+            foreach (var import in SourceImports(File.ReadAllText(proof)))
                 pending.Enqueue(import);
         while (pending.TryDequeue(out var module))
         {
@@ -719,7 +685,7 @@ partial class Program
                 .Where(File.Exists).Distinct().ToArray();
             // Ambiguous and unresolved sources are left to each group's ordinary Lake build.
             if (sources.Length != 1) { excluded.Add(module); continue; }
-            imports[module] = ConsumerSourceImports(File.ReadAllText(sources[0])).Distinct().ToArray();
+            imports[module] = SourceImports(File.ReadAllText(sources[0])).Distinct().ToArray();
             foreach (var imported in imports[module]) pending.Enqueue(imported);
         }
         var dependent = DependentModules(imports, excluded);

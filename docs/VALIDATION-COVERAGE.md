@@ -884,8 +884,9 @@ they spell an escape, or not at all, must keep distinct descriptors. The same mu
 - a field whose name holds words, spaces, commas and comment marks the generator acts on elsewhere.
   The outline must equal that of the unrenamed method except for the field's name.
 
-The identifiers in Lean's token table, with the library modules the generated files import, must all
-be in the extractor's keyword list.
+A parameter name that puts `import Examples.Support` at the start of a comment line must not count
+as an import. The identifiers in Lean's token table, with the library modules the generated files
+import, must all be in the extractor's keyword list.
 
 The addition theorem proves modular arithmetic correctness for arbitrary 64-bit inputs in the
 checked execution model. The unsigned-short theorem proves reduction modulo 65,536 for arbitrary

@@ -294,6 +294,18 @@ if (changed.Length == 0)
 // A source without its comments and spacing, which a longer name moves.
 static string Code(string source) => Spacing.Replace(LeanComment.Replace(source, ""), "");
 
+// A parameter's name can start a wrapped comment line with an import. Unread, it still has to be there.
+var imported = Generate("Import", module =>
+{
+    var entry = Method(module, "CheckedArithmetic", "Add");
+    entry.Parameters[0].Name = new string('x', 95) + " import Examples.Support -- ";
+    return entry;
+});
+var unread = imported.Failure ?? (!imported.Outline.Contains("\n    import Examples.Support -- ",
+        StringComparison.Ordinal) ? "No comment line starts with the import:\n" + imported.Outline
+    : SourceImports(imported.Outline).Contains("Examples.Support") ? "The import in a comment is read as one" : null);
+if (unread is null) Console.WriteLine("PASS an import spelled by a parameter's name is not read as one");
+
 // Lean reads a token as a keyword wherever it stands, so a new one shaped like an identifier needs guillemets too.
 var sources = Directory.EnumerateFiles(root, "*.lean", SearchOption.AllDirectories).Select(File.ReadAllText).ToArray();
 var library = sources.SelectMany(text => LibraryImport.Matches(text)).Select(match => match.Groups["module"].Value)
@@ -313,7 +325,7 @@ var unlisted = !tokens.Contains("theorem") ? "Lean lists no token `theorem`"
 if (unlisted is null)
     Console.WriteLine($"PASS {tokens.Length} tokens shaped like identifiers are written in guillemets");
 
-string?[] problems = [.. failures, .. collisions, .. refused, .. changed, unlisted];
+string?[] problems = [.. failures, .. collisions, .. refused, .. changed, unread, unlisted];
 if (problems.Any(problem => problem is not null))
     throw new InvalidOperationException(string.Join("\n", problems.Where(problem => problem is not null)));
 
