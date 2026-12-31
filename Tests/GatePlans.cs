@@ -179,7 +179,7 @@ void Source(string path, params string[] imports)
 }
 foreach (var (path, imports) in new (string, string[])[]
 {
-    ("lakefile.toml", []), ("Base.lean", []), ("Left.lean", ["Base"]), ("Right.lean", ["Base"]),
+    ("lakefile.lean", []), ("Base.lean", []), ("Left.lean", ["Base"]), ("Right.lean", ["Base"]),
     ("Diamond.lean", ["Left", "Right"]), ("Enter.lean", ["Around"]), ("Around.lean", ["Enter"]),
     ("Cycle.lean", ["Enter"]), ("X/Helper.lean", []), ("Y/Helper.lean", []), ("Ambiguous.lean", ["Helper"]),
     ("Qualified.lean", ["X.Helper"]), ("Dangling.lean", ["Gone.Module", "Right"]), ("Witness.lean", []),
@@ -208,7 +208,8 @@ foreach (var (changed, rows) in new (string, string[])[]
     ("X/Helper.lean", ["Ambiguous/scalar/production", "Qualified/scalar/production"]),
     ("Y/Helper.lean", ["Ambiguous/scalar/production"]), ("Witness.lean", ["Diamond/scalar/refuted"]),
     ("Unused.lean", []),
-    ("lakefile.toml", [.. diamond, .. graphProofs[1..].Select(name => name + "/scalar/production")])
+    // No import names the configuration, and only a changed Lean file is judged without extracting the rows.
+    ("lakefile.lean", [.. diamond, .. graphProofs[1..].Select(name => name + "/scalar/production")])
 })
 {
     var selected = GraphRows(changed);
@@ -244,24 +245,29 @@ Write(JsonSerializer.SerializeToNode(new
     gates = new[]
     {
         ("first", "First::Id(ulong)", "Sources/bin"), ("copy", "Second::Id(ulong)", "Unsourced"),
-        ("second", "Second::Id(ulong)", "Sources/bin"), ("third", "Third::Id()", "Sources/bin")
+        ("second", "Second::Id(ulong)", "Sources/bin"), ("third", "Third::Id()", "Sources/bin"),
+        ("linked", "Second::Id(ulong)", "Sources/bin")
     }.Select(gate => new
     {
         name = gate.Item1, method = gate.Item2, assembly = gate.Item3 + "/Sources.dll", profiles = new[] { "scalar" },
-        proof = "Base.lean", theorem = "Base.correctness"
+        proof = "Base.lean", theorem = "Base.correctness",
+        references = gate.Item1 == "linked" ? ["Mapped/bin/Mapped.dll"] : Array.Empty<string>()
     })
 })!.AsObject());
+// The sources of a referenced assembly are not read, so any changed source selects the row that references one.
 foreach (var (changed, gates) in new (string, string[])[]
 {
-    ("First", ["first", "copy"]), ("Second", ["first", "copy", "second"]), ("Third", ["copy", "third"]),
-    ("Limits", ["first", "copy", "second", "third"]), ("Spare", ["copy"])
+    ("First", ["first", "copy", "linked"]), ("Second", ["first", "copy", "second", "linked"]),
+    ("Third", ["copy", "third", "linked"]), ("Limits", ["first", "copy", "second", "third", "linked"]),
+    ("Spare", ["copy", "linked"])
 })
 {
     var selected = Strings(Plan("--plan", "1", "--changed", Path.Combine(sources, changed + ".cs"))["selected"]);
     Expect(selected.SequenceEqual(gates.Select(name => name + "/scalar/production")),
         $"Changing {changed}.cs selected {string.Join(", ", selected)}");
 }
-Console.WriteLine("PASS changed sources through called methods, constants, unreached methods and a missing PDB");
+Console.WriteLine("PASS changed sources through called methods, constants, unreached methods, a missing PDB and a " +
+    "referenced assembly");
 Write(Manifest());
 var ignored = Plan("--plan", "2", "--changed", Path.Combine(root, "Notes", "Plan.md"));
 Expect(Strings(ignored["selected"]).Length == 0 && Groups(ignored).Length == 0,
