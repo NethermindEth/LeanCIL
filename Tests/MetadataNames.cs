@@ -200,6 +200,8 @@ static MethodDefinition RenameToKeywords(ModuleDefinition module, string owner, 
 // C# allows these names. An outline that reads one as a keyword, or gives two fields one fact, does not elaborate.
 var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[]
 {
+    // The return type `void modreq(IsExternalInit)` holds a parenthesis before the one of the parameters.
+    ("InitAccessor", module => Method(module, "InitCounter", "set_Value")),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
     ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
         ["Node::Value", "Node::Next"])),

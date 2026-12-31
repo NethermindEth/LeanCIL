@@ -278,7 +278,8 @@ internal static partial class ProofOutline
         _ => null
     };
 
-    static Result? DescribeResult(MethodDefinition method, string architecture) => method.ReturnType.FullName switch
+    static Result? DescribeResult(MethodDefinition method, string architecture) =>
+        MethodReturns.Runtime(method.ReturnType).FullName switch
     {
         "System.Void" => null,
         "System.Boolean" => new("Bool", 4, Boolean: true),

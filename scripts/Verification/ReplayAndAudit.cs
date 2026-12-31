@@ -846,7 +846,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             string[] initialized = identity.TryGetProperty("initializedTypes", out var types)
                 ? [.. types.EnumerateArray().Select(type => type.GetString()!)] : [];
             var digest = ContentKey(string.Join("\n", [assembly, entry, profile, .. initialized]))[..DigestLength];
-            var member = entry[..entry.IndexOf('(')];
+            // The return type of an `init` accessor or a `ref readonly` method, or a type's name, can hold a `(` too.
+            var member = entry[..entry.IndexOf('(', entry.IndexOf("::", StringComparison.Ordinal))];
             member = member[(member.LastIndexOf(' ') + 1)..];
             var type = member[..member.IndexOf("::", StringComparison.Ordinal)];
             type = type.Split('<')[0];
