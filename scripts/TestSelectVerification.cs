@@ -60,7 +60,10 @@ Test("each Lean test is built by the test library or supplied to a suite", () =>
 Test("longest-first preserves selection", () =>
 {
     var selected = Select(["Tests/Loops.cs", "Tests/UnsafeLayouts.cs", "Tests/IntegerMath.cs"]);
-    Equal(VerificationSelection.Schedule(selected), ["unsafe", "loops", "math"]);
+    // Every refresh of the duration table may reorder these suites, so the expected order comes from the table.
+    var durations = VerificationSelection.ReadDurations().Suites;
+    Equal(VerificationSelection.Schedule(selected), selected.OrderByDescending(suite => durations[suite]));
+    Equal(selected.Order(StringComparer.Ordinal), ["loops", "math", "unsafe"]);
     Equal(VerificationSelection.Schedule(allSuites).Order(StringComparer.Ordinal), allSuites);
     Equal(VerificationSelection.Schedule(["loops", "newlongsuite"]), ["newlongsuite", "loops"]);
     Equal(VerificationSelection.Schedule([]), []);
