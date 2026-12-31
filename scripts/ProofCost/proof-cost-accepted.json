@@ -1174,5 +1174,13 @@
     "from": 55712,
     "to": 59856,
     "reason": "Lean 4.37 generates match congruence equations in each module that uses them; the test libraries' oleans grow by 0.3% in total."
+  },
+  {
+    "group": "Tests.InterpreterEquations",
+    "name": "run_cmd env",
+    "measure": "heartbeats",
+    "from": 596004,
+    "to": 666926,
+    "reason": "The test now also checks where the equations of observerCount, newobjStep and calliStep are stored."
   }
 ]
