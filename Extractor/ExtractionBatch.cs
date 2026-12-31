@@ -1,5 +1,8 @@
+using System.Collections.Immutable;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Mono.Cecil;
 
 namespace Nethermind.LeanCIL;
 
@@ -9,9 +12,9 @@ internal static partial class Program
         string[]? InitializedTypes, string[]? TypeArguments = null, string[]? Imports = null,
         string[]? References = null);
 
-    // Only immutable assembly and PDB bytes cross requests. Validation rewrites Cecil instruction operands,
-    // and symbols attach readers to modules, so every request owns fresh modules and symbol readers.
-    internal sealed class ExtractionBatch
+    // Assembly and PDB bytes and platform modules cross requests. Consecutive requests on one assembly and one
+    // reference list also share its pinned modules, whose rewritten operands are restored after each request.
+    internal sealed class ExtractionBatch : IDisposable
     {
         internal sealed record AssemblySnapshot(byte[] Bytes, string Hash)
         {
@@ -24,25 +27,59 @@ internal static partial class Program
                 signaturesValidated = true;
             }
         }
+
+        /// <summary>A trusted platform assembly, whose method bodies no extraction rewrites.</summary>
+        internal sealed record PlatformImage(ModuleDefinition Module, MemoryStream Stream, PEReader Reader,
+            MetadataImage Metadata) : IDisposable
+        {
+            public void Dispose()
+            {
+                Module.Dispose();
+                Stream.Dispose();
+                Reader.Dispose();
+            }
+        }
+
+        // A shared module outlives the pins that first read it, so its references resolve in the active ones.
+        sealed class ActivePins : IAssemblyResolver
+        {
+            static PinnedAssemblies Pins => PinnedAssemblies.Active ??
+                throw new InvalidOperationException("A platform reference resolves only during an extraction.");
+
+            public AssemblyDefinition Resolve(AssemblyNameReference name) => Pins.Resolve(name);
+
+            public AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters) =>
+                Pins.Resolve(name, parameters);
+
+            public void Dispose() { }
+        }
+
+        readonly Dictionary<string, PlatformImage> platforms = new(StringComparer.Ordinal);
         readonly Dictionary<string, AssemblySnapshot> assemblies = new(StringComparer.Ordinal);
         readonly Dictionary<string, string?> files = new(StringComparer.Ordinal);
         readonly Dictionary<string, Symbols.PdbFile?> pdbFiles = new(StringComparer.Ordinal);
         readonly bool preloadSymbols;
+        // Inputs no request holds; a request on another assembly releases them.
+        PinnedInputs? idle;
 
         internal string ExtractorHash { get; }
+
+        /// <summary>The runtime's trusted platform assemblies by simple name, listed once per batch.</summary>
+        internal IReadOnlyDictionary<MetadataName, string> PlatformPaths { get; } =
+            PinnedAssemblies.TrustedPlatformPaths();
 
         // Blocker reports load symbols separately so they can report even an unreadable PDB.
         internal ExtractionBatch(bool preloadSymbols = true)
         {
             this.preloadSymbols = preloadSymbols;
             var extractor = typeof(LeanEmitter).Assembly.Location;
-            ExtractorHash = Hash(File.ReadAllBytes(extractor));
+            ExtractorHash = global::Program.Sha(extractor);
             files.Add(extractor, ExtractorHash);
         }
 
         static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-        static string? FileHash(string path) => File.Exists(path) ? Hash(File.ReadAllBytes(path)) : null;
+        static string? FileHash(string path) => File.Exists(path) ? global::Program.Sha(path) : null;
 
         internal void Track(string path)
         {
@@ -79,6 +116,52 @@ internal static partial class Program
             pdbFiles.Add(path, pdb);
             files.TryAdd(path, pdb?.Sha256);
             return pdb;
+        }
+
+        /// <summary>The platform assembly at <paramref name="path"/>, whose module every request shares.</summary>
+        internal PlatformImage ReadPlatform(string path)
+        {
+            if (platforms.TryGetValue(path, out var platform)) return platform;
+            byte[] bytes = ReadImage(path).Bytes;
+            PEReader reader = new(ImmutableArray.Create(bytes));
+            try
+            {
+                MetadataImage metadata = new(reader);
+                MemoryStream? stream = null;
+                var module = StaticData.ReadModule(bytes, new ActivePins(), retained => stream = retained);
+                platforms.Add(path, platform = new(module, stream!, reader, metadata));
+                return platform;
+            }
+            catch { reader.Dispose(); throw; }
+        }
+
+        /// <summary>The pinned inputs of one request, which returns them by disposing them.</summary>
+        internal PinnedInputs Pin(string assemblyPath, AssemblySnapshot image,
+            IReadOnlyList<PinnedAssemblies.Source> references)
+        {
+            var kept = idle;
+            idle = null;
+            if (kept?.Serves(assemblyPath, image.Hash, references) == true)
+            {
+                kept.Pins.Activate();
+                return kept;
+            }
+            kept?.Pins.Dispose();
+            return new(assemblyPath, image, references, this);
+        }
+
+        internal void Keep(PinnedInputs inputs)
+        {
+            idle?.Pins.Dispose();
+            idle = inputs;
+        }
+
+        public void Dispose()
+        {
+            idle?.Pins.Dispose();
+            idle = null;
+            foreach (var platform in platforms.Values) platform.Dispose();
+            platforms.Clear();
         }
 
         internal void RequireUnchanged()
@@ -119,7 +202,7 @@ internal static partial class Program
             if (!outputs.Add(global::Program.ResolvedPath(request.Output)))
                 throw new InvalidDataException("Extraction batch outputs must be distinct.");
         }
-        var batch = new ExtractionBatch();
+        using var batch = new ExtractionBatch();
         foreach (var request in requests)
         {
             if (request.Profile.StartsWith('@')) batch.Track(request.Profile[1..]);

@@ -337,9 +337,11 @@ internal static partial class Program
                     global::Program.ExtractionIdentity.Resolve(output, pin.GetProperty("path").GetString()!),
                     pin.GetProperty("sha256").GetString()!));
             referenceSources.AddRange(referencePaths.Select(path => new PinnedAssemblies.Source(path)));
-            using var owned = admission is null
-                ? new PinnedAssemblies(assemblySnapshot, referenceSources, batch) : null;
-            var pinned = owned ?? admission!.RequirePins(args[0], assemblyPath, assemblyHash, referenceSources);
+            using var inputs = admission is not null ? null
+                : batch?.Pin(assemblyPath, assemblySnapshot, referenceSources) ??
+                    new PinnedInputs(assemblyPath, assemblySnapshot, referenceSources, batch: null);
+            var pinned = inputs?.Pins ??
+                admission!.RequirePins(args[0], assemblyPath, assemblyHash, referenceSources);
             ModuleDefinition module = pinned.Selected;
             foreach ((JsonElement record, var reference) in recordedReferences.Zip(pinned.References))
                 if (record.GetProperty("assemblyIdentity").GetString() != reference.Pin.Identity ||
@@ -348,9 +350,7 @@ internal static partial class Program
                         $"{CliPaths.Display(reference.Path)} is not the recorded " +
                         $"{record.GetProperty("assemblyIdentity").GetString()}.");
             string? symbolNotice = null;
-            var symbols = admission is null
-                ? Symbols.Read(module, assemblyPath, out symbolNotice, batch is null ? null : batch.ReadPdb, assembly)
-                : admission.Symbols;
+            var symbols = inputs is null ? admission!.Symbols : inputs.ReadSymbols(out symbolNotice);
             var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
             stage = "contract import validation";
             List<ImportResolution.Source> importSources = [];
@@ -425,12 +425,14 @@ internal static partial class Program
                         (reference.Module, reference.Path, reference.Pin.Sha256))]);
             if (assumedContracts is not null) imports.Assume(assumedContracts);
             using var enumMetadata = EnumTypes.BeginScope();
+            using var staticValueScope = StaticValues.BeginScope();
             stage = "metadata and CIL validation";
             var callSites = new ResolvedCallSites();
             List<InitializationAssumption> ownInitialization = [];
             MethodDefinition[] methods = MetadataValidation.Validate(module, expectedAssembly ?? assemblyIdentity,
                 entry, profile, initializedTypes, imports: imports, typeArguments: entryTypeArguments.ToArray(),
-                importedByref: type => imports.ValidateByref(type, profile), rewrites: admission?.Rewrites,
+                importedByref: type => imports.ValidateByref(type, profile),
+                rewrites: inputs?.Rewrites ?? admission!.Rewrites,
                 callSites: callSites, assumptions: ownInitialization);
             interfaceAssumptions.Complete();
             foreach (var node in imports.Nodes)
@@ -440,7 +442,8 @@ internal static partial class Program
                         node.AssemblyIdentity);
             StaticIdentityRecord[] staticIdentities = LeanEmitter.StaticIdentities(methods, profile);
             imports.ValidateStatics(staticIdentities);
-            var extractorHash = batch?.ExtractorHash ?? Hash(File.ReadAllBytes(typeof(LeanEmitter).Assembly.Location));
+            var extractorHash = batch?.ExtractorHash ??
+                global::Program.Sha(typeof(LeanEmitter).Assembly.Location);
             if (recorded is { } prior && !refresh)
             {
                 stage = "extraction integrity";

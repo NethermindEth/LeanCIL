@@ -10,6 +10,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include LeanStringEmissions.cs
+#:include MultiAssemblyFixture.cs
 
 extern alias IdentityExtractor;
 
@@ -19,9 +20,11 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using IdentityExtractor::Nethermind.LeanCIL;
+using Extractor = IdentityExtractor::Nethermind.LeanCIL.Program;
 using Srm = System.Reflection.Metadata;
 
 // Every identity of the corpus is rendered with ToLean(), elaborated by Lean, and shown by CIL/Identity.lean's
@@ -704,6 +707,8 @@ static void CheckEquality(string path, ReaderParameters parameters, IdentityCorp
 static void CheckAssemblyCache()
 {
     CheckPlatformBatch();
+    CheckBatchIsolation();
+    CheckStaticValueIsolation();
 
     byte[] Create(int keyBytes, string name)
     {
@@ -778,7 +783,7 @@ static void CheckPlatformBatch()
     try
     {
         AppContext.SetData(trustedPaths, copy);
-        var batch = new IdentityExtractor::Nethermind.LeanCIL.Program.ExtractionBatch();
+        using var batch = new Extractor.ExtractionBatch();
         var selected = batch.ReadAssembly(At("Examples/Assembly/bin/Examples.dll"));
         AssemblyDefinition Resolve(PinnedAssemblies pins) =>
             pins.Resolve(pins.Selected.AssemblyReferences.Single(reference => reference.Name == "System.Runtime"));
@@ -787,18 +792,129 @@ static void CheckPlatformBatch()
         batch.RequireUnchanged();
         File.WriteAllBytes(copy, [0]);
         using var second = new PinnedAssemblies(selected, [], batch);
-        var replay = Resolve(second);
-        if (original == replay || original.MainModule.Mvid != replay.MainModule.Mvid)
-            throw new InvalidOperationException("Expected independent modules from the same platform image");
+        if (original.MainModule.Mvid != Resolve(second).MainModule.Mvid)
+            throw new InvalidOperationException("The batch reread a platform image it had already hashed");
         try { batch.RequireUnchanged(); }
         catch (InvalidDataException error) when (error.Message.Contains("System.Runtime.dll", StringComparison.Ordinal))
         {
-            Console.WriteLine("PASS platform image reuse isolates modules and rejects changed input at completion");
+            Console.WriteLine("PASS a batch keeps its first platform image and rejects changed input at completion");
             return;
         }
         throw new InvalidOperationException("The batch accepted a changed platform image");
     }
     finally { AppContext.SetData(trustedPaths, previousPaths); }
+}
+
+// Requests share modules, whose operands an extraction rewrites. Each change of assembly also disposes the pins that
+// first read the shared platform modules.
+static void CheckBatchIsolation()
+{
+    var directory = At("artifacts/Identities/BatchIsolation");
+    var examples = At("Examples/Assembly/bin/Examples.dll");
+    var copy = Path.Combine(directory, "Examples.dll");
+    Directory.CreateDirectory(directory);
+    foreach (var extension in new[] { ".dll", ".pdb" })
+        File.Copy(Path.ChangeExtension(examples, extension), Path.ChangeExtension(copy, extension), overwrite: true);
+    string[] Extract(string assembly, string entry, string profile) =>
+        ["extract", assembly, entry, Path.Combine(directory, "Output"), profile];
+    (string Entry, string Profile)[] entries =
+    [
+        ("GenericMethods::Repeated(ulong)", "scalar"), ("GenericMethods::Repeated(ulong)", "arm64-advsimd"),
+        ("GenericLayouts::Nested(uint,uint)", "x64-v3"), ("GenericLayouts::Nested(uint,uint)", "scalar"),
+        ("Capabilities::Flags()", "scalar"), ("Capabilities::Flags()", "x64-v3")
+    ];
+    string[][] accepted = [.. entries.Select(request => Extract(examples, request.Entry, request.Profile))];
+    // Its diagnostic spells the generic call as compiled, so an operand left rewritten changes the message.
+    var rejected = Extract(examples, "GenericMethods::RejectRecursion(int)", "scalar");
+
+    RequireIsolated(accepted);
+    RequireIsolated([.. accepted.SelectMany(request => new[] { request, rejected, request })], rejected);
+    RequireIsolated([.. entries.SelectMany(request => new[] { examples, copy }
+        .Select(assembly => Extract(assembly, request.Entry, request.Profile)))]);
+    Console.WriteLine("PASS batch requests match extraction alone, in either order, around a rejected request " +
+        "and across two assemblies");
+}
+
+// The initializers call a generic method, so their values can be computed only after the extraction has reached the
+// initializer and closed that call. A value kept from an earlier request would admit a field that extraction rejects.
+static void CheckStaticValueIsolation()
+{
+    var fixture = new MultiAssemblyFixture("StaticValueIsolation");
+    var assembly = fixture.Build("Statics", "StaticValueIsolation", """
+        public struct Pair
+        {
+            public uint First, Second;
+            public Pair(uint first, uint second) { First = first; Second = second; }
+        }
+        public static class Pairs
+        {
+            static T Same<T>(T value) where T : struct => value;
+            static Pair Create(uint value) => new(Same<uint>(value), value);
+            public static readonly Pair Stored = Create(7);
+            public static uint Load() => Stored.First;
+            public static uint CreateThenLoad() => Create(1).First + Load();
+        }
+        public static class Words
+        {
+            static T Same<T>(T value) where T : struct => value;
+            static uint Create(uint value) => Same<uint>(value);
+            public static readonly uint Stored = Create(7);
+            public static uint Load() => Stored;
+            public static uint CreateThenLoad() => Create(1) + Load();
+        }
+        """);
+    string[] entries = ["Pairs::CreateThenLoad()", "Pairs::Load()", "Words::CreateThenLoad()", "Words::Load()"];
+    string[][] requests = [.. entries.Select(entry => (string[])["extract", assembly, entry,
+        fixture.Artifact("output"), "scalar", "--assume-initialized", entry.Split("::")[0]])];
+    RequireIsolated(requests, requests[1]);
+
+    var manifest = Path.Combine(fixture.Root, "manifest.json");
+    var report = Path.Combine(fixture.Root, "blockers.json");
+    File.WriteAllText(manifest, JsonSerializer.Serialize(new
+    {
+        initializedTypes = new[] { "Pairs", "Words" },
+        entries = entries.Select(signature => new { signature, profile = "scalar" })
+    }));
+    Run([.. fixture.Cli, "blockers", assembly, "--manifest", manifest, "--output", report]);
+    using var admission = JsonDocument.Parse(File.ReadAllBytes(report));
+    var statuses = admission.RootElement.GetProperty("entries").EnumerateArray()
+        .Select(entry => entry.GetProperty("status").GetString());
+    if (!statuses.SequenceEqual(["admitted", "blocked", "admitted", "admitted"]))
+        throw new InvalidOperationException("An admission report depends on its earlier entries: " +
+            string.Join(", ", statuses));
+    Console.WriteLine("PASS static values computed for one request reach neither a later request nor a later " +
+        "admission entry");
+}
+
+// Every batch request must give the files, or the rejection, that it gives alone, whichever requests ran before it.
+static void RequireIsolated(string[][] requests, params string[][] rejected)
+{
+    static string Outcome(string[] request, Extractor.ExtractionBatch? batch)
+    {
+        var output = request[3];
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        try { Extractor.RunQuietly(request, batch); }
+        catch (Exception error) when (error is InvalidDataException or NotSupportedException)
+        {
+            return "rejected: " + error.Message;
+        }
+        return string.Join('\n', Directory.GetFiles(output).Order(StringComparer.Ordinal).Select(path =>
+            Path.GetFileName(path) + " " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))));
+    }
+
+    var alone = requests.Distinct().ToDictionary(request => request, request => Outcome(request, null));
+    foreach (var (request, outcome) in alone)
+        if (outcome.StartsWith("rejected: ", StringComparison.Ordinal) != rejected.Contains(request))
+            throw new InvalidOperationException($"Unexpected outcome of {string.Join(' ', request)} alone:\n{outcome}");
+    foreach (var order in new[] { requests, [.. Enumerable.Reverse(requests)] })
+    {
+        using var batch = new Extractor.ExtractionBatch();
+        foreach (var request in order)
+            if (Outcome(request, batch) is var outcome && outcome != alone[request])
+                throw new InvalidOperationException("An earlier request of the batch changed " +
+                    $"{string.Join(' ', request)}:\n{outcome}\nAlone:\n{alone[request]}");
+        batch.RequireUnchanged();
+    }
 }
 
 static void CheckHeapBounds()

@@ -195,7 +195,7 @@ internal static partial class Blockers
             ? new SortedSet<string>(types.Deserialize<string[]>() ?? [], StringComparer.Ordinal) : new SortedSet<string>(StringComparer.Ordinal);
 
         // The batch reads and hashes the image, PDB and extractor once.
-        var batch = new Program.ExtractionBatch(preloadSymbols: false);
+        using var batch = new Program.ExtractionBatch(preloadSymbols: false);
         var image = batch.ReadAssembly(assemblyPath);
         image.ValidateSignatures();
         using (var probe = ModuleDefinition.ReadModule(new MemoryStream(image.Bytes)))
@@ -281,6 +281,7 @@ internal static partial class Blockers
                 imports.AddSources(sources, pinned, assemblyPath, module, discover: true);
                 using var resolution = new ImportResolution(sources);
                 using var enumMetadata = EnumTypes.BeginScope();
+                using var staticValueScope = StaticValues.BeginScope();
                 methods = MetadataValidation.Validate(module, expectedAssembly ?? identity, signature, profile,
                     initializedTypes, blocked, resolution, typeArguments,
                     type => resolution.ValidateByref(type, profile), admission.Rewrites);
@@ -291,7 +292,7 @@ internal static partial class Blockers
                 outcomes.Add(NotChecked(error.Message));
                 continue;
             }
-            finally { admission.RestoreOperands(); }
+            finally { admission.Rewrites.Restore(); }
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
             if (blocked.Count == 0)
             {
@@ -442,7 +443,7 @@ internal static partial class Blockers
         internal string? Symbols => symbols;
         internal string[]? DecodedMethods { get; set; }
         internal List<Throws.Folded> FoldedThrows { get; } = [];
-        internal List<(Mono.Cecil.Cil.Instruction Instruction, object Operand)> Rewrites { get; } = [];
+        internal OperandRewrites Rewrites { get; } = new();
 
         internal PinnedAssemblies RequirePins(string command, string path, string hash,
             IReadOnlyList<PinnedAssemblies.Source> references)
@@ -453,13 +454,6 @@ internal static partial class Blockers
                 pins.SelectedPin.Sha256 != hash || !sameReferences)
                 throw new InvalidDataException("Blocker extraction does not match the manifest's pinned assemblies.");
             return pins;
-        }
-
-        internal void RestoreOperands()
-        {
-            for (var index = Rewrites.Count - 1; index >= 0; index--)
-                Rewrites[index].Instruction.Operand = Rewrites[index].Operand;
-            Rewrites.Clear();
         }
     }
 
@@ -491,7 +485,7 @@ internal static partial class Blockers
         catch (Exception error) { return error; }
         finally
         {
-            admission.RestoreOperands();
+            admission.Rewrites.Restore();
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
         }
     }
