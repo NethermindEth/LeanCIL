@@ -158,7 +158,9 @@ suite on ARM64 SHA3 hosts.
   Consecutive requests on one assembly and reference list also share its parsed modules, and each
   request restores the instruction operands it rewrote. `Tests/Identities.cs` requires a batch
   request to write the files, or give the rejection, that it gives alone, in both orders, around a
-  rejected request and across two assemblies.
+  rejected request and across two assemblies. It also covers readonly statics whose initializer calls a
+  generic method: a value computed for one request must reach neither a later request nor a later entry
+  of a `leancil blockers` report.
   Long-form argument fixtures use a separate batch after writing their modified assembly.
   Expected extraction failures run separately because a batch stops at its first failure.
 - `PrimitiveArrays`, `LayoutEvidence`, `ParameterEvidence`, `GenericEvidence` and

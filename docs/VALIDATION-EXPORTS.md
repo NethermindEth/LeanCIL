@@ -175,7 +175,7 @@ These regressions cover the extractor's own C# indexes:
   `StaticValues.Context` within one metadata validation walk. Specialization creates detached
   clones, so the
   compiled module is unchanged. Each validation gets a fresh context, and no index persists for
-  the module. Index construction records resolution failures, so a later failure cannot replace
+  the module. One extraction or admission entry shares its computed values, and none outlives it. Index construction records resolution failures, so a later failure cannot replace
   the earlier writer diagnostic. `Tests/StaticValueIndexes.cs` checks scalar copies, duplicate
   stores, prefix control flow, branch/switch and foreign targets, first outside writer, closure
   address-taking, fresh contexts and resolution-error ordering, and that computable scalars never
