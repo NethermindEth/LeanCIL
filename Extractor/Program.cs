@@ -345,7 +345,7 @@ internal static partial class Program
         }
         FeatureProfile profile = recordedCheck
             ? recorded!.Value.GetProperty("profile").Deserialize<FeatureProfile>() ?? throw new InvalidDataException("Missing execution profile")
-            : FeatureProfile.Select(positional.Count == 4 ? positional[3] : "scalar");
+            : admission?.Profile ?? FeatureProfile.Select(positional.Count == 4 ? positional[3] : "scalar");
         stage = "assembly loading";
         var assemblySnapshot = batch?.ReadAssembly(assemblyPath);
         byte[] assembly = assemblySnapshot?.Bytes ?? File.ReadAllBytes(assemblyPath);
@@ -646,7 +646,7 @@ internal static partial class Program
             if (File.Exists(symbolPath))
                 report.WriteLine(symbolSource is null ? "  Symbols: not checked (no matching PDB)" : "  Symbols: matched the PDB");
         }
-        else
+        else if (admission is null)
         {
             Directory.CreateDirectory(output);
             File.WriteAllText(leanPath, source, new UTF8Encoding(false));

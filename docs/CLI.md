@@ -294,7 +294,7 @@ whatever the entries' status. Each entry has one status:
 
 | Status | Meaning |
 | --- | --- |
-| `admitted` | `extract` succeeds: an entry with no blockers is extracted into a scratch directory to confirm it. |
+| `admitted` | `extract` succeeds: an entry with no blockers is extracted in memory to confirm it, and no file is written. |
 | `blocked` | At least one blocker is listed. An entry the selector resolves but `extract` rejects by its shape, such as an `init` setter or a member of an open generic type, is `blocked`, and its definition is analysed as an entry. |
 | `notChecked` | Nothing was analysed, for the reason given: a selector that matches no method or several, a malformed type argument, an unknown profile, or an assembly, import or assumption that fails before any method is checked. |
 

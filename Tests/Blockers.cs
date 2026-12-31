@@ -527,6 +527,36 @@ for (var index = 0; index < entries.Length; index++)
         .Select(method => method.GetString()).SequenceEqual(methods),
         $"Entry {index} decoded different methods in the report and standalone extraction");
 }
+// An admission report is a query. With no usable temporary directory it admits the entries `extract` accepts, also
+// under a profile file, and writes only the report.
+var queryDirectory = Path.Combine(directory, "Query");
+if (Directory.Exists(queryDirectory)) Directory.Delete(queryDirectory, recursive: true);
+Directory.CreateDirectory(queryDirectory);
+var unusable = Path.Combine(queryDirectory, "temporary");
+File.WriteAllText(unusable, "A file here fails every attempt to create a directory below it.");
+using (var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "extract", "0", "identity.json"))))
+    File.WriteAllText(Path.Combine(queryDirectory, "profile.json"), JsonSerializer.Serialize(
+        identity.RootElement.GetProperty("profile").EnumerateObject().ToDictionary(
+            property => JsonNamingPolicy.CamelCase.ConvertName(property.Name), property => property.Value)));
+var queryManifest = Path.Combine(queryDirectory, "manifest.json");
+File.WriteAllText(queryManifest, JsonSerializer.Serialize(new
+{
+    entries = new[] { "scalar", "@profile.json" }.Select(profile =>
+        new { signature = "Fixture::Admitted(ulong,ulong)", profile })
+}));
+var query = Execute(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", queryManifest],
+    environment: new Dictionary<string, string>
+    {
+        ["TEMP"] = unusable, ["TMP"] = unusable, ["TMPDIR"] = unusable, ["DOTNET_EnableDiagnostics"] = "0"
+    });
+Require(query.Code == 0, "An admission report needs a temporary directory:\n" + query.Output);
+var queryResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(queryDirectory,
+    "blockers.json")));
+Require(queryResult.GetProperty("counts").GetProperty("admitted").GetInt32() == 2 &&
+    Directory.GetFileSystemEntries(queryDirectory).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)
+        .SequenceEqual(["blockers.json", "manifest.json", "profile.json", "temporary"]) &&
+    !File.Exists(Path.Combine(Path.GetDirectoryName(assembly)!, "Extracted.lean")),
+    "Confirming an admitted entry wrote files: " + queryResult);
 // A matching PDB may fail only when the method's debug information is read during extraction.
 var badDirectory = Directory.CreateDirectory(Path.Combine(directory, "BrokenDocument")).FullName;
 var badAssembly = Path.Combine(badDirectory, "Fixture.dll");
