@@ -1,4 +1,5 @@
 import CIL.Safety.HandlerSteps
+import CIL.Safety.OperandSteps
 
 /-!
 # Step control flow
@@ -144,19 +145,8 @@ end Yields
 /-- The shared tail resumes at a target of `CIL.step` or at the next pc. -/
 private theorem tail_origin {profile : FeatureProfile} {body : CIL.Method} (op : CIL.Instruction)
     (pc : Nat) (frame : Frame) (stack : List Value) (memory : Memory) :
-    Yields (StepOrigin body op pc) (match pureArity op with
-      | some argc =>
-        if stack.length < argc then Except.error ExecutionFault.invalidState
-        else do
-          let values ← scalars (List.take argc stack)
-          match CIL.step op false none pc values (fun _ => none) profile with
-          | some (CIL.Action.next target result _) => do
-            let result ← List.mapM (checkedValue memory) (List.map Value.scalar result)
-            Pure.pure (FrameAction.next target (result ++ List.drop argc stack) frame memory)
-          | _ => Except.error ExecutionFault.invalidState
-      | none => do
-        let __x ← instruction op stack memory
-        Pure.pure (FrameAction.next (pc + 1) __x.snd frame __x.fst)) := by
+    Yields (StepOrigin body op pc) (Dispatch.sharedTail profile op pc frame stack memory) := by
+  unfold Dispatch.sharedTail
   split
   · split
     · exact .error _
@@ -208,13 +198,60 @@ theorem step_origin {body : CIL.Method} {op : CIL.Instruction} {pc : Nat} {args 
     StepOrigin body op pc action := by
   revert stepped action
   change Yields (StepOrigin body op pc) _
-  unfold step
-  refine .guarded (observed := unspecifiedOperands _ _) ?_
-  split
+  by_cases shared : Dispatch.runsInTail op = true
+  · rw [Dispatch.step_tail _ _ _ _ _ _ shared]
+    exact .guarded (tail_origin op pc frame stack memory)
+  cases pair : Dispatch.faultingPair? op with
+  | some operate =>
+    have continues : op.continues = true := by cases op <;> first | rfl | cases pair
+    rw [Dispatch.step_faultingPair _ _ _ _ _ _ pair]
+    refine .guarded ?_
+    unfold Dispatch.arithmeticPair Dispatch.pushArithmetic
+    split
+    · exact .bind fun _ _ => .bind fun _ _ => .pure (StepOrigin.next continues)
+    · exact tail_origin op pc frame stack memory
+  | none =>
+  cases conversion : Dispatch.faultingConversion? op with
+  | some convert =>
+    have continues : op.continues = true := by cases op <;> first | rfl | cases conversion
+    rw [Dispatch.step_faultingConversion _ _ _ _ _ _ conversion]
+    refine .guarded ?_
+    unfold Dispatch.convertedNumber Dispatch.pushArithmetic
+    split
+    · exact .bind fun _ _ => .bind fun _ _ => .pure (StepOrigin.next continues)
+    · exact tail_origin op pc frame stack memory
+  | none =>
+  by_cases tests : Dispatch.testsOperands op = true
+  · cases op <;> first | (cases tests; done) | skip
+    all_goals
+      operand_tests
+      refine .guarded ?_
+    all_goals repeat' first
+      | exact .error _
+      | exact .pure (StepOrigin.next rfl)
+      | exact .pure (StepOrigin.jump (List.Mem.head _))
+      | (with_reducible exact tail_origin _ _ _ _ _)
+      | refine .bind fun _ _ => ?_
+      | unfold referenceCompareCall
+      | unfold referenceSubtractCall
+      | split
+  cases op <;> first
+    | exact absurd rfl shared
+    | exact absurd rfl tests
+    | (cases pair; done)
+    | (cases conversion; done)
+    | skip
+  case' ldtoken operand => cases operand
+  all_goals
+    unfold step
+    refine .guarded (observed := unspecifiedOperands _ _) ?_
+    dsimp only
   all_goals first | (yield_actions; done) | skip
-  · unfold localAllocation; yield_actions
-  · unfold initializeSpanHome; yield_actions
-  · split
+  case neg.localloc => unfold localAllocation; yield_actions
+  case neg.initobj => unfold initializeSpanHome; yield_actions
+  case neg.calli => exact calli_origin
+  case neg.call =>
+    split
     · split
       · exact .error _
       · exact model_origin (by simp_all [CIL.Instruction.continues])
@@ -230,18 +267,7 @@ theorem step_origin {body : CIL.Method} {op : CIL.Instruction} {pc : Nat} {args 
         · exact StepOrigin.next (by simp [CIL.Instruction.continues, untailed])
         · exact ⟨rfl, by simp [CIL.Method.calleesAt, *, CIL.Link.callees]⟩
       · exact .error _
-  · unfold newobjStep constructAggregate constructHolder constructObject
-    repeat' first
-      | exact .error _
-      | exact model_origin rfl
-      | exact .pure ⟨rfl, by simp [CIL.Method.calleesAt, *, CIL.Link.callees]⟩
-      | refine .bind fun _ _ => ?_
-      | split
-      | dsimp only
-  split
-  all_goals first | (yield_actions; done) | skip
-  · exact calli_origin
-  · dsimp only
+  case neg.callvirt =>
     repeat' first
       | exact .error _
       | exact model_origin rfl
@@ -251,17 +277,28 @@ theorem step_origin {body : CIL.Method} {op : CIL.Instruction} {pc : Nat} {args 
          exact virtualTarget_mem selected)
       | refine .bind fun _ _ => ?_
       | split
-  · unfold returnFrom
+  case neg.newobj =>
+    unfold newobjStep constructAggregate constructHolder constructObject
+    repeat' first
+      | exact .error _
+      | exact model_origin rfl
+      | exact .pure ⟨rfl, by simp [CIL.Method.calleesAt, *, CIL.Link.callees]⟩
+      | refine .bind fun _ _ => ?_
+      | split
+      | dsimp only
+  case neg.ret =>
+    unfold returnFrom
     repeat' first
       | exact .error _
       | exact .pure rfl
       | refine .bind fun _ _ => ?_
       | split
-  · unfold leaveStep leaveFrom
+  case neg.leave =>
+    unfold leaveStep leaveFrom
     repeat' first | exact .error _ | exact .pure (StepOrigin.clauses rfl) | split
-  · unfold endFinallyStep leaveFrom
+  case neg.endfinally =>
+    unfold endFinallyStep leaveFrom
     repeat' first | exact .error _ | exact .pure rfl | exact .pure (StepOrigin.clauses rfl) | split
-  · exact tail_origin op pc frame stack memory
 
 #print axioms step_origin
 
