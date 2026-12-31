@@ -210,6 +210,13 @@ static MethodDefinition Widen(ModuleDefinition module, string owner, string name
     return entry;
 }
 
+// Gives a helper of the entry a name of `length` characters.
+static MethodDefinition Lengthen(ModuleDefinition module, string owner, string name, string helper, int length)
+{
+    Method(module, owner, helper).Name = helper + new string('x', length - helper.Length);
+    return Method(module, owner, name);
+}
+
 // An entry that reads a field of each of two classes, once `rename` gives them similar names.
 static MethodDefinition ReadBoth(ModuleDefinition module, Action<TypeDefinition, TypeDefinition> rename)
 {
@@ -233,6 +240,25 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
     // The helper's signature, contract and arguments each need more than two lines.
     ("ManyArguments", module => Widen(module, "Gauge", "Twice", "Doubled")),
     ("ManyLoopArguments", module => Widen(module, "Loops", "CountCalls", "Decrement")),
+    ("ManyParameters", module =>
+    {
+        var entry = Method(module, "CheckedArithmetic", "Add");
+        for (var index = 0; index < 28; index++)
+            entry.Parameters.Add(new($"extra{index}", ParameterAttributes.None, module.TypeSystem.UInt32));
+        return entry;
+    }),
+    // Lines that repeat the helper's name have no comma to break at, and one name can leave its signature no room.
+    ("LongCallee", module => Lengthen(module, "Gauge", "Twice", "Doubled", 30)),
+    ("LongLoopCallee", module => Lengthen(module, "Loops", "CountCalls", "Decrement", 16)),
+    ("LongerCallee", module => Lengthen(module, "Gauge", "Twice", "Doubled", 60)),
+    ("LongerLoopCallee", module => Lengthen(module, "Loops", "CountCalls", "Decrement", 60)),
+    ("LongObjectCallee", module => Lengthen(module, "Objects", "LinkedValue", "Link", 60)),
+    ("LongSpanCallee", module => Lengthen(module, "Loops", "FillThrough", "Put", 60)),
+    ("LongWideLoopCallee", module =>
+    {
+        Widen(module, "Loops", "CountCalls", "Decrement");
+        return Lengthen(module, "Loops", "CountCalls", "Decrement", 16);
+    }),
     ("NestedPath", module => ReadBoth(module, (node, account) =>
     {
         // `Examples.Owner/Leaf` and `Examples.Owner.Leaf` have one path when both separators become a `.`.
@@ -249,6 +275,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         (node.Namespace, node.Name) = ("Examples.Owner", "Leaf");
         (account.Namespace, account.Name) = ("Examples", "Owner.Leaf");
     })),
+    ("LongAssembly", module =>
+    {
+        // The outline names the class of the elements by its assembly, whose version and key already fill half a line.
+        module.Assembly.Name.Name = "Examples." + new string('n', 60);
+        return Method(module, "NodeArrays", "Pair");
+    }),
     ("DottedElement", module =>
     {
         // Read as one string, the name of the class would be `de` in the namespace `Examples.No`.

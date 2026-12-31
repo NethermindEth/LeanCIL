@@ -9,7 +9,7 @@ namespace Nethermind.LeanCIL;
 // operations symbolically. A path the evaluation cannot follow becomes a hole, never a guess.
 internal static partial class ProofOutline
 {
-    /// <summary>A callee's exact signature, optionally continued across a Lean string gap.</summary>
+    /// <summary>A callee's exact signature, optionally continued across Lean string gaps.</summary>
     internal static string CalleeLiteral(string signature, int column)
     {
         const int Room = 96;
@@ -17,15 +17,16 @@ internal static partial class ProofOutline
         if (column + literal.Length <= Room) return literal;
         int cut = literal.LastIndexOf(',', Math.Clamp(Room - column - 2, 0, literal.Length - 1));
         if (cut < 0) cut = literal.IndexOf('(');
-        if (cut < 0) return literal;
         // Lean consumes whitespace after the gap, so spaces in the signature precede it.
         while (literal[cut + 1] == ' ') cut++;
         const string Gap = "\\\n    ";
-        var (lines, rest) = (literal[..(cut + 1)], literal[(cut + 1)..]);
+        // A member's name can leave no room for the start of its signature, which then takes a line of its own.
+        var (lines, rest, quoted) = cut >= 0 && column + cut + 2 <= Writer.Limit
+            ? (literal[..(cut + 1)] + Gap, literal[(cut + 1)..], true) : ("\n    ", literal, false);
         while (rest.Length > Writer.Limit - 4 &&
-            Break(rest, Writer.Limit - 5, ',', quoted: true).Length is > 0 and var length)
-            (lines, rest) = (lines + Gap + rest[..length], rest[length..]);
-        return lines + Gap + rest;
+            Break(rest, Writer.Limit - 5, ',', quoted).Length is > 0 and var length)
+            (lines, rest, quoted) = (lines + rest[..length] + Gap, rest[length..], true);
+        return lines + rest;
     }
 
     /// <summary>The source method and its loop and branch targets.</summary>

@@ -708,7 +708,14 @@ internal static partial class ProofOutline
         if (fresh is not null)
         {
             lean.Doc($"The element class of the array `{spec.Method.Name}` allocates, as its `newarr` names it.");
-            lean.Wrapped($"def {fresh.Element} : CIL.Extraction.TypeExpr := .object", [fresh.Scope, fresh.Name], "");
+            var element = $"def {fresh.Element} : CIL.Extraction.TypeExpr :=";
+            // Lean aligns the fields of a name written by its parts, so only a string continues through a gap.
+            if (fresh.Name.StartsWith('"') && Math.Max(fresh.Scope.Length, fresh.Name.Length) + 4 > Writer.Limit)
+            {
+                lean.Line(element);
+                Definition(lean, $".object {fresh.Scope} {fresh.Name}");
+            }
+            else lean.Wrapped(element + " .object", [fresh.Scope, fresh.Name], "");
             lean.Line();
         }
         foreach (var array in spec.ValueArrays.Where(array => array.ElementDefinition is not null))
@@ -829,18 +836,22 @@ internal static partial class ProofOutline
         lean.Doc($"The element of `{array.Name}`, as the extraction names its type.");
         lean.Line($"@[reducible] def {array.ArrayElement} : CIL.ArrayElement :=");
         var term = array.ElementDefinition!;
-        var rest = term.StartsWith('(') ? term[1..^1] : term;
-        var (indent, quoted) = ("  ", false);
+        Definition(lean, term.StartsWith('(') ? term[1..^1] : term);
+        lean.Line();
+    }
+
+    /// <summary>The value of a definition on lines of its own, broken at spaces or inside a string.</summary>
+    static void Definition(Writer lean, string term)
+    {
+        var (indent, rest, quoted) = ("  ", term, false);
         while (indent.Length + rest.Length > Writer.Limit)
         {
             (var length, quoted) = Break(rest, Writer.Limit - indent.Length - 1, ' ', quoted);
-            if (length == 0)
-                throw Unsupported($"the element of `{array.Name}` has a term the outline cannot wrap: {term}");
+            if (length == 0) throw Unsupported($"a definition has a term the outline cannot wrap: {term}");
             lean.Line(indent + rest[..length] + (quoted ? "\\" : ""));
             (indent, rest) = ("    ", rest[length..]);
         }
         lean.Line(indent + rest);
-        lean.Line();
     }
 
     /// <summary>How much of `term`, at most `room` characters, a line holds before a break, and whether the break
@@ -1007,8 +1018,8 @@ internal static partial class ProofOutline
         internal const int Limit = 100;
         readonly StringBuilder text = new();
 
-        /// <summary>A line, broken after a comma inside brackets when it is too long; Lean reads a
-        /// bracketed term across lines, and the deeper indent keeps it inside its tactic.</summary>
+        /// <summary>A line, broken when it is too long after a comma inside brackets, or else at a space; the
+        /// deeper indent of the lines that follow keeps them inside its command or tactic.</summary>
         internal void Line(string line = "")
         {
             // Text already broken into lines, such as a string gap, is measured line by line.
@@ -1018,25 +1029,23 @@ internal static partial class ProofOutline
                 return;
             }
             var open = 0;
+            var continuation = new string(' ', ContinuationIndent(line));
             while (line.Length > Limit)
             {
-                (var cut, open, var nested) = BreakPoint(line, open);
+                (var cut, open) = BreakPoint(line, open);
                 if (cut < 0) throw new InvalidOperationException("Generated line exceeds 100 characters: " + line);
                 text.Append(line[..(cut + 1)].TrimEnd()).Append('\n');
-                // The next line keeps the indent when it goes on inside the same bracket.
-                var indent = line.Length - line.TrimStart().Length + (nested ? 4 : 0);
-                line = new string(' ', indent) + line[(cut + 1)..].TrimStart();
+                line = continuation + line[(cut + 1)..].TrimStart();
             }
             text.Append(line.TrimEnd()).Append('\n');
         }
 
-        /// <summary>The last comma of `line` that fits and stands inside brackets of the line itself, or else inside
-        /// the `open` brackets of the lines before it; -1 without one. With it come the brackets open there and which
-        /// of the two it is.</summary>
-        static (int Cut, int Open, bool Nested) BreakPoint(string line, int open)
+        /// <summary>The last comma of `line` that fits and stands inside brackets, `open` of which the lines before it
+        /// opened, or else the last space; -1 without either. With it come the brackets open there.</summary>
+        static (int Cut, int Open) BreakPoint(string line, int open)
         {
-            var depth = 0;
-            var best = (Cut: -1, Open: open, Nested: false);
+            var start = line.Length - line.TrimStart().Length;
+            var (comma, space) = ((Cut: -1, Open: open), (Cut: -1, Open: open));
             var (text, quoted) = (false, false);
             for (var index = 0; index < Limit && index < line.Length; index++)
             {
@@ -1046,14 +1055,14 @@ internal static partial class ProofOutline
                 else if (text) continue;
                 else if (line[index] is '«' or '»') quoted = line[index] == '«';
                 else if (quoted) continue;
-                else if (line[index] is '(' or '[' or '⟨') depth++;
-                else if (line[index] is ')' or ']' or '⟩') depth--;
+                else if (line[index] is '(' or '[' or '⟨') open++;
+                else if (line[index] is ')' or ']' or '⟩') open--;
                 // Nothing after a comment's start can continue on the next line.
                 else if (line[index] == '-' && index > 0 && line[index - 1] == '-') break;
-                else if (line[index] == ',' && (depth > 0 || !best.Nested && open + depth > 0))
-                    best = (index, open + depth, depth > 0);
+                else if (line[index] == ',' && open > 0) comma = (index, open);
+                else if (line[index] == ' ' && index > start) space = (index, open);
             }
-            return best;
+            return comma.Cut < 0 ? space : comma;
         }
 
         /// <summary>Keeps the next definition, whose binders its users fix, from an unused-variable warning for
