@@ -674,12 +674,11 @@ partial class Program : IDisposable
         var args = command.ToArray();
         var result = Execute(args, cwd, leanPath, streamOutput, progress, environment, beforeRetry: beforeRetry);
 
-        if (result.Code != 0)
-            throw new InvalidOperationException(
-                $"Command failed ({result.Code}): {string.Join(' ', args)}\n{result.Output}");
-
-        return result.Output;
+        return result.Code == 0 ? result.Output : throw CommandFailure(result.Code, args, result.Output);
     }
+
+    static InvalidOperationException CommandFailure(int code, string[] args, string output) =>
+        new($"Command failed ({code}): {string.Join(' ', args)}\n{output}");
 }
 
 /// <summary>

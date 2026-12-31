@@ -1473,27 +1473,26 @@ partial class Program
                 row.TypeArguments, row.Imports, row.References);
         Extract(ready);
 
-        // One extraction process stops at its first failure, so a failed batch is retried per row.
+        // A batch that fails as a whole, as when an input changed while it ran, is retried per row.
         static void Extract(GateRow[] batch)
         {
             if (batch.Length == 0) return;
-            try
-            {
-                ExtractBatch("extract", null, batch.Select(row => row.Extraction!));
-                foreach (var row in batch) row.ExtractionStatus = "extracted";
-            }
+            string?[] errors;
+            try { errors = ExtractEach([.. batch.Select(row => row.Extraction!)]); }
             catch (InvalidOperationException error)
                 when (batch.Length > 1 && !ProcessInitFailures.IsFailureMessage(error.Message))
             {
                 foreach (var row in batch) Extract([row]);
+                return;
             }
             catch (InvalidOperationException error)
             {
-                foreach (var row in batch)
-                {
-                    row.ExtractionStatus = "failed";
-                    row.Fail("extraction", error.Message);
-                }
+                errors = [.. Enumerable.Repeat(error.Message, batch.Length)];
+            }
+            foreach (var (row, error) in batch.Zip(errors))
+            {
+                row.ExtractionStatus = error is null ? "extracted" : "failed";
+                if (error is not null) row.Fail("extraction", error);
             }
         }
     }

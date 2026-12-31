@@ -51,7 +51,9 @@ modified output files.
   Feature evidence uses the same incoming states as instruction selection.
   `Tests/ExtractionBatch.cs` compares direct and batch output across assemblies, scalar and SIMD
   profiles, feature queries and a loop backedge, and checks source/assembly tampering. Two outputs
-  that name one directory, also through a directory link, reject the batch. It also extracts
+  that name one directory, also through a directory link, reject the batch. A batch asked to report
+  rejections must give each rejected request the diagnostic it gets alone, extract the others, and report
+  none if an input changed. It also extracts
   scalar, generic-layout and static-initialization methods twice into separate directories, in separate
   processes and in reversed batch and `--assume-initialized` order, and requires every file to match byte
   for byte. `Tests/MultiAssembly.cs` does the same with pinned references, where only the same

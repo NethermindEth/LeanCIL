@@ -458,6 +458,32 @@ Fails(Gates("--plan-group", planPath, "job-1"), "The plan was made for manifest"
     "A plan of another manifest ran");
 Fails(Require(), "The plan was made for manifest", "Results were checked against a plan of another manifest");
 Console.WriteLine("PASS plan groups, results headers, stale certificates and required results");
+
+// A row's error names only its own method, though one process attempted every row.
+Write(Manifest());
+var trace = Path.Combine(root, "Trace");
+var failedResults = Path.Combine(root, "failed.json");
+var failedRun = Execute(["dotnet", ExtractorPath, "gates", manifest, "--results", failedResults],
+    environment: new Dictionary<string, string> { ["LEANCIL_TRACE_DIRECTORY"] = trace });
+Expect(failedRun.Code == 1, "Rows whose methods are absent passed:\n" + failedRun.Output);
+var failedRows = JsonNode.Parse(File.ReadAllText(failedResults))!["rows"]!.AsArray();
+string[] absent = ["Missing::First(ulong,ulong)", "Missing::Second(ulong,ulong)", "Missing::Add(ulong,ulong)",
+    "Missing::Sub(ulong,ulong)"];
+foreach (var row in failedRows)
+{
+    var error = row!["error"]!.GetValue<string>();
+    var gate = row["gate"]!.GetValue<string>().Split('-')[0];
+    var method = $"Missing::{char.ToUpperInvariant(gate[0])}{gate[1..]}(ulong,ulong)";
+    Expect(row["stage"]!.GetValue<string>() == "extraction" && row["extraction"]!.GetValue<string>() == "failed" &&
+        error.StartsWith("Command failed (1): dotnet ", StringComparison.Ordinal) &&
+        absent.Where(name => error.Contains(name, StringComparison.Ordinal)).SequenceEqual([method]),
+        $"The row of {method} did not report its own extraction failure:\n{row.ToJsonString()}");
+}
+var extractions = Directory.GetFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
+    .Count(line => Strings(JsonNode.Parse(line)!["command"]).Contains("generated-extraction-batch"));
+Expect(failedRows.Count == all.Length && extractions == 1,
+    $"{failedRows.Count} failing rows took {extractions} extraction processes");
+Console.WriteLine("PASS one extraction process reports the failure of every row");
 Directory.Delete(root, recursive: true);
 
 static class JsonObjectExtensions

@@ -175,8 +175,9 @@ internal static partial class Program
     // A batch contains one extraction operation and cannot dispatch other CLI commands.
     static int RunExtractionBatch(string[] args)
     {
-        if (args is not ["extract" or "check", _])
-            throw new ArgumentException("Usage: generated-extraction-batch extract|check requests.json");
+        if (args is not (["extract" or "check", _] or ["extract", _, _]))
+            throw new ArgumentException("Usage: generated-extraction-batch extract|check requests.json\n" +
+                "       generated-extraction-batch extract requests.json rejections.json");
         var requests = JsonSerializer.Deserialize<ExtractionRequest[]>(File.ReadAllBytes(args[1]),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Missing extraction batch requests.");
@@ -202,19 +203,38 @@ internal static partial class Program
             if (!outputs.Add(global::Program.ResolvedPath(request.Output)))
                 throw new InvalidDataException("Extraction batch outputs must be distinct.");
         }
+        // Given a rejections file, the batch also runs the requests after a rejected one.
+        var rejections = args.Length == 3 ? new string?[requests.Length] : null;
         using var batch = new ExtractionBatch();
-        foreach (var request in requests)
+        for (var index = 0; index < requests.Length; index++)
         {
+            var request = requests[index];
             if (request.Profile.StartsWith('@')) batch.Track(request.Profile[1..]);
-            var result = Run([args[0], request.Assembly, request.Entry, request.Output, request.Profile,
+            string[] command = [args[0], request.Assembly, request.Entry, request.Output, request.Profile,
                 .. request.Identity is null ? Array.Empty<string>() : ["--assembly", request.Identity],
                 .. (request.InitializedTypes ?? []).SelectMany(type => new[] { "--assume-initialized", type }),
                 .. (request.TypeArguments ?? []).SelectMany(type => new[] { "--type-argument", type }),
                 .. request.Imports ?? [],
-                .. (request.References ?? []).SelectMany(path => new[] { "--reference", path })], batch);
-            if (result != 0) return result;
+                .. (request.References ?? []).SelectMany(path => new[] { "--reference", path })];
+            if (rejections is not null) rejections[index] = Rejection(command, batch);
+            else if (Run(command, batch) is not 0 and var code) return code;
         }
         batch.RequireUnchanged();
-        return 0;
+        if (rejections?.Any(rejection => rejection is not null) != true) return 0;
+        File.WriteAllBytes(args[2], JsonSerializer.SerializeToUtf8Bytes(rejections));
+        return 1;
+    }
+
+    /// <summary>The diagnostic of a rejected command, which is also written to stderr; null if it succeeded.</summary>
+    static string? Rejection(string[] command, ExtractionBatch batch)
+    {
+        var errors = Console.Error;
+        using var diagnostic = new StringWriter();
+        Console.SetError(diagnostic);
+        int code;
+        try { code = Run(command, batch); }
+        finally { Console.SetError(errors); }
+        errors.Write(diagnostic.ToString());
+        return code == 0 ? null : diagnostic.ToString();
     }
 }
