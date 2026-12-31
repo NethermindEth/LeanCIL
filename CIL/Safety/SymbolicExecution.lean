@@ -3194,8 +3194,10 @@ def cilFetchedOp (lemma : Lean.Name) (select : Lean.Expr → Option Lean.Expr) (
   for proof in [methodFound, instructionFound] do
     let .mvar lookupGoal := proof
       | throwError "cilFetchedOp: expected a lookup premise, but found{indentExpr proof}"
+    if ← closeKnownLookup lookupGoal then continue
     let remaining ← Tactic.run lookupGoal (evalTactic (← `(tactic| cil_lookup [$facts,*])))
     unless remaining.isEmpty do throwError "The method or instruction lookup did not close"
+    rememberLookup lookupGoal
   let fetched ← instantiateMVars (← inferType instructionFound)
   let some (_, _, found) := fetched.eq? | throwError "Unexpected instruction lookup"
   let fetchedOp ← lastArgument "cilFetchedOp" found

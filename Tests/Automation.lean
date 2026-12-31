@@ -1543,7 +1543,7 @@ def recordIsLeft : TacticM Bool := do
   let record ← getNormalNodes
   return record.driven || record.active || !record.nodes.isEmpty ||
     record.equations.covered != 0 || record.equationLocals.isSome ||
-    !record.contexts.isEmpty || !record.others.isEmpty
+    record.cache.isSome || !record.others.isEmpty
 
 open Lean Elab Tactic in
 /-- Fails unless no record is active or kept. -/
@@ -1763,6 +1763,93 @@ example : True := by
           throwError "lemma facts with metavariables switched the record off"
         liftM (recordNormalNodes "probe" #[mkNatLit 7])
       unless ← probed do throwError "the record was not found again for the same lemma facts"
+    recordIsEmpty
+  trivial
+
+/-- A lemma that `simp` restates, so naming it declares an auxiliary lemma. -/
+theorem successorNonzero (value : Nat) : value + 1 ≠ 0 := Nat.succ_ne_zero value
+
+#print axioms successorNonzero
+
+/-- A second such lemma, whose auxiliary lemma can take the name an undone attempt gave up. -/
+theorem sumNotOne (value : Nat) : value + 2 ≠ 1 := by omega
+
+#print axioms sumNotOne
+
+open Lean Elab Tactic in
+/-- A simplification context built by an undone attempt refers to an auxiliary lemma that the undo
+    removed, and the next lemma restated may take its name. Using that context again would name a
+    constant that is unknown or states something else. -/
+theorem contextAfterUndoneAttempt (value : Nat) : (value + 1 = 0) = (value + 2 = 1) := by
+  run_tac withNormalRun do
+    let attempt ← saveState
+    evalTactic (← `(tactic| cil_simp_only [successorNonzero]))
+    attempt.restore
+    evalTactic (← `(tactic| cil_simp_only [sumNotOne]))
+    evalTactic (← `(tactic| cil_simp_only [successorNonzero]))
+
+#print axioms contextAfterUndoneAttempt
+
+set_option linter.unusedVariables false in
+open Lean Elab Tactic Meta in
+/-- A run builds one context for the same arguments, undone attempts included, and builds another
+    when a name among them refers to a different hypothesis. -/
+example (a b c : Nat) (first : a = b) (second : a = c) : True := by
+  run_tac withMainContext do
+    let target ← elabTerm (← `($(mkIdent `a) = 0)) none
+    let fact := mkIdent `fact
+    let rewritten (source : Name) : TacticM Expr := do
+      let attempt ← saveState
+      setGoals [(← mkFreshExprMVar target).mvarId!]
+      evalTactic (← `(tactic| have $fact := $(mkIdent source)))
+      withMainContext (evalTactic (← `(tactic| cil_simp_only [$fact:ident])))
+      let result ← instantiateMVars (← getMainTarget)
+      attempt.restore
+      return result
+    withNormalRun do
+      for _ in [0, 1] do
+        let attempt ← saveState
+        setGoals [(← mkFreshExprMVar target).mvarId!]
+        evalTactic (← `(tactic| cil_simp_only [$(mkIdent `first):ident]))
+        attempt.restore
+      let some cache := (← getNormalNodes).cache | throwError "a run has no cache"
+      let built := (← cache.get).contexts.fold (init := 0) fun count _ entries =>
+        count + entries.size
+      unless built == 1 do throwError "one simplification built {built} contexts"
+      for (source, value) in [(`first, `b), (`second, `c)] do
+        let expected ← instantiateMVars (← elabTerm (← `($(mkIdent value) = 0)) none)
+        let result ← rewritten source
+        unless result.consumeMData == expected do
+          throwError "a context was used for another hypothesis:{indentExpr result}"
+    recordIsEmpty
+  trivial
+
+open Lean Elab Tactic Meta in
+/-- A lookup closed once is closed again from the run's cache after an undone attempt, unless its
+    proof names a constant that the undo removed or a hypothesis that is out of scope. -/
+example : True := by
+  run_tac withMainContext do
+    let statement ← elabTerm (← `((2 : Nat) + 2 = 4)) none
+    let proof ← mkDecideProof statement
+    let lookup : TacticM MVarId := return (← mkFreshExprMVar statement).mvarId!
+    let remember (proof : Expr) : TacticM Unit := do
+      let goal ← lookup
+      goal.assign proof
+      rememberLookup goal
+    withNormalRun do
+      let attempt ← saveState
+      remember (← mkAuxTheorem statement proof)
+      unless ← closeKnownLookup (← lookup) do throwError "a closed lookup was not kept"
+      attempt.restore
+      if ← closeKnownLookup (← lookup) then
+        throwError "a lookup was closed by a constant that an undone attempt declared"
+      withLocalDeclD `found statement fun found => remember found
+      if ← closeKnownLookup (← lookup) then
+        throwError "a lookup was closed by a hypothesis that is out of scope"
+      remember proof
+      attempt.restore
+      unless ← closeKnownLookup (← lookup) do
+        throwError "a closed lookup was not kept across an undone attempt"
     recordIsEmpty
   trivial
 

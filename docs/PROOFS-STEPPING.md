@@ -1046,10 +1046,13 @@ step run outside these tactics, such as a single `cil_checked_step`, keeps none.
 
 The simplifications of a step prove an equation theorem's side conditions from the simp set and
 never from a hypothesis, so a simplification gives the same result whatever else is in scope. A
-run builds its simplification contexts once, indexes the equation hypotheses that `cil_lookup`
-tries in a discrimination tree over their left sides as each is added, and runs the tactics of a
-step on goals of their own instead of inside `by` blocks of a term, which Lean would rebuild the
-whole local context for. A lookup in a step tries only the hypotheses whose left side may unify
+run builds each simplification context once while the names in its arguments refer to the same
+hypotheses, and closes each method and instruction lookup once. Both are kept from the first step
+and across attempts that the run undoes, and dropped when the run ends. A context with a proof term
+among its arguments, such as a `by` block, is kept only with the record. A run also indexes the
+equation hypotheses that `cil_lookup` tries in a discrimination tree over their left sides as each
+is added, and runs the tactics of a step on goals of their own instead of inside `by` blocks of a
+term, which Lean would rebuild the whole local context for. A lookup in a step tries only the hypotheses whose left side may unify
 with it at reducible transparency. The tree reads a term after the reducible unfolding of local
 and reducible definitions that unification applies. A left side or lookup that unification may
 equate with a term the tree keys apart is not read by the tree: natural-number arithmetic that
