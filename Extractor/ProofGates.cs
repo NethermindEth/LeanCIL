@@ -938,6 +938,7 @@ partial class Program
     static List<GateRow> GateRows(GateManifest manifest, string directory, string proofRoot, string outputRoot,
         BindingCatalog[] catalogs)
     {
+        var plainDirectories = new HashSet<string>(StringComparer.Ordinal);
         var projects = new Dictionary<string, GateProject>(StringComparer.Ordinal);
         foreach (var (name, project) in manifest.projects ?? [])
         {
@@ -1043,7 +1044,7 @@ partial class Program
                 ValidateTemplateValue(owner, "template", name, value, allowReserved: true);
                 merged[name] = value;
             }
-            return (Within(proofRoot, path), merged);
+            return (Within(proofRoot, path, plainDirectories), merged);
         }
 
         var rows = new List<GateRow>();
@@ -1158,13 +1159,14 @@ partial class Program
                             " would lie in a directory verification skips: " + string.Join('/', directories));
                     var relative = string.Join('/', directories) + "/" + kind + ".lean";
                     ProofBindingCatalog.CheckPath(relative);
-                    var path = Within(proofRoot, relative);
+                    var path = Within(proofRoot, relative, plainDirectories);
                     generated.Add(new(template.Path, template.Values, path, kind.ToLowerInvariant() + " template"));
                     return path;
                 }
-                var proofPath = proofTemplate is { } own ? Generate("Proof", own) : Within(proofRoot, proof);
+                var proofPath = proofTemplate is { } own ? Generate("Proof", own)
+                    : Within(proofRoot, proof, plainDirectories);
                 var refutationProof = refutationTemplate is { } negation ? Generate("Refutation", negation)
-                    : refutation?.proof is { } given ? Within(proofRoot, given) : null;
+                    : refutation?.proof is { } given ? Within(proofRoot, given, plainDirectories) : null;
                 return new()
                 {
                     Gate = gate.name, Profile = profile, Variant = variant, Expect = expect,

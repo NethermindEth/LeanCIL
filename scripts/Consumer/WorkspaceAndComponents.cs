@@ -32,11 +32,11 @@ partial class Program
     /// `relative`, read against `root`, spelled under `root` as given. Containment is decided after links are
     /// followed on both sides, so Lake's resolved spelling of a package directory matches the root as given.
     /// </summary>
-    static string Within(string root, string relative)
+    static string Within(string root, string relative, HashSet<string>? plain = null)
     {
         var spelledRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         // Not made full first: Path.GetFullPath would drop a `..` before the link it follows is read.
-        var inside = ResolvedRelativePath(spelledRoot, Path.Combine(spelledRoot, relative))
+        var inside = ResolvedRelativePath(spelledRoot, Path.Combine(spelledRoot, relative), plain)
             ?? throw new InvalidDataException("Consumer path escapes its package: " + relative);
         return inside == "." ? spelledRoot : Path.Join(spelledRoot, inside);
     }
