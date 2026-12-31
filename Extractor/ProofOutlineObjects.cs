@@ -511,8 +511,8 @@ internal static partial class ProofOutline
                     if (Pop() is not Word { Width: 4 } word)
                         return Stop("a widening of a value the outline cannot name");
                     var widen = op == Code.Conv_U8 ? "setWidth" : "signExtend";
-                    // A bare numeral has no width of its own, and Lean reads `0.` as the start of a decimal.
-                    var narrow = word.Numeral ? $"({word.Term} : W32)" : word.Term;
+                    // A constant has no width of its own, and Lean reads `0.` as the start of a decimal.
+                    var narrow = word.Numeral || word.Literal != 0 ? $"({word.Term} : W32)" : word.Term;
                     stack.Add(new Word(word.Term is null ? null : $"({narrow}.{widen} 64)", 8));
                 }
                 // Values the steps compute but the outline does not name: they may be returned, not stored.

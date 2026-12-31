@@ -316,6 +316,13 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         RenameFields(module, ("Account::Balance", "a\"" + new string('x', 100)));
         return Method(module, "Objects", "BalanceOf");
     }),
+    ("NegativeArgument", module =>
+    {
+        // The helper takes this constant widened to 64 bits.
+        var entry = Method(module, "GenericOwners", "Combined");
+        entry.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ldc_I4_0).OpCode = OpCodes.Ldc_I4_M1;
+        return entry;
+    }),
     // A message of the outline quotes this name.
     ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "values" + new string('x', 33))),
     ("LongAssembly", module =>
