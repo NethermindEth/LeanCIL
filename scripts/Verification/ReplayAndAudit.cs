@@ -370,12 +370,16 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     /// <summary>The modules a Lean source imports, in order, as its header names them.</summary>
     /// <remarks>Imports end at the first command. A comment, or a string after the header, can hold the words of an
-    /// import, and in a generated outline those can be a name from the assembly.</remarks>
+    /// import, and in a generated outline those can be a name from the assembly. Each module is one Lean identifier, so
+    /// writing it into another header adds nothing else.</remarks>
     static IEnumerable<string> SourceImports(string source) => HeaderPart.Matches(WithoutComments(source))
         .Select(part => part.Groups["module"]).Where(module => module.Success).Select(module => module.Value);
 
-    [GeneratedRegex(@"\G\s*(?:(?:module|prelude)(?!\S)|(?:(?:public|meta)\s+)*import\s+(?:all\s+)?" +
-        @"(?<module>(?:«[^»]*»|[^\s«])+))")]
+    // Lean ends a plain component at any ASCII character that is no letter, digit, `_`, `'`, `!` or `?`.
+    const string ModuleComponent = @"(?:«[^»]*»|[A-Za-z0-9_'!?\u0080-\uFFFF-[\s«»]]+)";
+
+    [GeneratedRegex(@"\G\s*(?:(?:module|prelude)(?!\S)|(?:(?:public|meta)\s+)*import\b\s*(?:all\b\s*)?" +
+        "(?<module>" + ModuleComponent + @"(?:\." + ModuleComponent + ")*))")]
     private static partial Regex HeaderPart { get; }
 
     /// <summary>A Lean source with every character of its comments except line breaks replaced by a space.</summary>
@@ -389,7 +393,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             if (text[index] == '\n') { lineComment = false; continue; }
             var current = source[index];
             var next = index + 1 < text.Length ? source[index + 1] : '\0';
-            if (!lineComment && current == '/' && next == '-')
+            // A quoted name can hold the marks of a comment.
+            if (!lineComment && blockDepth == 0 && current == '«')
+                index = source.IndexOf('»', index) is >= 0 and var end ? end : text.Length;
+            else if (!lineComment && current == '/' && next == '-')
             {
                 blockDepth++;
                 text[index] = text[index + 1] = ' ';
