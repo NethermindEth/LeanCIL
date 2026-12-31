@@ -544,6 +544,10 @@ File.WriteAllText(queryManifest, JsonSerializer.Serialize(new
     entries = new[] { "scalar", "@profile.json" }.Select(profile =>
         new { signature = "Fixture::Admitted(ulong,ulong)", profile })
 }));
+// Files that an earlier failing run left beside the assembly must not fail this one.
+var extractedFiles = new[] { "Extracted.lean", "identity.json", "Symbols.lean" }
+    .Select(name => Path.Combine(Path.GetDirectoryName(assembly)!, name)).ToArray();
+foreach (var path in extractedFiles) File.Delete(path);
 var query = Execute(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", queryManifest],
     environment: new Dictionary<string, string>
     {
@@ -555,7 +559,7 @@ var queryResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path
 Require(queryResult.GetProperty("counts").GetProperty("admitted").GetInt32() == 2 &&
     Directory.GetFileSystemEntries(queryDirectory).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)
         .SequenceEqual(["blockers.json", "manifest.json", "profile.json", "temporary"]) &&
-    !File.Exists(Path.Combine(Path.GetDirectoryName(assembly)!, "Extracted.lean")),
+    !extractedFiles.Any(File.Exists),
     "Confirming an admitted entry wrote files: " + queryResult);
 // A matching PDB may fail only when the method's debug information is read during extraction.
 var badDirectory = Directory.CreateDirectory(Path.Combine(directory, "BrokenDocument")).FullName;
