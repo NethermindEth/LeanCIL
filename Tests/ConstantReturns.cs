@@ -76,7 +76,8 @@ void CheckChain()
     Allocated(8);
     var (shorter, longer) = (Allocated(Links / 2), Allocated(Links));
     Require(longer < 3 * shorter, $"Twice the links allocated {longer} bytes after {shorter}");
-    Console.WriteLine($"PASS certifying {Links / 2} and {Links} chained callees allocates {shorter} and {longer} bytes");
+    Console.WriteLine($"PASS certifying {Links / 2} and {Links} chained callees allocates {shorter} and " +
+        $"{longer} bytes");
 }
 
 static MethodDefinition Method(PinnedAssemblies pins, string name) =>
