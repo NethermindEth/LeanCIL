@@ -229,7 +229,7 @@ Test("test entry points", () =>
     Equal(Select(["Tests/GenericOwners.cs"]), ["generics"]);
     Equal(Select(["Tests/MultiAssemblyGenerics.cs"]), ["assemblies", "assemblies-binding"]);
     Equal(Select(["Tests/MultiAssemblyFixture.cs"]),
-        ["assemblies", "assemblies-binding", "assemblies-metadata", "audit", "cli", "cli-binding"]);
+        ["assemblies", "assemblies-binding", "assemblies-metadata", "audit", "cli", "cli-binding", "identity"]);
     Equal(Select(["Tests/DeepVerify.cs"]), ["audit"]);
     Equal(Select(["Tests/GenericLayouts.cs"]), ["generics"]);
     Equal(Select(["Tests/GenericClasses.cs"]), ["generics"]);
