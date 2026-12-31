@@ -234,6 +234,7 @@ jobs:
         run: >-
           dotnet publish Extractor -c Release --use-current-runtime --no-self-contained
           -p:PublishReadyToRun=true -p:OutputPath=obj/ci-tools/ -o artifacts/verification-fixtures/Extractor
+          -p:PublishReadyToRunCrossgen2ExtraArgs='--opt-cross-module:*%3B--non-local-generics-module:*'
       - name: Compare the precompiled extractor with the ordinary build
         run: dotnet run --file scripts/VerificationWorkflow.cs -- compare
       - name: Build shared verification fixtures

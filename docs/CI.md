@@ -257,8 +257,13 @@ The job also publishes
 a framework-dependent ReadyToRun extractor for the runners and checks that both builds emit
 byte-identical Lean sources for a sample method. Jobs containing `blockers` or `outlines` keep
 the ordinary IL-only build because they extract methods from the extractor itself. Other jobs
-start with the precompiled tool to reduce repeated JIT compilation. Each extraction records the
-digest of the executable that produced it.
+start with the precompiled tool to reduce repeated JIT compilation. The publish step also asks
+crossgen2 to compile the framework generics and small framework methods that the extractor uses
+into its own images; plain ReadyToRun leaves many of them to the JIT. The runtime discards code
+that inlined a framework method whose IL differs from the one it loaded, and the JIT compiles that
+code instead. The SDK does not rebuild existing images when these options change, so delete
+`Extractor/obj/Release` before a local comparison. Each extraction records the digest of the
+executable that produced it.
 
 Before running any prepared program, `scripts/VerificationWorkflow.cs` checks the checksum file
 against the producer job's SHA256 output. It recomputes the list from an isolated download
