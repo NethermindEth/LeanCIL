@@ -173,9 +173,9 @@ These regressions cover the extractor's own C# indexes:
 - Static initializer bindings use the emitter's method-identity index. Null initializers use
   zero and missing initializers produce the `-1` sentinel. Validation shares a read-only
   `StaticValues.Context` within one metadata validation walk. Specialization creates detached
-  clones, so the
-  compiled module is unchanged. Each validation gets a fresh context, and no index persists for
-  the module. One extraction or admission entry shares its computed values, and none outlives it. Index construction records resolution failures, so a later failure cannot replace
+  clones, so the compiled module is unchanged. Each validation gets a fresh context, and no index
+  persists for the module. One extraction or admission entry shares its computed values, and none
+  outlives it. Index construction records resolution failures, so a later failure cannot replace
   the earlier writer diagnostic. `Tests/StaticValueIndexes.cs` checks scalar copies, duplicate
   stores, prefix control flow, branch/switch and foreign targets, first outside writer, closure
   address-taking, fresh contexts and resolution-error ordering, and that computable scalars never

@@ -9,7 +9,7 @@ namespace Nethermind.LeanCIL;
 // operations symbolically. A path the evaluation cannot follow becomes a hole, never a guess.
 internal static partial class ProofOutline
 {
-    /// <summary>A callee's exact signature, optionally continued across a Lean string gap.</summary>
+    /// <summary>A callee's exact signature, optionally continued across Lean string gaps.</summary>
     internal static string CalleeLiteral(string signature, int column)
     {
         const int Room = 96;
@@ -17,10 +17,17 @@ internal static partial class ProofOutline
         if (column + literal.Length <= Room) return literal;
         int cut = literal.LastIndexOf(',', Math.Clamp(Room - column - 2, 0, literal.Length - 1));
         if (cut < 0) cut = literal.IndexOf('(');
-        if (cut < 0) return literal;
         // Lean consumes whitespace after the gap, so spaces in the signature precede it.
         while (literal[cut + 1] == ' ') cut++;
-        return literal.Insert(cut + 1, "\\\n    ");
+        const string Gap = "\\\n    ";
+        // A member's name can leave no room for the start of its signature, which then takes a line of its own.
+        var (lines, rest, quoted) = cut >= 0 && column + cut + 2 <= Writer.Limit
+            ? (literal[..(cut + 1)] + Gap, literal[(cut + 1)..], true) : ("\n    ", literal, false);
+        while (rest.Length > Writer.Limit - 4 &&
+            Break(rest, Writer.Limit - 5, ',', quoted).Length is > 0 and var length)
+            (lines, rest, quoted) = (lines + rest[..length] + Gap, rest[length..], true);
+        if (rest.Length > Writer.Limit - 4) throw Unsupported($"the outline cannot wrap the signature {signature}");
+        return lines + rest;
     }
 
     /// <summary>The source method and its loop and branch targets.</summary>
@@ -464,7 +471,7 @@ internal static partial class ProofOutline
                 lean.Doc($"`{callee.Name}` at its calls from the loop: replace `pre` and `post`, and widen",
                     "`footprint` if it changes more of the caller's memory.");
             }
-            lean.Line($"def {name}Contract : MethodContract {inputType} {outputType} where");
+            lean.Wrapped($"def {name}Contract : MethodContract", [.. Spaced(inputType), outputType], "where");
             var arguments = string.Join(", ", inputs.Select((input, position) =>
                 input.Reference ? $".reference (.address {Input(position)})"
                 : input.Span ? $".bufferSpan {Input(position)}"
@@ -535,7 +542,7 @@ internal static partial class ProofOutline
                     : output is null ? "it returns nothing to state"
                     : !extraction.Emitted[index].Frame.HasNoLocals ? "it has locals"
                     : Unstepped(callee, extraction.Emitted[index], []);
-                lean.Noted("  ", "sorry", $"{NotOutlined}{callee.Name}'s body against the contract, since " +
+                lean.UnoutlinedPath("  ", $"{callee.Name}'s body against the contract, since " +
                     reason);
             }
             lean.Line();
@@ -1123,14 +1130,14 @@ internal static partial class ProofOutline
                 var happened = Step(state);
                 if (happened == Event.Continue) continue;
                 var what = happened == Event.Stop ? stopReason : $"a branch or call at {Location(pc)}";
-                lean.Noted("    ", "sorry",
-                    $"{NotOutlined}the entry path meets {what}; step it to the loop by hand");
+                lean.UnoutlinedPath("    ",
+                    $"the entry path meets {what}; step it to the loop by hand");
                 return;
             }
             if (Values(state) is not { } values)
             {
-                lean.Noted("    ", "sorry",
-                    $"{NotOutlined}the first loop state holds {stopReason}; step the entry to the loop by hand");
+                lean.UnoutlinedPath("    ",
+                    $"the first loop state holds {stopReason}; step the entry to the loop by hand");
                 return;
             }
             foreach (var array in spanned.Where(array => state.Facts.Contains(array.Name + "Spanned")))
@@ -1172,7 +1179,7 @@ internal static partial class ProofOutline
         string Facts(PathState state) => state.Facts.Count == 0 ? "" : $" [{string.Join(", ", state.Facts)}]";
 
         void Hole(Writer lean, string indent, PathState state, string what) =>
-            lean.Noted(indent, "sorry", $"{NotOutlined}{what}; step on by hand from {Location(state.GoalPc)}");
+            lean.UnoutlinedPath(indent, $"{what}; step on by hand from {Location(state.GoalPc)}");
 
         void Walk(Writer lean, PathState state, string indent)
         {

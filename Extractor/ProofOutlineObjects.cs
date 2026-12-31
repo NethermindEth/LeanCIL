@@ -16,7 +16,7 @@ internal static partial class ProofOutline
     sealed record ViewField(string Lean, string Stem, ClassViews.FieldKind Kind, int? Width, Arrays.Element? Element,
         int Offset, bool Stored, int[] Loaders, int[] Storers);
 
-    /// <summary>The fields an extraction's `Extracted.Classes` names, by the full name of their class, and whether
+    /// <summary>The fields an extraction's `Extracted.Classes` names, by the type of their class, and whether
     /// any of its methods stores each.</summary>
     sealed class FieldViews
     {
@@ -29,7 +29,7 @@ internal static partial class ProofOutline
             string[] plain = [.. extraction.Views.SelectMany(view => view.Fields).Select(field => field.Name)
                 .Where(IdentityText.IsPlain).Select(Capitalized)];
             foreach (var view in extraction.Views)
-                classes[view.FullName] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
+                classes[view.Type] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
                     IdentityText.IsPlain(field.Name) ? field.Name : OffsetStem(field.Offset, plain), field.Kind,
                     field.Width, field.Element, field.Offset, field.Storers.Length > 0, field.Loaders,
                     field.Storers))];
@@ -55,7 +55,7 @@ internal static partial class ProofOutline
         /// <summary>The named fields of an instance of `type`: its class's and its bases', nearest first.</summary>
         internal ViewField[] Of(TypeReference type) =>
             [.. new[] { type }.Concat(ObjectTypes.Bases(type))
-                .SelectMany(owner => classes.GetValueOrDefault(owner.FullName) ?? [])];
+                .SelectMany(owner => classes.GetValueOrDefault(GenericEvidence.ObjectType(owner)) ?? [])];
     }
 
     /// <summary>The premise an object argument gives each named field: `Owned` when some method stores it.</summary>
@@ -126,7 +126,7 @@ internal static partial class ProofOutline
             Target is null;
     }
 
-    /// <summary>A `newarr` of `Length` elements of the class `Scope` and `Name` quote, the first write of the body,
+    /// <summary>A `newarr` of `Length` elements of the class `Scope` and `Name` spell, the first write of the body,
     /// which binds the fresh array as `Array`.</summary>
     sealed record Allocation(string Array, string Scope, string Name, int Length, int Stores)
     {
@@ -770,7 +770,7 @@ internal static partial class ProofOutline
                     if (linear || stores > 0 || calls > 0 || Fresh is not null)
                         return Stop("`newarr` after a write, a call or another allocation");
                     Fresh = new Allocation("fresh1", GenericEvidence.Quote(elementScope),
-                        GenericEvidence.Quote(element.FullName), (int)count.Literal, stores);
+                        GenericEvidence.ClassName(element), (int)count.Literal, stores);
                     Steps.Add(Fresh);
                     stores++;
                     stack.Add(new ArrayArgument(Fresh.Array));
@@ -1355,7 +1355,7 @@ internal static partial class ProofOutline
         if (!callee.Open)
             lean.Doc($"`{spec.Method.Name}` as the outline reads its body: it needs the facts of `pre`, writes " +
                 "only `footprint` and leaves `post`.");
-        lean.Line($"def {callee.Name}Contract : MethodContract {inputType} {outputType} where");
+        lean.Wrapped($"def {callee.Name}Contract : MethodContract", [.. Spaced(inputType), outputType], "where");
         lean.Line($"  args := fun {Pattern(arguments)} => {arguments}");
         lean.Line(spec.Result is { } result ? $"  results result := [{result.Encode("result")}]" : "  results _ := []");
         // A term that fits on its own continuation line stays whole; a longer one breaks at its spaces.

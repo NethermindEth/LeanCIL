@@ -197,9 +197,144 @@ static MethodDefinition RenameToKeywords(ModuleDefinition module, string owner, 
     return Method(module, owner, methods[0]);
 }
 
+// Gives a static helper of one word 12 parameters, and its call in the entry the first argument for the others.
+static MethodDefinition Widen(ModuleDefinition module, string owner, string name, string helper)
+{
+    var (entry, callee) = (Method(module, owner, name), Method(module, owner, helper));
+    var call = entry.Body.Instructions.Single(instruction => instruction.Operand == callee);
+    for (var index = 1; index < 12; index++)
+    {
+        callee.Parameters.Add(new($"extra{index}", ParameterAttributes.None, callee.Parameters[0].ParameterType));
+        entry.Body.GetILProcessor().InsertBefore(call, Instruction.Create(OpCodes.Ldarg_0));
+    }
+    return entry;
+}
+
+// Gives a helper of the entry a name of `length` characters.
+static MethodDefinition Lengthen(ModuleDefinition module, string owner, string name, string helper, int length)
+{
+    Method(module, owner, helper).Name = helper + new string('x', length - helper.Length);
+    return Method(module, owner, name);
+}
+
+// Gives a parameter of the entry another name.
+static MethodDefinition RenameParameter(ModuleDefinition module, string owner, string name, int index, string renamed)
+{
+    var entry = Method(module, owner, name);
+    entry.Parameters[index].Name = renamed;
+    return entry;
+}
+
+// An entry that reads a field of each of two classes, once `rename` gives them similar names.
+static MethodDefinition ReadBoth(ModuleDefinition module, Action<TypeDefinition, TypeDefinition> rename)
+{
+    var (node, account) = (module.GetType("Examples.Node"), module.GetType("Examples.Account"));
+    var entry = Method(module, "Objects", "SecondValue");
+    var (body, first) = (entry.Body.GetILProcessor(), entry.Body.Instructions[0]);
+    entry.Parameters.Add(new("account", ParameterAttributes.None, account));
+    body.InsertBefore(first, Instruction.Create(OpCodes.Ldarg_1));
+    var balance = account.Fields.Single(field => field.Name == "Balance");
+    body.InsertBefore(first, Instruction.Create(OpCodes.Ldfld, balance));
+    body.InsertBefore(first, Instruction.Create(OpCodes.Pop));
+    rename(node, account);
+    return entry;
+}
+
+// An entry that allocates an array of a class with this name inside another class.
+static MethodDefinition PairNested(ModuleDefinition module, string name)
+{
+    var node = module.GetType("Examples.Node");
+    module.Types.Remove(node);
+    (node.Namespace, node.Name, node.Attributes) = ("", name, TypeAttributes.NestedPublic);
+    module.GetType("Examples.NodeArrays").NestedTypes.Add(node);
+    return Method(module, "NodeArrays", "Pair");
+}
+
+// An entry that takes an array of an enumeration with this name.
+static MethodDefinition EnumLength(ModuleDefinition module, string name)
+{
+    var (entry, element) = (Method(module, "PrimitiveArrays", "Length"), module.GetType("Examples.Unsigned32"));
+    element.Name = name;
+    entry.Parameters[0].ParameterType = new ArrayType(element);
+    return entry;
+}
+
 // C# allows these names. An outline that reads one as a keyword, or gives two fields one fact, does not elaborate.
 var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[]
 {
+    // The return type `void modreq(IsExternalInit)` holds a parenthesis before the one of the parameters.
+    ("InitAccessor", module => Method(module, "InitCounter", "set_Value")),
+    // The helper's signature, contract and arguments each need more than two lines.
+    ("ManyArguments", module => Widen(module, "Gauge", "Twice", "Doubled")),
+    ("ManyLoopArguments", module => Widen(module, "Loops", "CountCalls", "Decrement")),
+    ("ManyParameters", module =>
+    {
+        var entry = Method(module, "CheckedArithmetic", "Add");
+        for (var index = 0; index < 28; index++)
+            entry.Parameters.Add(new($"extra{index}", ParameterAttributes.None, module.TypeSystem.UInt32));
+        return entry;
+    }),
+    // Lines that repeat the helper's name have no comma to break at, and one name can leave its signature no room.
+    ("LongCallee", module => Lengthen(module, "Gauge", "Twice", "Doubled", 30)),
+    ("LongLoopCallee", module => Lengthen(module, "Loops", "CountCalls", "Decrement", 16)),
+    ("LongerCallee", module => Lengthen(module, "Gauge", "Twice", "Doubled", 60)),
+    ("LongerLoopCallee", module => Lengthen(module, "Loops", "CountCalls", "Decrement", 60)),
+    ("LongObjectCallee", module => Lengthen(module, "Objects", "LinkedValue", "Link", 60)),
+    ("LongSpanCallee", module => Lengthen(module, "Loops", "FillThrough", "Put", 60)),
+    ("LongWideLoopCallee", module =>
+    {
+        Widen(module, "Loops", "CountCalls", "Decrement");
+        return Lengthen(module, "Loops", "CountCalls", "Decrement", 16);
+    }),
+    ("NestedPath", module => ReadBoth(module, (node, account) =>
+    {
+        // `Examples.Owner/Leaf` and `Examples.Owner.Leaf` have one path when both separators become a `.`.
+        var owner = new TypeDefinition("Examples", "Owner", TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(owner);
+        module.Types.Remove(node);
+        (node.Namespace, node.Name, node.Attributes) = ("", "Leaf", TypeAttributes.NestedPublic);
+        owner.NestedTypes.Add(node);
+        (account.Namespace, account.Name) = ("Examples.Owner", "Leaf");
+    })),
+    ("SharedFullName", module => ReadBoth(module, (node, account) =>
+    {
+        // Two classes can have one full name when the name of one holds a `.`.
+        (node.Namespace, node.Name) = ("Examples.Owner", "Leaf");
+        (account.Namespace, account.Name) = ("Examples", "Owner.Leaf");
+    })),
+    // The tactic a long name stands in must go on right of where it starts, also after `by`, `try` and `case`.
+    ("LongReference", module => RenameParameter(module, "Loops", "FillWords", 0, "destinationBufferData")),
+    ("LongSpan", module => RenameParameter(module, "Loops", "FillThrough", 0, "target" + new string('x', 62))),
+    ("LongObject", module =>
+    {
+        RenameFields(module, ("Tagged::Tag", "PrimaryIdentificationTagValueField"));
+        return RenameParameter(module, "Objects", "CopyTag", 1, "sourceTaggedRecordContainer");
+    }),
+    // Only a string has gaps, and a `"` between guillemets starts none.
+    ("LongQuotedField", module =>
+    {
+        RenameFields(module, ("Account::Balance", "a\"" + new string('x', 100)));
+        return Method(module, "Objects", "BalanceOf");
+    }),
+    // A message of the outline quotes this name.
+    ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "values" + new string('x', 33))),
+    ("LongAssembly", module =>
+    {
+        // The outline names the class of the elements by its assembly, whose version and key already fill half a line.
+        module.Assembly.Name.Name = "Examples." + new string('n', 60);
+        return Method(module, "NodeArrays", "Pair");
+    }),
+    ("DottedElement", module =>
+    {
+        // Read as one string, the name of the class would be `de` in the namespace `Examples.No`.
+        module.GetType("Examples.Node").Name = "No.de";
+        return Method(module, "NodeArrays", "Pair");
+    }),
+    // Lean refuses a field that starts left of the first of its record, and these types are named by records.
+    ("NestedElement", module => PairNested(module, "No.de")),
+    ("LongNestedElement", module => PairNested(module, "No." + new string('d', 150))),
+    ("EnumArray", module => EnumLength(module, "Unsigned32")),
+    ("LongEnumArray", module => EnumLength(module, new string('n', 150))),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
     ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
         ["Node::Value", "Node::Next"])),
@@ -249,10 +384,34 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         return entry;
     })
 };
-var refused = ordinary.AsParallel().AsOrdered().Select(item => Generate(item.Name, item.Edit).Failure)
-    .Where(failure => failure is not null).ToArray();
+// A name the outline mistakes for another can also leave a path that is not outlined.
+var refused = ordinary.AsParallel().AsOrdered().Select(item =>
+{
+    var (_, outline, holes, failure) = Generate(item.Name, item.Edit);
+    return failure ?? (holes.Contains(", 0 paths not outlined", StringComparison.Ordinal)
+        ? null : $"The {item.Name} outline leaves a path:\n{holes}\n{outline}");
+}).Where(failure => failure is not null).ToArray();
 if (refused.Length == 0)
     Console.WriteLine($"PASS {ordinary.Length} methods whose names are keywords or resemble generated ones");
+
+// An outline breaks the full name of a struct element over lines. A name of 46 characters fills the line it starts
+// on, and a break must split no escape.
+string[] elements = [.. new[] { 46, 47, 48, 300 }.Select(length => new string('n', length)),
+    new string('"', 100), "n" + new string('"', 100)];
+var wrapped = elements.AsParallel().AsOrdered().Select((element, index) =>
+{
+    var (_, outline, _, failure) = Generate($"Element{index}", module =>
+    {
+        module.GetType("Examples.AggregateArrays/Pair").Name = element;
+        return Method(module, "AggregateArrays", "ConstructedLength");
+    });
+    // An outline that names another type can still elaborate. A string gap reads as no text.
+    var name = $"::Examples.AggregateArrays/{element}";
+    return failure ?? (StringGap.Replace(outline, "").Contains(IdentityText.Quote(name)[1..], StringComparison.Ordinal)
+        ? null : $"The outline does not name the element {name}:\n{outline}");
+}).Where(failure => failure is not null).ToArray();
+if (wrapped.Length == 0)
+    Console.WriteLine($"PASS {elements.Length} long names of struct elements are written over lines");
 
 // The generator rewrites these words and breaks lines at these spaces and commas, except inside a name. The outline
 // must say what it says of the field's own name.
@@ -291,6 +450,25 @@ var changed = worded.AsParallel().AsOrdered().Select((item, index) =>
 if (changed.Length == 0)
     Console.WriteLine($"PASS {worded.Length} field names holding words and breaks of the generator's own");
 
+// A helper and a source file can have the names of holes, also where a comment wraps before the file's name.
+var plainly = Generate("PlainHoles", module => Method(module, "Loops", "CountCalls"));
+var miscounted = plainly.Failure ?? new[] { "sorry", "not outlined: sorry" }.Select((helper, index) =>
+{
+    var named = Generate($"NamedHoles{index}", module =>
+    {
+        var entry = Method(module, "Loops", "CountCalls");
+        Method(module, "Loops", "Decrement").Name = helper;
+        foreach (var document in entry.DebugInformation.SequencePoints.Select(point => point.Document).Distinct())
+            document.Url = new string('x', 94) + " not outlined: sorry.cs";
+        return entry;
+    });
+    return named.Failure ?? (!named.Outline.Contains("\n-- not outlined: sorry.cs", StringComparison.Ordinal)
+        ? "No comment line starts like a path that is not outlined:\n" + named.Outline
+        : named.Holes != plainly.Holes ? $"The name `{helper}` counts as a hole:\n{plainly.Holes}\n{named.Holes}"
+        : null);
+}).FirstOrDefault(failure => failure is not null);
+if (miscounted is null) Console.WriteLine("PASS names that spell a hole are not counted as one");
+
 // A source without its comments and spacing, which a longer name moves.
 static string Code(string source) => Spacing.Replace(LeanComment.Replace(source, ""), "");
 
@@ -325,7 +503,7 @@ var unlisted = !tokens.Contains("theorem") ? "Lean lists no token `theorem`"
 if (unlisted is null)
     Console.WriteLine($"PASS {tokens.Length} tokens shaped like identifiers are written in guillemets");
 
-string?[] problems = [.. failures, .. collisions, .. refused, .. changed, unread, unlisted];
+string?[] problems = [.. failures, .. collisions, .. refused, .. wrapped, .. changed, miscounted, unread, unlisted];
 if (problems.Any(problem => problem is not null))
     throw new InvalidOperationException(string.Join("\n", problems.Where(problem => problem is not null)));
 
@@ -344,6 +522,9 @@ partial class Program
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spacing { get; }
+
+    [GeneratedRegex(@"\\\n\s*")]
+    private static partial Regex StringGap { get; }
 
     // Generated comments hold no nested ones, because the generator encodes both delimiters.
     [GeneratedRegex(@"--[^\n]*|/-[\s\S]*?-/")]
