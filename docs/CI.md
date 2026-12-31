@@ -27,6 +27,11 @@ the suite helper tests run in `select`. These include `dotnet run --file Tests/S
 which checks the optional [C# analyzer](CONSUMERS.md#c-source-diagnostics) against Debug and
 Release compilations and compares the emitted assemblies with analysis enabled and disabled.
 
+The helper checks of `select` and `tools` run concurrently, one per processor. The log groups each
+check's output under its command and exit status. When a check fails, the others still finish and
+the step then fails. `Tests/BatchInputs.cs` edits the checkout, so it runs before the others. Add a
+check to a concurrent list only if it neither changes the checkout nor reads what another changes.
+
 ## Suite selection
 
 The selection job runs `dotnet run --file Tests/GeneratedRegexes.cs` on every verification

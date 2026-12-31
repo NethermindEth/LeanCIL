@@ -32,7 +32,16 @@ jobs:
         with:
           global-json-file: global.json
       - name: Test verification helpers
+        env: &check-runner
+          # The lock keeps each report whole. After an exit status of 255, xargs would not start
+          # the remaining checks.
+          REPORT: |
+            output=$($0 2>&1); status=$?
+            exec 9>"$RUNNER_TEMP/checks.lock"; flock 9
+            printf '::group::%s: exit status %d\n%s\n::endgroup::\n' "$0" "$status" "$output"
+            ((status == 0))
         run: |
+          xargs -P "$(nproc)" -d '\n' -n 1 bash -c "$REPORT" <<'CHECKS'
           dotnet run --file Tests/GeneratedRegexes.cs
           dotnet run --file scripts/CheckDocReferences.cs
           dotnet run --file scripts/TestCheckDocReferences.cs
@@ -44,6 +53,7 @@ jobs:
           dotnet run --file scripts/TestVerificationGroup.cs -c Release
           dotnet run --file scripts/TestFindCertifiedLibrary.cs
           dotnet run --file scripts/TestLibraryArchive.cs -c Release
+          CHECKS
       - name: Select affected suites
         id: select
         env:
@@ -64,18 +74,22 @@ jobs:
           --output "$GITHUB_OUTPUT"
       - name: Test suite helpers when the tools job will not run
         if: ${{ !cancelled() && (failure() || steps.select.outputs.has-suites != 'true') }}
+        env: *check-runner
+        # BatchInputs adds and deletes a file under Tests/, which LibraryConfiguration reads, so it runs alone.
         run: &suite-helper-checks |
+          bash -c "$REPORT" 'dotnet run --file Tests/BatchInputs.cs'
+          xargs -P "$(nproc)" -d '\n' -n 1 bash -c "$REPORT" <<'CHECKS'
           dotnet run --file scripts/TestSummarizeVerification.cs
           dotnet run --file scripts/TestProofCost.cs
           dotnet run --file scripts/TestLeanDiagnostics.cs
           dotnet run --file Tests/ConsumerTraceRetention.cs
           dotnet run --file Tests/FileHashing.cs
-          dotnet run --file Tests/BatchInputs.cs
           dotnet run --file Tests/LibraryConfiguration.cs
           dotnet run --file Tests/ConsumerArtifactSnapshot.cs
           dotnet run --file Tests/ConsumerSupportCandidates.cs
           dotnet run --file Tests/PreparedFixtures.cs
           dotnet run --file Tests/SourceDiagnostics.cs
+          CHECKS
 
   prepare:
     name: Prepare certified Lean library
@@ -225,6 +239,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Test suite helpers
+        env: *check-runner
         run: *suite-helper-checks
       - name: Build the extractor and example assembly
         run: dotnet run --file scripts/Test.cs -- --build-tools
