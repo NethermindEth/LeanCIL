@@ -1,3 +1,4 @@
+import CIL.Extraction.KernelEquation
 import CIL.Extraction.WideArithmetic
 
 /-! Hardware overloads bind the closed member and its open declaration to one checked intrinsic. -/
@@ -572,14 +573,29 @@ private def HardwareSlot.Registered (slot : HardwareSlot) (table : ModelTable) :
 def HardwareRegistered (table : ModelTable) : Prop :=
   ∀ slot ∈ hardwareSlots, slot.Registered table
 
-/-- Literal lookups at the static hardware slots certify the runtime table's registration. -/
-macro "hardware_registrations" : tactic => `(tactic|
-  (simp only [HardwareRegistered, hardwareSlots, exactSlots, exactMachineSlots, exactVectorSlots,
-     otherMachineSlots, otherVectorSlots,
-     List.flatMap_cons, List.flatMap_nil, List.forall_mem_append, List.forall_mem_cons,
-     List.not_mem_nil, false_implies, implies_true, and_true, true_and]
-   repeat' first | apply And.intro | exact True.intro
-   all_goals first | rfl | exact fun _ => rfl))
+/-- A reference to the member of `slot`, on the instantiation at `element` of a generic owner. -/
+private def HardwareSlot.reference (slot : HardwareSlot) (element : TypeExpr) : MethodRef :=
+  slotReference (if slot.genericOwner then .apply slot.head element else slot.head) slot.key
+
+/-- A table registers the hardware slots when looking up every slot at once gives their entries. -/
+theorem HardwareRegistered.of_lookups {table : ModelTable}
+    (lookups :
+      hardwareSlots.map (fun slot element => table.entry? .call (slot.reference element)) =
+        hardwareSlots.map fun slot _ => some slot.entry) :
+    HardwareRegistered table := by
+  intro slot listed
+  have found (element : TypeExpr) :
+      table.entry? .call (slot.reference element) = some slot.entry :=
+    congrFun (List.map_inj_left.mp lookups slot listed) element
+  unfold HardwareSlot.Registered
+  unfold HardwareSlot.reference at found
+  split
+  · rename_i generic
+    exact fun element => by simpa [generic] using found element
+  · rename_i plain
+    simpa [plain] using found .void
+
+#print axioms HardwareRegistered.of_lookups
 
 /-- The closed reference selects the registered entry of its exact slot. -/
 private theorem HardwareSlot.lookup {table : ModelTable} {slot : HardwareSlot} {method : MethodRef}

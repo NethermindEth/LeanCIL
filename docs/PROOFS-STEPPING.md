@@ -994,7 +994,9 @@ steps, goals and records apart from the proof's messages.
 ## Control-flow targets of a step
 
 The lemmas of `CIL.Safety.StepFlow` give the possible successors of a successful `step` without
-unfolding it.
+unfolding it. `step_origin` states them for every action at once: where the frame resumes, which
+callee the step enters, that only `ret` returns and that only `endfinally` raises. For `leave` and
+`endfinally`, which read the method's handler clauses, it does not say where the frame resumes.
 `step_next_target` proves that an action that stays in the frame resumes at `pc + 1` of a
 continuing instruction or at one of `op.targets`. Given a successful action and its selected
 callee, `step_callee` proves that the step's instruction reads its link (`Instruction.readsLink`) and

@@ -254,9 +254,10 @@ These regressions cover the extractor's own C# indexes:
 
 ### Allocation reference-step proof search
 
-`fixed_fallback` normalizes mapped stack constructors definitionally and rewrites the target
-profile once, without asking the simplifier to discharge the large dispatcher's negative match
-conditions. Reference operations use a proved finite classification before stack case analysis.
+`Memory.Renamed.stepReference` rewrites both steps by the operand equations of
+`CIL.Safety.OperandSteps` and relates their tests one at a time, without asking the simplifier to
+discharge the large dispatcher's negative match conditions. Reference operations use a proved
+finite classification first.
 
 ### Core example batches
 
@@ -315,8 +316,10 @@ These regressions cover joint replay:
   imports and changed bootstrap sources; both duplicate orders, a forged body, source-location
   fallback and toolchain shadowing in both paths. It compares ordinary and replayed interface
   verdicts, including module-system private declarations, unused forbidden axioms, misleading
-  namespaces and equation auxiliaries. `-- --audit-only` runs the native audit regressions without
-  the independent bootstrap and native replay regressions.
+  namespaces and equation auxiliaries. It checks that a search directory listed twice is scanned
+  once and that a module held by two directories comes from the first. `-- --audit-only` runs the
+  native audit regressions without the independent bootstrap and native replay regressions, and
+  `-- --search-path-only` runs the search directory check.
 - `Tests/ConsumerCombinedAudit.cs` checks successful requests, expected failures and an undeclared
   reference to an unapproved sibling axiom; both the shared and the isolated fallback path must
   reject the hidden dependency. `--without-hidden` selects the comparison workload.

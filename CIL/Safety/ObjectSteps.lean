@@ -111,8 +111,7 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
         | none => modelStep (CIL.Extraction.runtimeModel body.environment .newobj constructor)
             body pc frame stack memory
         | _ => .error unlinkedCall := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_newobj_eq
 
@@ -178,8 +177,7 @@ def virtualCall (targets : List (CIL.Extraction.TypeExpr × Nat)) (arguments res
             let arguments ← (stack.take argc).reverse.mapM (callArgument frame memory)
             virtualCall targets arguments (stack.drop argc) memory)
         | _ => .error unlinkedCall := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_callvirt_eq
 
@@ -336,7 +334,8 @@ theorem virtualCall_outside (targets : List (CIL.Extraction.TypeExpr × Nat))
     step body (.ldstr text) pc args frame stack memory = do
       let value ← literalObject memory text
       return .next (pc + 1) (value :: stack) frame memory := by
-  simp only [step, stringLiteralInstruction, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  unfold step
+  simp only [stringLiteralInstruction, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases literalObject memory text <;> rfl
 
 /-- `newString` pushes a fresh string instance onto the unchanged stack. -/

@@ -1,4 +1,4 @@
-import Lean
+import Lean.Meta.Basic
 
 /-!
 # Kernel reduction from elaborator code

@@ -101,8 +101,8 @@ def runtimeModel (environment : LayoutEnvironment) (opcode : CallOpcode) (method
   runtimeModels.find environment opcode method
 
 /-- Every hardware slot, exact or not, selects its own entry of the runtime table. -/
-theorem runtimeModels_hardwareRegistered : HardwareRegistered runtimeModels := by
-  hardware_registrations
+theorem runtimeModels_hardwareRegistered : HardwareRegistered runtimeModels :=
+  .of_lookups (by cil_kernel_rfl)
 
 #print axioms runtimeModels_hardwareRegistered
 
@@ -145,34 +145,45 @@ def siteClaim (environment : LayoutEnvironment) (link : Option Link) (raw : RawI
 def callModelled (body : Method) (site : CallOpcode × MethodRef) : Bool :=
   (runtimeModel body.environment site.1 site.2).isSome
 
+private theorem rest_subset {entry : ModelEntry} {rest entries : List ModelEntry}
+    (among : entry :: rest ⊆ entries) : rest ⊆ entries :=
+  fun _ member => among (List.mem_cons_of_mem _ member)
+
+private theorem first_mem {entry : ModelEntry} {rest entries : List ModelEntry}
+    (among : entry :: rest ⊆ entries) : entry ∈ entries :=
+  among List.mem_cons_self
+
 open Lean Meta Elab Tactic in
-/-- Each literal table entry occurs at its recorded index in the registered list. -/
+/-- Proves that each literal table entry is one of `modelEntries`. The list is evaluated once;
+    the memberships share the proofs that its tails are contained in it. -/
 private def proveEntryMembership : TacticM Unit := do
-  let cells ← literalCells (mkConst ``modelEntries)
-  let key (entry : Expr) := unsafe evalExpr Nat (mkConst ``Nat)
-    (mkApp (mkConst ``ModelEntry.key) entry)
-  -- `model_table%` refuses two entries in one slot, so the slot names the cell without the
-  -- unfolding `isDefEq` would spend on every same-named entry of another family.
-  let sameSlot (cell entry : Expr) := unsafe evalExpr Bool (mkConst ``Bool)
-    (mkApp2 (mkConst ``ModelEntry.sameSlot) cell entry)
-  let mut positions : Std.HashMap Expr Nat := {}
-  let mut byName : Std.HashMap Nat (List Nat) := {}
+  let type := mkConst ``ModelEntry
+  let entries := mkConst ``modelEntries
+  let cells ← literalCells entries
+  let mut tails := #[mkApp (mkConst ``List.nil [0]) type]
+  for cell in cells.reverse do
+    tails := tails.push (mkApp3 (mkConst ``List.cons [0]) type cell tails.back!)
+  let mut members : Std.HashMap Expr Expr := {}
+  let mut among := mkApp2 (mkConst ``List.Subset.refl [0]) type entries
   for index in [:cells.size] do
-    positions := positions.insert cells[index]!.consumeMData index
-    let name ← key cells[index]!
-    byName := byName.insert name (index :: byName.getD name [])
+    let cell := cells[index]!
+    let rest := tails[cells.size - index - 1]!
+    members := members.insert cell.consumeMData
+      (mkApp4 (mkConst ``first_mem) cell rest entries among)
+    among := mkApp4 (mkConst ``rest_subset) cell rest entries among
   for goal in ← getGoals do
     let target := (← instantiateMVars (← goal.getType)).consumeMData
     unless target.isApp do throwError "expected entry membership: {target}"
     let entry := target.appArg!.consumeMData
-    let found ← match positions.get? entry with
-      | some index => pure (some index)
-      | none => (byName.getD (← key entry) []).findM? (fun i => sameSlot cells[i]! entry)
-    let some index := found | throwError "unregistered model entry: {entry}"
-    let type := mkConst ``ModelEntry
-    let value := mkApp2 (mkConst ``Option.some [0]) type entry
-    goal.assign (mkApp5 (mkConst ``List.mem_of_getElem? [0]) type (mkConst ``modelEntries)
-      (mkNatLit index) entry (← mkEqRefl value))
+    -- `simp` may have decided a condition inside an entry; its slot still names one cell.
+    let same (cell : Expr) : MetaM Bool := do
+      unless cell.getAppFn == entry.getAppFn do return false
+      unsafe evalExpr Bool (mkConst ``Bool) (mkApp2 (mkConst ``ModelEntry.sameSlot) cell entry)
+    let found ← match members.get? entry with
+      | some member => pure (some member)
+      | none => pure <| (← cells.findM? (same ·.consumeMData)).bind (members.get? ·.consumeMData)
+    let some member := found | throwError "unregistered model entry: {entry}"
+    goal.assign member
   setGoals []
 
 /-- Every entry of the runtime table is one of `modelEntries`. -/

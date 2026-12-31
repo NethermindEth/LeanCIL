@@ -1,5 +1,7 @@
 import CIL.Embedding.BaseStep
+import CIL.Extraction.KernelEquation
 import CIL.Safety.HandlerSteps
+import CIL.Safety.OperandSteps
 import CIL.TermAccess
 
 /-!
@@ -11,8 +13,9 @@ action, provided the fallthrough pc, profile, return arity and static descriptor
 faults are not matched. `Embedding.Simulation` lifts both to whole runs.
 
 The per-instruction lemmas follow the dispatcher in `CIL/Safety/Execution.lean`: value-only
-instructions reuse the base-step lemmas of `CIL.Embedding.BaseStep`, and the rest replay
-both steps in lockstep with the tactics defined here.
+instructions reuse the base-step lemmas of `CIL.Embedding.BaseStep`. Instructions whose case
+depends on the kind of an operand prove `StepOutcome`, which covers a success and a throw
+together, and the rest replay both steps in lockstep with the tactics defined here.
 -/
 
 namespace CIL.Safety
@@ -272,18 +275,6 @@ macro "step_observers" : tactic => `(tactic| (
   | skip))
 
 set_option hygiene false in
-/-- Steps an instruction that `step` handles only in its shared tail. -/
-macro "step_relabel_fallback" base:term:max plain:term:max : tactic => `(tactic| (
-  intro expected actual r pc q args frame stack m action context h
-  unfold step at h ⊢
-  dsimp only [CIL.Instruction.relabel] at h ⊢
-  step_observers
-  rw [context.profile]
-  refine fallback_relabel (profile := expected.profile) _ rfl ?_ ?_ context.next h
-  · exact $base
-  · exact $plain))
-
-set_option hygiene false in
 /-- Replays the shared monadic prefix of both steps, then matches the final action. -/
 macro "lockstep" : tactic => `(tactic| (
   repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
@@ -299,28 +290,6 @@ macro "explicit_intro" : tactic => `(tactic| (
   unfold step referenceCompareCall referenceSubtractCall at h ⊢
   dsimp only [CIL.Instruction.relabel] at h ⊢
   step_observers))
-
-set_option hygiene false in
-/-- Splits operand shapes only while needed: unary and invalid-first-operand cases close
-    before examining the second operand. -/
-local macro "stack_cases" " => " close:tacticSeq : tactic => `(tactic| (
-  intro expected actual r pc q args frame stack m action context h
-  unfold step referenceCompareCall referenceSubtractCall at h ⊢
-  dsimp only [CIL.Instruction.relabel] at h ⊢
-  step_observers
-  (try rw [context.profile])
-  rcases stack with _ | ⟨v1, rest⟩ <;> (try cases v1)
-  all_goals first
-    | (($close); done)
-    | (rcases rest with _ | ⟨v2, rest⟩ <;> (try cases v2)
-       all_goals ($close))))
-
-set_option hygiene false in
-/-- Closes a case that reached the shared tail of `step`, where `instruction` cannot succeed. -/
-macro "fallback_vacuous" : tactic => `(tactic|
-  exact fallback_relabel (profile := expected.profile) _ rfl (fun absent => absurd rfl absent)
-    (fun _ _ ran => by unfold instruction at ran; dsimp only at ran; split at ran <;> cases ran)
-    context.next h)
 
 set_option hygiene false in
 /-- `explicit_intro`, then rewrites the profile and return arity where they occur. -/
@@ -351,35 +320,612 @@ macro "lookup_lockstep" : tactic => `(tactic| (
     lockstep
   · cases h))
 
--- Instructions with a dedicated case in `step`.
+/-- An expected step that throws is matched by the same throw from the relabeled step at the
+    renamed pc. -/
+def StepRaise (op : CIL.Instruction) : Prop :=
+  ∀ (expected actual : CIL.Method) (r : Nat → Nat) (pc q : Nat) (args : List Value)
+    (frame : Frame) (stack : List Value) (m : Memory) (exception : ExceptionIdentity),
+    StepContext expected actual r op pc q →
+    step expected op pc args frame stack m = .error exception.fault →
+    step actual (op.relabel r) q args frame stack m = .error exception.fault
+
+/-- The shared tail of `step` throws only from `instruction`, which both steps share. -/
+theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
+    {stack : List Value} {frame : Frame} {m : Memory} {exception : ExceptionIdentity}
+    (op : CIL.Instruction)
+    (arity : pureArity (op.relabel r) = pureArity op)
+    (base : pureArity op ≠ none → BaseRelabel op)
+    (plain : pureArity op = none → instruction op stack m = .error exception.fault →
+      instruction (op.relabel r) stack m = .error exception.fault)
+    (next : op.continues = true → r (pc + 1) = q + 1)
+    (h : (match pureArity op with
+    | some argc =>
+      if stack.length < argc then Except.error ExecutionFault.invalidState
+      else do
+        let values ← scalars (List.take argc stack)
+        match CIL.step op false none pc values (fun _ => none) profile with
+          | some (CIL.Action.next target result _) => do
+            let result ← List.mapM (checkedValue m) (List.map Value.scalar result)
+            Pure.pure (FrameAction.next target (result ++ List.drop argc stack) frame m)
+          | _ => Except.error ExecutionFault.invalidState
+    | none => do
+      let __x ← instruction op stack m
+      Pure.pure (FrameAction.next (pc + 1) __x.snd frame __x.fst)) =
+        Except.error exception.fault) :
+    (match pureArity (op.relabel r) with
+    | some argc =>
+      if stack.length < argc then Except.error ExecutionFault.invalidState
+      else do
+        let values ← scalars (List.take argc stack)
+        match CIL.step (op.relabel r) false none q values (fun _ => none) profile with
+          | some (CIL.Action.next target result _) => do
+            let result ← List.mapM (checkedValue m) (List.map Value.scalar result)
+            Pure.pure (FrameAction.next target (result ++ List.drop argc stack) frame m)
+          | _ => Except.error ExecutionFault.invalidState
+    | none => do
+      let __x ← instruction (op.relabel r) stack m
+      Pure.pure (FrameAction.next (q + 1) __x.snd frame __x.fst)) =
+        Except.error exception.fault := by
+  rw [arity]
+  cases hp : pureArity op with
+  | none =>
+    rw [hp] at h
+    simp only [bind, Except.bind] at h ⊢
+    cases hi : instruction op stack m with
+    | error _ =>
+      rw [hi] at h
+      cases h
+      rw [plain hp hi]
+    | ok _ => rw [hi] at h; cases h
+  | some argc =>
+    rw [hp] at h
+    simp only at h ⊢
+    split at h
+    · cases exception <;> cases h
+    · rename_i short
+      simp only [short, ↓reduceIte]
+      simp only [bind, Except.bind] at h ⊢
+      cases hs : scalars (List.take argc stack) with
+      | error _ => rw [hs] at h; cases h; rfl
+      | ok values =>
+        rw [hs] at h
+        simp only at h ⊢
+        split at h
+        · rename_i target result memory found
+          rw [base (by simp [hp]) r pc q values profile target result memory next found]
+          simp only at h ⊢
+          cases hc : List.mapM (checkedValue m) (List.map Value.scalar result) with
+          | error _ => rw [hc] at h; cases h; rfl
+          | ok _ => rw [hc] at h; cases h
+        · cases exception <;> cases h
+#print axioms fallback_raise
+
+open Lean Elab Tactic Meta in
+/-- Selects the proved base-step equation for the goal's opcode constructor. -/
+elab "base_relabels" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  unless target.isAppOfArity ``BaseRelabel 1 do
+    throwError "Expected a BaseRelabel goal"
+  let operation ← whnfR (← argumentAt "base_relabels" target 0)
+  let some constructor := operation.getAppFn.constName? |
+    throwError "Expected an opcode constructor"
+  let .str _ opcode := constructor |
+    throwError "base_relabels: expected an opcode constructor, but found {constructor}"
+  let theoremName := `CIL.Embedding ++ Name.mkSimple s!"base_relabel_{opcode}"
+  let goals ← (← getMainGoal).apply (← mkConstWithFreshMVarLevels theoremName)
+  unless goals.isEmpty do throwError "The base-step equation left unsolved goals"
+  replaceMainGoal []
+
+/-- A success is matched by the relabeled action and a throw by the same throw; other faults are
+    not matched. -/
+private def RelabeledOutcome (r : Nat → Nat) (expected actual : ExecutionResult FrameAction) :
+    Prop :=
+  (∀ action, expected = .ok action → actual = .ok (action.relabel r)) ∧
+    ∀ exception : ExceptionIdentity,
+      expected = .error exception.fault → actual = .error exception.fault
+
+/-- Every outcome of the expected step is matched by the relabeled step at the renamed pc. -/
+private def StepOutcome (op : CIL.Instruction) : Prop :=
+  ∀ (expected actual : CIL.Method) (r : Nat → Nat) (pc q : Nat) (args : List Value)
+    (frame : Frame) (stack : List Value) (memory : Memory),
+    StepContext expected actual r op pc q →
+    RelabeledOutcome r (step expected op pc args frame stack memory)
+      (step actual (op.relabel r) q args frame stack memory)
+
+/-- The successful half of a matched outcome. -/
+private theorem StepOutcome.relabel {op : CIL.Instruction} (matched : StepOutcome op) :
+    StepRelabel op :=
+  fun _ _ _ _ _ _ _ _ _ action context => (matched _ _ _ _ _ _ _ _ _ context).1 action
+
+/-- The throwing half of a matched outcome. -/
+private theorem StepOutcome.raise {op : CIL.Instruction} (matched : StepOutcome op) :
+    StepRaise op :=
+  fun _ _ _ _ _ _ _ _ _ exception context => (matched _ _ _ _ _ _ _ _ _ context).2 exception
+
+namespace RelabeledOutcome
+
+variable {r : Nat → Nat}
+
+/-- A fault that names no pc is its own relabeling. -/
+private theorem error (fault : ExecutionFault) :
+    RelabeledOutcome r (.error fault) (.error fault) :=
+  ⟨(fun _ found => by cases found), fun _ found => found⟩
+
+/-- A computation both steps share passes its value or its fault to both. -/
+private theorem bind {α : Type} (shared : ExecutionResult α)
+    {expected actual : α → ExecutionResult FrameAction}
+    (rest : ∀ value, RelabeledOutcome r (expected value) (actual value)) :
+    RelabeledOutcome r (shared >>= expected) (shared >>= actual) := by
+  cases shared with
+  | error fault => exact error fault
+  | ok value => exact rest value
+#print axioms RelabeledOutcome.bind
+
+/-- Resuming at a pc is matched by resuming at its renaming. -/
+private theorem next {target renamed : Nat} (same : r target = renamed) (stack : List Value)
+    (frame : Frame) (memory : Memory) :
+    RelabeledOutcome r (pure (.next target stack frame memory))
+      (pure (.next renamed stack frame memory)) := by
+  subst same
+  exact ⟨(fun _ found => by cases found; rfl), fun _ found => by cases found⟩
+#print axioms RelabeledOutcome.next
+
+/-- The outcomes of `step` match when those past the unspecified-bits guard do. -/
+private theorem specified {observed : Bool} {expected actual : ExecutionResult FrameAction}
+    (rest : RelabeledOutcome r expected actual) :
+    RelabeledOutcome r
+      (if observed then .error (.unsupported "Instruction observes unspecified vector bits")
+        else expected)
+      (if observed then .error (.unsupported "Instruction observes unspecified vector bits")
+        else actual) := by
+  cases observed with
+  | false => exact rest
+  | true => exact error _
+#print axioms RelabeledOutcome.specified
+
+end RelabeledOutcome
+
+/-- The shared tails of both steps match. -/
+private theorem RelabeledOutcome.sharedTail {r : Nat → Nat} {pc q : Nat}
+    {profile : FeatureProfile} {frame : Frame} {stack : List Value} {memory : Memory}
+    (op : CIL.Instruction) (arity : pureArity (op.relabel r) = pureArity op)
+    (base : pureArity op ≠ none → BaseRelabel op)
+    (plain : pureArity op = none → op.relabel r = op ∧ op.continues = true)
+    (next : op.continues = true → r (pc + 1) = q + 1) :
+    RelabeledOutcome r (Dispatch.sharedTail profile op pc frame stack memory)
+      (Dispatch.sharedTail profile (op.relabel r) q frame stack memory) := by
+  constructor
+  · intro action found
+    exact fallback_relabel op arity base (fun absent _ ran =>
+      ⟨by rw [(plain absent).1]; exact ran, next (plain absent).2⟩) next found
+  · intro exception found
+    exact fallback_raise op arity base (fun absent ran => by
+      rw [(plain absent).1]; exact ran) next found
+#print axioms RelabeledOutcome.sharedTail
+
+/-- The instructions besides branches whose case in `step` depends on the kind of an operand. -/
+private def matchesOperands : CIL.Instruction → Bool
+  | .add | .add_ovf | .add_ovf_un | .sub_ovf | .sub_ovf_un | .mul_ovf | .mul_ovf_un
+  | .div | .div_un | .rem | .rem_un | .conv_ovf _ | .conv_ovf_un _
+  | .ceq | .cgt_un | .clt_un | .sub | .castclass _ | .isinst _
+  | .starg _ | .stloc _ | .newarr _ => true
+  | _ => false
+
+namespace RelabeledOutcome
+
+variable {r : Nat → Nat} {resume renamed : Bool → List Value → ExecutionResult FrameAction}
+  {tail renamedTail : ExecutionResult FrameAction}
+
+private theorem branchTo {frame : Frame} {memory : Memory} {first second first' second' : Nat}
+    (taken : r first = first') (skipped : r second = second') (holds : Bool)
+    (rest : List Value) :
+    RelabeledOutcome r (Dispatch.branchTo frame memory first second holds rest)
+      (Dispatch.branchTo frame memory first' second' holds rest) :=
+  .next (by cases holds <;> assumption) _ _ _
+#print axioms RelabeledOutcome.branchTo
+
+-- Both steps read one operand stack, so each operand test selects the same case in both.
+
+private theorem comparedValues
+    {types : Extraction.TypeExpr → Extraction.TypeExpr → ExecutionResult Bool}
+    {objects : ManagedReference → ManagedReference → ExecutionResult Bool}
+    (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.comparedValues types objects resume tail stack)
+      (Dispatch.comparedValues types objects renamed renamedTail stack) := by
+  unfold Dispatch.comparedValues
+  split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
+#print axioms RelabeledOutcome.comparedValues
+
+private theorem comparedObjects
+    {objects : ManagedReference → ManagedReference → ExecutionResult Bool}
+    (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.comparedObjects objects resume tail stack)
+      (Dispatch.comparedObjects objects renamed renamedTail stack) := by
+  unfold Dispatch.comparedObjects
+  split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
+#print axioms RelabeledOutcome.comparedObjects
+
+private theorem comparedReferences
+    {references : ManagedReference → ManagedReference → ExecutionResult Bool}
+    (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.comparedReferences references resume tail stack)
+      (Dispatch.comparedReferences references renamed renamedTail stack) := by
+  unfold Dispatch.comparedReferences
+  split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
+#print axioms RelabeledOutcome.comparedReferences
+
+private theorem testedObject {α : Type} {objects : ManagedReference → ExecutionResult α}
+    {resume renamed : α → List Value → ExecutionResult FrameAction}
+    (resumes : ∀ answer rest, RelabeledOutcome r (resume answer rest) (renamed answer rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.testedObject objects resume tail stack)
+      (Dispatch.testedObject objects renamed renamedTail stack) := by
+  unfold Dispatch.testedObject
+  split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
+#print axioms RelabeledOutcome.testedObject
+
+private theorem testedReference
+    {references : ManagedReference → ExecutionResult Bool}
+    (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.testedReference references resume tail stack)
+      (Dispatch.testedReference references renamed renamedTail stack) := by
+  unfold Dispatch.testedReference
+  split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
+#print axioms RelabeledOutcome.testedReference
+
+private theorem referencePair {pair renamedPair : ExecutionResult FrameAction}
+    (pairs : RelabeledOutcome r pair renamedPair)
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.referencePair pair tail stack)
+      (Dispatch.referencePair renamedPair renamedTail stack) := by
+  unfold Dispatch.referencePair
+  split <;> first | exact tails | exact pairs
+#print axioms RelabeledOutcome.referencePair
+
+private theorem referenceOffset {offset renamedOffset : ExecutionResult FrameAction}
+    (offsets : RelabeledOutcome r offset renamedOffset)
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.referenceOffset offset tail stack)
+      (Dispatch.referenceOffset renamedOffset renamedTail stack) := by
+  unfold Dispatch.referenceOffset
+  split <;> first | exact tails | exact offsets
+#print axioms RelabeledOutcome.referenceOffset
+
+private theorem referenceSubtraction {offset renamedOffset : ExecutionResult FrameAction}
+    {difference renamedDifference :
+      ManagedReference → ManagedReference → List Value → ExecutionResult FrameAction}
+    (offsets : RelabeledOutcome r offset renamedOffset)
+    (differences : ∀ left right rest,
+      RelabeledOutcome r (difference left right rest) (renamedDifference left right rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.referenceSubtraction offset difference tail stack)
+      (Dispatch.referenceSubtraction renamedOffset renamedDifference renamedTail stack) := by
+  unfold Dispatch.referenceSubtraction
+  split <;> first | exact tails | exact offsets | exact differences _ _ _
+#print axioms RelabeledOutcome.referenceSubtraction
+
+private theorem tableOffset
+    {advance renamedAdvance :
+      CIL.Value → CIL.MethodTable → List Value → ExecutionResult FrameAction}
+    (advances : ∀ offset table rest,
+      RelabeledOutcome r (advance offset table rest) (renamedAdvance offset table rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.tableOffset advance tail stack)
+      (Dispatch.tableOffset renamedAdvance renamedTail stack) := by
+  unfold Dispatch.tableOffset
+  split <;> first | exact tails | exact advances _ _ _
+#print axioms RelabeledOutcome.tableOffset
+
+private theorem arithmeticPair
+    {operate : CIL.Value → CIL.Value → Except CIL.ArithmeticFault CIL.Value}
+    {push renamedPush :
+      Except CIL.ArithmeticFault CIL.Value → List Value → ExecutionResult FrameAction}
+    (pushes : ∀ result rest, RelabeledOutcome r (push result rest) (renamedPush result rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.arithmeticPair operate push tail stack)
+      (Dispatch.arithmeticPair operate renamedPush renamedTail stack) := by
+  unfold Dispatch.arithmeticPair
+  split <;> first | exact tails | exact pushes _ _
+#print axioms RelabeledOutcome.arithmeticPair
+
+private theorem convertedNumber
+    {convert : CIL.Value → Except CIL.ArithmeticFault CIL.Value}
+    {push renamedPush :
+      Except CIL.ArithmeticFault CIL.Value → List Value → ExecutionResult FrameAction}
+    (pushes : ∀ result rest, RelabeledOutcome r (push result rest) (renamedPush result rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.convertedNumber convert push tail stack)
+      (Dispatch.convertedNumber convert renamedPush renamedTail stack) := by
+  unfold Dispatch.convertedNumber
+  split <;> first | exact tails | exact pushes _ _
+#print axioms RelabeledOutcome.convertedNumber
+
+private theorem topOperand
+    {use renamedUse : Value → List Value → ExecutionResult FrameAction}
+    (uses : ∀ value rest, RelabeledOutcome r (use value rest) (renamedUse value rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.topOperand use tail stack)
+      (Dispatch.topOperand renamedUse renamedTail stack) := by
+  unfold Dispatch.topOperand
+  split <;> first | exact tails | exact uses _ _
+#print axioms RelabeledOutcome.topOperand
+
+private theorem topNumber
+    {use renamedUse : CIL.Value → List Value → ExecutionResult FrameAction}
+    (uses : ∀ value rest, RelabeledOutcome r (use value rest) (renamedUse value rest))
+    (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
+    RelabeledOutcome r (Dispatch.topNumber use tail stack)
+      (Dispatch.topNumber renamedUse renamedTail stack) := by
+  unfold Dispatch.topNumber
+  split <;> first | exact tails | exact uses _ _
+#print axioms RelabeledOutcome.topNumber
+
+end RelabeledOutcome
+
+/-- An instruction that chooses its case by the kind of its operands has matched outcomes. -/
+private theorem step_operands_outcome (op : CIL.Instruction)
+    (matched : matchesOperands op = true) : StepOutcome op := by
+  intro expected actual r pc q args frame stack memory context
+  have fixed : op.relabel r = op := by
+    cases op <;> first | (cases matched; done) | rfl
+  have next : r (pc + 1) = q + 1 := context.next (by
+    cases op <;> first | (cases matched; done) | rfl)
+  have tails : RelabeledOutcome r
+      (Dispatch.sharedTail expected.profile op pc frame stack memory)
+      (Dispatch.sharedTail expected.profile op q frame stack memory) := by
+    cases op <;> first
+      | (cases matched; done)
+      | exact .sharedTail _ rfl (fun _ => by base_relabels) (fun absent => by cases absent)
+          context.next
+      | exact .sharedTail _ rfl (fun absent => absurd rfl absent) (fun _ => ⟨rfl, rfl⟩)
+          context.next
+  have tests (holds : Bool) (rest : List Value) : RelabeledOutcome r
+      (Dispatch.pushTest frame memory (pc + 1) holds rest)
+      (Dispatch.pushTest frame memory (q + 1) holds rest) := .next next _ _ _
+  have compares (relation : CIL.ReferenceRelation) : RelabeledOutcome r
+      (referenceCompareCall relation pc frame stack memory)
+      (referenceCompareCall relation q frame stack memory) := by
+    unfold referenceCompareCall
+    split <;> first
+      | exact .error _
+      | (cases relation <;> exact .bind _ fun _ => .next next _ _ _)
+  have pushes (result : Except CIL.ArithmeticFault CIL.Value) (rest : List Value) :
+      RelabeledOutcome r (Dispatch.pushArithmetic pc frame memory result rest)
+        (Dispatch.pushArithmetic q frame memory result rest) :=
+    .bind _ fun _ => .bind _ fun _ => .next next _ _ _
+  rw [fixed]
+  cases pair : Dispatch.faultingPair? op with
+  | some operate =>
+    rw [Dispatch.step_faultingPair _ _ _ _ _ _ pair, Dispatch.step_faultingPair _ _ _ _ _ _ pair,
+      context.profile]
+    exact .specified (.arithmeticPair pushes tails _)
+  | none =>
+  cases conversion : Dispatch.faultingConversion? op with
+  | some convert =>
+    rw [Dispatch.step_faultingConversion _ _ _ _ _ _ conversion,
+      Dispatch.step_faultingConversion _ _ _ _ _ _ conversion, context.profile]
+    exact .specified (.convertedNumber pushes tails _)
+  | none =>
+  cases op <;> first | (cases matched; done) | (cases pair; done) | (cases conversion; done) | skip
+  case add =>
+    rw [Dispatch.step_add, Dispatch.step_add, context.profile]
+    exact .specified (.tableOffset
+      (fun offset _ _ => by
+        cases offset <;> exact .bind _ fun _ => .bind _ fun _ => .next next _ _ _)
+      (.referenceOffset (.bind _ fun _ => .next next _ _ _) tails _) _)
+  case sub =>
+    rw [Dispatch.step_sub, Dispatch.step_sub, context.profile]
+    refine .specified (.referenceSubtraction ?_
+      (fun _ _ _ => .bind _ fun _ => .next next _ _ _) tails _)
+    unfold referenceSubtractCall
+    split <;> first | exact .error _ | exact .bind _ fun _ => .next next _ _ _
+  case ceq =>
+    rw [Dispatch.step_ceq, Dispatch.step_ceq, context.profile]
+    exact .specified (.comparedValues tests (.referencePair (compares .same) tails _) _)
+  case cgt_un =>
+    rw [Dispatch.step_cgt_un, Dispatch.step_cgt_un, context.profile]
+    exact .specified (.comparedObjects tests (.referencePair (compares .greater) tails _) _)
+  case clt_un =>
+    rw [Dispatch.step_clt_un, Dispatch.step_clt_un, context.profile]
+    exact .specified (.referencePair (compares .less) tails _)
+  case castclass =>
+    rw [Dispatch.step_castclass, Dispatch.step_castclass, context.profile]
+    exact .specified (.testedObject (fun _ _ => .next next _ _ _) tails _)
+  case isinst =>
+    rw [Dispatch.step_isinst, Dispatch.step_isinst, context.profile]
+    exact .specified (.testedObject (fun _ _ => .next next _ _ _) tails _)
+  case starg =>
+    rw [Dispatch.step_starg, Dispatch.step_starg, context.profile]
+    refine .specified (.topOperand (fun _ _ => ?_) tails _)
+    simp only [storeArgument, context.arguments]
+    exact .bind _ fun _ => .next next _ _ _
+  case stloc index =>
+    rw [Dispatch.step_stloc, Dispatch.step_stloc, context.profile]
+    refine .specified (.topOperand (fun _ _ => ?_) tails _)
+    cases frame.locals[index]? with
+    | none => exact .error _
+    | some slot => exact .bind _ fun _ => .next next _ _ _
+  case newarr =>
+    rw [Dispatch.step_newarr, Dispatch.step_newarr, context.profile]
+    refine .specified (.topNumber (fun _ _ => ?_) tails _)
+    simp only [CIL.Method.elementShape, context.environment]
+    exact .bind _ fun _ => .next next _ _ _
+
+#print axioms step_operands_outcome
+
+/-- Proves the outcomes of a branch matched from the tests its view names. -/
+local macro "branch_outcome" view:ident : tactic => `(tactic| (
+  intro expected actual r pc q args frame stack memory context
+  dsimp only [CIL.Instruction.relabel]
+  rw [$view:ident, $view:ident, context.profile]
+  refine .specified ?_
+  have tails := RelabeledOutcome.sharedTail (r := r) (pc := pc) (q := q)
+    (profile := expected.profile) (frame := frame) (stack := stack) (memory := memory)
+    _ rfl (fun _ => by base_relabels) (fun absent => by cases absent) context.next
+  have next := context.next rfl
+  repeat first
+    | exact tails
+    | refine .comparedValues (.branchTo ?_ ?_) ?_ _
+    | refine .comparedReferences (.branchTo ?_ ?_) ?_ _
+    | refine .testedObject (.branchTo ?_ ?_) ?_ _
+    | refine .testedReference (.branchTo ?_ ?_) ?_ _
+    | rfl
+    | exact next))
+
+private theorem step_beq_outcome (target : Nat) : StepOutcome (.beq target) := by
+  branch_outcome Dispatch.step_beq
+
+private theorem step_bne_un_outcome (target : Nat) : StepOutcome (.bne_un target) := by
+  branch_outcome Dispatch.step_bne_un
+#print axioms step_bne_un_outcome
+
+private theorem step_blt_un_outcome (target : Nat) : StepOutcome (.blt_un target) := by
+  branch_outcome Dispatch.step_blt_un
+#print axioms step_blt_un_outcome
+
+private theorem step_bge_un_outcome (target : Nat) : StepOutcome (.bge_un target) := by
+  branch_outcome Dispatch.step_bge_un
+#print axioms step_bge_un_outcome
+
+private theorem step_bgt_un_outcome (target : Nat) : StepOutcome (.bgt_un target) := by
+  branch_outcome Dispatch.step_bgt_un
+#print axioms step_bgt_un_outcome
+
+private theorem step_ble_un_outcome (target : Nat) : StepOutcome (.ble_un target) := by
+  branch_outcome Dispatch.step_ble_un
+#print axioms step_ble_un_outcome
+
+private theorem step_brfalse_outcome (target : Nat) : StepOutcome (.brfalse target) := by
+  branch_outcome Dispatch.step_brfalse
+
+private theorem step_brtrue_outcome (target : Nat) : StepOutcome (.brtrue target) := by
+  branch_outcome Dispatch.step_brtrue
+
+#print axioms step_beq_outcome
+#print axioms step_brfalse_outcome
+
+/-- An instruction of the shared tail has matched outcomes. -/
+private theorem step_tail_outcome (op : CIL.Instruction) (tail : Dispatch.runsInTail op = true) :
+    StepOutcome op := by
+  intro expected actual r pc q args frame stack memory context
+  have renamed : Dispatch.runsInTail (op.relabel r) = true := by
+    cases op <;> first | (cases tail; done) | rfl
+  have observed : observerCount (op.relabel r) = observerCount op := by
+    cases op <;> first | (cases tail; done) | rfl
+  rw [Dispatch.step_tail _ _ _ _ _ _ tail, Dispatch.step_tail _ _ _ _ _ _ renamed,
+    context.profile]
+  unfold Dispatch.specified
+  rw [observed]
+  refine .specified ?_
+  cases op <;> first
+    | (cases tail; done)
+    | exact .sharedTail _ rfl (fun _ => by base_relabels) (fun absent => by cases absent)
+        context.next
+    | exact .sharedTail _ rfl (fun absent => absurd rfl absent) (fun _ => ⟨rfl, rfl⟩) context.next
+
+#print axioms step_tail_outcome
 
 /-- Division, remainder and overflow-checked arithmetic step in lockstep with their relabeling. -/
 theorem step_relabel_faulting (op : Instruction)
-    (faulting : op.divideKind?.isSome || op.checkedKind?.isSome) : StepRelabel op := by
-  cases op <;> simp only [Instruction.divideKind?, Instruction.checkedKind?, Option.isSome_none,
-    Option.isSome_some, Bool.or_false, Bool.false_or, Bool.false_eq_true] at faulting
-  -- One goal per arm of the dispatcher's first match, so its cost does not grow with the values.
-  all_goals
-    explicit_intro
-    (try rw [context.profile])
-    split at h
-    all_goals first | contradiction | lockstep | fallback_vacuous
-
+    (faulting : op.divideKind?.isSome || op.checkedKind?.isSome) : StepRelabel op :=
+  (step_operands_outcome op (by
+    cases op <;> first | rfl | (cases faulting; done))).relabel
 #print axioms step_relabel_faulting
 
 /-- A successful checked conversion of a signed operand is matched by the relabeled step. -/
-theorem step_relabel_conv_ovf (target : ConvTarget) : StepRelabel (.conv_ovf target) := by
-  stack_cases =>
-    first | fallback_vacuous | lockstep
-
+theorem step_relabel_conv_ovf (target : ConvTarget) : StepRelabel (.conv_ovf target) :=
+  (step_operands_outcome _ rfl).relabel
 #print axioms step_relabel_conv_ovf
 
 /-- A successful checked conversion of an unsigned operand is matched by the relabeled step. -/
-theorem step_relabel_conv_ovf_un (target : ConvTarget) : StepRelabel (.conv_ovf_un target) := by
-  stack_cases =>
-    first | fallback_vacuous | lockstep
-
+theorem step_relabel_conv_ovf_un (target : ConvTarget) : StepRelabel (.conv_ovf_un target) :=
+  (step_operands_outcome _ rfl).relabel
 #print axioms step_relabel_conv_ovf_un
+
+/-- An argument store writes the home `Method.argumentAccess` gives, which both methods share. -/
+theorem step_relabel_starg (index : Nat) : StepRelabel (.starg index) :=
+  (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_starg
+
+theorem step_relabel_stloc (index : Nat) : StepRelabel (.stloc index) :=
+  (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_stloc
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_ceq : StepRelabel .ceq := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_ceq
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_brfalse (target : Nat) : StepRelabel (.brfalse target) :=
+  (step_brfalse_outcome target).relabel
+#print axioms step_relabel_brfalse
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_brtrue (target : Nat) : StepRelabel (.brtrue target) :=
+  (step_brtrue_outcome target).relabel
+#print axioms step_relabel_brtrue
+
+/-- A cast continues at the next pc with the tested reference. -/
+theorem step_relabel_castclass (type : CIL.Extraction.TypeExpr) :
+    StepRelabel (.castclass type) := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_castclass
+
+/-- A type test continues at the next pc with the tested reference or null. -/
+theorem step_relabel_isinst (type : CIL.Extraction.TypeExpr) :
+    StepRelabel (.isinst type) := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_isinst
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_beq (target : Nat) : StepRelabel (.beq target) :=
+  (step_beq_outcome target).relabel
+#print axioms step_relabel_beq
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_bne_un (target : Nat) : StepRelabel (.bne_un target) :=
+  (step_bne_un_outcome target).relabel
+#print axioms step_relabel_bne_un
+
+/-- Relabel scalar, reference or native table operands while preserving their result. -/
+theorem step_relabel_add : StepRelabel .add := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_add
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_sub : StepRelabel .sub := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_sub
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_clt_un : StepRelabel .clt_un := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_clt_un
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_cgt_un : StepRelabel .cgt_un := (step_operands_outcome _ rfl).relabel
+#print axioms step_relabel_cgt_un
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_blt_un (target : Nat) : StepRelabel (.blt_un target) :=
+  (step_blt_un_outcome target).relabel
+#print axioms step_relabel_blt_un
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_bge_un (target : Nat) : StepRelabel (.bge_un target) :=
+  (step_bge_un_outcome target).relabel
+#print axioms step_relabel_bge_un
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_bgt_un (target : Nat) : StepRelabel (.bgt_un target) :=
+  (step_bgt_un_outcome target).relabel
+#print axioms step_relabel_bgt_un
+
+/-- Relabel scalar or reference observations while preserving their result. -/
+theorem step_relabel_ble_un (target : Nat) : StepRelabel (.ble_un target) :=
+  (step_ble_un_outcome target).relabel
+#print axioms step_relabel_ble_un
+
+-- Instructions with a dedicated case in `step`.
 
 /-- An argument load reads as `Method.argumentAccess` says, which both methods share. -/
 theorem step_relabel_ldarg (index : Nat) : StepRelabel (.ldarg index) := by
@@ -389,19 +935,6 @@ theorem step_relabel_ldarg (index : Nat) : StepRelabel (.ldarg index) := by
   lockstep
 
 #print axioms step_relabel_ldarg
-
-/-- An argument store writes the home `Method.argumentAccess` gives, which both methods share. -/
-theorem step_relabel_starg (index : Nat) : StepRelabel (.starg index) := by
-  stack_cases =>
-    first
-    | fallback_vacuous
-    | (dsimp only at h ⊢
-       rw [show ∀ value, storeArgument actual index value frame m =
-          storeArgument expected index value frame m by
-        intro value
-        simp only [storeArgument, context.arguments]]
-       lockstep)
-#print axioms step_relabel_starg
 
 /-- An argument address is the home `Method.argumentAccess` gives, which both methods share. -/
 theorem step_relabel_ldarga (index : Nat) : StepRelabel (.ldarga index) := by
@@ -418,10 +951,6 @@ theorem step_relabel_ldloc (index : Nat) : StepRelabel (.ldloc index) := by
 theorem step_relabel_ldloca (index : Nat) : StepRelabel (.ldloca index) := by
   plain_cases
   lookup_lockstep
-
-theorem step_relabel_stloc (index : Nat) : StepRelabel (.stloc index) := by
-  stack_cases =>
-    first | fallback_vacuous | (dsimp only at h ⊢; lookup_lockstep)
 
 /-- A call relocates no pc; a tail call has no continuation and an ordinary one returns to the
     pc after it. -/
@@ -624,76 +1153,6 @@ theorem step_relabel_throw (exception : Option ExceptionType) :
   explicit_intro
   cases h
 
-open Lean Elab Tactic Meta in
-/-- Selects the proved base-step equation for the goal's opcode constructor. -/
-elab "base_relabels" : tactic => withMainContext do
-  let target ← instantiateMVars (← getMainTarget)
-  unless target.isAppOfArity ``BaseRelabel 1 do
-    throwError "Expected a BaseRelabel goal"
-  let operation ← whnfR (← argumentAt "base_relabels" target 0)
-  let some constructor := operation.getAppFn.constName? |
-    throwError "Expected an opcode constructor"
-  let .str _ opcode := constructor |
-    throwError "base_relabels: expected an opcode constructor, but found {constructor}"
-  let theoremName := `CIL.Embedding ++ Name.mkSimple s!"base_relabel_{opcode}"
-  let goals ← (← getMainGoal).apply (← mkConstWithFreshMVarLevels theoremName)
-  unless goals.isEmpty do throwError "The base-step equation left unsolved goals"
-  replaceMainGoal []
-
-set_option hygiene false in
-/-- Relabel scalar or reference observations while preserving their result. -/
-local macro "stack_relabel_base" op:term : tactic => `(tactic| (
-  have hBase : BaseRelabel $op := by base_relabels
-  stack_cases =>
-    first
-    | exact fallback_relabel (profile := expected.profile) _ rfl
-        (fun _ => hBase) (by intro absent; contradiction) context.next h
-    | (repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
-       cases h
-       simp only [FrameAction.relabel, apply_ite, context.next rfl, Pure.pure, Except.pure])))
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_ceq : StepRelabel .ceq := by stack_relabel_base .ceq
-#print axioms step_relabel_ceq
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_brfalse (target : Nat) : StepRelabel (.brfalse target) := by
-  stack_relabel_base (.brfalse target)
-#print axioms step_relabel_brfalse
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_brtrue (target : Nat) : StepRelabel (.brtrue target) := by
-  stack_relabel_base (.brtrue target)
-#print axioms step_relabel_brtrue
-
-/-- A cast continues at the next pc with the tested reference. -/
-theorem step_relabel_castclass (type : CIL.Extraction.TypeExpr) :
-    StepRelabel (.castclass type) := by
-  stack_cases =>
-    first
-        | exact fallback_relabel (profile := expected.profile) _ rfl
-            (fun absent => absurd rfl absent) (fun _ _ ran => ⟨ran, context.next rfl⟩)
-            context.next h
-        | (repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
-           cases h
-           simp only [FrameAction.relabel, context.next rfl, Pure.pure, Except.pure])
-
-#print axioms step_relabel_castclass
-
-/-- A type test continues at the next pc with the tested reference or null. -/
-theorem step_relabel_isinst (type : CIL.Extraction.TypeExpr) :
-    StepRelabel (.isinst type) := by
-  stack_cases =>
-    first
-        | exact fallback_relabel (profile := expected.profile) _ rfl
-            (fun absent => absurd rfl absent) (fun _ _ ran => ⟨ran, context.next rfl⟩)
-            context.next h
-        | (repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
-           cases h
-           simp only [FrameAction.relabel, context.next rfl, Pure.pure, Except.pure])
-
-#print axioms step_relabel_isinst
-
 /-- An instance field load resolves its field in the layout environment both methods share. -/
 theorem step_relabel_ldfld (field : CIL.Extraction.FieldRef) : StepRelabel (.ldfld field) := by
   plain_cases
@@ -722,74 +1181,6 @@ theorem step_relabel_ldflda (field : CIL.Extraction.FieldRef) : StepRelabel (.ld
 
 #print axioms step_relabel_ldflda
 
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_beq (target : Nat) : StepRelabel (.beq target) := by
-  stack_relabel_base (.beq target)
-#print axioms step_relabel_beq
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_bne_un (target : Nat) : StepRelabel (.bne_un target) := by
-  stack_relabel_base (.bne_un target)
-#print axioms step_relabel_bne_un
-
-/-- Relabel scalar, reference or native table operands while preserving their result. -/
-theorem step_relabel_add : StepRelabel .add := by
-  have hBase : BaseRelabel .add := by base_relabels
-  stack_cases =>
-    first
-        | exact fallback_relabel (profile := expected.profile) _ rfl
-            (fun _ => hBase) (by intro absent; contradiction) context.next h
-        | (repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
-           cases h
-           simp only [FrameAction.relabel, context.next rfl, Pure.pure, Except.pure])
-        | (dsimp only at h ⊢
-           split at h
-           all_goals repeat
-             (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
-           all_goals cases h
-           all_goals simp only [FrameAction.relabel, context.next rfl, Pure.pure, Except.pure])
-#print axioms step_relabel_add
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_sub : StepRelabel .sub := by
-  have hBase : BaseRelabel .sub := by base_relabels
-  stack_cases =>
-    first
-        | exact fallback_relabel (profile := expected.profile) _ rfl
-            (fun _ => hBase) (by intro absent; contradiction) context.next h
-        | (repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found, ok_bind_eq])
-           cases h
-           simp only [FrameAction.relabel, context.next rfl, Pure.pure, Except.pure])
-#print axioms step_relabel_sub
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_clt_un : StepRelabel .clt_un := by stack_relabel_base .clt_un
-#print axioms step_relabel_clt_un
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_cgt_un : StepRelabel .cgt_un := by stack_relabel_base .cgt_un
-#print axioms step_relabel_cgt_un
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_blt_un (target : Nat) : StepRelabel (.blt_un target) := by
-  stack_relabel_base (.blt_un target)
-#print axioms step_relabel_blt_un
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_bge_un (target : Nat) : StepRelabel (.bge_un target) := by
-  stack_relabel_base (.bge_un target)
-#print axioms step_relabel_bge_un
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_bgt_un (target : Nat) : StepRelabel (.bgt_un target) := by
-  stack_relabel_base (.bgt_un target)
-#print axioms step_relabel_bgt_un
-
-/-- Relabel scalar or reference observations while preserving their result. -/
-theorem step_relabel_ble_un (target : Nat) : StepRelabel (.ble_un target) := by
-  stack_relabel_base (.ble_un target)
-#print axioms step_relabel_ble_un
-
 /-- A `leave` in a body without exception clauses jumps to its relabeled target. -/
 theorem step_relabel_leave (target : Nat) : StepRelabel (.leave target) := by
   explicit_intro
@@ -809,22 +1200,29 @@ theorem step_relabel_endfinally : StepRelabel .endfinally := by
 
 #print axioms step_relabel_endfinally
 
-set_option maxHeartbeats 300000 in
+/-- An indirect call enters its target or replaces its frame, so its action names no pc. -/
+private theorem calliStep_relabel {signature : CIL.ManagedSignature} {tail : Bool}
+    {link : Option CIL.Link} {frame : Frame} {stack : List Value} {memory : Memory}
+    {action : FrameAction} (r : Nat → Nat)
+    (executed : calliStep signature tail link frame stack memory = .ok action) :
+    action.relabel r = action := by
+  unfold calliStep at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | (cases executed; done)
+    | (cases executed; rfl)
+    | split at executed
+#print axioms calliStep_relabel
+
 /-- Every instruction steps in lockstep with its relabeled form. Pure operations
     share the base-step contract; ordinary memory operations share an unchanged
     instruction result. Dedicated dispatcher cases retain their own proofs. -/
 theorem step_relabel (op : CIL.Instruction) : StepRelabel op := by
   cases op
   case calli =>
-    all_goals plain_cases
-    all_goals rw [context.link]
-    all_goals simp only [calliStep] at h ⊢
-    all_goals repeat' first
-      | contradiction
-      | solve | simp only [FrameAction.relabel]
-      | solve | lockstep
-      | cases h
-      | (split at h <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢)
+    plain_cases
+    rw [context.link, calliStep_relabel r h]
+    exact h
   case localloc =>
     plain_cases
     rw [context.declared]
@@ -832,16 +1230,7 @@ theorem step_relabel (op : CIL.Instruction) : StepRelabel op := by
     split at h
     · split at h <;> first | lockstep | cases h
     · cases h
-  case newarr =>
-    stack_cases =>
-      first
-      | fallback_vacuous
-      | (simp only [CIL.Method.elementShape, context.environment] at h ⊢
-         dsimp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢
-         repeat (obtain ⟨_, found, h⟩ := except_bind_ok h; simp only [found])
-         cases h
-         simp only [FrameAction.relabel]
-         rw [context.next rfl])
+  case newarr => exact (step_operands_outcome _ rfl).relabel
   case div | div_un | rem | rem_un | add_ovf | add_ovf_un | sub_ovf | sub_ovf_un | mul_ovf
     | mul_ovf_un => exact step_relabel_faulting _ rfl
   case conv_ovf target => exact step_relabel_conv_ovf target
@@ -901,119 +1290,9 @@ theorem step_relabel (op : CIL.Instruction) : StepRelabel op := by
   case stfld field => exact step_relabel_stfld field
   case beq target => exact step_relabel_beq target
   case bne_un target => exact step_relabel_bne_un target
-  case nop | neg | cgt | bgt | ble | conv_i1 | conv_i2 | conv_u2 | conv_i8 | conv_i4 | conv_u1
-    | conv_u4 | conv_u8 | conv_u | conv_i | not | mul | and | or | xor | shl | shr | shr_un
-    | clt | br | switch | bge | blt =>
-    step_relabel_fallback (fun _ => by base_relabels) (fun absent => nomatch absent)
-  case ldc_i4
-    | ldc_i8 | ldnull | ldind | stind | ldlen | ldelem | ldelem_ref | stelem | stelem_ref | dup
-    | pop =>
-    step_relabel_fallback (fun absent => absurd rfl absent)
-      (fun _ _ ran => ⟨ran, context.next rfl⟩)
+  all_goals exact (step_tail_outcome _ rfl).relabel
 
 #print axioms step_relabel
-
-/-- An expected step that throws is matched by the same throw from the relabeled step at the
-    renamed pc. -/
-def StepRaise (op : CIL.Instruction) : Prop :=
-  ∀ (expected actual : CIL.Method) (r : Nat → Nat) (pc q : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) (m : Memory) (exception : ExceptionIdentity),
-    StepContext expected actual r op pc q →
-    step expected op pc args frame stack m = .error exception.fault →
-    step actual (op.relabel r) q args frame stack m = .error exception.fault
-
-/-- The shared tail of `step` throws only from `instruction`, which both steps share. -/
-theorem fallback_raise {r : Nat → Nat} {pc q : Nat} {profile : FeatureProfile}
-    {stack : List Value} {frame : Frame} {m : Memory} {exception : ExceptionIdentity}
-    (op : CIL.Instruction)
-    (arity : pureArity (op.relabel r) = pureArity op)
-    (base : pureArity op ≠ none → BaseRelabel op)
-    (plain : pureArity op = none → instruction op stack m = .error exception.fault →
-      instruction (op.relabel r) stack m = .error exception.fault)
-    (next : op.continues = true → r (pc + 1) = q + 1)
-    (h : (match pureArity op with
-    | some argc =>
-      if stack.length < argc then Except.error ExecutionFault.invalidState
-      else do
-        let values ← scalars (List.take argc stack)
-        match CIL.step op false none pc values (fun _ => none) profile with
-          | some (CIL.Action.next target result _) => do
-            let result ← List.mapM (checkedValue m) (List.map Value.scalar result)
-            Pure.pure (FrameAction.next target (result ++ List.drop argc stack) frame m)
-          | _ => Except.error ExecutionFault.invalidState
-    | none => do
-      let __x ← instruction op stack m
-      Pure.pure (FrameAction.next (pc + 1) __x.snd frame __x.fst)) =
-        Except.error exception.fault) :
-    (match pureArity (op.relabel r) with
-    | some argc =>
-      if stack.length < argc then Except.error ExecutionFault.invalidState
-      else do
-        let values ← scalars (List.take argc stack)
-        match CIL.step (op.relabel r) false none q values (fun _ => none) profile with
-          | some (CIL.Action.next target result _) => do
-            let result ← List.mapM (checkedValue m) (List.map Value.scalar result)
-            Pure.pure (FrameAction.next target (result ++ List.drop argc stack) frame m)
-          | _ => Except.error ExecutionFault.invalidState
-    | none => do
-      let __x ← instruction (op.relabel r) stack m
-      Pure.pure (FrameAction.next (q + 1) __x.snd frame __x.fst)) =
-        Except.error exception.fault := by
-  rw [arity]
-  cases hp : pureArity op with
-  | none =>
-    rw [hp] at h
-    simp only [bind, Except.bind] at h ⊢
-    cases hi : instruction op stack m with
-    | error _ =>
-      rw [hi] at h
-      cases h
-      rw [plain hp hi]
-    | ok _ => rw [hi] at h; cases h
-  | some argc =>
-    rw [hp] at h
-    simp only at h ⊢
-    split at h
-    · cases exception <;> cases h
-    · rename_i short
-      simp only [short, ↓reduceIte]
-      simp only [bind, Except.bind] at h ⊢
-      cases hs : scalars (List.take argc stack) with
-      | error _ => rw [hs] at h; cases h; rfl
-      | ok values =>
-        rw [hs] at h
-        simp only at h ⊢
-        split at h
-        · rename_i target result memory found
-          rw [base (by simp [hp]) r pc q values profile target result memory next found]
-          simp only at h ⊢
-          cases hc : List.mapM (checkedValue m) (List.map Value.scalar result) with
-          | error _ => rw [hc] at h; cases h; rfl
-          | ok _ => rw [hc] at h; cases h
-        · cases exception <;> cases h
-
-set_option hygiene false in
-/-- Throws from an instruction that `step` handles only in its shared tail. -/
-macro "step_raise_fallback" base:term:max plain:term:max : tactic => `(tactic| (
-  intro expected actual r pc q args frame stack m action context h
-  unfold step at h ⊢
-  dsimp only [CIL.Instruction.relabel] at h ⊢
-  step_observers
-  rw [context.profile]
-  refine fallback_raise (profile := expected.profile) _ rfl ?_ ?_ context.next h
-  · exact $base
-  · exact $plain))
-
-set_option hygiene false in
-/-- Closes a throwing case that reached the shared tail of `step`, where `instruction`
-    cannot throw. -/
-macro "fallback_raise_vacuous" : tactic => `(tactic|
-  exact fallback_raise (profile := expected.profile) _ rfl (fun absent => absurd rfl absent)
-    (fun _ ran => by
-      unfold instruction at ran
-      dsimp only at ran
-      split at ran <;> cases action <;> cases ran)
-    context.next h)
 
 set_option hygiene false in
 /-- Success and faults outside both exception families cannot witness the requested throw. -/
@@ -1036,34 +1315,95 @@ macro "lookup_raise" : tactic => `(tactic| (
     raise_lockstep
   · exclude_raise))
 
--- Instructions with a dedicated case in `step`.
-
-set_option maxHeartbeats 300000 in
 /-- Division, remainder and overflow-checked arithmetic raise in lockstep with their
     relabeling. -/
 theorem step_raise_faulting (op : Instruction)
-    (faulting : op.divideKind?.isSome || op.checkedKind?.isSome) : StepRaise op := by
-  cases op <;> simp only [Instruction.divideKind?, Instruction.checkedKind?, Option.isSome_none,
-    Option.isSome_some, Bool.or_false, Bool.false_or, Bool.false_eq_true] at faulting
-  all_goals stack_cases =>
-    first | fallback_raise_vacuous | raise_lockstep
-
+    (faulting : op.divideKind?.isSome || op.checkedKind?.isSome) : StepRaise op :=
+  (step_operands_outcome op (by
+    cases op <;> first | rfl | (cases faulting; done))).raise
 #print axioms step_raise_faulting
 
 /-- A throwing checked conversion of a signed operand throws the same from the relabeled step. -/
-theorem step_raise_conv_ovf (target : ConvTarget) : StepRaise (.conv_ovf target) := by
-  stack_cases =>
-    first | fallback_raise_vacuous | raise_lockstep
-
+theorem step_raise_conv_ovf (target : ConvTarget) : StepRaise (.conv_ovf target) :=
+  (step_operands_outcome _ rfl).raise
 #print axioms step_raise_conv_ovf
 
 /-- A throwing checked conversion of an unsigned operand throws the same from the relabeled
     step. -/
-theorem step_raise_conv_ovf_un (target : ConvTarget) : StepRaise (.conv_ovf_un target) := by
-  stack_cases =>
-    first | fallback_raise_vacuous | raise_lockstep
-
+theorem step_raise_conv_ovf_un (target : ConvTarget) : StepRaise (.conv_ovf_un target) :=
+  (step_operands_outcome _ rfl).raise
 #print axioms step_raise_conv_ovf_un
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_ceq : StepRaise .ceq := (step_operands_outcome _ rfl).raise
+#print axioms step_raise_ceq
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_brfalse (target : Nat) : StepRaise (.brfalse target) :=
+  (step_brfalse_outcome target).raise
+#print axioms step_raise_brfalse
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_brtrue (target : Nat) : StepRaise (.brtrue target) :=
+  (step_brtrue_outcome target).raise
+#print axioms step_raise_brtrue
+
+/-- A failed cast raises `InvalidCastException` at the same relabelled location. -/
+theorem step_raise_castclass (type : CIL.Extraction.TypeExpr) : StepRaise (.castclass type) :=
+  (step_operands_outcome _ rfl).raise
+#print axioms step_raise_castclass
+
+/-- A throwing `isinst` step throws the same at the relabelled location. -/
+theorem step_raise_isinst (type : CIL.Extraction.TypeExpr) : StepRaise (.isinst type) :=
+  (step_operands_outcome _ rfl).raise
+#print axioms step_raise_isinst
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_beq (target : Nat) : StepRaise (.beq target) := (step_beq_outcome target).raise
+#print axioms step_raise_beq
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_bne_un (target : Nat) : StepRaise (.bne_un target) :=
+  (step_bne_un_outcome target).raise
+#print axioms step_raise_bne_un
+
+/-- Reference and native table additions preserve exceptional outcomes under relabeling. -/
+theorem step_raise_add : StepRaise .add := (step_operands_outcome _ rfl).raise
+#print axioms step_raise_add
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_sub : StepRaise .sub := (step_operands_outcome _ rfl).raise
+#print axioms step_raise_sub
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_clt_un : StepRaise .clt_un := (step_operands_outcome _ rfl).raise
+#print axioms step_raise_clt_un
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_cgt_un : StepRaise .cgt_un := (step_operands_outcome _ rfl).raise
+#print axioms step_raise_cgt_un
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_blt_un (target : Nat) : StepRaise (.blt_un target) :=
+  (step_blt_un_outcome target).raise
+#print axioms step_raise_blt_un
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_bge_un (target : Nat) : StepRaise (.bge_un target) :=
+  (step_bge_un_outcome target).raise
+#print axioms step_raise_bge_un
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_bgt_un (target : Nat) : StepRaise (.bgt_un target) :=
+  (step_bgt_un_outcome target).raise
+#print axioms step_raise_bgt_un
+
+/-- Reference observations preserve exceptional outcomes under relabeling. -/
+theorem step_raise_ble_un (target : Nat) : StepRaise (.ble_un target) :=
+  (step_ble_un_outcome target).raise
+#print axioms step_raise_ble_un
+
+-- Instructions with a dedicated case in `step`.
 
 /-- A call raises nothing of its own; its faults keep their location under pc relocation. -/
 theorem step_raise_call (method : CIL.Extraction.MethodRef) (prefixes : CallPrefixes) :
@@ -1164,50 +1504,6 @@ theorem step_raise_ret : StepRaise .ret := by
 
 #print axioms step_raise_ret
 
-set_option hygiene false in
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-local macro "stack_raise_base" op:term : tactic => `(tactic| (
-  have hBase : BaseRelabel $op := by base_relabels
-  stack_cases =>
-    first
-    | exact fallback_raise (profile := expected.profile) _ rfl
-        (fun _ => hBase) (by intro absent; contradiction) context.next h
-    | raise_lockstep))
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_ceq : StepRaise .ceq := by stack_raise_base .ceq
-#print axioms step_raise_ceq
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_brfalse (target : Nat) : StepRaise (.brfalse target) := by
-  stack_raise_base (.brfalse target)
-#print axioms step_raise_brfalse
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_brtrue (target : Nat) : StepRaise (.brtrue target) := by
-  stack_raise_base (.brtrue target)
-#print axioms step_raise_brtrue
-
-/-- A failed cast raises `InvalidCastException` at the same relabelled location. -/
-theorem step_raise_castclass (type : CIL.Extraction.TypeExpr) : StepRaise (.castclass type) := by
-  stack_cases =>
-    first
-        | exact fallback_raise (profile := expected.profile) _ rfl
-            (fun absent => absurd rfl absent) (fun _ ran => ran) context.next h
-        | raise_lockstep
-
-#print axioms step_raise_castclass
-
-/-- A throwing `isinst` step throws the same at the relabelled location. -/
-theorem step_raise_isinst (type : CIL.Extraction.TypeExpr) : StepRaise (.isinst type) := by
-  stack_cases =>
-    first
-        | exact fallback_raise (profile := expected.profile) _ rfl
-            (fun absent => absurd rfl absent) (fun _ ran => ran) context.next h
-        | raise_lockstep
-
-#print axioms step_raise_isinst
-
 /-- A thrown instance field load, such as a null receiver, is thrown by the relabeled load. -/
 theorem step_raise_ldfld (field : CIL.Extraction.FieldRef) : StepRaise (.ldfld field) := by
   plain_cases
@@ -1235,59 +1531,6 @@ theorem step_raise_ldflda (field : CIL.Extraction.FieldRef) : StepRaise (.ldflda
 
 #print axioms step_raise_ldflda
 
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_beq (target : Nat) : StepRaise (.beq target) := by
-  stack_raise_base (.beq target)
-#print axioms step_raise_beq
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_bne_un (target : Nat) : StepRaise (.bne_un target) := by
-  stack_raise_base (.bne_un target)
-#print axioms step_raise_bne_un
-
-/-- Reference and native table additions preserve exceptional outcomes under relabeling. -/
-theorem step_raise_add : StepRaise .add := by
-  have hBase : BaseRelabel .add := by base_relabels
-  stack_cases =>
-    first
-        | exact fallback_raise (profile := expected.profile) _ rfl
-            (fun _ => hBase) (by intro absent; contradiction) context.next h
-        | raise_lockstep
-        | (dsimp only at h ⊢; split at h <;> raise_lockstep)
-#print axioms step_raise_add
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_sub : StepRaise .sub := by stack_raise_base .sub
-#print axioms step_raise_sub
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_clt_un : StepRaise .clt_un := by stack_raise_base .clt_un
-#print axioms step_raise_clt_un
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_cgt_un : StepRaise .cgt_un := by stack_raise_base .cgt_un
-#print axioms step_raise_cgt_un
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_blt_un (target : Nat) : StepRaise (.blt_un target) := by
-  stack_raise_base (.blt_un target)
-#print axioms step_raise_blt_un
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_bge_un (target : Nat) : StepRaise (.bge_un target) := by
-  stack_raise_base (.bge_un target)
-#print axioms step_raise_bge_un
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_bgt_un (target : Nat) : StepRaise (.bgt_un target) := by
-  stack_raise_base (.bgt_un target)
-#print axioms step_raise_bgt_un
-
-/-- Reference observations preserve exceptional outcomes under relabeling. -/
-theorem step_raise_ble_un (target : Nat) : StepRaise (.ble_un target) := by
-  stack_raise_base (.ble_un target)
-#print axioms step_raise_ble_un
-
 /-- Instructions dispatched directly to the memory evaluator preserve its faults. -/
 theorem step_raise_instruction (op : CIL.Instruction)
     (relabels : ∀ r, op.relabel r = op)
@@ -1313,19 +1556,13 @@ theorem step_raise_instruction (op : CIL.Instruction)
 
 #print axioms step_raise_instruction
 
-set_option maxHeartbeats 400000 in
 /-- Only `throw` raises by itself; every other throw comes from a computation both steps share. -/
 theorem step_raise (op : CIL.Instruction) : StepRaise op := by
   cases op
   case calli =>
     plain_cases
     rw [context.link]
-    simp only [calliStep] at h ⊢
-    repeat' first
-      | solve | raise_lockstep
-      | solve | simp [unlinkedCall] at h
-      | exclude_raise
-      | (split at h <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢)
+    exact h
   case localloc =>
     plain_cases
     rw [context.declared]
@@ -1333,13 +1570,7 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
     split at h
     · split at h <;> first | raise_lockstep | exclude_raise
     · exclude_raise
-  case newarr =>
-    stack_cases =>
-      first
-        | fallback_raise_vacuous
-        | (simp only [CIL.Method.elementShape, context.environment] at h ⊢
-           dsimp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h ⊢
-           first | exclude_raise | raise_lockstep)
+  case newarr | starg | stloc => exact (step_operands_outcome _ rfl).raise
   case div | div_un | rem | rem_un | add_ovf | add_ovf_un | sub_ovf | sub_ovf_un | mul_ovf
     | mul_ovf_un => exact step_raise_faulting _ rfl
   case conv_ovf target => exact step_raise_conv_ovf target
@@ -1349,16 +1580,6 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
     rw [show loadArgument actual index args frame m = loadArgument expected index args frame m by
       simp only [loadArgument, context.arguments]]
     raise_lockstep
-  case starg index =>
-    stack_cases =>
-      first
-      | fallback_raise_vacuous
-      | (dsimp only at h ⊢
-         rw [show ∀ value, storeArgument actual index value frame m =
-            storeArgument expected index value frame m by
-          intro value
-          simp only [storeArgument, context.arguments]]
-         raise_lockstep)
   case ldarga index =>
     plain_cases
     rw [show addressArgument actual index frame m = addressArgument expected index frame m by
@@ -1367,9 +1588,6 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
   case ldloc | ldloca =>
     plain_cases
     lookup_raise
-  case stloc =>
-    stack_cases =>
-      first | fallback_raise_vacuous | (dsimp only at h ⊢; lookup_raise)
   case call method prefixes => exact step_raise_call method prefixes
   case callvirt method => exact step_raise_callvirt method
   case newobj constructor => exact step_raise_newobj constructor
@@ -1442,14 +1660,7 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
   case stfld field => exact step_raise_stfld field
   case beq target => exact step_raise_beq target
   case bne_un target => exact step_raise_bne_un target
-  case nop | neg | cgt | bgt | ble | conv_i1 | conv_i2 | conv_u2 | conv_i8 | conv_i4 | conv_u1
-    | conv_u4 | conv_u8 | conv_u | conv_i | not | mul | and | or | xor | shl | shr | shr_un
-    | clt | br | switch | bge | blt =>
-    step_raise_fallback (fun _ => by base_relabels) (fun absent => nomatch absent)
-  case ldc_i4
-    | ldc_i8 | ldnull | ldind | stind | ldlen | ldelem | ldelem_ref | stelem | stelem_ref | dup
-    | pop =>
-    exact step_raise_instruction _ (fun _ => rfl) (fun _ _ _ _ _ _ => rfl)
+  all_goals exact (step_tail_outcome _ rfl).raise
 
 #print axioms step_raise
 end CIL.Safety

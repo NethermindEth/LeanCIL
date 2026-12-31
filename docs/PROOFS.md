@@ -116,6 +116,10 @@ These commands name parts of an extraction:
 `CIL.Safety.LoopScaffold` (`bind_cutpoint` and loop frame tactics), `CIL.Observe` and
 `CIL.Safety.AllocationRefinement`.
 
+`CIL` and `Extracted` load only the Lean and Std modules the library itself uses. A proof adds what
+it needs beyond them: `import Std.Tactic.BVDecide` for `bv_decide`, `import Lean` to define tactics,
+elaborators or commands, and the defining module, such as `Std.Data.HashMap`, for a Std container.
+
 | Purpose | Consumer interfaces |
 | --- | --- |
 | State checked execution | `step`, `run`, `invoke`, `Execution`, `WP`, `Ensures` |

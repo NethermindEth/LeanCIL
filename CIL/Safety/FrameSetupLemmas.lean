@@ -45,18 +45,45 @@ theorem storeHolder_extends_allocations {m result : Memory} {home : Reference} {
     ((writeSnapshot_extends_allocations _ _ _ _ _ back).trans (storeSpanField_extension assigned))
 #print axioms storeHolder_extends_allocations
 
+/-- What storing one local does to memory: nothing, or one successful write to the slot's home. -/
+private inductive LocalStoreEffect (m : Memory) : LocalSlot → Memory → Prop where
+  | unchanged {slot} : LocalStoreEffect m slot m
+  | holder {size : Fin (2 ^ 64)} {spans home field bytes view result}
+      (stored : storeHolder m home size field bytes view = .ok result) :
+      LocalStoreEffect m (.structWithSpans size spans home) result
+  | write {kind home bytes alignment result}
+      (stored : write m home bytes alignment = .ok result) :
+      LocalStoreEffect m (.bytes kind home) result
+  | snapshot {kind home bytes alignment result}
+      (stored : writeSnapshot m home bytes alignment = .ok result) :
+      LocalStoreEffect m (.bytes kind home) result
+
+/-- Every successful local store has a `LocalStoreEffect`, so the preservation lemmas below need
+    not walk the slot and value cases again. -/
+private theorem storeLocal_effect {m result : Memory} {slot final : LocalSlot} {value : Value}
+    (h : storeLocal m slot value = .ok (final, result)) : LocalStoreEffect m slot result := by
+  unfold storeLocal at h
+  repeat' first
+    | contradiction
+    | cases h
+    | split at h
+    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  all_goals first
+    | exact .unchanged
+    | exact .holder (by assumption)
+    | exact .write (checkedAt_ok (by assumption))
+    | exact .snapshot (checkedAt_ok (by assumption))
+#print axioms storeLocal_effect
+
 theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSlot)
     (value : Value) (h : storeLocal m slot value = .ok (final, result)) :
     AllocationExtension m result := by
-  unfold storeLocal at h
-  split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  all_goals repeat' first
-    | exact .refl m
-    | solve | exact storeHolder_extends_allocations (by assumption)
-    | solve | exact write_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
+  cases storeLocal_effect h with
+  | unchanged => exact .refl m
+  | holder stored => exact storeHolder_extends_allocations stored
+  | write stored => exact write_extends_allocations _ _ _ _ _ stored
+  | snapshot stored => exact writeSnapshot_extends_allocations _ _ _ _ _ stored
+#print axioms storeLocal_extends_allocations
 
 /-- `after` extends `before`, and every id in `owned` was allocated between them. -/
 def FreshOwned (before after : Memory) (owned : List AllocationId) : Prop :=
@@ -242,15 +269,11 @@ theorem storeHolder_staticBindings {m result : Memory} {home : Reference} {size 
 theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.staticBindings = m.staticBindings := by
-  unfold storeLocal at h
-  repeat' first
-    | rfl
-    | solve | exact storeHolder_staticBindings (by assumption)
-    | solve | exact write_staticBindings (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_staticBindings (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  cases storeLocal_effect h with
+  | unchanged => exact rfl
+  | holder stored => exact storeHolder_staticBindings stored
+  | write stored => exact write_staticBindings stored
+  | snapshot stored => exact writeSnapshot_staticBindings stored
 
 /-- A byte write leaves the stack allocation quota unchanged. -/
 theorem write_stackLimit {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
@@ -289,15 +312,11 @@ theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {size : Na
 theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.stackLimit = m.stackLimit := by
-  unfold storeLocal at h
-  repeat' first
-    | rfl
-    | solve | exact storeHolder_stackLimit (by assumption)
-    | solve | exact write_stackLimit (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_stackLimit (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  cases storeLocal_effect h with
+  | unchanged => exact rfl
+  | holder stored => exact storeHolder_stackLimit stored
+  | write stored => exact write_stackLimit stored
+  | snapshot stored => exact writeSnapshot_stackLimit stored
 
 /-- An allocation leaves the stack allocation quota unchanged. -/
 theorem allocate_stackLimit {source target : Memory} {descriptor : Allocation}
@@ -358,15 +377,11 @@ theorem storeHolder_heapBudget {m result : Memory} {home : Reference} {size : Na
 theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.heapBudget = m.heapBudget := by
-  unfold storeLocal at h
-  repeat' first
-    | rfl
-    | solve | exact storeHolder_heapBudget (by assumption)
-    | solve | exact write_heapBudget (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_heapBudget (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  cases storeLocal_effect h with
+  | unchanged => exact rfl
+  | holder stored => exact storeHolder_heapBudget stored
+  | write stored => exact write_heapBudget stored
+  | snapshot stored => exact writeSnapshot_heapBudget stored
 
 /-- A checked write changes bytes, never the literal bindings. -/
 theorem write_literals {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
@@ -405,15 +420,11 @@ theorem storeHolder_literals {m result : Memory} {home : Reference} {size : Nat}
 theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.literals = m.literals := by
-  unfold storeLocal at h
-  repeat' first
-    | rfl
-    | solve | exact storeHolder_literals (by assumption)
-    | solve | exact write_literals (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_literals (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  cases storeLocal_effect h with
+  | unchanged => exact rfl
+  | holder stored => exact storeHolder_literals stored
+  | write stored => exact write_literals stored
+  | snapshot stored => exact writeSnapshot_literals stored
 
 #print axioms write_literals
 #print axioms writeSnapshot_literals
@@ -453,15 +464,11 @@ theorem storeHolder_objectsKept {m result : Memory} {home : Reference} {size : N
 /-- Storing a local creates no class instance. -/
 theorem storeLocal_objectsKept {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) : ObjectsKept m result := by
-  unfold storeLocal at h
-  repeat' first
-    | exact .refl _
-    | solve | exact storeHolder_objectsKept (by assumption)
-    | solve | exact write_objectsKept (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_objectsKept (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  cases storeLocal_effect h with
+  | unchanged => exact .refl _
+  | holder stored => exact storeHolder_objectsKept stored
+  | write stored => exact write_objectsKept stored
+  | snapshot stored => exact writeSnapshot_objectsKept stored
 
 /-- A frame home is not an object, so allocating one creates no class instance. -/
 theorem allocateHome_objectsKept {alignment : Nat} {reserved : List (Nat × Nat)}
@@ -524,17 +531,11 @@ theorem storeHolder_memory_below {m result : Memory} {home : Reference} {size : 
 theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {value : Value}
     {watermark : Nat} (above : slot.Above watermark)
     (h : storeLocal m slot value = .ok (final, result)) : MemoryBelow watermark m result := by
-  unfold storeLocal at h
-  repeat' first
-    | contradiction
-    | exact .refl _ _
-    | solve | exact storeHolder_memory_below above (by assumption)
-    | solve | exact write_preserves_memory_below _ _ _ _ _ _ above (checkedAt_ok (by assumption))
-    | solve | exact writeSnapshot_preserves_memory_below _ _ _ _ _ _ above
-                  (checkedAt_ok (by assumption))
-    | cases h
-    | split at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  cases storeLocal_effect h with
+  | unchanged => exact .refl _ _
+  | holder stored => exact storeHolder_memory_below above stored
+  | write stored => exact write_preserves_memory_below _ _ _ _ _ _ above stored
+  | snapshot stored => exact writeSnapshot_preserves_memory_below _ _ _ _ _ _ above stored
 
 theorem formValue_root_valid {m : Memory} {r : ManagedReference} {value : Value}
     (h : formValue m r = .ok value) : (LocalSlot.root (some r)).ReferencesValid m := by

@@ -1,4 +1,4 @@
-import Lean
+import Lean.Elab.Import
 
 /-! Source import headers parsed without executing interface declarations. -/
 

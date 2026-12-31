@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Command
+import Lean.Meta.Tactic.Simp.RegisterCommand
 import CIL.CodeSuffix
 import CIL.ExecutionLemmas
 

@@ -1,6 +1,7 @@
 import CIL.Safety.StaticMemoryEquivalence
 import CIL.Safety.NativeMethodTableEquivalence
 import CIL.Safety.HandlerSteps
+import CIL.Safety.OperandSteps
 import CIL.Safety.StackAllocationEquivalence
 import CIL.Safety.ArrayPoolLemmas
 
@@ -133,9 +134,9 @@ theorem Memory.Equivalent.calliStep {m n : Memory} (same : m.Equivalent n)
   split <;> try simp only [same.callArguments]
   all_goals repeat' first
     | exact .error _
-    | exact .ok (.next same _ _ _)
-    | exact .ok (.call same _ _ _)
-    | exact .ok (.tailCall same _ _)
+    | exact .ok (FrameActionEquivalent.next same _ _ _)
+    | exact .ok (FrameActionEquivalent.call same _ _ _)
+    | exact .ok (FrameActionEquivalent.tailCall same _ _)
     | (apply ResultEquivalent.bind_same; intro)
     | split
 #print axioms Memory.Equivalent.calliStep
@@ -538,7 +539,8 @@ theorem Memory.Equivalent.rentArray {left right : Memory} (same : left.Equivalen
     ResultEquivalent MemoryLastEquivalent (rentArray left element receiver minimum)
       (rentArray right element receiver minimum) := by
   unfold CIL.Safety.rentArray
-  simp only [same.poolReceiver, same.pools, same.nextIdentity, same.poolContents]
+  -- A failing guard keeps no continuation; left in place, each guard doubles the term.
+  simp only [same.poolReceiver, same.pools, same.nextIdentity, same.poolContents, error_bind_eq]
   repeat first
     | exact .error _
     | (apply ResultEquivalent.bind_same; intro)
@@ -558,7 +560,8 @@ theorem Memory.Equivalent.returnArray {left right : Memory} (same : left.Equival
     ResultEquivalent Memory.Equivalent (returnArray left element receiver view clear)
       (returnArray right element receiver view clear) := by
   unfold CIL.Safety.returnArray
-  simp only [same.poolReceiver, same.pools, liveAllocation, same.allocations, same.access]
+  simp only [same.poolReceiver, same.pools, liveAllocation, same.allocations, same.access,
+    error_bind_eq]
   repeat first
     | exact .error _
     | exact .ok (same.returnedMemory _ _)
@@ -797,14 +800,14 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
        rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
        exact .ok (.next memories _ _ _))
     | exact .error _
-    | exact .ok (.next same _ _ _)
+    | exact .ok (FrameActionEquivalent.next same _ _ _)
     | exact same.spanInPlaceCall _ _ _ _
     | (rw [same.pools]
        cases n.pools.stackProbes with
        | nil => exact .error _
        | cons _ remaining => exact .ok (.next (same.probed remaining) _ _ _))
     | (rw [← same.pools, ‹m.pools.stackProbes = _›]
-       first | exact .error _ | exact .ok (.next (same.probed _) _ _ _))
+       first | exact .error _ | exact .ok (FrameActionEquivalent.next (same.probed _) _ _ _))
     | (apply ResultEquivalent.bind_same; intro)
     | (apply ResultEquivalent.bind (same.memoryInstruction _ _)
        intro left right related
@@ -827,7 +830,7 @@ theorem Memory.Equivalent.leaveStep {m n : Memory} (same : m.Equivalent n) (body
     ResultEquivalent FrameActionEquivalent (leaveStep body pc target frame m)
       (leaveStep body pc target frame n) := by
   unfold CIL.Safety.leaveStep CIL.Safety.leaveFrom
-  repeat' first | exact .error _ | exact .ok (.next same _ _ _) | split
+  repeat' first | exact .error _ | exact .ok (FrameActionEquivalent.next same _ _ _) | split
 
 #print axioms Memory.Equivalent.leaveStep
 
@@ -839,8 +842,8 @@ theorem Memory.Equivalent.endFinallyStep {m n : Memory} (same : m.Equivalent n)
   unfold CIL.Safety.endFinallyStep CIL.Safety.leaveFrom
   repeat' first
     | exact .error _
-    | exact .ok (.next same _ _ _)
-    | exact .ok (.raise same _ _ _)
+    | exact .ok (FrameActionEquivalent.next same _ _ _)
+    | exact .ok (FrameActionEquivalent.raise same _ _ _)
     | split
 
 #print axioms Memory.Equivalent.endFinallyStep
@@ -874,7 +877,8 @@ theorem Memory.Equivalent.newobjStep {m n : Memory} (same : m.Equivalent n)
     obtain ⟨otherReference, otherMemory⟩ := right
     obtain ⟨rfl, equivalent⟩ := related
     first
-      | exact .ok (.construct (equivalent.initStructHome _ _ _ _) _ _ _ _ _ _)
+      | exact .ok
+          (FrameActionEquivalent.construct (equivalent.initStructHome _ _ _ _) _ _ _ _ _ _)
       | (apply ResultEquivalent.bind (equivalent.storeValue _ _)
          intro left right related
          exact .ok (.construct related _ _ _ _ _ _))
@@ -886,62 +890,57 @@ theorem Memory.Equivalent.newobjStep {m n : Memory} (same : m.Equivalent n)
          exact .ok (.construct stored _ _ _ _ _ _))
 #print axioms Memory.Equivalent.newobjStep
 
-/-- One instruction on equivalent memories produces equivalent frame actions or the same fault. -/
-theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
-    (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) :
-    ResultEquivalent FrameActionEquivalent (step body op pc args frame stack m)
-      (step body op pc args frame stack n) := by
-  unfold CIL.Safety.step observedCall referenceCompareCall referenceSubtractCall
-  dsimp only
-  split <;> try simp only [same.checkedValue, same.checkedValues, same.loadLocal, same.localAddress,
+set_option hygiene false in
+/-- Relates the arms of one step on the memories of `same`, each by the equivalence of what it
+    calls. -/
+local macro "equivalent_arms" : tactic => `(tactic| (
+  try simp only [same.checkedValue, same.checkedValues, same.loadLocal, same.localAddress,
     same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
     same.spanFieldOperands, same.referenceNonNull, same.referenceEqual, same.referenceDifference,
     same.referenceLess, same.referenceSubtract, same.objectNonNull, same.objectEqual,
     same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
-  all_goals repeat' first
-    | exact same.calliStep _ _ _ _ _
+  repeat' first
+    | with_reducible exact .error _
+    | with_reducible exact same.calliStep _ _ _ _ _
     | with_reducible exact same.newobjStep _ _ _ _ _ _
     | with_reducible exact same.callbackCall _ _ _ _ _ _
     | with_reducible exact same.leaveStep _ _ _ _
     | with_reducible exact same.endFinallyStep _ _ _
-    | unfold returnFrom
+    | (unfold returnFrom; simp only [same.checkedValues])
     | unfold localAllocation
     | unfold initializeSpanHome
-    | exact same.modelStep _ _ _ _ _
-    | simp only [same.checkedValues]
-    | (apply ResultEquivalent.bind (same.allocateElements _ _)
+    | with_reducible exact same.modelStep _ _ _ _ _
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.allocateElements _ _)
        intro left right related
        obtain ⟨array, memory⟩ := left
        obtain ⟨otherArray, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.allocateStack _ _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.allocateStack _ _ _)
        intro left right related
        obtain ⟨reference, owner, allocated⟩ := left
        obtain ⟨otherReference, otherOwner, otherAllocated⟩ := right
        obtain ⟨rfl, rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | exact .error _
-    | exact .ok (.next same _ _ _)
-    | exact .ok (.call same _ _ _)
-    | exact .ok (.tailCall same _ _)
-    | exact .ok (.returned same _)
+    | exact .ok (FrameActionEquivalent.next same _ _ _)
+    | exact .ok (FrameActionEquivalent.call same _ _ _)
+    | exact .ok (FrameActionEquivalent.tailCall same _ _)
+    | exact .ok (FrameActionEquivalent.returned same _)
     | rw [same.addNativeTable]
-    | (apply ResultEquivalent.bind_same; intro)
-    | (apply ResultEquivalent.bind (same.storeLocal _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind_same; intro)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.storeLocal _ _)
        intro left right related
        obtain ⟨slot, memory⟩ := left
        obtain ⟨otherSlot, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.storeArgument _ _ _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.storeArgument _ _ _ _)
        intro left right related
        obtain ⟨frame, memory⟩ := left
        obtain ⟨otherFrame, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.memoryInstruction _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.memoryInstruction _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
@@ -955,80 +954,160 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
          obtain ⟨otherSlot, otherMemory⟩ := right
          obtain ⟨rfl, stored⟩ := related
          exact .ok (.next stored _ _ _))
-    | (apply ResultEquivalent.bind (same.staticInstruction _ _ _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.staticInstruction _ _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.staticLoad _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.staticLoad _ _)
        intro left right related
        obtain ⟨memory, value⟩ := left
        obtain ⟨otherMemory, otherValue⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.staticAddress _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.staticAddress _ _)
        intro left right related
        obtain ⟨memory, value⟩ := left
        obtain ⟨otherMemory, otherValue⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.referenceAddInstruction _ _ _)
+    | (with_reducible_and_instances
+         apply ResultEquivalent.bind (same.referenceAddInstruction _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.instruction _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.instruction _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
     | (first
-         | apply ResultEquivalent.bind (same.otherMemoryInstruction (.copyBlock _) _)
-         | apply ResultEquivalent.bind (same.otherMemoryInstruction (.initBlock _) _)
-         | apply ResultEquivalent.bind (same.stringLiteralInstruction _ _)
-         | apply ResultEquivalent.bind (same.copyInitializedBytes _ _)
-         | apply ResultEquivalent.bind (same.initializeBytes _ _)
-         | apply ResultEquivalent.bind (same.transferObject _ _ _)
-         | apply ResultEquivalent.bind (same.typedElementInstruction _ _ _)
+         | with_reducible_and_instances
+             apply ResultEquivalent.bind (same.stringLiteralInstruction _ _)
+         | with_reducible_and_instances apply ResultEquivalent.bind (same.copyInitializedBytes _ _)
+         | with_reducible_and_instances apply ResultEquivalent.bind (same.initializeBytes _ _)
+         | with_reducible_and_instances apply ResultEquivalent.bind (same.transferObject _ _ _)
+         | with_reducible_and_instances
+             apply ResultEquivalent.bind (same.typedElementInstruction _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.elementAddressInstruction _ _ _)
+    | (with_reducible_and_instances
+         apply ResultEquivalent.bind (same.elementAddressInstruction _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.fieldLoad _ _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.fieldLoad _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.fieldStore _ _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.fieldStore _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.fieldReference _ _ _)
+    | (with_reducible_and_instances apply ResultEquivalent.bind (same.fieldReference _ _ _)
        intro left right related
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind same.newString
+    | (with_reducible_and_instances apply ResultEquivalent.bind same.newString
        intro left right related
        obtain ⟨object, memory⟩ := left
        obtain ⟨otherObject, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
     | split
+    | (first
+         | apply ResultEquivalent.bind (same.otherMemoryInstruction (.copyBlock _) _)
+         | apply ResultEquivalent.bind (same.otherMemoryInstruction (.initBlock _) _)
+       intro left right related
+       obtain ⟨memory, values⟩ := left
+       obtain ⟨otherMemory, otherValues⟩ := right
+       obtain ⟨equivalent, rfl⟩ := related
+       exact .ok (.next equivalent _ _ _))))
+
+/-- The shared tail of a step runs alike on equivalent memories. -/
+private theorem Memory.Equivalent.sharedTail {m n : Memory} (same : m.Equivalent n)
+    (profile : CIL.FeatureProfile) (op : CIL.Instruction) (pc : Nat) (frame : Frame)
+    (stack : List Value) :
+    ResultEquivalent FrameActionEquivalent (Dispatch.sharedTail profile op pc frame stack m)
+      (Dispatch.sharedTail profile op pc frame stack n) := by
+  unfold Dispatch.sharedTail
+  equivalent_arms
+#print axioms Memory.Equivalent.sharedTail
+
+set_option hygiene false in
+/-- Relates a step past its operand guard, once its tests are open. -/
+local macro "equivalent_tests" : tactic => `(tactic| (
+  try simp only [same.checkedValue, same.checkedValues, same.loadLocal, same.localAddress,
+    same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
+    same.spanFieldOperands, same.referenceNonNull, same.referenceEqual, same.referenceDifference,
+    same.referenceLess, same.referenceSubtract, same.objectNonNull, same.objectEqual,
+    same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
+  repeat' first
+    | with_reducible exact .error _
+    | with_reducible exact same.sharedTail _ _ _ _ _
+    | (with_reducible_and_instances apply ResultEquivalent.bind_same; intro)
+    | with_reducible_and_instances exact .ok (FrameActionEquivalent.next same _ _ _)
+    | split
+  all_goals equivalent_arms))
+
+/-- One instruction on equivalent memories produces equivalent frame actions or the same fault. -/
+theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
+    (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Value)
+    (frame : Frame) (stack : List Value) :
+    ResultEquivalent FrameActionEquivalent (step body op pc args frame stack m)
+      (step body op pc args frame stack n) := by
+  by_cases shared : Dispatch.runsInTail op = true
+  · rw [Dispatch.step_tail _ _ _ _ _ _ shared, Dispatch.step_tail _ _ _ _ _ _ shared]
+    unfold Dispatch.specified
+    equivalent_tests
+  cases pair : Dispatch.faultingPair? op with
+  | some operate =>
+    rw [Dispatch.step_faultingPair _ _ _ _ _ _ pair, Dispatch.step_faultingPair _ _ _ _ _ _ pair]
+    unfold Dispatch.specified Dispatch.arithmeticPair Dispatch.pushArithmetic
+    equivalent_tests
+  | none =>
+  cases conversion : Dispatch.faultingConversion? op with
+  | some convert =>
+    rw [Dispatch.step_faultingConversion _ _ _ _ _ _ conversion,
+      Dispatch.step_faultingConversion _ _ _ _ _ _ conversion]
+    unfold Dispatch.specified Dispatch.convertedNumber Dispatch.pushArithmetic
+    equivalent_tests
+  | none =>
+  by_cases tests : Dispatch.testsOperands op = true
+  · cases op <;> first | (cases tests; done) | skip
+    all_goals
+      operand_tests
+      try unfold referenceCompareCall
+      try unfold referenceSubtractCall
+      equivalent_tests
+  cases op <;> first
+    | exact absurd rfl shared
+    | exact absurd rfl tests
+    | (cases pair; done)
+    | (cases conversion; done)
+    | skip
+  case' ldtoken operand => cases operand
+  all_goals
+    unfold CIL.Safety.step
+    dsimp only
+    try unfold observedCall
+    equivalent_arms
+
 #print axioms Memory.Equivalent.step
 
 /-- Equivalent memories give a program without exception clauses the same run outcome: the same

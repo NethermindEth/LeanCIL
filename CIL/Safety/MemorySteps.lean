@@ -17,19 +17,26 @@ private theorem bind_ite {α β : Type} (c : Prop) [Decidable c] (a b : Executio
     (f : α → ExecutionResult β) : (if c then a else b) >>= f = if c then a >>= f else b >>= f := by
   split <;> rfl
 
+/-- Reads the operands of one memory step, leaving `staticInstruction` applied to concrete
+    values. A dispatcher unfolded over unread operands visits every arm. -/
+local macro "read_memory_operands" : tactic => `(tactic|
+  try simp only [modelStep_memory, viewOperandCount, viewOperands,
+    spanFieldOperandCount, spanFieldOperands, spanFieldOperand, spanView,
+    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, ite_true, cil_guard, pure_bind])
+
 /-- Closes one memory step equation through `step` and both memory dispatchers. Both
     dispatchers check the same operands, so a decided guard leaves one arm and no `if`. -/
 local macro "memory_step_proof" : tactic => `(tactic| (
-  simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction, spanEqualInstruction,
-    spanIndexOfAnyExceptInstruction, spanReverseInstruction,
-    copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
-    vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
-    binaryTransferInstruction,
-    observerCount, viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands,
-    spanFieldOperand, spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take,
-    List.any, Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true,
-    CIL.offsetValue,
-    cil_guard, bind_ite, bind_assoc, pure_bind]
+  read_memory_operands
+  all_goals try simp only [staticInstruction, memoryInstruction, spanFillInstruction,
+    spanCopyInstruction, spanEqualInstruction, spanIndexOfAnyExceptInstruction,
+    spanReverseInstruction, copyBlockBytes, initBlockBytes, otherMemoryInstruction,
+    wideArithmeticInstruction, referenceAddInstruction, vectorUnsafeInstruction,
+    CIL.UnsafeVectorWidth.bytes, displaceReference, binaryTransferInstruction,
+    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue, cil_guard, bind_ite,
+    bind_assoc, pure_bind]
   all_goals (repeat' split) <;>
     (try simp only [*, Bool.false_eq_true, ite_false, ite_true, bind_assoc, pure_bind]) <;> rfl))
 
@@ -434,11 +441,10 @@ theorem step_memory_spanReverse_of_bytes {view : SpanView} {target : Reference}
           (write memory address (numberBytes remainder.toNat 4) ordinaryAccessAlignment)
         return .next (pc + 1) (.scalar (.i32 quotient) :: rest) frame stored := by
   cases outcome : CIL.divRemBits true left right <;>
-    simp only [modelStep_memory, step, staticInstruction, memoryInstruction, wideArithmeticInstruction, observerCount,
+    read_memory_operands <;>
+    simp only [staticInstruction, memoryInstruction, wideArithmeticInstruction,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-      viewOperandCount, viewOperands, spanFieldOperandCount,
-      spanFieldOperands, spanFieldOperand, Bool.or_false, Bool.false_eq_true, ite_false, cil_guard,
-      outcome, bind_assoc, pure_bind] <;>
+      Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, outcome, bind_assoc, pure_bind] <;>
     rfl
 
 /-- `Math.DivRem(long, long, out long)` divides first, then stores the remainder's eight bytes. -/
@@ -454,11 +460,10 @@ theorem step_memory_spanReverse_of_bytes {view : SpanView} {target : Reference}
           (write memory address (numberBytes remainder.toNat 8) ordinaryAccessAlignment)
         return .next (pc + 1) (.scalar (.i64 quotient) :: rest) frame stored := by
   cases outcome : CIL.divRemBits true left right <;>
-    simp only [modelStep_memory, step, staticInstruction, memoryInstruction, wideArithmeticInstruction, observerCount,
+    read_memory_operands <;>
+    simp only [staticInstruction, memoryInstruction, wideArithmeticInstruction,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-      viewOperandCount, viewOperands, spanFieldOperandCount,
-      spanFieldOperands, spanFieldOperand, Bool.or_false, Bool.false_eq_true, ite_false, cil_guard,
-      outcome, bind_assoc, pure_bind] <;>
+      Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, outcome, bind_assoc, pure_bind] <;>
     rfl
 
 /-- A zero-byte copy touches no memory, even through null references; otherwise overlapping
@@ -477,6 +482,9 @@ theorem step_memory_spanReverse_of_bytes {view : SpanView} {target : Reference}
           let bytes ← checkedAt source count.toNat (read memory src count.toNat alignment)
           let written ← checkedAt destination count.toNat (write memory dst bytes alignment)
           return .next (pc + 1) rest frame written := by
+  change (if unspecifiedOperands 3 _ then _ else do
+    let (memory, values) ← copyBlockBytes alignment _ memory
+    return FrameAction.next (pc + 1) values frame memory) = _
   memory_step_proof
 
 /-- A zero-byte initialization touches no memory; otherwise, after a write access check, every
@@ -491,6 +499,9 @@ theorem step_memory_spanReverse_of_bytes {view : SpanView} {target : Reference}
         let written ← checkedAt destination count.toNat
           (write memory dst (List.replicate count.toNat (value.setWidth 8)) alignment)
         return .next (pc + 1) rest frame written := by
+  change (if unspecifiedOperands 3 _ then _ else do
+    let (memory, values) ← initBlockBytes alignment _ memory
+    return FrameAction.next (pc + 1) values frame memory) = _
   memory_step_proof
 
 -- Vector loads and stores, one equation per stored value shape.
@@ -1133,6 +1144,9 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       let result ← checkedAt reference 0
         (add memory address 1 (BitVec.ofInt 64 offset.toInt))
       return .next (pc + 1) (.reference (.address result) :: rest) frame memory := by
+  change (if unspecifiedOperands 2 _ then _ else do
+    let (memory, values) ← referenceAddInstruction 1 true _ memory
+    return FrameAction.next (pc + 1) values frame memory) = _
   memory_step_proof
 #print axioms step_add_reference_i32_eq
 
@@ -1145,6 +1159,9 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       let result ← checkedAt reference 0
         (add memory address 1 (BitVec.ofInt 64 offset.toInt))
       return .next (pc + 1) (.reference (.address result) :: rest) frame memory := by
+  change (if unspecifiedOperands 2 _ then _ else do
+    let (memory, values) ← referenceAddInstruction 1 true _ memory
+    return FrameAction.next (pc + 1) values frame memory) = _
   memory_step_proof
 #print axioms step_add_reference_i64_eq
 
@@ -1165,6 +1182,9 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       let result ← checkedAt reference 0
         (add memory address 1 (BitVec.ofInt 64 offset.toInt))
       return .next (pc + 1) (.readOnlyReference (.address result) :: rest) frame memory := by
+  change (if unspecifiedOperands 2 _ then _ else do
+    let (memory, values) ← referenceAddInstruction 1 true _ memory
+    return FrameAction.next (pc + 1) values frame memory) = _
   memory_step_proof
 #print axioms step_add_readOnly_i32_eq
 
@@ -1177,6 +1197,9 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       let result ← checkedAt reference 0
         (add memory address 1 (BitVec.ofInt 64 offset.toInt))
       return .next (pc + 1) (.readOnlyReference (.address result) :: rest) frame memory := by
+  change (if unspecifiedOperands 2 _ then _ else do
+    let (memory, values) ← referenceAddInstruction 1 true _ memory
+    return FrameAction.next (pc + 1) values frame memory) = _
   memory_step_proof
 #print axioms step_add_readOnly_i64_eq
 
@@ -1361,11 +1384,10 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       let _ ← checkedAt reference 0 (SpanView.validate ⟨reference, length, width, true⟩ memory)
       let value ← formValue memory reference
       return .next (pc + 1) (value :: rest) frame memory := by
-  simp only [modelStep_memory, step, staticInstruction, memoryInstruction, otherMemoryInstruction, observerCount,
+  read_memory_operands
+  simp only [staticInstruction, memoryInstruction, otherMemoryInstruction,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-    viewOperandCount, viewOperands, spanFieldOperandCount,
-      spanFieldOperands, spanFieldOperand, spanView,
-    Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, bind_ite, bind_assoc, pure_bind]
+    Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, bind_assoc, pure_bind]
   all_goals (repeat' split) <;> first
     | exact absurd trivial (by assumption)
     | ((try simp only [*]) <;> rfl)
@@ -1379,11 +1401,10 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       let _ ← checkedAt reference 0 (SpanView.validate ⟨reference, length, width, false⟩ memory)
       let _ ← formValue memory reference
       return .next (pc + 1) (.readOnlyReference reference :: rest) frame memory := by
-  simp only [modelStep_memory, step, staticInstruction, memoryInstruction, otherMemoryInstruction, observerCount,
+  read_memory_operands
+  simp only [staticInstruction, memoryInstruction, otherMemoryInstruction,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-    viewOperandCount, viewOperands, spanFieldOperandCount,
-      spanFieldOperands, spanFieldOperand, spanView,
-    Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, bind_ite, bind_assoc, pure_bind]
+    Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, bind_assoc, pure_bind]
   all_goals (repeat' split) <;> first
     | exact absurd trivial (by assumption)
     | ((try simp only [*]) <;> rfl)

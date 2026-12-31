@@ -1,5 +1,6 @@
 import CIL.Safety.ExecutionTrace
-import CIL.Safety.HandlerSteps
+import CIL.Safety.OperandSteps
+import CIL.Safety.StepFlow
 import CIL.Safety.OutcomeTrace
 import CIL.Safety.FrameSetupLemmas
 import CIL.Safety.StaticMemoryLemmas
@@ -972,83 +973,69 @@ private theorem StepContract.binaryScalar {body : CIL.Method} {pc : Nat}
 
 #print axioms StepContract.binaryScalar
 
--- The walk splits every arm of both dispatcher matches, argument homes included.
-set_option maxHeartbeats 400000 in
-/-- Every successful checked step has a `StepContract`. The proof walks every dispatcher arm,
-    so it is the place that breaks when an instruction is added without an effect. -/
-theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
-    (args : List Value) (frame : Frame) (stack : List Value) (m : Memory)
-    (action : FrameAction) (h : step body operation pc args frame stack m = .ok action) :
-    StepContract body pc operation frame stack m action := by
-  unfold step referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructHolder constructObject observedCall initializeSpanHome at h
-  split at h
-  · cases h
-  split at h
-  all_goals first
-    | exact StepContract.binaryScalar h
-    | try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  all_goals repeat' first
-    | solve | cases h
+/-- Closes the arms of a step after its operand tests, each by the contract of what it calls. -/
+local macro "step_contract_arms " h:ident : tactic => `(tactic| (
+  try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at $h:ident
+  repeat' first
     | solve |
-        refine modelStep_contract ?_ (by assumption)
+        (with_reducible refine modelStep_contract ?_ (by assumption))
         first
           | exact objectSiteType_newobj (by assumption)
           | exact objectSiteType_call (by assumption)
           | exact objectSiteType_callvirt (by assumption)
-    | solve | apply calliStep_contract; assumption
-    | solve | exact callbackCall_contract h
-    | solve | exact StepContract.resumes (leaveStep_resumes h)
-    | solve | exact StepContract.resumes (endFinallyStep_resumes h)
-    | solve | exact StepContract.storeArgument (by assumption)
-    | unfold returnFrom at h
-    | unfold localAllocation at h
-    | unfold initializeSpanHome at h
-    | unfold intrinsicCall at h
-    | unfold referenceCompareCall at h
-    | unfold referenceSubtractCall at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-    | solve | exact .stackAllocation (by assumption)
-    | solve | exact .arrayAllocation (by assumption)
-    | solve | exact .newarr (by assumption)
-    | solve | exact .newString (by assumption)
-    | solve |
+    | (with_reducible exact calliStep_contract _ _ _ _ _ _ _ _ _ (by assumption))
+    | (with_reducible exact callbackCall_contract (by assumption))
+    | (with_reducible exact StepContract.resumes (leaveStep_resumes (by assumption)))
+    | (with_reducible exact StepContract.resumes (endFinallyStep_resumes (by assumption)))
+    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at $h:ident
+    | split at $h:ident
+    | cases $h:ident
+    | unfold returnFrom at $h:ident
+    | unfold localAllocation at $h:ident
+    | unfold initializeSpanHome at $h:ident
+    | unfold intrinsicCall at $h:ident
+    | unfold referenceCompareCall at $h:ident
+    | unfold referenceSubtractCall at $h:ident
+    | solve | (with_reducible exact StepContract.storeArgument (by assumption))
+    | (with_reducible exact .stackAllocation (by assumption))
+    | (with_reducible exact .arrayAllocation (by assumption))
+    | (with_reducible exact .newarr (by assumption))
+    | (with_reducible exact .newString (by assumption))
+    | with_reducible
         exact .objectAllocation (by assumption) (by assumption) (by assumption) (by assumption)
-    | solve |
+    | with_reducible solve |
         apply StepContract.viewed (by assumption)
         apply StepContract.staticInstruction
         apply staticInstruction_contract
         assumption
-    | solve |
+    | with_reducible solve |
         apply StepContract.staticInstruction
         first
           | (apply staticLoad_contract; assumption)
           | (apply staticAddress_contract; assumption)
-    | solve |
+    | with_reducible solve |
         apply StepContract.instruction
         first
-          | exact otherMemoryInstruction_contract (.copyBlock _) _ _ _ _ (by assumption)
-          | exact otherMemoryInstruction_contract (.initBlock _) _ _ _ _ (by assumption)
           | exact stringLiteralInstruction_contract _ _ _ _ _ (by assumption)
           | exact instruction_contract _ _ _ _ _ (by assumption)
-    | solve |
+    | with_reducible solve |
         apply StepContract.viewed (by assumption)
         apply StepContract.instruction
         apply memoryInstruction_contract
         assumption
-    | solve |
+    | with_reducible solve |
         apply StepContract.instruction
         apply referenceAddInstruction_contract
         assumption
-    | solve |
+    | with_reducible solve |
         apply StepContract.instruction
         apply typedElementInstruction_contract
         assumption
-    | solve |
+    | with_reducible solve |
         apply StepContract.instruction
         apply elementAddressInstruction_contract
         assumption
-    | solve |
+    | with_reducible solve |
         apply StepContract.instruction
         first
           | (apply copyInitializedBytes_contract; assumption)
@@ -1057,12 +1044,17 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
           | (apply fieldLoad_contract; assumption)
           | (apply fieldStore_contract; assumption)
           | (apply fieldReference_contract; assumption)
-    | solve |
+    | with_reducible solve |
         apply StepContract.viewed (by assumption)
         apply StepContract.spanFields (by assumption)
         apply StepContract.instruction
         apply transferObject_contract
         assumption
+    | solve |
+        apply StepContract.instruction
+        first
+          | exact otherMemoryInstruction_contract (.copyBlock _) _ _ _ _ (by assumption)
+          | exact otherMemoryInstruction_contract (.initBlock _) _ _ _ _ (by assumption)
     | solve |
         refine StepContract.of_effect ?_ ?_
         · first
@@ -1111,8 +1103,128 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
                   | apply checkedValues_preserved _ _ _ _ hm ext; assumption
                   | apply callArguments_preserved _ _ _ _ _ hm ext; assumption
             | constructor
-    | cases h
+    | fail "no rule closes this arm"))
+
+/-- An instruction of the shared tail keeps the frame and changes memory only through
+    `instruction`. -/
+private theorem sharedTail_contract {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
+    {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
+    (h : Dispatch.sharedTail body.profile operation pc frame stack m = .ok action) :
+    StepContract body pc operation frame stack m action := by
+  unfold Dispatch.sharedTail at h
+  step_contract_arms h
+#print axioms sharedTail_contract
+
+/-- A test of the operands leaves memory unchanged and resumes with the stack it pushes. -/
+private theorem tested_contract {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
+    {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
+    {result : ExecutionResult Bool} {target : Bool → Nat} {pushed : Bool → List Value}
+    (h : (result >>= fun holds =>
+      Pure.pure (FrameAction.next (target holds) (pushed holds) frame m)) = .ok action)
+    (live : ∀ holds, ValuesValid m stack → ValuesValid m (pushed holds)) :
+    StepContract body pc operation frame stack m action := by
+  cases result with
+  | error _ => cases h
+  | ok holds =>
+    cases h
+    exact .of_effect (.memory (.ordinary (.unchanged _))) fun _ _ retained => live holds retained
+#print axioms tested_contract
+
+/-- A comparison of managed references pushes a number and leaves memory unchanged. -/
+private theorem referenceCompareCall_contract {body : CIL.Method} {operation : CIL.Instruction}
+    {relation : CIL.ReferenceRelation} {pc : Nat} {frame : Frame} {stack : List Value}
+    {m : Memory} {action : FrameAction}
+    (h : referenceCompareCall relation pc frame stack m = .ok action) :
+    StepContract body pc operation frame stack m action := by
+  unfold referenceCompareCall at h
+  split at h <;> first
+    | (cases h; done)
+    | (cases relation <;>
+        exact tested_contract h fun _ retained => .cons rfl retained.tail.tail)
+#print axioms referenceCompareCall_contract
+
+/-- A byte offset from a managed reference stays in its allocation. -/
+private theorem referenceSubtractCall_contract {body : CIL.Method} {operation : CIL.Instruction}
+    {pc : Nat} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
+    (h : referenceSubtractCall pc frame stack m = .ok action) :
+    StepContract body pc operation frame stack m action := by
+  unfold referenceSubtractCall at h
+  split at h
+  all_goals step_contract_arms h
+#print axioms referenceSubtractCall_contract
+
+/-- A step that tests its operands has a `StepContract` in every case of the tests. -/
+private theorem operand_step_contract {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
+    (matched : Dispatch.testsOperands operation = true)
+    (h : step body operation pc args frame stack m = .ok action) :
+    StepContract body pc operation frame stack m action := by
+  cases operation <;> first | (cases matched; done) | skip
+  all_goals
+    operand_tests at h
+    split at h
+    · cases h
+  all_goals repeat' first
+    | (with_reducible exact sharedTail_contract h)
+    | (with_reducible exact referenceCompareCall_contract h)
+    | (with_reducible exact referenceSubtractCall_contract h)
+    | exact tested_contract h fun _ retained => retained.tail.tail
+    | exact tested_contract h fun _ retained => .cons rfl retained.tail.tail
+    | exact tested_contract h fun _ retained => retained.tail
     | split at h
+    | (step_contract_arms h; done)
+#print axioms operand_step_contract
+
+/-- Every successful checked step has a `StepContract`. The proof walks every dispatcher arm,
+    so it is the place that breaks when an instruction is added without an effect. -/
+theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Value) (m : Memory)
+    (action : FrameAction) (h : step body operation pc args frame stack m = .ok action) :
+    StepContract body pc operation frame stack m action := by
+  by_cases shared : Dispatch.runsInTail operation = true
+  · rw [Dispatch.step_tail _ _ _ _ _ _ shared] at h
+    unfold Dispatch.specified at h
+    split at h
+    · cases h
+    · exact sharedTail_contract h
+  cases pair : Dispatch.faultingPair? operation with
+  | some operate =>
+    rw [Dispatch.step_faultingPair _ _ _ _ _ _ pair] at h
+    unfold Dispatch.specified Dispatch.arithmeticPair Dispatch.pushArithmetic at h
+    split at h
+    · cases h
+    split at h
+    · exact StepContract.binaryScalar h
+    · exact sharedTail_contract h
+  | none =>
+  cases conversion : Dispatch.faultingConversion? operation with
+  | some convert =>
+    rw [Dispatch.step_faultingConversion _ _ _ _ _ _ conversion] at h
+    unfold Dispatch.specified Dispatch.convertedNumber Dispatch.pushArithmetic at h
+    split at h
+    · cases h
+    split at h
+    · step_contract_arms h
+    · exact sharedTail_contract h
+  | none =>
+  by_cases tests : Dispatch.testsOperands operation = true
+  · exact operand_step_contract tests h
+  cases operation <;> first
+    | exact absurd rfl shared
+    | exact absurd rfl tests
+    | (cases pair; done)
+    | (cases conversion; done)
+    | skip
+  case' ldtoken operand => cases operand
+  all_goals
+    unfold step at h
+    dsimp only at h
+    split at h
+    · cases h
+  all_goals
+    try unfold newobjStep constructAggregate constructHolder constructObject at h
+    try unfold observedCall at h
+    step_contract_arms h
 
 #print axioms step_contract
 
@@ -1184,30 +1296,56 @@ theorem callbackCall_homeFree {method : CIL.Extraction.MethodRef}
 
 #print axioms callbackCall_homeFree
 
+/-- A runtime model continues in the caller's frame, so it hands no value to another frame. -/
+private theorem modelStep_homeFree {body : CIL.Method} {model : Option CIL.RuntimeModel}
+    {pc : Nat} {frame : Frame} {stack : List Value} {memory : Memory} {action : FrameAction}
+    (executed : modelStep model body pc frame stack memory = .ok action) : action.HomeFree := by
+  unfold modelStep observedCall runModel intrinsicCall featureCall referenceCompareCall
+    referenceSubtractCall typedTransferCall skipInitCall spanInPlaceCall at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | (cases executed; done)
+    | (cases executed; home_free_close; done)
+    | split at executed
+
+#print axioms modelStep_homeFree
+
 /-- No successful step hands a home to another frame, so a home never leaves the frame whose
     slot it names. -/
 theorem step_homeFree {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
     {args : List Value} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
     (h : step body operation pc args frame stack m = .ok action) : action.HomeFree := by
-  unfold step referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructHolder constructObject modelStep observedCall runModel featureCall
-    typedTransferCall skipInitCall initializeSpanHome spanInPlaceCall at h
-  split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  all_goals repeat' first
-    | (cases h; home_free_close; done)
-    | (cases h; done)
-    | exact calliStep_homeFree h
-    | exact callbackCall_homeFree h
-    | exact (leaveStep_resumes h).homeFree
-    | exact (endFinallyStep_resumes h).homeFree
-    | unfold returnFrom at h
-    | unfold localAllocation at h
-    | unfold initializeSpanHome at h
-    | unfold intrinsicCall at h
-    | unfold referenceCompareCall at h
-    | unfold referenceSubtractCall at h
-    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-    | split at h
+  -- Only a call or a return hands values over, so the other instructions need no case.
+  have handing : operation.readsLink = true ∨ operation = .ret ∨ action.HomeFree := by
+    have origin := step_origin h
+    cases action with
+    | next | raise => exact .inr (.inr trivial)
+    | call | tailCall | construct => exact .inl origin.1
+    | returned => exact .inr (.inl origin)
+  rcases handing with links | rfl | free
+  · cases operation <;> first | (cases links; done) | skip
+    all_goals
+      unfold step at h
+      dsimp only at h
+      try unfold newobjStep constructAggregate constructHolder constructObject at h
+      try unfold observedCall at h
+      try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+    all_goals repeat' first
+      | (cases h; home_free_close; done)
+      | (cases h; done)
+      | (with_reducible exact modelStep_homeFree (by assumption))
+      | (with_reducible exact calliStep_homeFree (by assumption))
+      | (with_reducible exact callbackCall_homeFree (by assumption))
+      | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+      | split at h
+      | fail "no rule closes this arm"
+  · unfold step returnFrom at h
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+    repeat' first
+      | (cases h; home_free_close; done)
+      | (cases h; done)
+      | split at h
+  · exact free
 
 #print axioms step_homeFree
 

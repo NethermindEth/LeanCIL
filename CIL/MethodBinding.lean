@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Tactic.ElabTerm
+import Lean.Meta.Eval
 import CIL.Instructions
 import CIL.DebugNames
 import CIL.TermAccess

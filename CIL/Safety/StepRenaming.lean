@@ -57,7 +57,9 @@ theorem stepTransport : StepTransport := by
         targetBody constructor pc metadata arguments stack bounds observable
     case ldobj.refl | stobj.refl | cpobj.refl | initobj.refl | sizeof.refl =>
       refine ⟨mapping, .refl mapping, ?_⟩
-      simp only [LocalIndexMap.operation, step, observerCount, indices.unspecifiedOperands mapping,
+      dsimp only [LocalIndexMap.operation]
+      unfold step at observable ⊢
+      simp only [observerCount, indices.unspecifiedOperands mapping,
         Extraction.CallLayouts.valueShape_eq, Method.valueShape, metadata.environment]
         at observable ⊢
       rename_i type
@@ -78,7 +80,7 @@ theorem stepTransport : StepTransport := by
         simp only [width] at observable ⊢
       all_goals try exact .error _
       all_goals first
-        | exact .ok (.next memories frames)
+        | exact .ok (FrameAction.Renamed.next memories frames)
         | (cases shape : sourceBody.environment.valueShape type <;>
              simp only [shape] at observable ⊢ <;>
              first
@@ -115,7 +117,9 @@ theorem stepTransport : StepTransport := by
         targetBody metadata element readOnly pc arguments stack bounds observable⟩
     case cpblk.refl alignment | initblk.refl alignment =>
       refine ⟨mapping, .refl mapping, ?_⟩
-      simp only [LocalIndexMap.operation, step, observerCount, indices.unspecifiedOperands mapping]
+      dsimp only [LocalIndexMap.operation]
+      unfold step at observable ⊢
+      simp only [observerCount, indices.unspecifiedOperands mapping]
         at observable ⊢
       by_cases observed : unspecifiedOperands 3 stack = true <;>
         simp only [observed, Bool.false_eq_true, ite_true, ite_false] at observable ⊢
@@ -183,10 +187,7 @@ theorem stepTransport : StepTransport := by
     | exact ⟨mapping, .refl mapping,
         frames.stepLdloca memories sourceBody targetBody _ pc arguments stack⟩
     | (cases stack with
-       | nil =>
-         simp only [step, observerCount, unspecifiedOperands, List.take_nil, List.any_nil,
-           Bool.false_eq_true, ite_false, pureArity, instruction] at observable
-         cases observable
+       | nil => exact False.elim observable
        | cons value rest =>
          exact ⟨mapping, .refl mapping,
            frames.stepStloc memories sourceBody targetBody _ pc arguments rest value

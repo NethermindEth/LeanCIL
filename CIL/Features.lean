@@ -1,4 +1,5 @@
-import Std
+import Lean.Elab.Command
+import Lean.Meta.Eqns
 import CIL.Safety.StepAttribute
 
 /-!

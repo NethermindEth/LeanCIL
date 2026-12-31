@@ -1,4 +1,4 @@
-import CIL.Safety.Execution
+import CIL.Safety.OperandSteps
 
 /-!
 # Steps under trailing local slots
@@ -368,43 +368,39 @@ def StepAppendLocals (op : Instruction) : Prop :=
     step body op pc args (frame.appendLocals extra) stack memory =
       FrameAction.appendLocals extra <$> outcome
 
-set_option hygiene false in
-/-- Closes dispatcher-tail cases before splitting an irrelevant second operand. -/
-local macro "append_stack_cases" " using " fallback:term : tactic => `(tactic| (
-  rcases stack with _ | ⟨first, rest⟩ <;> (try cases first)
-  all_goals first
-    | exact $fallback
-    | (rcases rest with _ | ⟨second, rest⟩ <;> (try cases second)
-       all_goals first | exact $fallback | frame_natural)))
+/-- The shared tail of a step carries the padding through unchanged. -/
+private theorem sharedTail_appendLocals (profile : FeatureProfile) (op : Instruction) (pc : Nat)
+    (frame : Frame) (extra : List LocalSlot) (stack : List Value) (memory : Memory) :
+    Dispatch.sharedTail profile op pc (frame.appendLocals extra) stack memory =
+      FrameAction.appendLocals extra <$> Dispatch.sharedTail profile op pc frame stack memory :=
+  fallback_appendLocals profile op pc stack frame extra memory
+#print axioms sharedTail_appendLocals
 
-set_option hygiene false in
-/-- Proves `StepAppendLocals op` for one faulting arithmetic constructor `op`; the fallback
-    names `op`, since inferring it from the dispatcher does not terminate in budget. -/
-local macro "faulting_appendLocals " op:term : tactic => `(tactic| (
-  intro body pc args frame extra stack memory outcome stepped kept
-  subst stepped
-  clear kept
-  unfold step
+/-- Closes a padded step that tests its operands: each test selects the same case in both
+    frames. -/
+local macro "tests_appendLocals" : tactic => `(tactic| (
+  try operand_tests
+  try unfold referenceCompareCall
+  try unfold referenceSubtractCall
   apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile $op pc _ frame extra memory))
+  repeat' first
+    | with_reducible exact sharedTail_appendLocals _ _ _ _ _ _ _
+    | split
+  all_goals frame_natural))
 
 /-- Division, remainder and overflow-checked arithmetic preserve outcomes under trailing local
     slots. -/
 theorem step_appendLocals_faulting (op : Instruction)
     (faulting : op.divideKind?.isSome || op.checkedKind?.isSome) : StepAppendLocals op := by
-  cases op <;> simp only [Instruction.divideKind?, Instruction.checkedKind?, Option.isSome_none,
-    Option.isSome_some, Bool.or_false, Bool.false_or, Bool.false_eq_true] at faulting
-  case div => faulting_appendLocals .div
-  case div_un => faulting_appendLocals .div_un
-  case rem => faulting_appendLocals .rem
-  case rem_un => faulting_appendLocals .rem_un
-  case add_ovf => faulting_appendLocals .add_ovf
-  case add_ovf_un => faulting_appendLocals .add_ovf_un
-  case sub_ovf => faulting_appendLocals .sub_ovf
-  case sub_ovf_un => faulting_appendLocals .sub_ovf_un
-  case mul_ovf => faulting_appendLocals .mul_ovf
-  case mul_ovf_un => faulting_appendLocals .mul_ovf_un
+  have paired : ∃ operate, Dispatch.faultingPair? op = some operate := by
+    cases op <;> first | exact ⟨_, rfl⟩ | (cases faulting; done)
+  obtain ⟨operate, paired⟩ := paired
+  intro body pc args frame extra stack memory outcome stepped kept
+  subst stepped
+  clear kept
+  rw [Dispatch.step_faultingPair _ _ _ _ _ _ paired, Dispatch.step_faultingPair _ _ _ _ _ _ paired]
+  unfold Dispatch.specified Dispatch.arithmeticPair Dispatch.pushArithmetic
+  tests_appendLocals
 
 #print axioms step_appendLocals_faulting
 
@@ -414,10 +410,10 @@ theorem step_appendLocals_conv_ovf (target : ConvTarget) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.conv_ovf target) pc _ frame extra memory
+  rw [Dispatch.step_faultingConversion _ _ _ _ _ _ rfl,
+    Dispatch.step_faultingConversion _ _ _ _ _ _ rfl]
+  unfold Dispatch.specified Dispatch.convertedNumber Dispatch.pushArithmetic
+  tests_appendLocals
 
 #print axioms step_appendLocals_conv_ovf
 
@@ -427,10 +423,10 @@ theorem step_appendLocals_conv_ovf_un (target : ConvTarget) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.conv_ovf_un target) pc _ frame extra memory
+  rw [Dispatch.step_faultingConversion _ _ _ _ _ _ rfl,
+    Dispatch.step_faultingConversion _ _ _ _ _ _ rfl]
+  unfold Dispatch.specified Dispatch.convertedNumber Dispatch.pushArithmetic
+  tests_appendLocals
 
 #print axioms step_appendLocals_conv_ovf_un
 
@@ -453,10 +449,7 @@ theorem step_appendLocals_newarr (element : CIL.Extraction.TypeExpr) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.newarr element) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_newarr
 
@@ -526,10 +519,7 @@ theorem step_appendLocals_ble_un (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.ble_un target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_ble_un
 
@@ -867,10 +857,7 @@ theorem step_appendLocals_add :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile .add pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_add
 
@@ -880,10 +867,7 @@ theorem step_appendLocals_sub :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step referenceCompareCall referenceSubtractCall
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile .sub pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_sub
 
@@ -989,10 +973,7 @@ theorem step_appendLocals_clt_un :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step referenceCompareCall referenceSubtractCall
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile .clt_un pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_clt_un
 
@@ -1002,10 +983,7 @@ theorem step_appendLocals_cgt_un :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step referenceCompareCall referenceSubtractCall
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile .cgt_un pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_cgt_un
 
@@ -1015,10 +993,7 @@ theorem step_appendLocals_ceq :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step referenceCompareCall referenceSubtractCall
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile .ceq pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_ceq
 
@@ -1160,10 +1135,7 @@ theorem step_appendLocals_brfalse (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.brfalse target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_brfalse
 
@@ -1173,10 +1145,7 @@ theorem step_appendLocals_brtrue (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.brtrue target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_brtrue
 
@@ -1186,10 +1155,7 @@ theorem step_appendLocals_castclass (type : CIL.Extraction.TypeExpr) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.castclass type) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_castclass
 
@@ -1199,10 +1165,7 @@ theorem step_appendLocals_isinst (type : CIL.Extraction.TypeExpr) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.isinst type) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_isinst
 
@@ -1248,10 +1211,7 @@ theorem step_appendLocals_blt_un (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.blt_un target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_blt_un
 
@@ -1261,10 +1221,7 @@ theorem step_appendLocals_bge_un (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.bge_un target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_bge_un
 
@@ -1274,10 +1231,7 @@ theorem step_appendLocals_bgt_un (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.bgt_un target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_bgt_un
 
@@ -1311,10 +1265,7 @@ theorem step_appendLocals_beq (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.beq target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_beq
 
@@ -1324,12 +1275,19 @@ theorem step_appendLocals_bne_un (target : Nat) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   clear kept
-  unfold step
-  apply observed_appendLocals
-  append_stack_cases using
-    fallback_appendLocals body.profile (.bne_un target) pc _ frame extra memory
+  tests_appendLocals
 
 #print axioms step_appendLocals_bne_un
+
+/-- A runtime model preserves outcomes under trailing local slots. -/
+private theorem modelStep_appendLocals (model : Option CIL.RuntimeModel) (body : Method) (pc : Nat)
+    (frame : Frame) (extra : List LocalSlot) (stack : List Value) (memory : Memory) :
+    PaddedAgrees extra (modelStep model body pc (frame.appendLocals extra) stack memory)
+      (modelStep model body pc frame stack memory) := by
+  unfold modelStep observedCall runModel intrinsicCall referenceCompareCall referenceSubtractCall
+    featureCall typedTransferCall skipInitCall
+  padded_natural
+#print axioms modelStep_appendLocals
 
 /-- `call` preserves outcomes under trailing local slots. -/
 theorem step_appendLocals_call (method : CIL.Extraction.MethodRef) (prefixes : CallPrefixes) :
@@ -1337,9 +1295,9 @@ theorem step_appendLocals_call (method : CIL.Extraction.MethodRef) (prefixes : C
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   refine PaddedAgrees.kept ?_ kept
-  unfold step modelStep observedCall runModel intrinsicCall referenceCompareCall
-    referenceSubtractCall featureCall typedTransferCall skipInitCall callbackCall stringCreateStep
+  unfold step observedCall callbackCall stringCreateStep
   padded_natural
+  all_goals exact modelStep_appendLocals _ _ _ _ _ _ _
 
 #print axioms step_appendLocals_call
 
@@ -1349,9 +1307,9 @@ theorem step_appendLocals_callvirt (method : CIL.Extraction.MethodRef) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   refine PaddedAgrees.kept ?_ kept
-  unfold step modelStep observedCall runModel intrinsicCall referenceCompareCall
-    referenceSubtractCall featureCall typedTransferCall skipInitCall
+  unfold step observedCall
   padded_natural
+  all_goals exact modelStep_appendLocals _ _ _ _ _ _ _
 
 #print axioms step_appendLocals_callvirt
 
@@ -1361,11 +1319,9 @@ theorem step_appendLocals_newobj (constructor : Extraction.MethodRef) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   refine PaddedAgrees.kept ?_ kept
-  unfold step newobjStep constructAggregate constructHolder constructObject modelStep
-    observedCall runModel
-    intrinsicCall referenceCompareCall referenceSubtractCall featureCall typedTransferCall
-    skipInitCall
+  unfold step newobjStep constructAggregate constructHolder constructObject observedCall
   padded_natural
+  all_goals exact modelStep_appendLocals _ _ _ _ _ _ _
 
 #print axioms step_appendLocals_newobj
 

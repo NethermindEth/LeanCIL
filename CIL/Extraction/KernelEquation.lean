@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Tactic.ElabTerm
+import Lean.Elab.Command
 
 /-!
 # Equating names read from bytes with the names an extraction states
@@ -331,9 +332,10 @@ open Lean Elab Tactic Meta in
 /-- Prove an equation `left = right` by `Eq.refl left`, which the kernel accepts when it can
     reduce both sides to the same term. Unlike `rfl`, the elaborator never unfolds either side,
     so a closed computation over a large literal costs the kernel's evaluation once. The proof
-    is added as an auxiliary lemma first; when the kernel refuses it, the tactic fails at the
-    goal and prints both sides, and no proof is assigned. -/
-elab "cil_kernel_rfl" : tactic => do
+    is added first as an auxiliary lemma for every value of the local variables the equation
+    names; when the kernel refuses it, the tactic fails at the goal and prints both sides, and
+    no proof is assigned. -/
+elab "cil_kernel_rfl" : tactic => withMainContext do
   let goal ← getMainGoal
   let target ← instantiateMVars (← goal.getType')
   let some (type, left, right) := target.eq?
@@ -341,14 +343,12 @@ elab "cil_kernel_rfl" : tactic => do
   if target.hasExprMVar then
     throwError "cil_kernel_rfl: the equation has unassigned metavariables{indentExpr target}"
   let proof := mkApp2 (mkConst ``Eq.refl [← getLevel type]) type left
-  let levelsInType := (collectLevelParams {} target).params
-  let lemmaLevels := (← Term.getLevelNames).reverse.filter levelsInType.contains
-  let lemmaName ←
-    try withOptions (Elab.async.set · false) do mkAuxLemma lemmaLevels target proof
+  let lemma ←
+    try withOptions (Elab.async.set · false) do mkAuxTheorem target proof
     catch _ =>
       throwError "cil_kernel_rfl: the kernel does not accept the two sides as equal\
         \nleft:{indentExpr left}\nright:{indentExpr right}"
-  goal.assign (mkConst lemmaName (lemmaLevels.map .param))
+  goal.assign lemma
   replaceMainGoal []
 
 open Lean Elab Command Meta in

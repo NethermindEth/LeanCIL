@@ -191,7 +191,8 @@ theorem Memory.Renamed.stepNewobj {indices : LocalIndexMap} {mapping : Allocatio
         (step sourceBody (.newobj constructor) pc arguments sourceFrame stack source)
         (step targetBody (.newobj constructor) pc (arguments.map mapping.value) targetFrame
           (stack.map (indices.value mapping)) target) := by
-  simp only [step, indices.unspecifiedOperands mapping, metadata.linkAt pc] at observable ⊢
+  unfold step at observable ⊢
+  simp only [indices.unspecifiedOperands mapping, metadata.linkAt pc] at observable ⊢
   by_cases guard : unspecifiedOperands (observerCount (.newobj constructor)) stack = true
   · simp only [guard, ite_true, SuccessOrThrow] at observable
   · simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢

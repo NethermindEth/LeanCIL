@@ -1,5 +1,5 @@
 import CIL.ProfileEquivalence
-import CIL.Safety.Execution
+import CIL.Safety.OperandSteps
 
 /-!
 # Checked execution across feature profiles
@@ -52,18 +52,63 @@ theorem step_profile_eq (body : CIL.Method) (op : CIL.Instruction) (p q : CIL.Fe
     cases body.linkAt pc with
     | none => exact modelStep_profile_eq (opcode := .newobj) body constructor p q agrees ..
     | some link => cases link <;> rfl
-  have baseStep := CIL.step_profile_eq body.environment op p q agreement
-  unfold step referenceCompareCall referenceSubtractCall
-  simp only [reprofiled]
-  split <;> try rfl
-  all_goals split <;> try rfl
-  all_goals try exact construction _ agreement
-  all_goals split <;> try rfl
-  all_goals try exact modelStep_profile_eq _ _ _ _ agreement ..
-  all_goals try (split <;> first | rfl | exact modelStep_profile_eq _ _ _ _ agreement ..)
-  all_goals simp only [CIL.Instruction.ProfileAgreement] at agreement
-  all_goals try simp only [agreement]
-  all_goals simp only [baseStep]
+  have tails : Dispatch.sharedTail p op pc frame stack memory =
+      Dispatch.sharedTail q op pc frame stack memory := by
+    simp only [Dispatch.sharedTail, CIL.step_profile_eq body.environment op p q agreement]
+  by_cases shared : Dispatch.runsInTail op = true
+  · rw [Dispatch.step_tail _ _ _ _ _ _ shared, Dispatch.step_tail _ _ _ _ _ _ shared, tails]
+  cases pair : Dispatch.faultingPair? op with
+  | some operate =>
+    rw [Dispatch.step_faultingPair _ _ _ _ _ _ pair, Dispatch.step_faultingPair _ _ _ _ _ _ pair,
+      tails]
+  | none =>
+  cases conversion : Dispatch.faultingConversion? op with
+  | some convert =>
+    rw [Dispatch.step_faultingConversion _ _ _ _ _ _ conversion,
+      Dispatch.step_faultingConversion _ _ _ _ _ _ conversion, tails]
+  | none =>
+  cases op
+  -- Only a model reads the profile past the shared tail.
+  case call method prefixes =>
+    unfold step
+    simp only [reprofiled]
+    cases body.linkAt pc with
+    | none =>
+      simp only [modelStep_profile_eq (opcode := .call) body method p q agreement]
+    | some link => rfl
+  case callvirt method =>
+    unfold step
+    simp only [reprofiled]
+    cases body.linkAt pc with
+    | none =>
+      simp only [modelStep_profile_eq (opcode := .callvirt) body method p q agreement]
+    | some link => cases link <;> rfl
+  case newobj constructor =>
+    unfold step
+    simp only [reprofiled, construction constructor agreement]
+  case add => rw [Dispatch.step_add, Dispatch.step_add, tails]
+  case sub => rw [Dispatch.step_sub, Dispatch.step_sub, tails]
+  case ceq => rw [Dispatch.step_ceq, Dispatch.step_ceq, tails]
+  case cgt_un => rw [Dispatch.step_cgt_un, Dispatch.step_cgt_un, tails]
+  case clt_un => rw [Dispatch.step_clt_un, Dispatch.step_clt_un, tails]
+  case castclass => rw [Dispatch.step_castclass, Dispatch.step_castclass, tails]
+  case isinst => rw [Dispatch.step_isinst, Dispatch.step_isinst, tails]
+  case starg => rw [Dispatch.step_starg, Dispatch.step_starg, tails]; rfl
+  case stloc => rw [Dispatch.step_stloc, Dispatch.step_stloc, tails]
+  case newarr => rw [Dispatch.step_newarr, Dispatch.step_newarr, tails]; rfl
+  case beq => rw [Dispatch.step_beq, Dispatch.step_beq, tails]
+  case bne_un => rw [Dispatch.step_bne_un, Dispatch.step_bne_un, tails]
+  case blt_un => rw [Dispatch.step_blt_un, Dispatch.step_blt_un, tails]
+  case bge_un => rw [Dispatch.step_bge_un, Dispatch.step_bge_un, tails]
+  case bgt_un => rw [Dispatch.step_bgt_un, Dispatch.step_bgt_un, tails]
+  case ble_un => rw [Dispatch.step_ble_un, Dispatch.step_ble_un, tails]
+  case brfalse => rw [Dispatch.step_brfalse, Dispatch.step_brfalse, tails]
+  case brtrue => rw [Dispatch.step_brtrue, Dispatch.step_brtrue, tails]
+  all_goals first
+    | exact absurd rfl shared
+    | (cases pair; done)
+    | (cases conversion; done)
+    | cil_kernel_rfl
 
 /-- Handlers read the clauses of a body, never its profile. -/
 theorem recover_profile (method : Nat) (body : CIL.Method) (profile : CIL.FeatureProfile)

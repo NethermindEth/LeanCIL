@@ -65,7 +65,8 @@ a commented `sorry`:
 
 A proof written by hand starts with `import Extracted` and `import CIL`, plus
 `import CIL.Safety.LoopScaffold` when it uses `bind_entry` or `bind_cutpoint`, and ends each
-theorem with `#print axioms`.
+theorem with `#print axioms`. Add `import Std.Tactic.BVDecide` for `bv_decide` and `import Lean` for
+tactics, elaborators or commands the file defines: `CIL` loads neither.
 
 ## 3. Fill the holes
 

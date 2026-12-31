@@ -19,16 +19,17 @@ theorem step_unspecified {body : CIL.Method} {operation : CIL.Instruction} {pc :
     {args stack : List Value} {frame : Frame} {memory : Memory}
     (unknown : unspecifiedOperands (observerCount operation) stack = true) :
     step body operation pc args frame stack memory =
-      .error (.unsupported "Instruction observes unspecified vector bits") := by
-  simp only [step, unknown, ite_true]
+      .error (.unsupported "Instruction observes unspecified vector bits") :=
+  ite_eq_left (c := unspecifiedOperands (observerCount operation) stack) unknown
 #print axioms step_unspecified
 
 section InstructionEquations
 
 variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (memory : Memory)
 
--- Equations that hold by unfolding are closed by `id rfl`: simp applies a lemma proved by `rfl`
--- without a proof term, so the kernel would reduce `step` again at every use.
+-- Equations that hold by unfolding are closed by `id rfl`, or by `cil_kernel_rfl` where the
+-- dispatcher first tests the operands: simp applies a lemma proved by `rfl` without a proof term,
+-- so the kernel would reduce `step` again at every use.
 
 /-- Expose an argument load without expanding the instruction dispatcher; the read itself is
     `loadArgument`. Stepping uses this form only while the method's argument access is unknown,
@@ -218,8 +219,7 @@ theorem step_ldarga_value_eq (index : Nat) (stack : List Value) (narrow : Option
       if unspecifiedOperands 1 stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else returnFrom body.returnNarrow body.returnsValue stack memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_ret_eq
 
@@ -284,7 +284,26 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
           stack memory)
         (fun catalog => callbackCall method catalog prefixes.tail pc frame stack memory)
         frame stack memory := by
-  simp only [step, observerCount, guard_operands_zero, Bool.false_eq_true, ite_false, callStep]
+  have arm : step body (.call method prefixes) pc args frame stack memory =
+      match body.linkAt pc with
+      | none =>
+        if prefixes.tail then .error unlinkedCall else
+          modelStep (Extraction.runtimeModel body.environment .call method) body pc frame stack
+            memory
+      | some link => observedCall method.argumentCount stack fun _ => (do
+        match link with
+        | .direct callee =>
+          if prefixes.tail then
+            if stack.length != method.argumentCount then .error .invalidState else
+              return .tailCall callee (← stack.reverse.mapM (callArgument frame memory)) memory
+          else if stack.length < method.argumentCount then .error .invalidState else
+            let arguments ← (stack.take method.argumentCount).reverse.mapM
+              (callArgument frame memory)
+            return .call callee arguments (stack.drop method.argumentCount) memory
+        | .indirect catalog => callbackCall method catalog prefixes.tail pc frame stack memory
+        | _ => .error unlinkedCall) := by
+    cil_kernel_rfl
+  rw [arm]
   cases body.linkAt pc with
   | none => rfl
   | some link => cases link <;> rfl
@@ -398,7 +417,9 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
       if unspecifiedOperands method.argumentCount stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else modelStep (some model) body pc frame stack memory := by
-  simp only [step, observerCount, link, found]
+  unfold step
+  simp only [link, found]
+  rfl
 
 #print axioms step_callvirt_model
 
@@ -549,7 +570,9 @@ theorem step_newobj_model {method : Extraction.MethodRef} {model : CIL.RuntimeMo
       if unspecifiedOperands method.parameters.length stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else modelStep (some model) body pc frame stack memory := by
-  simp only [step, observerCount, newobjStep, link, found]
+  unfold step newobjStep
+  simp only [link, found]
+  rfl
 
 #print axioms step_newobj_model
 
@@ -754,8 +777,7 @@ theorem step_call_direct_of_checked {method : Extraction.MethodRef}
       if unspecifiedOperands 1 stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else localAllocation body.declared.initLocals pc frame stack memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_localloc_eq
 
@@ -768,8 +790,7 @@ theorem step_call_direct_of_checked {method : Extraction.MethodRef}
         let (memory, values) ←
           typedElementInstruction (body.elementShape element) false stack memory
         return .next (pc + 1) values frame memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_ldelem_any_eq
 
@@ -795,8 +816,7 @@ attribute [cil_step] CIL.ArrayElement.width CIL.ArrayElement.signed CIL.ArrayEle
         let (memory, values) ←
           typedElementInstruction (body.elementShape element) true stack memory
         return .next (pc + 1) values frame memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_stelem_any_eq
 
@@ -810,8 +830,7 @@ attribute [cil_step] CIL.ArrayElement.width CIL.ArrayElement.signed CIL.ArrayEle
         let (memory, values) ←
           elementAddressInstruction (body.elementShape element) readOnly stack memory
         return .next (pc + 1) values frame memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_ldelema_eq
 
@@ -832,8 +851,7 @@ theorem step_ldfld_eq (field : CIL.Extraction.FieldRef) (stack : List Value) :
       else do
         let (memory, stack) ← fieldLoad body field stack memory
         return .next (pc + 1) stack frame memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_ldfld_eq
 
@@ -846,8 +864,7 @@ theorem step_stfld_eq (field : CIL.Extraction.FieldRef) (stack : List Value) :
       else do
         let (memory, stack) ← fieldStore body field stack memory
         return .next (pc + 1) stack frame memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_stfld_eq
 
@@ -860,8 +877,7 @@ theorem step_ldflda_eq (field : CIL.Extraction.FieldRef) (stack : List Value) :
       else do
         let (memory, stack) ← fieldReference body field stack memory
         return .next (pc + 1) stack frame memory := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_ldflda_eq
 
@@ -896,8 +912,7 @@ attribute [cil_step] localAllocation
         let arguments ← (values.take count).reverse.mapM (callArgument frame memory)
         if tail then return .tailCall method arguments memory
         else return .call method arguments (values.drop count) memory := by
-  simp only [step, observerCount, calliStep]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_managed_call_eq
 
@@ -949,13 +964,39 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
   all_goals subst shape <;> rfl
 #print axioms valueShape_span_test
 
+/-- `ldobj` transfers the shape of its type, after a span load has read the view a home or a span
+    field's address stands for. -/
+private theorem step_ldobj_arm (type : Extraction.TypeExpr) (stack : List Value) :
+    step body (.ldobj type) pc args frame stack memory =
+      if unspecifiedOperands (if Extraction.spanLocal type then 0 else 1) stack then
+        .error (.unsupported "Instruction observes unspecified vector bits")
+      else do
+        let operands ← viewOperands frame memory (if Extraction.spanLocal type then 1 else 0) stack
+        let operands ←
+          spanFieldOperands memory (if Extraction.spanLocal type then 1 else 0) operands
+        let (memory, values) ← transferObject (body.valueShape type) false operands memory
+        return .next (pc + 1) values frame memory := by
+  cil_kernel_rfl
+#print axioms step_ldobj_arm
+
+/-- `stobj` transfers the shape of its type. -/
+private theorem step_stobj_arm (type : Extraction.TypeExpr) (stack : List Value) :
+    step body (.stobj type) pc args frame stack memory =
+      if unspecifiedOperands 2 stack then
+        .error (.unsupported "Instruction observes unspecified vector bits")
+      else do
+        let (memory, values) ← transferObject (body.valueShape type) true stack memory
+        return .next (pc + 1) values frame memory := by
+  cil_kernel_rfl
+#print axioms step_stobj_arm
+
 /-- The decoded ldobj of primitive storage has the full result of its memory rule. -/
 @[cil_step] theorem step_ldobj_primitive {type : Extraction.TypeExpr} {width : Nat} {signed : Bool}
     (shape : body.valueShape type = .primitive width signed) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory =
       typedTransferCall (.scalar width signed) false pc frame stack memory := by
   by_cases observed : unspecifiedOperands 1 stack = true <;>
-    simp [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+    simp [step_ldobj_arm, valueShape_span_test body type, shape, viewOperands,
       spanFieldOperands, transferObject,
       typedTransferCall, observedTransfer, observed, Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_ldobj_primitive
@@ -966,7 +1007,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     step body (.ldobj type) pc args frame stack memory =
       typedTransferCall (.snapshot (.aggregate size)) false pc frame stack memory := by
   by_cases observed : unspecifiedOperands 1 stack = true <;>
-    simp [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+    simp [step_ldobj_arm, valueShape_span_test body type, shape, viewOperands,
       spanFieldOperands, transferObject,
       typedTransferCall, observedTransfer, observed, Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_ldobj_aggregate
@@ -976,8 +1017,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     (shape : body.valueShape type = .vector 16) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory =
       modelStep (some (.memory .load128)) body pc frame stack memory := by
-  simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
   first | rfl | (cases unspecifiedOperands 1 stack <;> rfl)
 #print axioms step_ldobj_vector16
 
@@ -986,8 +1026,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     (shape : body.valueShape type = .vector 32) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory =
       modelStep (some (.memory .load256)) body pc frame stack memory := by
-  simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
   first | rfl | (cases unspecifiedOperands 1 stack <;> rfl)
 #print axioms step_ldobj_vector32
 
@@ -996,8 +1035,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     (shape : body.valueShape type = .vector 64) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory =
       modelStep (some (.memory .load512)) body pc frame stack memory := by
-  simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
   first | rfl | (cases unspecifiedOperands 1 stack <;> rfl)
 #print axioms step_ldobj_vector64
 
@@ -1006,8 +1044,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     (shape : body.valueShape type = .span) (view : SpanView) (rest : List Value) :
     step body (.ldobj type) pc args frame (.bufferSpan view :: rest) memory =
       step body .nop pc args frame (.bufferSpan view :: rest) memory := by
-  simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
   rfl
 #print axioms step_ldobj_span
 
@@ -1017,8 +1054,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     (rest : List Value) :
     step body (.ldobj type) pc args frame (.span reference length :: rest) memory =
       step body .nop pc args frame (.span reference length :: rest) memory := by
-  simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
   rfl
 #print axioms step_ldobj_span_value
 
@@ -1029,8 +1065,7 @@ theorem step_ldobj_span_null {type : Extraction.TypeExpr}
     step body (.ldobj type) pc args frame (operand :: rest) memory =
       .error (.memory .nullDereference .null 0) := by
   rcases null with rfl | rfl <;>
-    simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-      pureArity, staticInstruction] <;> rfl
+    simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject] <;> rfl
 #print axioms step_ldobj_span_null
 
 /-- A decoded ldobj of span storage faults on a plain address that names no span field. -/
@@ -1044,10 +1079,10 @@ theorem step_ldobj_span_address {type : Extraction.TypeExpr}
   | ok storage => exact absurd stored (plain storage)
   | error _ =>
     rcases address with rfl | rfl <;>
-      simp only [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+      simp only [step_ldobj_arm, valueShape_span_test body type, shape, viewOperands,
         unspecifiedOperands, List.take, List.any, Bool.false_eq_true, ite_false, ite_true,
-        spanView, spanFieldOperands, spanFieldOperand, stored, transferObject, pureArity,
-        staticInstruction, Bind.bind, Except.bind, Pure.pure, Except.pure] <;> rfl
+        spanView, spanFieldOperands, spanFieldOperand, stored, transferObject, Bind.bind,
+        Except.bind, Pure.pure, Except.pure] <;> rfl
 #print axioms step_ldobj_span_address
 
 /-- A home a span operation reads stands for the view its slot holds. -/
@@ -1094,14 +1129,14 @@ theorem spanView_home_slot {frame : Frame} {memory : Memory} {slot : Nat} {view 
       | .error fault => .error fault := by
   cases viewed : spanView frame memory (.spanHome slot) with
   | error fault =>
-    simp only [step, observerCount, valueShape_span_test body type, shape, viewOperands, viewed,
+    simp only [step_ldobj_arm, valueShape_span_test body type, shape, viewOperands, viewed,
       unspecifiedOperands, List.take, List.any, Bool.false_eq_true, ite_false, ite_true,
       Bind.bind, Except.bind]
   | ok result =>
     obtain ⟨view, rfl⟩ := spanView_home_view viewed
-    simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
+    simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject,
       viewOperands, viewed, unspecifiedOperands, List.take, List.any, Bool.false_eq_true,
-      ite_false, ite_true, Bind.bind, Except.bind, pureArity]
+      ite_false, ite_true, Bind.bind, Except.bind]
     rfl
 #print axioms step_ldobj_span_home
 
@@ -1125,7 +1160,7 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
       | _ => .error .invalidState := by
   cases stack with
   | nil =>
-    simp only [step, observerCount, valueShape_span_test body type, shape, transferObject]
+    simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
     rfl
   | cons head rest =>
     cases head
@@ -1135,11 +1170,10 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     case reference reference | readOnlyReference reference =>
       cases reference with
       | null =>
-        simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-          pureArity]
+        simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
         rfl
       | address address =>
-        simp only [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+        simp only [step_ldobj_arm, valueShape_span_test body type, shape, viewOperands,
           spanFieldOperands, spanView, unspecifiedOperands, List.take, List.any,
           Bool.false_eq_true, ite_false, ite_true, Bind.bind, Except.bind, Pure.pure, Except.pure]
         cases converted : spanFieldOperand memory _ with
@@ -1147,11 +1181,10 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
         | ok value =>
           rcases spanFieldOperand_ok converted with rfl | ⟨view, rfl⟩
           · simp only [transferObject]
-          · simp only [transferObject, pureArity]
+          · simp only [transferObject]
             rfl
     all_goals
-      simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-        pureArity]
+      simp only [step_ldobj_arm, valueShape_span_test body type, shape, transferObject]
       first | rfl | (rename_i reference; cases reference <;> rfl)
 #print axioms step_ldobj_span_result
 
@@ -1161,7 +1194,7 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     step body (.stobj type) pc args frame stack memory =
       typedTransferCall (.scalar width false) true pc frame stack memory := by
   by_cases observed : unspecifiedOperands 2 stack = true <;>
-    simp [step, observerCount, shape, transferObject, typedTransferCall, observedTransfer,
+    simp [step_stobj_arm, shape, transferObject, typedTransferCall, observedTransfer,
       observed] <;> rfl
 #print axioms step_stobj_primitive
 
@@ -1171,7 +1204,7 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     step body (.stobj type) pc args frame stack memory =
       typedTransferCall (.snapshot (.aggregate size)) true pc frame stack memory := by
   by_cases observed : unspecifiedOperands 2 stack = true <;>
-    simp [step, observerCount, shape, transferObject, typedTransferCall, observedTransfer,
+    simp [step_stobj_arm, shape, transferObject, typedTransferCall, observedTransfer,
       observed] <;> rfl
 #print axioms step_stobj_aggregate
 
@@ -1180,8 +1213,7 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     (shape : body.valueShape type = .vector 16) (stack : List Value) :
     step body (.stobj type) pc args frame stack memory =
       modelStep (some (.memory .store128)) body pc frame stack memory := by
-  simp only [step, observerCount, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_stobj_arm, shape, transferObject]
   first | rfl | (cases unspecifiedOperands 2 stack <;> rfl)
 #print axioms step_stobj_vector16
 
@@ -1190,8 +1222,7 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     (shape : body.valueShape type = .vector 32) (stack : List Value) :
     step body (.stobj type) pc args frame stack memory =
       modelStep (some (.memory .store256)) body pc frame stack memory := by
-  simp only [step, observerCount, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_stobj_arm, shape, transferObject]
   first | rfl | (cases unspecifiedOperands 2 stack <;> rfl)
 #print axioms step_stobj_vector32
 
@@ -1200,8 +1231,7 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     (shape : body.valueShape type = .vector 64) (stack : List Value) :
     step body (.stobj type) pc args frame stack memory =
       modelStep (some (.memory .store512)) body pc frame stack memory := by
-  simp only [step, observerCount, shape, transferObject,
-    pureArity, staticInstruction]
+  simp only [step_stobj_arm, shape, transferObject]
   first | rfl | (cases unspecifiedOperands 2 stack <;> rfl)
 #print axioms step_stobj_vector64
 
@@ -1214,7 +1244,9 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
       else do
         let (updated, values) ← initializeBytes size stack memory
         return .next (pc + 1) values frame updated := by
-  simp only [step, observerCount, width]
+  unfold step
+  simp only [width]
+  rfl
 #print axioms step_initobj_eq
 
 /-- cpobj checks its operands before accessing the resolved number of bytes. -/
@@ -1226,7 +1258,9 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
       else do
         let (updated, values) ← copyInitializedBytes size stack memory
         return .next (pc + 1) values frame updated := by
-  simp only [step, observerCount, width]
+  unfold step
+  simp only [width]
+  rfl
 #print axioms step_cpobj_eq
 
 /-- The size of an admitted type pushes its resolved byte width as an i32. -/
@@ -1234,9 +1268,13 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     (width : (body.valueShape type).size? = some size) (stack : List Value) :
     step body (.sizeof type) pc args frame stack memory =
       step body (.ldc_i4 (BitVec.ofNat 32 size)) pc args frame stack memory := by
+  have arm : step body (.sizeof type) pc args frame stack memory = (do
+      let some size := (body.environment.callLayouts.valueShape type).size?
+        | .error (.unsupported "Object size")
+      return .next (pc + 1) (.scalar (.i32 (BitVec.ofNat 32 size)) :: stack) frame memory) := by
+    cil_kernel_rfl
   change (body.environment.valueShape type).size? = some size at width
-  simp only [step, observerCount, Extraction.CallLayouts.valueShape_eq, width, unspecifiedOperands,
-    List.take_zero, List.any_nil, pureArity, instruction]
+  rw [arm, Extraction.CallLayouts.valueShape_eq, width]
   rfl
 #print axioms step_sizeof_eq
 
@@ -1339,48 +1377,63 @@ theorem step_ldflda_readOnlyReference_eq (field : CIL.Extraction.FieldRef) (offs
 @[cil_step] theorem step_ldc_i8_eq {value} (stack : List Value) :
     step body (.ldc_i8 value) pc args frame stack memory =
       instructionStep (.ldc_i8 value) pc frame stack memory := id rfl
+/-- An op the dispatcher hands to `instruction` steps as it when `instruction` rejects the same
+    unspecified operands. -/
+private theorem step_eq_instruction {op : CIL.Instruction} {count : Nat} {stack : List Value}
+    (arm : step body op pc args frame stack memory =
+      if unspecifiedOperands count stack then
+        .error (.unsupported "Instruction observes unspecified vector bits")
+      else do
+        let (memory, values) ← instruction op stack memory
+        return .next (pc + 1) values frame memory)
+    (rejects : unspecifiedOperands count stack = true → instruction op stack memory =
+      .error (.unsupported "Instruction observes unspecified vector bits")) :
+    step body op pc args frame stack memory = (do
+      let (memory, values) ← instruction op stack memory
+      return .next (pc + 1) values frame memory) := by
+  rw [arm]
+  split
+  · rename_i unknown
+    rw [rejects unknown]
+    rfl
+  · rfl
+#print axioms step_eq_instruction
+
 @[cil_step] theorem step_ldind_eq {kind} (stack : List Value) :
     step body (.ldind kind) pc args frame stack memory =
-      instructionStep (.ldind kind) pc frame stack memory := by
-  by_cases observed : unspecifiedOperands 1 stack = true <;>
-    simp only [step, instructionStep, instruction, observerCount, pureArity, observed, ↓reduceIte,
-      Bool.false_eq_true] <;> rfl
+      instructionStep (.ldind kind) pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 @[cil_step] theorem step_stind_eq {kind} (stack : List Value) :
     step body (.stind kind) pc args frame stack memory =
-      instructionStep (.stind kind) pc frame stack memory := by
-  by_cases observed : unspecifiedOperands 2 stack = true <;>
-    simp only [step, instructionStep, instruction, observerCount, pureArity, observed, ↓reduceIte,
-      Bool.false_eq_true] <;> rfl
+      instructionStep (.stind kind) pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 @[cil_step] theorem step_ldlen_eq (stack : List Value) :
     step body .ldlen pc args frame stack memory =
-      instructionStep .ldlen pc frame stack memory := by
-  simp only [step, instructionStep, instruction, observerCount, pureArity]
-  by_cases observed : unspecifiedOperands 1 stack = true <;>
-    simp only [observed, ↓reduceIte, Bool.false_eq_true] <;> rfl
+      instructionStep .ldlen pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 @[cil_step] theorem step_ldelem_eq {kind} (stack : List Value) :
     step body (.ldelem kind) pc args frame stack memory =
-      instructionStep (.ldelem kind) pc frame stack memory := by
-  simp only [step, instructionStep, instruction, observerCount, pureArity]
-  by_cases observed : unspecifiedOperands 2 stack = true <;>
-    simp only [observed, ↓reduceIte, Bool.false_eq_true] <;> rfl
+      instructionStep (.ldelem kind) pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 @[cil_step] theorem step_ldelem_ref_eq (stack : List Value) :
     step body .ldelem_ref pc args frame stack memory =
-      instructionStep .ldelem_ref pc frame stack memory := by
-  simp only [step, instructionStep, instruction, observerCount, pureArity]
-  by_cases observed : unspecifiedOperands 2 stack = true <;>
-    simp only [observed, ↓reduceIte, Bool.false_eq_true] <;> rfl
+      instructionStep .ldelem_ref pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 @[cil_step] theorem step_stelem_eq {kind} (stack : List Value) :
     step body (.stelem kind) pc args frame stack memory =
-      instructionStep (.stelem kind) pc frame stack memory := by
-  simp only [step, instructionStep, instruction, observerCount, pureArity]
-  by_cases observed : unspecifiedOperands 3 stack = true <;>
-    simp only [observed, ↓reduceIte, Bool.false_eq_true] <;> rfl
+      instructionStep (.stelem kind) pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 @[cil_step] theorem step_stelem_ref_eq (stack : List Value) :
     step body .stelem_ref pc args frame stack memory =
-      instructionStep .stelem_ref pc frame stack memory := by
-  simp only [step, instructionStep, instruction, observerCount, pureArity]
-  by_cases observed : unspecifiedOperands 3 stack = true <;>
-    simp only [observed, ↓reduceIte, Bool.false_eq_true] <;> rfl
+      instructionStep .stelem_ref pc frame stack memory :=
+  step_eq_instruction body pc args frame memory (by cil_kernel_rfl) fun unknown =>
+    ite_eq_left unknown
 -- A stepped `ldind` or `stind` of a known kind shows its width and sign as literals.
 attribute [cil_step, cil_instruction_step] CIL.NumericKind.width CIL.NumericKind.signed
 @[cil_step] theorem step_dup_eq (stack : List Value) :
@@ -1552,8 +1605,7 @@ theorem step_ldarga_home_ldloca (index : Nat) (stack : List Value) (slot : Nat)
       if unspecifiedOperands 1 stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else .error (.unsupported "Static field store") := by
-  simp only [step, observerCount]
-  rfl
+  cil_kernel_rfl
 
 #print axioms step_stsfld_eq
 

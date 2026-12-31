@@ -1,7 +1,7 @@
 import CIL.Safety.EntryBinding
 import CIL.Safety.LoopFrameFields
 import CIL.Safety.LoopFrameSteps
-import Lean
+import Lean.Elab.Command
 
 /-!
 # Checked loop scaffolding

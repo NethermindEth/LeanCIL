@@ -1,4 +1,6 @@
-import Lean
+import Lean.Elab.Command
+import Lean.Elab.InfoTree.Util
+import Lean.Elab.Tactic.Basic
 import Lean.Linter.Basic
 import CIL.DebugNames
 import CIL.Safety.FailureRecords

@@ -40,13 +40,25 @@ private partial def compiledModules (directory : System.FilePath) (module : Lean
       if let some stem := item.path.fileStem then found := found.push (module.str stem, item.path)
   return found
 
+/-- The directories on the search path in search order, each once and under its first spelling.
+A directory listed again holds no module that its first entry lacks. -/
+def searchDirectories : IO (Array System.FilePath) := do
+  let mut directories : Array System.FilePath := #[]
+  let mut locations : Std.HashSet String := {}
+  for entry in ← Lean.searchPathRef.get do
+    unless (← entry.isDir) do continue
+    let location := (← IO.FS.realPath entry).toString
+    if locations.contains location then continue
+    locations := locations.insert location
+    directories := directories.push entry
+  return directories
+
 /-- Artifacts of the modules that only `findModuleOLean`, not Lean's own lookup, finds, for the
-importer to read in its place. Only roots that several search-path entries hold are scanned. -/
+importer to read in its place. Only roots that several search directories hold are scanned. -/
 def sharedRootArtifacts : IO (Lean.NameMap Lean.ImportArtifacts) := do
-  let entries ← Lean.searchPathRef.get
+  let entries ← searchDirectories
   let mut holders : Std.HashMap String Nat := {}
   for entry in entries do
-    unless (← entry.isDir) do continue
     let mut roots : Std.HashSet String := {}
     for item in ← entry.readDir do
       if (← item.path.isDir) then roots := roots.insert item.fileName

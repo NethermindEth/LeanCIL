@@ -1,5 +1,5 @@
 import CIL.Safety.AggregateHomeValues
-import CIL.Safety.Execution
+import CIL.Safety.StepComposition
 
 /-!
 # Stepping aggregate locals
@@ -39,8 +39,8 @@ theorem step_store_aggregate {body : CIL.Method} {pc index watermark : Nat}
     · simp only [List.getElem?_set_ne same]
   refine ⟨result, ?_, written, loaded, value, allocations,
     write_preserves_memory_below _ _ _ _ _ _ privateHome written⟩
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false, slot, stored, unchanged, Bind.bind,
+  rw [step_stloc_eq]
+  simp only [slot, stored, unchanged, Bind.bind,
     Except.bind, Pure.pure, Except.pure]
 
 /-- Loading an aggregate local pushes the bytes its home currently reads. -/
@@ -51,8 +51,8 @@ theorem step_load_aggregate {body : CIL.Method} {pc index : Nat}
     (loaded : read memory reference size 1 = .ok bytes) :
     step body (.ldloc index) pc args frame stack memory =
       .ok (.next (pc + 1) (.scalar (.aggregate bytes) :: stack) frame memory) := by
-  simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
-    Bool.false_eq_true, ite_false, slot, load_local_aggregate_of_read loaded,
+  rw [step_ldloc_eq]
+  simp only [slot, load_local_aggregate_of_read loaded,
     Bind.bind, Except.bind, Pure.pure, Except.pure]
 
 #print axioms step_store_aggregate

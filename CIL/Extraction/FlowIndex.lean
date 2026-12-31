@@ -1,6 +1,6 @@
 import CIL.Extraction.Lockstep
 import Init.Omega
-import Lean
+import Lean.Elab.SyntheticMVars
 
 /-!
 # Certificate successor lookup

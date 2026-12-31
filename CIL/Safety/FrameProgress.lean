@@ -225,24 +225,16 @@ theorem initializeParameter_succeeds (m : Memory) (activation : Nat) (kind : CIL
         Bind.bind, Except.bind, Pure.pure, Except.pure]⟩
   | scalar value =>
     obtain ⟨numeric, number, numbered⟩ := fits
-    have notSpan : ∀ width writable, kind ≠ .span width writable := by
-      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-    have notArray : ∀ element, kind ≠ .array element := by
-      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-    have notPointer : ∀ signature, kind ≠ .methodPointer signature := by
-      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-    have notTable : ∀ signature, kind ≠ .methodTable signature := by
-      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-    have notObject : kind ≠ .object := by
-      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
-    have notStruct : ∀ size spans, kind ≠ .structWithSpans size spans := by
-      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
     obtain ⟨r, home, allocated⟩ := allocateHome_succeeds m activation (localWidth kind) hm
       (localWidth_bounded kind) (localAlignment_pos kind)
     obtain ⟨final, result, stored⟩ :=
       fresh_home_storeLocal_succeeds _ _ _ _ _ _ _ allocated numbered
     refine ⟨.bytes kind r, [r.allocation], home, final, result, ?_, stored⟩
-    cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    -- A kind whose home holds no number accepts no scalar.
+    cases kind <;> first
+      | exact absurd rfl numeric
+      | (unfold makeLocal; dsimp only; rw [allocated]; rfl)
+      | (cases value <;> simp [localNumber, CIL.Value.hasUnspecified] at numbered; done)
 
 theorem makeParameterHomes_succeeds (m : Memory) (activation : Nat)
     (parameters : List (Nat × CIL.LocalKind)) (args : List Value)

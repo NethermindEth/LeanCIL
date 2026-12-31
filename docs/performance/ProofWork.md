@@ -55,14 +55,16 @@ Close impossible operand cases before inspecting the next operand. A padding pro
 the dispatcher-tail theorem as soon as the first operand is invalid. When a bind succeeds,
 extract its result so the remaining proof only covers the successful branch.
 
-In `step_observers`, unfold `observerCount` with `dsimp`. The hypotheses produced by
-`observer_ok` and `observer_thrown` already describe the result, so only the goal needs the
-observer guard simplified.
+In `step_observers`, `observer_ok` and `observer_thrown` already say that the observer check of
+the given step is false. Close the check in the goal with `observer_if_false` instead of unfolding
+`observerCount`.
 
 Use a memory instruction's dispatch equation to rewrite its step directly. In
 `instructionResult`, rewrite the outer guard and try the write correspondence first. Trying the
 read lemma on a write forces the kernel to reduce the write while matching the lemma.
 
-The `allocation_fixed_step` tactic applies `ResultRenamed.ofUnsupportedGuard` to the
-observer check shared by fixed instructions. When the operand shape determines the fallback
-branch, the tactic applies its existing proof before inspecting more of the stack.
+`CIL.Safety.OperandSteps` states each instruction whose case depends on its operands as a chain of
+small tests that ends in `Dispatch.sharedTail`. The kernel checks these equations directly. A
+theorem about both sides of a simulation relates the tests one at a time, with
+`ResultRenamed.specified` for the operand check they share. Splitting the matches of `step` instead
+visits every instruction in each such theorem.
