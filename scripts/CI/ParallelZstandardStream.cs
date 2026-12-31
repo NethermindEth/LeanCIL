@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 
 /// <summary>
 /// Compresses what is written into consecutive Zstandard frames, several at a time. A decoder reads the
@@ -18,6 +19,7 @@ internal sealed class ParallelZstandardStream : Stream
     readonly int frameBytes;
     readonly Queue<Frame> compressing = new();
     Frame filling;
+    ExceptionDispatchInfo? failure;
     bool disposed;
 
     /// <summary>Writes to <paramref name="output"/> and leaves it open.</summary>
@@ -68,6 +70,10 @@ internal sealed class ParallelZstandardStream : Stream
             return written;
         }
 
+        /// <summary>Returns once no worker uses this frame, whether or not its compression succeeded.</summary>
+        internal void Wait() =>
+            ((Task)compression!).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+
         /// <summary>Waits for the compressed frame, writes it and empties this one.</summary>
         internal void WriteTo(Stream output)
         {
@@ -79,12 +85,22 @@ internal sealed class ParallelZstandardStream : Stream
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        while (!buffer.IsEmpty)
+        failure?.Throw();
+        try
         {
-            buffer = filling.Fill(buffer);
-            if (!filling.IsFull) continue;
-            StartCompression();
-            filling = compressing.Count < workers ? new Frame(frameBytes) : WriteOldest();
+            while (!buffer.IsEmpty)
+            {
+                buffer = filling.Fill(buffer);
+                if (!filling.IsFull) continue;
+                StartCompression();
+                filling = compressing.Count < workers ? new Frame(frameBytes) : WriteOldest();
+            }
+        }
+        catch (Exception error)
+        {
+            // A worker may still use the frame being filled, so nothing more is written after this.
+            failure = ExceptionDispatchInfo.Capture(error);
+            throw;
         }
     }
 
@@ -104,14 +120,27 @@ internal sealed class ParallelZstandardStream : Stream
         return frame;
     }
 
-    /// <summary>Writes the last frame, which holds the end of the stream.</summary>
+    /// <summary>
+    /// Writes the last frame, which holds the end of the stream. After a failed write it writes nothing and
+    /// leaves that failure to be reported. No worker outlives the stream.
+    /// </summary>
     protected override void Dispose(bool disposing)
     {
         if (disposing && !disposed)
         {
             disposed = true;
-            if (!filling.IsEmpty) StartCompression();
-            while (compressing.Count > 0) WriteOldest();
+            try
+            {
+                if (failure is null)
+                {
+                    if (!filling.IsEmpty) StartCompression();
+                    while (compressing.Count > 0) WriteOldest();
+                }
+            }
+            finally
+            {
+                foreach (var frame in compressing) frame.Wait();
+            }
         }
         base.Dispose(disposing);
     }

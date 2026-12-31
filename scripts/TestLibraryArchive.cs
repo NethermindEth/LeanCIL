@@ -146,6 +146,22 @@ try
     }
     checks++;
     Console.WriteLine("PASS changed bytes in the first and last frame");
+    // Disposal follows a failed write, for example on a full disk. It must neither write again nor hide that failure.
+    foreach (var workers in new[] { 1, 3 })
+    {
+        var full = new FailingTarget();
+        var reported = "";
+        try
+        {
+            using var frames = new ParallelZstandardStream(full, workers, blockSize);
+            try { frames.Write(new byte[(workers + 1) * blockSize]); }
+            finally { frames.Write(new byte[blockSize]); }
+        }
+        catch (IOException error) { reported = error.Message; }
+        Require(reported == "write 1" && full.Writes == 1, $"{full.Writes} writes with {workers} workers: {reported}");
+    }
+    checks++;
+    Console.WriteLine("PASS a failed write is reported once and ends the archive");
     // The frames that remain are complete, so only the end of the tar can show that later ones are missing.
     var split = Frames(contents, workers: 2, blockSize);
     var cuts = Enumerable.Range(0, contents.Length / blockSize)
@@ -222,4 +238,12 @@ try
 finally
 {
     Directory.Delete(root, recursive: true);
+}
+
+/// <summary>Fails every write and counts them.</summary>
+sealed class FailingTarget : MemoryStream
+{
+    internal int Writes { get; private set; }
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new IOException("write " + ++Writes);
 }
