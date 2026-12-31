@@ -153,7 +153,7 @@ foreach (var name in new[] { "First", "Second" })
     File.WriteAllText(path, "-- placeholder\n");
     var text = Run(package, "dotnet", cli, "workspace", assembly, $"Demo.{name}::Eval(ulong)",
         "--profile", "scalar", "--proof", path, "--theorem", theorem);
-    var key = Regex.Match(text, @"import Extracted\.([A-Za-z0-9_]+)").Groups[1].Value;
+    var key = ExtractedImport.Match(text).Groups[1].Value;
     Require(key.Length > 0, "Missing workspace key: " + text);
     var id = Hash(Encoding.UTF8.GetBytes(file + "\n" + theorem))[..12];
     proofs[file] = new(name, key, theorem, Path.Combine(selections, key, "proofs", id));
@@ -326,7 +326,7 @@ static string[] CompiledModules(string directory, JsonElement[] stages)
     var transcripts = stages.Where(stage => stage.GetProperty("command").EnumerateArray()
         .Select(arg => arg.GetString()).ToArray() is ["lake", "build", ..]);
     return [.. transcripts.SelectMany(stage => File.ReadLines(Path.Combine(directory, Text(stage, "transcript"))))
-        .Select(line => Regex.Match(line, @"\bBuilt (\S+)")).Where(match => match.Success)
+        .Select(line => BuiltModule.Match(line)).Where(match => match.Success)
         .Select(match => match.Groups[1].Value)];
 }
 
@@ -348,9 +348,9 @@ void ReportAttempt(string label, int attempt, Process process, JsonElement cycle
     while (messages.TryDequeue(out var message)) feedback.Add(new(message.At - saved, message.Text));
     var progress = feedback.Where(item => item.Text.StartsWith($"Cycle {cycleNumber}: ", StringComparison.Ordinal))
         .Select(item => item.FromLatestSaveMs).ToArray();
-    var reuse = Regex.Match(string.Join('\n', feedback.Select(item => item.Text)),
-        $@"Watch cycle {cycleNumber}: prepared (\d+), reused (\d+)");
-    int? Count(int group) => reuse.Success ? int.Parse(reuse.Groups[group].Value,
+    var reuse = feedback.Select(item => WatchPreparation.Match(item.Text))
+        .FirstOrDefault(match => match.Success && match.Groups["cycle"].Value == $"{cycleNumber}");
+    int? Count(string group) => reuse is not null ? int.Parse(reuse.Groups[group].Value,
         System.Globalization.CultureInfo.InvariantCulture) : null;
     var workers = commands.Where(command => command is ["dotnet", _, "verify", _, ..]).ToArray();
     var separate = workers.Select(command => Path.GetFullPath(command[3])).ToHashSet(
@@ -366,7 +366,7 @@ void ReportAttempt(string label, int attempt, Process process, JsonElement cycle
         firstCertificateMs = completions.FirstOrDefault(), lastCertificateMs = completions.LastOrDefault(),
         watcherProcessId = process.Id, watcherPeakRssBytes,
         firstProofFeedbackMs = progress.FirstOrDefault(), lastProofFeedbackMs = progress.LastOrDefault(),
-        prepared = Count(1), reused = Count(2),
+        prepared = Count("prepared"), reused = Count("reused"),
         scratchExtractions = work.Count(item => item.Kind == "scratch"),
         proofIdentities = work.Count(item => item.Kind == "identity"),
         proofs = names.Count(name => name == "Building fresh consumer proof and dependencies"),
@@ -468,3 +468,15 @@ sealed record Snapshot(string Certificate, string Identity, string State);
 sealed record Feedback(long? FromLatestSaveMs, string Text);
 sealed record Evidence(string Proof, bool Rechecked, string Certificate, string Identity, string Assembly,
     string GeneratedSha256, int Instructions, long GeneratedBytes, long? EditorOleanBytes, double? CertificateMs);
+
+partial class Program
+{
+    [GeneratedRegex(@"import Extracted\.([A-Za-z0-9_]+)")]
+    private static partial Regex ExtractedImport { get; }
+
+    [GeneratedRegex(@"\bBuilt (\S+)")]
+    private static partial Regex BuiltModule { get; }
+
+    [GeneratedRegex(@"^Watch cycle (?<cycle>\d+): prepared (?<prepared>\d+), reused (?<reused>\d+)")]
+    private static partial Regex WatchPreparation { get; }
+}
