@@ -42,13 +42,13 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     [ThreadStatic]
     static PinnedAssemblies? active;
 
-    readonly PinnedAssemblies? previous;
+    PinnedAssemblies? previous;
     readonly Program.ExtractionBatch? batch;
     readonly Dictionary<AssemblyName, ModuleDefinition> modules = [];
     // One platform assembly per identity, so two references to one platform type resolve to one definition.
     readonly Dictionary<AssemblyName, AssemblyDefinition> platformAssemblies = [];
     readonly Dictionary<MetadataName, AssemblyDefinition> platformByName = [];
-    readonly Dictionary<MetadataName, string> platformPaths = PlatformPaths();
+    readonly IReadOnlyDictionary<MetadataName, string> platformPaths;
     readonly Dictionary<AssemblyNameReference, IdentityRow> identityRows = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<MetadataImage, Dictionary<uint, IdentityRow>> rowsByImage = [];
     sealed record Registration(AssemblyNameReference[] Names, StructuralSignatures.Primitive[] Primitives);
@@ -63,7 +63,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     readonly Dictionary<ModuleDefinition, byte[]> images = [];
     readonly Dictionary<byte[], PEReader> readers = [];
     readonly Dictionary<PEReader, MetadataImage> metadata = [];
-    readonly Dictionary<ModuleDefinition, (PEReader Reader, MetadataImage Metadata)> identityImages = [];
+    readonly Dictionary<ModuleDefinition, (PEReader Reader, MetadataImage Metadata, bool Owned)> identityImages = [];
     readonly Dictionary<AssemblyName, List<ModuleDefinition>> importsByIdentity = [];
     readonly List<(Pin Pin, string Path, ModuleDefinition Module)> references = [];
 
@@ -100,8 +100,8 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
         Program.ExtractionBatch? batch)
     {
         this.batch = batch;
+        platformPaths = batch?.PlatformPaths ?? TrustedPlatformPaths();
         Signatures = new(this);
-        previous = active;
         try
         {
             snapshot.ValidateSignatures();
@@ -135,9 +135,23 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
                 AddOriginal(module, bytes);
                 references.Add((new(identity, module.Mvid, hash), Path.GetFullPath(source.Path), module));
             }
-            active = this;
+            Activate();
         }
         catch { Dispose(); throw; }
+    }
+
+    /// <summary>Makes this the pinned set of the current extraction until <see cref="Deactivate"/>.</summary>
+    internal void Activate()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        (previous, active) = (active, this);
+    }
+
+    /// <summary>Makes the set that was current before <see cref="Activate"/> current again.</summary>
+    internal void Deactivate()
+    {
+        if (active == this) active = previous;
+        previous = null;
     }
 
     ModuleDefinition Read(byte[] bytes)
@@ -229,14 +243,19 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     internal void RegisterIdentityImage(ModuleDefinition module, byte[] bytes)
     {
         var reader = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes));
-        MetadataImage? image = null;
+        try { RegisterImage(module, reader, new MetadataImage(reader), owned: true); }
+        catch { reader.Dispose(); throw; }
+    }
+
+    // Images that a batch shares are disposed by the batch, not by the pins they are registered in.
+    void RegisterImage(ModuleDefinition module, PEReader reader, MetadataImage image, bool owned)
+    {
         bool registered = false;
         try
         {
-            image = new MetadataImage(reader);
             RegisterRows(module, image);
             registered = true;
-            identityImages.Add(module, (reader, image));
+            identityImages.Add(module, (reader, image, owned));
             var identity = IdentityOf(module.Assembly.Name);
             if (!importsByIdentity.TryGetValue(identity, out var modules)) importsByIdentity[identity] = modules = [];
             modules.Add(module);
@@ -244,8 +263,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
         catch
         {
             if (registered) UnregisterRows(module);
-            if (image is not null) rowsByImage.Remove(image);
-            reader.Dispose();
+            rowsByImage.Remove(image);
             throw;
         }
     }
@@ -261,7 +279,7 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
                 importsByIdentity.Remove(identity);
             UnregisterRows(module);
             rowsByImage.Remove(image.Metadata);
-            image.Reader.Dispose();
+            if (image.Owned) image.Reader.Dispose();
         }
     }
 
@@ -349,11 +367,9 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
         }
         if (!platformPaths.TryGetValue(requested.Name, out string? path))
             throw new InvalidDataException("No exact trusted platform assembly: " + requested.ToDisplay());
-        byte[] bytes = batch?.ReadImage(path).Bytes ?? File.ReadAllBytes(path);
-        ModuleDefinition module = Read(bytes);
+        ModuleDefinition module = batch is null ? OwnPlatform(path) : SharedPlatform(batch.ReadPlatform(path));
         try
         {
-            RegisterIdentityImage(module, bytes);
             AssemblyName loaded = IdentityOf(module.Assembly.Name);
             RequirePlatformIdentity(requested, loaded);
             if (platformAssemblies.TryGetValue(loaded, out assembly)) ReleaseModule(module);
@@ -365,6 +381,21 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
         catch { ReleaseModule(module); throw; }
     }
 
+    ModuleDefinition OwnPlatform(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        ModuleDefinition module = Read(bytes);
+        try { RegisterIdentityImage(module, bytes); }
+        catch { ReleaseModule(module); throw; }
+        return module;
+    }
+
+    ModuleDefinition SharedPlatform(Program.ExtractionBatch.PlatformImage image)
+    {
+        RegisterImage(image.Module, image.Reader, image.Metadata, owned: false);
+        return image.Module;
+    }
+
     static void RequirePlatformIdentity(AssemblyName requested, AssemblyName loaded)
     {
         if (loaded.Name != requested.Name || loaded.Culture != requested.Culture ||
@@ -372,7 +403,8 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
             throw new InvalidDataException("Trusted platform assembly identity mismatch: " + requested.ToDisplay());
     }
 
-    static Dictionary<MetadataName, string> PlatformPaths()
+    /// <summary>The runtime's trusted platform assemblies by simple name.</summary>
+    internal static IReadOnlyDictionary<MetadataName, string> TrustedPlatformPaths()
     {
         var paths = new Dictionary<MetadataName, string>();
         if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not string trusted) return paths;
@@ -452,9 +484,10 @@ internal sealed class PinnedAssemblies : IAssemblyResolver
     {
         if (disposed) return;
         disposed = true;
-        if (active == this) active = previous;
+        Deactivate();
         foreach (PEReader reader in readers.Values) reader.Dispose();
-        foreach (var image in identityImages.Values) image.Reader.Dispose();
+        foreach (var image in identityImages.Values)
+            if (image.Owned) image.Reader.Dispose();
         foreach (var (module, stream) in ownedModules)
         {
             module.Dispose();

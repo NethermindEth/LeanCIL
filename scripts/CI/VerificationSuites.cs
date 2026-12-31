@@ -41,6 +41,8 @@ internal static class VerificationSuites
             "instruction indexes and prefix target rejection"),
         new("Tests/AddressOnlyLocalScaling.cs", "Address-only local admission",
             "address-only locals admitted in time linear in the method"),
+        new("Tests/ConstantReturns.cs", "Boolean return checks",
+            "constant Boolean returns independent of earlier callers, profiles and call cycles"),
         new("Tests/ExtractionBatch.cs", "Extraction batch checks",
             "batched extraction identities, input freshness and failure isolation"),
         new("Tests/BatchVerification.cs", "Generated verification batch checks",

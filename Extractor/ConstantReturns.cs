@@ -10,7 +10,23 @@ namespace Nethermind.LeanCIL;
 internal static class ConstantReturns
 {
     // Callees being certified on this thread; one reached again is on a call cycle and stays unknown.
-    [ThreadStatic] static Dictionary<MethodDefinition, bool?>? session;
+    [ThreadStatic] static Session? session;
+
+    // Words that no call cycle or refusal decided, so every caller of the body reads the same one.
+    static readonly ConditionalWeakTable<MethodDefinition, Settled> settled = new();
+
+    sealed record Settled(FeatureProfile Profile, bool? Word);
+
+    /// <summary>A callee's word, provisional when it depends on where a call cycle was entered.</summary>
+    readonly record struct Outcome(bool? Word, bool Provisional);
+
+    sealed class Session
+    {
+        internal readonly Dictionary<MethodDefinition, Outcome> Callees = [];
+
+        /// <summary>Whether the body being certified has read a provisional word.</summary>
+        internal bool Provisional { get; set; }
+    }
 
     internal static bool? Of(MethodDefinition caller, Instruction call, Func<InstructionIndex> positions,
         FeatureProfile profile)
@@ -102,29 +118,42 @@ internal static class ConstantReturns
             callee.ReturnType.FullName != "System.Boolean" ||
             LayoutEvidence.Scope(callee.ReturnType) != TypeTests.RuntimeScope)
             return null;
+        if (settled.TryGetValue(callee, out var known) && known.Profile == profile) return known.Word;
         var outermost = session is null;
-        session ??= [];
+        session ??= new();
         try
         {
-            if (session.TryGetValue(callee, out bool? known)) return known;
-            session[callee] = null;
-            bool? result;
-            try
-            {
-                result = Word(Reachability.Certify(callee, profile));
-            }
-            catch (InvalidDataException)
-            {
-                // The callee's own validation reports the failure; a caller only loses the fold.
-                result = null;
-            }
-            session[callee] = result;
-            return result;
+            if (!session.Callees.TryGetValue(callee, out var outcome)) outcome = Certify(callee, profile, session);
+            session.Provisional |= outcome.Provisional;
+            return outcome.Word;
         }
         finally
         {
             if (outermost) session = null;
         }
+    }
+
+    static Outcome Certify(MethodDefinition callee, FeatureProfile profile, Session session)
+    {
+        var callerProvisional = session.Provisional;
+        session.Provisional = false;
+        session.Callees[callee] = new(null, Provisional: true);
+        Outcome outcome;
+        try
+        {
+            var word = Word(Reachability.Certify(callee, profile));
+            outcome = new(word, session.Provisional);
+        }
+        catch (InvalidDataException)
+        {
+            // The callee's own validation reports the failure; a caller only loses the fold. A body whose
+            // generic calls are not closed yet can be refused now and certified later.
+            outcome = new(null, Provisional: true);
+        }
+        session.Provisional = callerProvisional;
+        session.Callees[callee] = outcome;
+        if (!outcome.Provisional) settled.AddOrUpdate(callee, new(profile, outcome.Word));
+        return outcome;
     }
 
     static bool? Word(Dictionary<Instruction, FeatureConstants> states)
