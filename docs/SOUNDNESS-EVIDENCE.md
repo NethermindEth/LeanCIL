@@ -174,6 +174,14 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
 - A token operand is read from the four bytes in the body, looked up in the table, and must
   belong to a metadata table the opcode accepts. A token has one entry, and a field access names
   a static or instance field as its opcode requires.
+- For a C# `static volatile int`, [field binding](../CIL/Extraction/MetadataBinding.lean)
+  checks the same-module FieldDef, non-generic owner, name, field index and static flag.
+  Only the access mask and static flag may be set. The field signature requires one
+  `modreq(System.Runtime.CompilerServices.IsVolatile)` directly on `ELEMENT_TYPE_I4`.
+  Its top-level TypeRef must name the exact namespace and type in the bound `System.Runtime`
+  AssemblyRef. The [body decoder](../CIL/Extraction/BodyDecoding.lean) requires at least one
+  use and checks every use against the decoded bytes. Each must be an `ldsfld` or `stsfld`
+  immediately after `volatile.`. Both instructions must remain unreachable holes.
 
 Only the kernel decides `BodyDecodes`: the elaborator's `decide` is refused at once with `failed to reduce`.
 Extractions prove it per method as `method{n}_body_validated`, whose `bodyMatches` part uses `cil_body_decodes`:
@@ -447,8 +455,10 @@ What `MetadataResolution` and `MetadataBinding` check:
   `N.Value` in the empty namespace (#610).
 - A table or signature form the checker does not read is an explicit error: tables other than
   those the checker names, general arrays, `typedref`, pinned locals and vararg conventions,
-  modifiers other than `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return
-  and `modreq(IsExternalInit)` on a `void` return, module references and `AssemblyRef` rows with a public key flag.
+  module references and `AssemblyRef` rows with a public key flag. The supported modifiers are
+  `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return,
+  `modreq(IsExternalInit)` on a `void` return and `modreq(IsVolatile)` on a
+  [static integer field used only by unreachable volatile loads and stores](#method-body-decoding).
 - A public top-level or nested type can be forwarded through one pinned facade. Lean checks the
   caller's TypeRef name and scope at each level. In the facade, each nested ExportedType must name
   its enclosing export. The outer forwarder names the defining assembly through its AssemblyRef.

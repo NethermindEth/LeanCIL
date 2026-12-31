@@ -465,7 +465,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 "  Its owner has no carried definition, so no metadata row gives the field's position.");
         // A class field of a type outside the model holds an object reference like an admitted one.
         var heldType = !isStatic && ObjectTypes.Is(field.DeclaringType) && ObjectTypes.Opaque(fieldType) &&
-            fieldType is not GenericInstanceType ? ObjectType(fieldType) : Type(fieldType);
+            fieldType is not GenericInstanceType ? ObjectType(fieldType) :
+            Type(fieldType, preserveGeneric: false, declared: isStatic && field.FieldType is RequiredModifierType);
         return (Type(field.DeclaringType), index, heldType, isStatic);
     }
 
@@ -545,6 +546,13 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                     $"{List(site.Parameters.Select(parameter => Type(parameter.ParameterType)))} "+
                     $"{Bool(site.HasThis)} {Bool(site.ExplicitThis)} {(int)site.CallingConvention}";
             case FieldReference field:
+                if (field.FieldType is IModifierType && Carried(field))
+                {
+                    var module = Original(method.Module);
+                    if (!VolatileFields.ValidUse(module, Pinned.Metadata(module), original))
+                        throw new UnboundOperand(admitted, admittedInstruction)
+                            .Error($"Unsupported modified field access: {field.FullName}");
+                }
                 var (owner, index, held, isStatic) = FieldOperand(admitted, admittedInstruction, field);
                 var name = FieldName(method, instructions.Position(instruction)).ToLean();
                 return $".field ({owner}) {index} ({held}) {name} {Bool(isStatic)}";

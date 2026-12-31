@@ -962,6 +962,7 @@ File.WriteAllText(Path.Combine(unpinnedLibrary, "Lib.csproj"), """
 File.WriteAllText(Path.Combine(unpinnedLibrary, "Point.cs"), """
 namespace Unpinned;
 public struct Point { public int X; public int Y; }
+public static class Flags { public static volatile int Signal; }
 public static class Later
 {
     public static int Size(int x)
@@ -997,6 +998,13 @@ File.WriteAllText(Path.Combine(unpinnedApplication, "App.csproj"), """
 """);
 File.WriteAllText(Path.Combine(unpinnedApplication, "Reader.cs"), """
 using System.Runtime.Intrinsics.X86;
+public static class Signals
+{
+    public static volatile int Local;
+    public static int External(int x) => Avx2.IsSupported ? Unpinned.Flags.Signal : x;
+    public static int Bare(int x) => Avx2.IsSupported ? Local : x;
+}
+
 public static class Reader
 {
     public static Unpinned.Point Origin;
@@ -1050,8 +1058,14 @@ File.WriteAllText(Path.Combine(caller, "Caller.csproj"), """
       <ItemGroup><ProjectReference Include="../App/App.csproj" /></ItemGroup>
     </Project>
     """);
-File.WriteAllText(Path.Combine(caller, "Caller.cs"),
-    "public static class Caller { public static int Call(int value) => Reader.Read(value); }");
+File.WriteAllText(Path.Combine(caller, "Caller.cs"), """
+    public static class Caller
+    {
+        public static int Call(int value) => Reader.Read(value);
+        public static int External(int value) => Signals.External(value);
+        public static int Bare(int value) => Signals.Bare(value);
+    }
+    """);
 Run(["dotnet", "build", Path.Combine(caller, "Caller.csproj"), "-c", "Release"]);
 File.WriteAllText(unpinnedManifest, """{"entries":[{"signature":"Caller::Call(int)","profile":"scalar"}]}""");
 Run(["dotnet", ExtractorPath, "blockers", Path.Combine(caller, "bin/Caller.dll"), "--manifest", unpinnedManifest,
@@ -1071,6 +1085,41 @@ Require(dead.GetProperty("construct").GetString() == UnpinnedConstruct &&
 
 CheckDebugDirectory(unpinnedAssembly, "Reader::Admitted(int)", "Reader::Mapped(int)", embedded: true,
     caller: (Path.Combine(caller, "bin/Caller.dll"), unpinnedManifest));
+
+// Keep the unpinned read prefixed. The carried FieldDef retains its modifier but loses the required prefix.
+var bareRead = application.GetType("Signals").Methods.Single(method => method.Name == "Bare");
+bareRead.Body.Instructions.Single(item => item.OpCode.Code == Mono.Cecil.Cil.Code.Volatile).OpCode =
+    Mono.Cecil.Cil.OpCodes.Nop;
+var modifiedAssembly = Path.Combine(unpinnedDirectory, "Unpinned.App.dll");
+application.Write(modifiedAssembly);
+using var modified = Mono.Cecil.ModuleDefinition.ReadModule(modifiedAssembly);
+foreach (var (name, reason) in new[] { ("External", "Unsupported field access"),
+    ("Bare", "Unsupported modified field access") })
+{
+    var callee = modified.GetType("Signals").Methods.Single(method => method.Name == name);
+    var load = callee.Body.Instructions.Single(item => item.OpCode.Code == Mono.Cecil.Cil.Code.Ldsfld);
+    var field = (Mono.Cecil.FieldReference)load.Operand;
+    File.WriteAllText(unpinnedManifest, JsonSerializer.Serialize(new
+    {
+        entries = new[] { new { signature = $"Caller::{name}(int)", profile = "scalar" } }
+    }));
+    Run(["dotnet", ExtractorPath, "blockers", Path.Combine(caller, "bin/Caller.dll"), "--manifest", unpinnedManifest,
+        "--reference", modifiedAssembly, "--output", unpinnedReport]);
+    var result = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(unpinnedReport));
+    var fieldBlocker = result.GetProperty("blockers").EnumerateArray().Single();
+    var access = fieldBlocker.GetProperty("sites").EnumerateArray().Single();
+    Require(field.FieldType is Mono.Cecil.RequiredModifierType &&
+        result.GetProperty("entries")[0].GetProperty("status").GetString() == "blocked" &&
+        fieldBlocker.GetProperty("construct").GetString() == $"{reason}: {field.FullName}" &&
+        (name != "External" || access.GetProperty("message").GetString()!.Contains(UnpinnedReason)) &&
+        access.GetProperty("assemblySha256").GetString() == Sha(modifiedAssembly) &&
+        access.GetProperty("methodToken").GetInt32() == callee.MetadataToken.ToInt32() &&
+        access.GetProperty("method").GetString() == callee.FullName &&
+        access.GetProperty("ilOffset").GetInt32() == load.Offset &&
+        access.GetProperty("instruction").GetString() == load.ToString(),
+        $"Wrong blocker for a dead read of {field.FullName}: " + result);
+}
+
 // The two callees have the same short location. A site identifies the document in the callee's module.
 var libraryPath = Path.Combine(unpinnedLibrary, "bin", "Unpinned.Lib.dll");
 var library = Assembly.Load(File.ReadAllBytes(libraryPath));

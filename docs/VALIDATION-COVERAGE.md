@@ -186,6 +186,10 @@ suite on ARM64 SHA3 hosts.
   body separately with its specific error, and compares the operand table with a static list
   generated once from the opcodes of Mono.Cecil. A branchless try/finally case checks that
   exception boundaries after a five-byte instruction resolve to the correct instruction indices.
+  For a C# `static volatile int`, `Tests/Blocks.cs` checks that the prefix and the load or store
+  each retain their own opcode in unreachable code. It rejects reachable operations, bare uses,
+  field addresses, generic owners and invalid modifiers. `Tests/BodyDecoding.lean` checks both
+  use sites of one token and rejects forged flags, names, positions, scopes and signatures.
   The body literal fixture decodes one short branch followed by 64, 256 or 1,024 nops and a
   return. Kernel heartbeats per additional instruction may grow by at most 15% from the first
   interval to the second.

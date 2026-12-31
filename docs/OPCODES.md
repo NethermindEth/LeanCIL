@@ -239,9 +239,14 @@ and the instruction it modifies. Static field loads and stores take only
 `volatile.`. Each flag in a nonzero `no.` operand must apply to the next instruction
 ([ECMA-335, III.2.2, III.2.5 and III.2.6](https://ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf#page=344)).
 Branch and switch targets may enter only at the first prefix. Exception regions cannot split
-the sequence. The operand's metadata must still be supported. A `volatile.` prefix on an
-ordinary field differs from a field signature with `modreq(IsVolatile)`, which is unsupported.
-General array signatures and calls to an array's special `Address` method remain unsupported.
+the sequence. The operand's metadata must still be supported. General array signatures and
+calls to an array's special `Address` method remain unsupported.
+
+An unreachable `volatile. ldsfld` or `volatile. stsfld` can name a C# `static volatile int`
+on a non-generic type in the same module. The FieldDef must carry exactly one required
+`System.Runtime.CompilerServices.IsVolatile` modifier from `System.Runtime` 11.0.0.0 directly on
+`Int32`. Every use of that token in the body must be one of these two prefixed operations.
+Bare loads and stores, field addresses, `ldtoken` and reachable volatile operations fail.
 
 Calls to `Unsafe.InitBlock`, `InitBlockUnaligned`, `CopyBlock` and `CopyBlockUnaligned` retain
 their call instruction. The runtime model accepts two static overloads per name, one taking byte

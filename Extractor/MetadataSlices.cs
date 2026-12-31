@@ -578,7 +578,12 @@ internal sealed class MetadataSlices(PinnedAssemblies pinned)
             var handle = MetadataTokens.FieldDefinitionHandle(RowOf(token));
             var field = Reader.GetFieldDefinition(handle);
             Text(field.Name);
-            Signature(field.Signature, Form.Field);
+            if (VolatileFields.Modifier(image, field) is { } marker)
+            {
+                Blob(field.Signature);
+                Token(marker, onlyModifier: true);
+            }
+            else Signature(field.Signature, Form.Field);
             var declaring = field.GetDeclaringType();
             Declared(token, declaring);
             var owner = Reader.GetTypeDefinition(declaring);

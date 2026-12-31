@@ -4,6 +4,9 @@ namespace Examples;
 
 public static class Blocks
 {
+    public static volatile int Signal;
+    public static unsafe delegate*<in int, void> Callback;
+
     public static unsafe void FillPointer(byte* destination, byte value, uint count) =>
         Unsafe.InitBlockUnaligned(destination, value, count);
 
