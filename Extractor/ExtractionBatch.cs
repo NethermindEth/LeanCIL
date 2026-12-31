@@ -36,13 +36,13 @@ internal static partial class Program
         {
             this.preloadSymbols = preloadSymbols;
             var extractor = typeof(LeanEmitter).Assembly.Location;
-            ExtractorHash = Hash(File.ReadAllBytes(extractor));
+            ExtractorHash = global::Program.Sha(extractor);
             files.Add(extractor, ExtractorHash);
         }
 
         static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-        static string? FileHash(string path) => File.Exists(path) ? Hash(File.ReadAllBytes(path)) : null;
+        static string? FileHash(string path) => File.Exists(path) ? global::Program.Sha(path) : null;
 
         internal void Track(string path)
         {

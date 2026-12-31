@@ -440,7 +440,8 @@ internal static partial class Program
                         node.AssemblyIdentity);
             StaticIdentityRecord[] staticIdentities = LeanEmitter.StaticIdentities(methods, profile);
             imports.ValidateStatics(staticIdentities);
-            var extractorHash = batch?.ExtractorHash ?? Hash(File.ReadAllBytes(typeof(LeanEmitter).Assembly.Location));
+            var extractorHash = batch?.ExtractorHash ??
+                global::Program.Sha(typeof(LeanEmitter).Assembly.Location);
             if (recorded is { } prior && !refresh)
             {
                 stage = "extraction integrity";

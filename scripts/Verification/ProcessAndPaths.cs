@@ -381,7 +381,10 @@ partial class Program : IDisposable
         Directory.Delete(directory, recursive: true);
     }
 
-    static string Sha(string path)
+    /// <summary>
+    /// The lowercase hexadecimal SHA-256 of a file's current bytes, without holding them all in memory.
+    /// </summary>
+    internal static string Sha(string path)
     {
         const int bufferSize = 64 * 1024;
         using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
