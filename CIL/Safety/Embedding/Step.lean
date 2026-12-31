@@ -526,7 +526,7 @@ private theorem branchTo {frame : Frame} {memory : Memory} {first second first' 
 
 -- Both steps read one operand stack, so each operand test selects the same case in both.
 
-private theorem comparedValues 
+private theorem comparedValues
     {types : Extraction.TypeExpr → Extraction.TypeExpr → ExecutionResult Bool}
     {objects : ManagedReference → ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
@@ -537,7 +537,7 @@ private theorem comparedValues
   split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
 #print axioms RelabeledOutcome.comparedValues
 
-private theorem comparedObjects 
+private theorem comparedObjects
     {objects : ManagedReference → ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
@@ -547,7 +547,7 @@ private theorem comparedObjects
   split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
 #print axioms RelabeledOutcome.comparedObjects
 
-private theorem comparedReferences 
+private theorem comparedReferences
     {references : ManagedReference → ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
@@ -567,7 +567,7 @@ private theorem testedObject {α : Type} {objects : ManagedReference → Executi
   split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
 #print axioms RelabeledOutcome.testedObject
 
-private theorem testedReference 
+private theorem testedReference
     {references : ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
@@ -608,7 +608,7 @@ private theorem referenceSubtraction {offset renamedOffset : ExecutionResult Fra
   split <;> first | exact tails | exact offsets | exact differences _ _ _
 #print axioms RelabeledOutcome.referenceSubtraction
 
-private theorem tableOffset 
+private theorem tableOffset
     {advance renamedAdvance :
       CIL.Value → CIL.MethodTable → List Value → ExecutionResult FrameAction}
     (advances : ∀ offset table rest,
@@ -620,7 +620,7 @@ private theorem tableOffset
   split <;> first | exact tails | exact advances _ _ _
 #print axioms RelabeledOutcome.tableOffset
 
-private theorem arithmeticPair 
+private theorem arithmeticPair
     {operate : CIL.Value → CIL.Value → Except CIL.ArithmeticFault CIL.Value}
     {push renamedPush :
       Except CIL.ArithmeticFault CIL.Value → List Value → ExecutionResult FrameAction}
@@ -632,7 +632,7 @@ private theorem arithmeticPair
   split <;> first | exact tails | exact pushes _ _
 #print axioms RelabeledOutcome.arithmeticPair
 
-private theorem convertedNumber 
+private theorem convertedNumber
     {convert : CIL.Value → Except CIL.ArithmeticFault CIL.Value}
     {push renamedPush :
       Except CIL.ArithmeticFault CIL.Value → List Value → ExecutionResult FrameAction}
@@ -644,7 +644,7 @@ private theorem convertedNumber
   split <;> first | exact tails | exact pushes _ _
 #print axioms RelabeledOutcome.convertedNumber
 
-private theorem topOperand 
+private theorem topOperand
     {use renamedUse : Value → List Value → ExecutionResult FrameAction}
     (uses : ∀ value rest, RelabeledOutcome r (use value rest) (renamedUse value rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
@@ -654,7 +654,7 @@ private theorem topOperand
   split <;> first | exact tails | exact uses _ _
 #print axioms RelabeledOutcome.topOperand
 
-private theorem topNumber 
+private theorem topNumber
     {use renamedUse : CIL.Value → List Value → ExecutionResult FrameAction}
     (uses : ∀ value rest, RelabeledOutcome r (use value rest) (renamedUse value rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :

@@ -73,7 +73,7 @@ private theorem observer_ok {observed : Bool} {result : ExecutionResult FrameAct
 
 /-- What the action of a successful step says about the instruction that took it: where the frame
     resumes, which method the step enters, that only `ret` returns and that only `endfinally`
-    raises. A step that reads exception clauses may resume at any pc they name. -/
+    raises. It does not bound where an instruction that reads exception clauses resumes. -/
 def StepOrigin (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) : FrameAction → Prop
   | .next target .. =>
     op.readsClauses = true ∨ (op.continues = true ∧ target = pc + 1) ∨ target ∈ op.targets
