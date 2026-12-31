@@ -14,6 +14,7 @@
 #:include ConsumerSourceResolution.cs
 #:include ConsumerImportDirectories.cs
 #:include ConsumerSupportUnion.cs
+#:include ConsumerStatementDisplay.cs
 #:include ConsumerCertificateReuse.cs
 #:include ConsumerComponents.cs
 #:include ConsumerFingerprintReuse.cs
@@ -32,6 +33,7 @@ var checks = new Dictionary<string, Action<string[]>>(StringComparer.Ordinal)
     ["import-directories"] = CheckConsumerImportDirectories,
     ["support-union"] = CheckConsumerSupportUnion,
     ["certificate-reuse"] = CheckConsumerCertificateReuse,
+    ["statement-display"] = CheckConsumerStatementDisplay,
     ["components"] = CheckConsumerComponents,
     ["compile-check"] = options => CheckConsumerComponents(["--compile-check", .. options]),
     ["fingerprints"] = CheckConsumerFingerprintReuse,

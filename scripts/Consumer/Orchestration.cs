@@ -1315,6 +1315,24 @@ partial class Program
             extractionAudit += certificateText;
             proceeding = Pending(proceeding);
             if (proceeding.Length == 0) return;
+            void RequireUnchangedSession(string during)
+            {
+                RequireGeneratedArtifacts();
+                if (prepared.SourcesChanged)
+                    throw new InvalidOperationException("Sources changed during " + during);
+                if (checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()))
+                    throw new InvalidOperationException("Compiled artifacts changed during " + during);
+            }
+            // Repeats the final comparison after code that could change what it covers. False when no request is left.
+            bool RemainsUnchanged(string during)
+            {
+                RequireDeepStable();
+                Recheck(proceeding);
+                proceeding = Pending(proceeding);
+                if (proceeding.Length == 0) return false;
+                RequireUnchangedSession(during);
+                return true;
+            }
             Recheck(proceeding);
             proceeding = Pending(proceeding);
             if (proceeding.Length == 0) return;
@@ -1330,20 +1348,8 @@ partial class Program
             foreach (int i in proceeding)
                 if (fullImportAudit is not null)
                     fullResults.Add(i, fullImportAudit(outputs[i], session, requestModules[i], leanPath));
-            if (contractExportAudit || fullResults.Count > 0)
-            {
-                // Only callbacks can run further verification code after the first recheck.
-                RequireDeepStable();
-                Recheck(proceeding);
-                proceeding = Pending(proceeding);
-                if (proceeding.Length == 0) return;
-                RequireGeneratedArtifacts();
-                string auditKind = contractExportAudit ? "contract export audit" : "full import audit";
-                if (prepared.SourcesChanged)
-                    throw new InvalidOperationException("Sources changed during " + auditKind);
-                if (checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()))
-                    throw new InvalidOperationException("Compiled artifacts changed during " + auditKind);
-            }
+            if ((contractExportAudit || fullResults.Count > 0) &&
+                !RemainsUnchanged(contractExportAudit ? "contract export audit" : "full import audit")) return;
             // Publish only after the complete declaration replay, exact theorem
             // audit, extraction recheck and source-stability checks succeeded.
             void PublishSupport()
@@ -1411,15 +1417,7 @@ partial class Program
                 finally { if (collected is not null && Directory.Exists(collected)) Directory.Delete(collected, true); }
             }
             if (deep is null) PublishSupport();
-            // Read from the audited proof module after every check above; the receipt caches it with the result.
-            void ShowConsumerProof(int i, string receipt)
-            {
-                File.WriteAllText(Path.Combine(receipt, ProofMessagesFile),
-                    JsonSerializer.Serialize(outcomes[i].Messages));
-                if (viewsStatement)
-                    outcomes[i].Statement = ViewStatement(receipt, ProofModule(i) + ".olean", leanPath,
-                        File.ReadAllText(Path.Combine(session, requestModules[i] + ".lean")), requests[i].Theorem);
-            }
+            Dictionary<int, Report> reports = new();
             foreach (var i in proceeding)
             {
                 var extraction = extractions[i].Root;
@@ -1448,10 +1446,38 @@ partial class Program
                     statementIdentity: requests[i].Statement is null ? null : Identity(audits[i].Proof),
                     refutation: audits[i].Refutation, assumedContracts: AssumedContractsOrNull(extraction),
                     localContractDigests: baseUnchanged ? LocalContractDigests(extractions[i], checkedClosures) : null);
-                var receipt = Path.Combine(session, "certified-result-" + i);
+                reports.Add(i, report);
+            }
+            // The display runs initializers of the proof's imports, so it comes after everything the reports state.
+            Dictionary<int, StatementView?> views = new();
+            if (viewsStatement)
+            {
+                foreach (var i in proceeding)
+                {
+                    // An earlier request's display must not change what this one prints.
+                    if (i != proceeding[0]) RequireUnchangedSession("statement display");
+                    try
+                    {
+                        views[i] = ViewStatement(ProofModule(i) + ".olean", leanPath,
+                            File.ReadAllText(Path.Combine(session, requestModules[i] + ".lean")), requests[i].Theorem);
+                    }
+                    catch (Exception error) { Fail([i], error); }
+                }
+                proceeding = Pending(proceeding);
+                // A deep request repeats the comparison below, before it publishes anything.
+                if (deep is null && !RemainsUnchanged("statement display")) return;
+            }
+            foreach (var i in proceeding)
+            {
+                var report = reports[i];
+                // Created and written only now, so the receipt holds nothing that code run for the proof wrote.
+                var receipt = Path.Combine(session, "receipt-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(receipt);
                 File.WriteAllText(Path.Combine(receipt, "report.json"), JsonSerializer.Serialize(report, Json));
-                ShowConsumerProof(i, receipt);
+                File.WriteAllText(Path.Combine(receipt, ProofMessagesFile),
+                    JsonSerializer.Serialize(outcomes[i].Messages));
+                if (views.GetValueOrDefault(i) is { } view)
+                    File.WriteAllText(Path.Combine(receipt, StatementViewFile), JsonSerializer.Serialize(view));
                 if (deep is not null)
                 {
                     Recheck([i]);
@@ -1473,6 +1499,7 @@ partial class Program
                 if (last[locations[i]] == i)
                     File.WriteAllText(Path.Combine(outputs[i], "verified.json"),
                         JsonSerializer.Serialize(report, Json) + "\n");
+                outcomes[i].Statement = views.GetValueOrDefault(i);
                 outcomes[i].Report = report;
                 CompleteTiming(i);
             }

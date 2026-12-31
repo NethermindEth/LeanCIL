@@ -149,6 +149,14 @@ replay follows the pinned Lean checker, including private parts, and uses separa
 environments. The driver binds compiled inputs, replayed files and audited files with identity and
 stability checks. Certified modules can be exempt only under their authenticated closure policy.
 
+The statement display of `verify` runs in a Lean process that imports the proof's modules and so
+executes their initializers. No check reads its output. Inputs, sources and compiled artifacts are
+compared after it, so a change it left is rejected. The report and the cached results are written
+only then, from values and files that this comparison covers. The display runs beside kernel replay
+and the audit only when no compiled module exists beyond the certified library and what the checked
+extraction generates. With support modules, contract interfaces or `ExtractedSymbols`, and always
+with `--proof-root`, it runs after the audit.
+
 Hashes do not contain a malicious build that leaves a process running or replaces tools between
 checks. Untrusted source needs a disposable container/account, restricted writable state and
 process-tree termination before verification continues. Nothing that build could modify may be

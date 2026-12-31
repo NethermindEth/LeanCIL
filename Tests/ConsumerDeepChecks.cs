@@ -447,10 +447,11 @@ try
     File.WriteAllText(viewModule, $$"""
         import Lean
         initialize do
-          let current <- IO.currentDir
-          if current.toString.endsWith "certified-result-0" then
-            IO.FS.writeFile (current / "../.deep-checks/BindingAudit/Unexpected.lean") "-- changed\n"
-            IO.FS.writeFile {{JsonSerializer.Serialize(viewMarker.Replace('\\', '/'))}} "mutated"
+          if <- System.FilePath.pathExists "LeanCILStatement.lean" then
+            for modules in System.SearchPath.parse ((<- IO.getEnv "LEAN_PATH").getD "") do
+              if modules.fileName == some ".deep-checks" then
+                IO.FS.writeFile (modules / "BindingAudit" / "Unexpected.lean") "-- changed\n"
+                IO.FS.writeFile {{JsonSerializer.Serialize(viewMarker.Replace('\\', '/'))}} "mutated"
         """);
     File.AppendAllText(configuration, "\n[[lean_lib]]\nname = \"ViewEffects\"\n");
     File.WriteAllText(proof, "import ViewEffects\n" + originalProof);
