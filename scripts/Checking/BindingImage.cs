@@ -125,14 +125,15 @@ static class BindingImage
         message[file.Length] = 0x80;
         BinaryPrimitives.WriteUInt64BigEndian(message.AsSpan(message.Length - 8), (ulong)file.Length * 8);
         var states = new uint[pages + 1][];
-        var state = InitialState;
-        states[0] = state;
+        var schedule = new uint[64];
+        uint[] state = [.. InitialState];
+        states[0] = InitialState;
         for (var page = 0; page < pages; page++)
         {
             var end = page + 1 < pages ? (page + 1) * PageBytes : message.Length;
             for (var offset = page * PageBytes; offset < end; offset += ChunkBytes)
-                state = Compress(state, message.AsSpan(offset, ChunkBytes));
-            states[page + 1] = state;
+                Compress(state, schedule, message.AsSpan(offset, ChunkBytes));
+            states[page + 1] = [.. state];
         }
         var final = new byte[32];
         for (var index = 0; index < 8; index++)
@@ -144,9 +145,9 @@ static class BindingImage
 
     static uint Rotate(uint word, int amount) => BitOperations.RotateRight(word, amount);
 
-    static uint[] Compress(uint[] state, ReadOnlySpan<byte> block)
+    /// <summary>Advances the state by one block. Every word of the schedule is overwritten before it is read.</summary>
+    static void Compress(uint[] state, uint[] schedule, ReadOnlySpan<byte> block)
     {
-        Span<uint> schedule = stackalloc uint[64];
         for (var index = 0; index < 16; index++)
             schedule[index] = BinaryPrimitives.ReadUInt32BigEndian(block[(4 * index)..]);
         for (var index = 16; index < 64; index++)
@@ -167,8 +168,14 @@ static class BindingImage
             var second = upperA + ((a & b) ^ (a & c) ^ (b & c));
             (h, g, f, e, d, c, b, a) = (g, f, e, d + first, c, b, a, first + second);
         }
-        uint[] sum = [a, b, c, d, e, f, g, h];
-        return [.. sum.Select((word, index) => state[index] + word)];
+        state[0] += a;
+        state[1] += b;
+        state[2] += c;
+        state[3] += d;
+        state[4] += e;
+        state[5] += f;
+        state[6] += g;
+        state[7] += h;
     }
 }
 
