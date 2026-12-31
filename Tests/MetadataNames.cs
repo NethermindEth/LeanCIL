@@ -208,8 +208,20 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
     ("OffsetName", module =>
     {
         // The second field, at offset 8, needs guillemets, and the first has the name its facts would get.
-        RenameFields(module, ("Account::Limit", "größe"), ("Account::Balance", "Field8"));
+        RenameFields(module, ("Account::Limit", "größe"), ("Account::Balance", "Field8_"));
         return Method(module, "Account", "get_Headroom");
+    }),
+    ("AccessedName", module =>
+    {
+        // Each field also has a theorem, named for the field with `_accessed` added.
+        RenameFields(module, ("Account::Limit", "Balance_accessed"));
+        return Method(module, "Account", "get_Headroom");
+    }),
+    ("PrimedMemory", module =>
+    {
+        // The outline replaces the memory `initial`, which this name ends in.
+        RenameFields(module, ("Account::Balance", "a'initial"));
+        return Method(module, "Objects", "BumpBoth");
     }),
     ("OffsetNameStart", module =>
     {
@@ -245,17 +257,17 @@ if (refused.Length == 0)
 // The generator rewrites these words and breaks lines at these spaces and commas, except inside a name. The outline
 // must say what it says of the field's own name.
 const string Words = " initial, stored1--(b,c)";
-var worded = new (string Owner, string Method, string Field, int Offset, string Words)[]
+var worded = new (string Owner, string Method, string Field, int Offset, string Words, string? Memory)[]
 {
-    ("SampleArrays", "ReadAfterEcho", "Account::Limit", 8, Words),
-    ("Objects", "BumpBoth", "Account::Balance", 0, Words),
-    ("WordReader", "ReadSaved", "WordReader::Position", 0, " stored1"),
-    ("Gauge", "Recorded", "Gauge::Level", 0, Words + " and several more words"),
-    ("Gauge", "Recorded", "Gauge::Level", 0, " sorry -- not outlined: b")
+    ("SampleArrays", "ReadAfterEcho", "Account::Limit", 8, Words, "initial"),
+    ("Objects", "BumpBoth", "Account::Balance", 0, Words, "initial"),
+    ("WordReader", "ReadSaved", "WordReader::Position", 0, " stored1", "stored1"),
+    ("Gauge", "Recorded", "Gauge::Level", 0, Words + " and several more words", null),
+    ("Gauge", "Recorded", "Gauge::Level", 0, " sorry -- not outlined: b", null)
 };
 var changed = worded.AsParallel().AsOrdered().Select((item, index) =>
 {
-    var (owner, method, field, offset, words) = item;
+    var (owner, method, field, offset, words, memory) = item;
     var name = field[(field.IndexOf("::", StringComparison.Ordinal) + 2)..];
     var plain = Generate($"Plain{index}", module => Method(module, owner, method));
     var spelled = Generate($"Words{index}", module =>
@@ -264,6 +276,13 @@ var changed = worded.AsParallel().AsOrdered().Select((item, index) =>
         return Method(module, owner, method);
     });
     if ((plain.Failure ?? spelled.Failure) is { } failure) return failure;
+    // A field can also have exactly the name of a memory in the outline.
+    if (memory is not null && Generate($"Memory{index}", module =>
+        {
+            RenameFields(module, (field, memory));
+            return Method(module, owner, method);
+        }) is var shared && (shared.Failure is not null || shared.Holes != plain.Holes))
+        return shared.Failure ?? $"{owner}.{method} reads the field `{memory}` as a memory:\n{shared.Outline}";
     // The field's facts are named by its offset, because its own name cannot be part of an identifier.
     var restored = spelled.Outline.Replace($"«{name}{words}»", name).Replace($"Field{offset}_", name);
     return Code(restored) == Code(plain.Outline) && spelled.Holes == plain.Holes ? null
