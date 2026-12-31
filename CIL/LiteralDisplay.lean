@@ -1,4 +1,4 @@
-import Lean
+import Lean.PrettyPrinter.Delaborator
 
 /-!
 # Literal display

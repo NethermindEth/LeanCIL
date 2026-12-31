@@ -1,4 +1,5 @@
 import Extracted
+import Std.Tactic.BVDecide
 
 open CIL
 namespace ExampleProof

@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Command
+import Lean.Meta.Eval
 import CIL.Extraction.DecodedMethod
 import CIL.Extraction.ManagedPackage
 import CIL.Interface.Closure

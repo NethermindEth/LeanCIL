@@ -1,4 +1,4 @@
-import Lean
+import Lean.Elab.Command
 import CIL.Instructions
 import CIL.SymbolicExecution
 import CIL.Extraction.LinkIndex

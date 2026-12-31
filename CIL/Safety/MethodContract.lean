@@ -1,3 +1,4 @@
+import Lean.Meta.Tactic.Rewrite
 import CIL.Verification
 import CIL.Safety.SymbolicExecution
 import CIL.Safety.Obligations

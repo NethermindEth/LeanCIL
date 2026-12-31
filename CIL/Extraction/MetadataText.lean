@@ -1,4 +1,4 @@
-import Lean
+import Lean.Elab.Term
 
 /-!
 # UTF-8 metadata literals

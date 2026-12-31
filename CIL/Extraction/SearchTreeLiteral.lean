@@ -1,4 +1,4 @@
-import Lean
+import Lean.Meta.AppBuilder
 import CIL.Extraction.SearchTree
 
 /-!

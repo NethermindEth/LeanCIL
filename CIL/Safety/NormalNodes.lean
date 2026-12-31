@@ -1,4 +1,4 @@
-import Lean
+import Lean.Elab.Tactic.Simp
 
 /-!
 # Normal-form record for stepping runs

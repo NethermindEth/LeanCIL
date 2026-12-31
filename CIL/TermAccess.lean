@@ -1,4 +1,4 @@
-import Lean
+import Lean.Meta.Tactic.Assert
 
 /-!
 # Total access to terms and arrays in tactic code

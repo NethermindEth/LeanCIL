@@ -1,4 +1,4 @@
-import Lean
+import Lean.Elab.Tactic.ElabTerm
 
 /-!
 # Obligation tags

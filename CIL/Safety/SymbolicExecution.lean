@@ -1,3 +1,5 @@
+import Lean.Elab.Tactic.Conv.Basic
+import Lean.Elab.Tactic.RCases
 import CIL.SymbolicExecution
 import CIL.StepEquations
 import CIL.Safety.Equations

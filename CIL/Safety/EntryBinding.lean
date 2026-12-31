@@ -9,7 +9,7 @@ import CIL.Safety.FrameSetupLemmas
 import CIL.Safety.StructHomes
 import CIL.MethodIdentity
 import CIL.TermAccess
-import Lean
+import Lean.Elab.Command
 
 /-!
 # Checked frame-entry binding

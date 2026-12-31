@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Term
+import Lean.Meta.Eval
 
 /-!
 # Debug names

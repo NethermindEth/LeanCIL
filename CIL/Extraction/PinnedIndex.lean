@@ -1,5 +1,6 @@
 import CIL.Extraction.MetadataResolution
-import Lean
+import Lean.Elab.Term
+import Lean.Meta.Eval
 
 /-! Materialized package pin indexes whose complete identity binding the kernel checks. -/
 

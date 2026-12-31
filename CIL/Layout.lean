@@ -1,5 +1,3 @@
-import Std
-
 /-!
 # Aggregate layouts
 

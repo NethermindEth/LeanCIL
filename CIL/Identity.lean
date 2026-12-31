@@ -1,3 +1,4 @@
+import Lean.Elab.Term
 import CIL.LiteralDisplay
 
 /-!

@@ -1,4 +1,5 @@
-import Lean
+import Lean.Meta.Basic
+import Lean.Data.Json
 import CIL.Safety.Obligations
 
 /-!

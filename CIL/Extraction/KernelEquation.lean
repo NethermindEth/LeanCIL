@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Tactic.ElabTerm
+import Lean.Elab.Command
 
 /-!
 # Equating names read from bytes with the names an extraction states
