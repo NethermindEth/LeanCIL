@@ -792,7 +792,8 @@ internal static partial class ProofOutline
         lean.Doc($"`{stub.Method.Name}`, method {program} of the extraction, as `{caller}` calls it: replace the " +
             "`sorry` of `pre` with what the caller must guarantee, or `True`, and the `sorry` of `post` with what " +
             "the caller learns of `result`. The helper reserves its activation identity and leaves caller storage unchanged.");
-        lean.Line($"def {stub.Name}Contract : MethodContract {inputType} {WordType(stub.Result)} where");
+        lean.Wrapped($"def {stub.Name}Contract : MethodContract", [.. Spaced(inputType), WordType(stub.Result)],
+            "where");
         lean.Line($"  args := fun {pattern} => [{arguments}]");
         lean.Line($"  results result := [.scalar ({ScalarConstructor(stub.Result)} result)]");
         lean.Line($"  pre := fun {pattern} memory => sorry");
@@ -1014,32 +1015,41 @@ internal static partial class ProofOutline
                 foreach (var part in line.Split('\n')) Line(part);
                 return;
             }
+            var open = 0;
             while (line.Length > Limit)
             {
-                var cut = BreakPoint(line);
+                (var cut, open, var nested) = BreakPoint(line, open);
                 if (cut < 0) throw new InvalidOperationException("Generated line exceeds 100 characters: " + line);
                 text.Append(line[..(cut + 1)].TrimEnd()).Append('\n');
-                var indent = line.Length - line.TrimStart().Length;
-                line = new string(' ', indent + 4) + line[(cut + 1)..].TrimStart();
+                // The next line keeps the indent when it goes on inside the same bracket.
+                var indent = line.Length - line.TrimStart().Length + (nested ? 4 : 0);
+                line = new string(' ', indent) + line[(cut + 1)..].TrimStart();
             }
             text.Append(line.TrimEnd()).Append('\n');
         }
 
-        static int BreakPoint(string line)
+        /// <summary>The last comma of `line` that fits and stands inside brackets of the line itself, or else inside
+        /// the `open` brackets of the lines before it; -1 without one. With it come the brackets open there and which
+        /// of the two it is.</summary>
+        static (int Cut, int Open, bool Nested) BreakPoint(string line, int open)
         {
             var depth = 0;
-            var best = -1;
-            var quoted = false;
+            var best = (Cut: -1, Open: open, Nested: false);
+            var (text, quoted) = (false, false);
             for (var index = 0; index < Limit && index < line.Length; index++)
             {
-                // A break between guillemets would change the name they quote.
-                if (line[index] is '«' or '»') quoted = line[index] == '«';
+                // A break inside a string or between guillemets would change what they quote.
+                if (text && line[index] == '\\') index++;
+                else if (!quoted && line[index] == '"') text = !text;
+                else if (text) continue;
+                else if (line[index] is '«' or '»') quoted = line[index] == '«';
                 else if (quoted) continue;
                 else if (line[index] is '(' or '[' or '⟨') depth++;
                 else if (line[index] is ')' or ']' or '⟩') depth--;
                 // Nothing after a comment's start can continue on the next line.
                 else if (line[index] == '-' && index > 0 && line[index - 1] == '-') break;
-                else if (line[index] == ',' && depth > 0) best = index;
+                else if (line[index] == ',' && (depth > 0 || !best.Nested && open + depth > 0))
+                    best = (index, open + depth, depth > 0);
             }
             return best;
         }

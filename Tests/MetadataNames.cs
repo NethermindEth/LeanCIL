@@ -197,11 +197,27 @@ static MethodDefinition RenameToKeywords(ModuleDefinition module, string owner, 
     return Method(module, owner, methods[0]);
 }
 
+// Gives a static helper of one word 12 parameters, and its call in the entry the first argument for the others.
+static MethodDefinition Widen(ModuleDefinition module, string owner, string name, string helper)
+{
+    var (entry, callee) = (Method(module, owner, name), Method(module, owner, helper));
+    var call = entry.Body.Instructions.Single(instruction => instruction.Operand == callee);
+    for (var index = 1; index < 12; index++)
+    {
+        callee.Parameters.Add(new($"extra{index}", ParameterAttributes.None, callee.Parameters[0].ParameterType));
+        entry.Body.GetILProcessor().InsertBefore(call, Instruction.Create(OpCodes.Ldarg_0));
+    }
+    return entry;
+}
+
 // C# allows these names. An outline that reads one as a keyword, or gives two fields one fact, does not elaborate.
 var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[]
 {
     // The return type `void modreq(IsExternalInit)` holds a parenthesis before the one of the parameters.
     ("InitAccessor", module => Method(module, "InitCounter", "set_Value")),
+    // The helper's signature, contract and arguments each need more than two lines.
+    ("ManyArguments", module => Widen(module, "Gauge", "Twice", "Doubled")),
+    ("ManyLoopArguments", module => Widen(module, "Loops", "CountCalls", "Decrement")),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
     ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
         ["Node::Value", "Node::Next"])),

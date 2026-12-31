@@ -20,7 +20,12 @@ internal static partial class ProofOutline
         if (cut < 0) return literal;
         // Lean consumes whitespace after the gap, so spaces in the signature precede it.
         while (literal[cut + 1] == ' ') cut++;
-        return literal.Insert(cut + 1, "\\\n    ");
+        const string Gap = "\\\n    ";
+        var (lines, rest) = (literal[..(cut + 1)], literal[(cut + 1)..]);
+        while (rest.Length > Writer.Limit - 4 &&
+            Break(rest, Writer.Limit - 5, ',', quoted: true).Length is > 0 and var length)
+            (lines, rest) = (lines + Gap + rest[..length], rest[length..]);
+        return lines + Gap + rest;
     }
 
     /// <summary>The source method and its loop and branch targets.</summary>
@@ -464,7 +469,7 @@ internal static partial class ProofOutline
                 lean.Doc($"`{callee.Name}` at its calls from the loop: replace `pre` and `post`, and widen",
                     "`footprint` if it changes more of the caller's memory.");
             }
-            lean.Line($"def {name}Contract : MethodContract {inputType} {outputType} where");
+            lean.Wrapped($"def {name}Contract : MethodContract", [.. Spaced(inputType), outputType], "where");
             var arguments = string.Join(", ", inputs.Select((input, position) =>
                 input.Reference ? $".reference (.address {Input(position)})"
                 : input.Span ? $".bufferSpan {Input(position)}"

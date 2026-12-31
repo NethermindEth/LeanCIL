@@ -1355,7 +1355,7 @@ internal static partial class ProofOutline
         if (!callee.Open)
             lean.Doc($"`{spec.Method.Name}` as the outline reads its body: it needs the facts of `pre`, writes " +
                 "only `footprint` and leaves `post`.");
-        lean.Line($"def {callee.Name}Contract : MethodContract {inputType} {outputType} where");
+        lean.Wrapped($"def {callee.Name}Contract : MethodContract", [.. Spaced(inputType), outputType], "where");
         lean.Line($"  args := fun {Pattern(arguments)} => {arguments}");
         lean.Line(spec.Result is { } result ? $"  results result := [{result.Encode("result")}]" : "  results _ := []");
         // A term that fits on its own continuation line stays whole; a longer one breaks at its spaces.
