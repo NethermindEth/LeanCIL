@@ -70,7 +70,10 @@ internal static partial class ClassViews
                 {
                     var wanted = FieldName(group.Key);
                     var name = wanted;
-                    for (var suffix = 1; !used.Add(IdentityText.Identifier(name)); suffix++) name = wanted + suffix;
+                    // A field's descriptor and its `_accessed` theorem share the namespace with those of the others.
+                    string[] Declared() => [IdentityText.Identifier(name), IdentityText.Identifier(name + "_accessed")];
+                    for (var suffix = 1; used.Overlaps(Declared()); suffix++) name = wanted + suffix;
+                    used.UnionWith(Declared());
                     var operation = group.First().Operation;
                     int[] Methods(bool store) => [.. group.Where(access => access.Operation.Store == store)
                         .Select(access => access.Method).Distinct().Order()];

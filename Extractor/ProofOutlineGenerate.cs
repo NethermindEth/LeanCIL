@@ -1083,6 +1083,8 @@ internal static partial class ProofOutline
                 while (current.Length + remaining.Length > Limit)
                 {
                     var count = Limit - current.Length;
+                    // UTF-8 cannot hold half of a surrogate pair.
+                    if (char.IsHighSurrogate(remaining[count - 1])) count--;
                     Line(string.Concat(current, remaining[..count]));
                     current = rest;
                     remaining = remaining[count..];

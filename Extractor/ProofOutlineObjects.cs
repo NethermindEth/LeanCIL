@@ -1200,10 +1200,10 @@ internal static partial class ProofOutline
     [GeneratedRegex("«[^»]*»")]
     private static partial Regex QuotedName { get; }
 
-    [GeneratedRegex(Unquoted + @"\bstored\d+\b")]
+    [GeneratedRegex(Unquoted + @"(?<![.\w])stored\d+\b")]
     private static partial Regex StoredMemory { get; }
 
-    [GeneratedRegex(Unquoted + @"\binitial\b")]
+    [GeneratedRegex(Unquoted + @"(?<![.\w])initial\b")]
     private static partial Regex InitialMemory { get; }
 
     /// <summary>A contract read from a callee's body. An open contract may test named words and

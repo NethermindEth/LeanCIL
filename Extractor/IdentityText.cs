@@ -227,7 +227,7 @@ internal static partial class IdentityText
         variable where while with with_annotate_term with_weak_namespace without_expected_type
         """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
 
-    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_']*\z")]
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
     private static partial Regex PlainIdentifier { get; }
 
     /// <summary>A Lean list whose strings preserve the scalar values in enumeration order.</summary>
