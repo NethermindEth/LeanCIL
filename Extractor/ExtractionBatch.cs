@@ -1,5 +1,8 @@
+using System.Collections.Immutable;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Mono.Cecil;
 
 namespace Nethermind.LeanCIL;
 
@@ -9,9 +12,9 @@ internal static partial class Program
         string[]? InitializedTypes, string[]? TypeArguments = null, string[]? Imports = null,
         string[]? References = null);
 
-    // Only immutable assembly and PDB bytes cross requests. Validation rewrites Cecil instruction operands,
-    // and symbols attach readers to modules, so every request owns fresh modules and symbol readers.
-    internal sealed class ExtractionBatch
+    // Assembly and PDB bytes and platform modules cross requests. Validation rewrites the operands of pinned
+    // modules only, and symbols attach readers to them, so every request owns fresh pinned modules.
+    internal sealed class ExtractionBatch : IDisposable
     {
         internal sealed record AssemblySnapshot(byte[] Bytes, string Hash)
         {
@@ -24,6 +27,34 @@ internal static partial class Program
                 signaturesValidated = true;
             }
         }
+
+        /// <summary>A trusted platform assembly, whose method bodies no extraction rewrites.</summary>
+        internal sealed record PlatformImage(ModuleDefinition Module, MemoryStream Stream, PEReader Reader,
+            MetadataImage Metadata) : IDisposable
+        {
+            public void Dispose()
+            {
+                Module.Dispose();
+                Stream.Dispose();
+                Reader.Dispose();
+            }
+        }
+
+        // A shared module outlives the pins that first read it, so its references resolve in the active ones.
+        sealed class ActivePins : IAssemblyResolver
+        {
+            static PinnedAssemblies Pins => PinnedAssemblies.Active ??
+                throw new InvalidOperationException("A platform reference resolves only during an extraction.");
+
+            public AssemblyDefinition Resolve(AssemblyNameReference name) => Pins.Resolve(name);
+
+            public AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters) =>
+                Pins.Resolve(name, parameters);
+
+            public void Dispose() { }
+        }
+
+        readonly Dictionary<string, PlatformImage> platforms = new(StringComparer.Ordinal);
         readonly Dictionary<string, AssemblySnapshot> assemblies = new(StringComparer.Ordinal);
         readonly Dictionary<string, string?> files = new(StringComparer.Ordinal);
         readonly Dictionary<string, Symbols.PdbFile?> pdbFiles = new(StringComparer.Ordinal);
@@ -81,6 +112,29 @@ internal static partial class Program
             return pdb;
         }
 
+        /// <summary>The platform assembly at <paramref name="path"/>, whose module every request shares.</summary>
+        internal PlatformImage ReadPlatform(string path)
+        {
+            if (platforms.TryGetValue(path, out var platform)) return platform;
+            byte[] bytes = ReadImage(path).Bytes;
+            PEReader reader = new(ImmutableArray.Create(bytes));
+            try
+            {
+                MetadataImage metadata = new(reader);
+                MemoryStream? stream = null;
+                var module = StaticData.ReadModule(bytes, new ActivePins(), retained => stream = retained);
+                platforms.Add(path, platform = new(module, stream!, reader, metadata));
+                return platform;
+            }
+            catch { reader.Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            foreach (var platform in platforms.Values) platform.Dispose();
+            platforms.Clear();
+        }
+
         internal void RequireUnchanged()
         {
             foreach (var (path, hash) in files)
@@ -119,7 +173,7 @@ internal static partial class Program
             if (!outputs.Add(global::Program.ResolvedPath(request.Output)))
                 throw new InvalidDataException("Extraction batch outputs must be distinct.");
         }
-        var batch = new ExtractionBatch();
+        using var batch = new ExtractionBatch();
         foreach (var request in requests)
         {
             if (request.Profile.StartsWith('@')) batch.Track(request.Profile[1..]);

@@ -150,9 +150,12 @@ suite on ARM64 SHA3 hosts.
 ### Evidence batches
 
 - The array, generic, layout and parameter evidence fixtures submit their 63 independent positive
-  extractions in six batches. Each extraction gets fresh mutable metadata. A batch reads each
-  selected, referenced or trusted runtime assembly image once and checks its hash again before
-  completion. It also shares whole-assembly signature validation for selected and referenced images.
+  extractions in six batches. A batch reads each selected, referenced or trusted runtime assembly
+  image once and checks its hash again before completion. Its requests share the parsed trusted
+  runtime modules and whole-assembly signature validation for selected and referenced images. Each
+  request parses its own selected and referenced modules, whose instruction operands it rewrites.
+  `Tests/Identities.cs` requires a batch request to write the files, or give the rejection, that it
+  gives alone, in both orders and around a rejected request.
   Long-form argument fixtures use a separate batch after writing their modified assembly.
   Expected extraction failures run separately because a batch stops at its first failure.
 - `PrimitiveArrays`, `LayoutEvidence`, `ParameterEvidence`, `GenericEvidence` and

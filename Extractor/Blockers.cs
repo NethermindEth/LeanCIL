@@ -195,7 +195,7 @@ internal static partial class Blockers
             ? new SortedSet<string>(types.Deserialize<string[]>() ?? [], StringComparer.Ordinal) : new SortedSet<string>(StringComparer.Ordinal);
 
         // The batch reads and hashes the image, PDB and extractor once.
-        var batch = new Program.ExtractionBatch(preloadSymbols: false);
+        using var batch = new Program.ExtractionBatch(preloadSymbols: false);
         var image = batch.ReadAssembly(assemblyPath);
         image.ValidateSignatures();
         using (var probe = ModuleDefinition.ReadModule(new MemoryStream(image.Bytes)))

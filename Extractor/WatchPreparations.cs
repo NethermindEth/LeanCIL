@@ -98,7 +98,7 @@ partial class Program
                 return previous.Extraction;
             }
             Forget(key);
-            var batch = new Extractor.ExtractionBatch();
+            using var batch = new Extractor.ExtractionBatch();
             if (selection.ProfilePath is { } profile) batch.Track(profile);
             var leaf = binding is not null && selection.Profile == "scalar" &&
                 selection.InitializedTypes.Length == 0 && selection.AssemblyIdentity is null

@@ -22,6 +22,7 @@ using System.Text;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using IdentityExtractor::Nethermind.LeanCIL;
+using Extractor = IdentityExtractor::Nethermind.LeanCIL.Program;
 using Srm = System.Reflection.Metadata;
 
 // Every identity of the corpus is rendered with ToLean(), elaborated by Lean, and shown by CIL/Identity.lean's
@@ -704,6 +705,7 @@ static void CheckEquality(string path, ReaderParameters parameters, IdentityCorp
 static void CheckAssemblyCache()
 {
     CheckPlatformBatch();
+    CheckBatchIsolation();
 
     byte[] Create(int keyBytes, string name)
     {
@@ -778,7 +780,7 @@ static void CheckPlatformBatch()
     try
     {
         AppContext.SetData(trustedPaths, copy);
-        var batch = new IdentityExtractor::Nethermind.LeanCIL.Program.ExtractionBatch();
+        using var batch = new Extractor.ExtractionBatch();
         var selected = batch.ReadAssembly(At("Examples/Assembly/bin/Examples.dll"));
         AssemblyDefinition Resolve(PinnedAssemblies pins) =>
             pins.Resolve(pins.Selected.AssemblyReferences.Single(reference => reference.Name == "System.Runtime"));
@@ -787,18 +789,64 @@ static void CheckPlatformBatch()
         batch.RequireUnchanged();
         File.WriteAllBytes(copy, [0]);
         using var second = new PinnedAssemblies(selected, [], batch);
-        var replay = Resolve(second);
-        if (original == replay || original.MainModule.Mvid != replay.MainModule.Mvid)
-            throw new InvalidOperationException("Expected independent modules from the same platform image");
+        if (original.MainModule.Mvid != Resolve(second).MainModule.Mvid)
+            throw new InvalidOperationException("The batch reread a platform image it had already hashed");
         try { batch.RequireUnchanged(); }
         catch (InvalidDataException error) when (error.Message.Contains("System.Runtime.dll", StringComparison.Ordinal))
         {
-            Console.WriteLine("PASS platform image reuse isolates modules and rejects changed input at completion");
+            Console.WriteLine("PASS a batch keeps its first platform image and rejects changed input at completion");
             return;
         }
         throw new InvalidOperationException("The batch accepted a changed platform image");
     }
     finally { AppContext.SetData(trustedPaths, previousPaths); }
+}
+
+// Requests share modules, and an extraction rewrites operands and registers images in them. Whatever ran before
+// it in the batch, a request must write the files, or give the rejection, that it gives alone.
+static void CheckBatchIsolation()
+{
+    var assembly = At("Examples/Assembly/bin/Examples.dll");
+    var output = At("artifacts/Identities/BatchIsolation");
+    (string Entry, string Profile)[] accepted =
+    [
+        ("GenericMethods::Repeated(ulong)", "scalar"), ("GenericMethods::Repeated(ulong)", "arm64-advsimd"),
+        ("GenericLayouts::Nested(uint,uint)", "x64-v3"), ("GenericLayouts::Nested(uint,uint)", "scalar"),
+        ("Capabilities::Flags()", "scalar"), ("Capabilities::Flags()", "x64-v3")
+    ];
+    (string Entry, string Profile) rejected = ("Arithmetic::Unsupported(int)", "scalar");
+
+    string Outcome((string Entry, string Profile) request, Extractor.ExtractionBatch? batch)
+    {
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        try
+        {
+            Extractor.RunQuietly(["extract", assembly, request.Entry, output, request.Profile], batch);
+        }
+        catch (Exception error) when (error is InvalidDataException or NotSupportedException)
+        {
+            return "rejected: " + error.Message;
+        }
+        return string.Join('\n', Directory.GetFiles(output).Order(StringComparer.Ordinal).Select(path =>
+            Path.GetFileName(path) + " " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))));
+    }
+
+    var alone = accepted.Append(rejected).ToDictionary(request => request, request => Outcome(request, null));
+    if (alone.Count(pair => pair.Value.StartsWith("rejected: ", StringComparison.Ordinal)) != 1 ||
+        !alone[rejected].StartsWith("rejected: ", StringComparison.Ordinal))
+        throw new InvalidOperationException("Batch isolation needs accepted requests around one rejected request");
+    var interleaved = accepted.SelectMany(request => new[] { request, rejected, request }).ToArray();
+    foreach (var order in new[] { accepted, [.. Enumerable.Reverse(accepted)], interleaved,
+        [.. Enumerable.Reverse(interleaved)] })
+    {
+        using var batch = new Extractor.ExtractionBatch();
+        foreach (var request in order)
+            if (Outcome(request, batch) != alone[request])
+                throw new InvalidOperationException(
+                    $"An earlier request of the batch changed {request.Entry} under {request.Profile}");
+        batch.RequireUnchanged();
+    }
+    Console.WriteLine("PASS batch requests match extraction alone, in either order and around a rejected request");
 }
 
 static void CheckHeapBounds()
