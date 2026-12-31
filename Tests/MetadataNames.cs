@@ -320,7 +320,8 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
     {
         // The helper takes this constant widened to 64 bits.
         var entry = Method(module, "GenericOwners", "Combined");
-        entry.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ldc_I4_0).OpCode = OpCodes.Ldc_I4_M1;
+        var constant = entry.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ldc_I4_0);
+        constant.OpCode = OpCodes.Ldc_I4_M1;
         return entry;
     }),
     // A message of the outline quotes this name.
