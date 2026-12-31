@@ -248,17 +248,44 @@ partial class Program
         return [.. diagnostics];
     }
 
+    /// <summary>The files at a package's root that configure Lake for every proof in it.</summary>
+    static readonly string[] LakeConfigurationFiles =
+        ["lakefile.toml", "lakefile.lean", "lake-manifest.json", "lean-toolchain"];
+
+    /// <summary>The Lean sources of the package at `root`, found by the module names that can mean them.</summary>
+    sealed class PackageModules(string root)
+    {
+        static string FileName(string relative) => relative[(relative.LastIndexOf('/') + 1)..];
+
+        readonly ILookup<string, (string Path, string Relative)> sources = ConsumerSources(root)
+            .Where(path => Path.GetExtension(path) == ".lean")
+            .Select(path => (Path: path, Relative: "/" + Path.GetRelativePath(root, path).Replace('\\', '/')))
+            .ToLookup(source => FileName(source.Relative), StringComparer.Ordinal);
+
+        /// <summary>
+        /// Every package source that an import of the Lean file at `path` can name, so an ambiguous import only widens
+        /// the set.
+        /// </summary>
+        internal IEnumerable<string> ImportedBy(string path)
+        {
+            foreach (var import in SourceImports(File.ReadAllText(path)).Distinct(StringComparer.Ordinal))
+            {
+                var module = "/" + import.Replace('.', '/') + ".lean";
+                foreach (var source in sources[FileName(module)])
+                    if (source.Relative.EndsWith(module, StringComparison.Ordinal)) yield return source.Path;
+            }
+        }
+    }
+
     /// <summary>
     /// The proof's sources in the package: the proof, the package sources its imports reach and the Lake
     /// configuration, by path relative to `root` and hash.
     /// </summary>
     static SortedDictionary<string, string> ProofSources(string root, string proof)
     {
-        var sources = ConsumerSources(root).Where(path => Path.GetExtension(path) == ".lean")
-            .Select(path => (Path: path, Relative: "/" + Path.GetRelativePath(root, path).Replace('\\', '/')))
-            .ToArray();
+        var modules = new PackageModules(root);
         var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in new[] { "lakefile.toml", "lakefile.lean", "lake-manifest.json", "lean-toolchain" })
+        foreach (var name in LakeConfigurationFiles)
             if (File.Exists(Path.Combine(root, name))) hashes[name] = Sha(Path.Combine(root, name));
         var pending = new Queue<string>([proof]);
         while (pending.TryDequeue(out var path))
@@ -266,14 +293,7 @@ partial class Program
             var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
             if (hashes.ContainsKey(relative) || !File.Exists(path)) continue;
             hashes[relative] = Sha(path);
-            // Every source a module name could resolve to counts, so an ambiguous import only widens the set.
-            foreach (var import in SourceImports(File.ReadAllText(path)))
-            {
-                var module = "/" + import.Replace('.', '/') + ".lean";
-                foreach (var source in sources.Where(source =>
-                    source.Relative.EndsWith(module, StringComparison.Ordinal)))
-                    pending.Enqueue(source.Path);
-            }
+            foreach (var source in modules.ImportedBy(path)) pending.Enqueue(source);
         }
         return hashes;
     }

@@ -410,14 +410,10 @@ partial class Program
             (Path.GetExtension(path) == ".lean" && Under(path, gates.ProofRoot))) && !File.Exists(path);
         if (changed.Any(path => MissingSource(path) || gates.All.Any(prefix => Under(path, prefix))))
             return selected.Count == 0 ? null : selected;
-        var affectedProofs = new Dictionary<string, bool>(GatePathComparer);
-        bool ProofAffected(string proof)
-        {
-            if (!affectedProofs.TryGetValue(proof, out var affected))
-                affectedProofs[proof] = affected = ProofSources(gates.ProofRoot, proof).Keys
-                    .Any(path => changed.Contains(Path.GetFullPath(path, gates.ProofRoot)));
-            return affected;
-        }
+        HashSet<string>? affectedSources = null;
+        bool ProofAffected(string proof) => (affectedSources ??= AffectedSources(gates.ProofRoot,
+            selected.SelectMany(row => new[] { row.Expect == "unchanged" ? null : row.Proof, row.RefutationProof })
+                .OfType<string>(), changed)).Contains(proof);
         // Import files are left out: a row can resolve a sidecar's implementation beside it or beside its
         // assembly without naming it, so only its extraction tells whether a changed import affects it.
         var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
@@ -436,11 +432,46 @@ partial class Program
         else if (selected.Count > 0)
         {
             PrepareGateRows(gates, selected, planning: options.PlanCount is not null);
-            selected = [.. selected.Where(row => row.Failed || row.Extraction is null || InputAffected(row) ||
-                (row.Build is { } build && changed.Any(path => Under(path, Path.GetDirectoryName(build.Project)!))) ||
-                GateMethodAffected(row.Extraction, changed))];
+            var affected = selected.Where(row => row.Failed || row.Extraction is null || InputAffected(row) ||
+                (row.Build is { } build && changed.Any(path => Under(path, Path.GetDirectoryName(build.Project)!))))
+                .ToHashSet();
+            affected.UnionWith(RowsWithChangedMethods([.. selected.Where(row => !affected.Contains(row))], changed));
+            selected = [.. selected.Where(affected.Contains)];
         }
         return selected.Count == 0 ? null : selected;
+    }
+
+    /// <summary>
+    /// The proofs and package sources a changed path can affect: a changed source and everything that imports it,
+    /// or every proof when the package's Lake configuration changed. Only sources that `proofs` reach count.
+    /// </summary>
+    static HashSet<string> AffectedSources(string root, IEnumerable<string> proofs, HashSet<string> changed)
+    {
+        var pending = new Queue<string>(proofs);
+        var modules = new PackageModules(root);
+        var configuration = LakeConfigurationFiles.Select(name => Path.Combine(root, name)).Where(File.Exists)
+            .ToHashSet(StringComparer.Ordinal);
+        if (configuration.Any(changed.Contains)) return [.. pending];
+
+        var importers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        // A proof that imports a configuration file does not depend on that file's own imports.
+        var reached = new HashSet<string>(configuration, StringComparer.Ordinal);
+        while (pending.TryDequeue(out var path))
+        {
+            if (!File.Exists(path) || !reached.Add(path)) continue;
+            foreach (var source in modules.ImportedBy(path))
+            {
+                if (importers.TryGetValue(source, out var known)) known.Add(path);
+                else importers.Add(source, [path]);
+                pending.Enqueue(source);
+            }
+        }
+        var affected = new HashSet<string>(StringComparer.Ordinal);
+        pending = new(reached.Where(changed.Contains));
+        while (pending.TryDequeue(out var path))
+            if (affected.Add(path) && importers.TryGetValue(path, out var known))
+                foreach (var importer in known) pending.Enqueue(importer);
+        return affected;
     }
 
     /// <summary>Whether `--only prefix` selects `row`: its id is the prefix or starts with it and `/`.</summary>
@@ -899,6 +930,7 @@ partial class Program
     static List<GateRow> GateRows(GateManifest manifest, string directory, string proofRoot, string outputRoot,
         BindingCatalog[] catalogs)
     {
+        var plainDirectories = new HashSet<string>(StringComparer.Ordinal);
         var projects = new Dictionary<string, GateProject>(StringComparer.Ordinal);
         foreach (var (name, project) in manifest.projects ?? [])
         {
@@ -1004,7 +1036,7 @@ partial class Program
                 ValidateTemplateValue(owner, "template", name, value, allowReserved: true);
                 merged[name] = value;
             }
-            return (Within(proofRoot, path), merged);
+            return (Within(proofRoot, path, plainDirectories), merged);
         }
 
         var rows = new List<GateRow>();
@@ -1119,13 +1151,14 @@ partial class Program
                             " would lie in a directory verification skips: " + string.Join('/', directories));
                     var relative = string.Join('/', directories) + "/" + kind + ".lean";
                     ProofBindingCatalog.CheckPath(relative);
-                    var path = Within(proofRoot, relative);
+                    var path = Within(proofRoot, relative, plainDirectories);
                     generated.Add(new(template.Path, template.Values, path, kind.ToLowerInvariant() + " template"));
                     return path;
                 }
-                var proofPath = proofTemplate is { } own ? Generate("Proof", own) : Within(proofRoot, proof);
+                var proofPath = proofTemplate is { } own ? Generate("Proof", own)
+                    : Within(proofRoot, proof, plainDirectories);
                 var refutationProof = refutationTemplate is { } negation ? Generate("Refutation", negation)
-                    : refutation?.proof is { } given ? Within(proofRoot, given) : null;
+                    : refutation?.proof is { } given ? Within(proofRoot, given, plainDirectories) : null;
                 return new()
                 {
                     Gate = gate.name, Profile = profile, Variant = variant, Expect = expect,
@@ -1434,27 +1467,26 @@ partial class Program
                 row.TypeArguments, row.Imports, row.References);
         Extract(ready);
 
-        // One extraction process stops at its first failure, so a failed batch is retried per row.
+        // A batch that fails as a whole, as when an input changed while it ran, is retried per row.
         static void Extract(GateRow[] batch)
         {
             if (batch.Length == 0) return;
-            try
-            {
-                ExtractBatch("extract", null, batch.Select(row => row.Extraction!));
-                foreach (var row in batch) row.ExtractionStatus = "extracted";
-            }
+            string?[] errors;
+            try { errors = ExtractEach([.. batch.Select(row => row.Extraction!)]); }
             catch (InvalidOperationException error)
                 when (batch.Length > 1 && !ProcessInitFailures.IsFailureMessage(error.Message))
             {
                 foreach (var row in batch) Extract([row]);
+                return;
             }
             catch (InvalidOperationException error)
             {
-                foreach (var row in batch)
-                {
-                    row.ExtractionStatus = "failed";
-                    row.Fail("extraction", error.Message);
-                }
+                errors = [.. Enumerable.Repeat(error.Message, batch.Length)];
+            }
+            foreach (var (row, error) in batch.Zip(errors))
+            {
+                row.ExtractionStatus = error is null ? "extracted" : "failed";
+                if (error is not null) row.Fail("extraction", error);
             }
         }
     }
@@ -1864,50 +1896,91 @@ partial class Program
 
     static bool CSharpSource(string path) => Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase);
 
-    // A mapped PDB path may no longer identify the file in this checkout.
-    static bool ChangedDocument(string document, HashSet<string> paths) =>
-        !Path.IsPathFullyQualified(document) || !File.Exists(document) || paths.Contains(Path.GetFullPath(document));
-
-    // PDBs only select work. Missing source information conservatively selects the method.
-    static bool GateMethodAffected(GeneratedExtraction extraction, HashSet<string> changed)
+    /// <summary>
+    /// The extracted rows whose methods a changed path can affect. PDBs only select work, so missing source
+    /// information selects the row. Each assembly is read once and closed before the next one.
+    /// </summary>
+    static HashSet<GateRow> RowsWithChangedMethods(GateRow[] rows, HashSet<string> changed)
     {
-        if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return true;
-        var identityPath = Path.Combine(extraction.Output, "identity.json");
-        using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
-        if (ImportFilesOf(identity.RootElement, extraction.Output).Any(changed.Contains)) return true;
-        if (!changed.Any(CSharpSource)) return false;
-        if (InlinedConstantChanged(extraction.Assembly, changed)) return true;
-        using var module = ModuleDefinition.ReadModule(extraction.Assembly);
-        if (Symbols.Read(module, extraction.Assembly, out _) is null) return true;
-        if (identity.RootElement.GetProperty("references").GetArrayLength() > 0) return true;
-        foreach (var method in identity.RootElement.GetProperty("methods").EnumerateArray())
+        if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return [.. rows];
+        var changesSource = changed.Any(CSharpSource);
+        var affected = new HashSet<GateRow>();
+        var extracted = new List<(GateRow Row, bool HasReferences, int[] Tokens)>();
+        foreach (var row in rows)
         {
-            if (module.LookupToken(method.GetProperty("token").GetInt32()) is not MethodDefinition definition ||
-                !definition.DebugInformation.HasSequencePoints) return true;
-            var points = definition.DebugInformation.SequencePoints;
-            if (!points.Any(point => !point.IsHidden) ||
-                points.Any(point => !point.IsHidden && ChangedDocument(point.Document.Url, changed))) return true;
+            var output = row.Extraction!.Output;
+            using var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json")));
+            var manifest = identity.RootElement;
+            if (ImportFilesOf(manifest, output).Any(changed.Contains)) affected.Add(row);
+            else if (changesSource)
+                extracted.Add((row, manifest.GetProperty("references").GetArrayLength() > 0,
+                    [.. manifest.GetProperty("methods").EnumerateArray()
+                        .Select(method => method.GetProperty("token").GetInt32())]));
         }
-        return false;
+        if (extracted.Count == 0) return affected;
+
+        var changedDocuments = new SourceDocumentFilter(changed);
+        var declaring = changed.Where(path => CSharpSource(path) &&
+            (!File.Exists(path) || InlinedConstantDeclaration.IsMatch(File.ReadAllText(path))))
+            .ToHashSet(GatePathComparer);
+        foreach (var directory in extracted.GroupBy(entry => Path.GetDirectoryName(entry.Row.Extraction!.Assembly)!))
+        {
+            if (InlinedConstantChanged(directory.Key, declaring))
+            {
+                affected.UnionWith(directory.Select(entry => entry.Row));
+                continue;
+            }
+            foreach (var assembly in directory.GroupBy(entry => entry.Row.Extraction!.Assembly))
+            {
+                using var module = ModuleDefinition.ReadModule(assembly.Key);
+                var hasSymbols = Symbols.Read(module, assembly.Key, out _) is not null;
+                affected.UnionWith(assembly.Where(entry => !hasSymbols || entry.HasReferences ||
+                    entry.Tokens.Any(token => MethodSourceChanged(module, token, changedDocuments)))
+                    .Select(entry => entry.Row));
+            }
+        }
+        return affected;
+    }
+
+    /// <summary>Whether a method has a sequence point in a changed document, or no source information.</summary>
+    static bool MethodSourceChanged(ModuleDefinition module, int token, SourceDocumentFilter changedDocuments)
+    {
+        if (module.LookupToken(token) is not MethodDefinition { DebugInformation: { HasSequencePoints: true } debug })
+            return true;
+        var points = debug.SequencePoints.Where(point => !point.IsHidden).ToArray();
+        return points.Length == 0 || points.Any(point => changedDocuments.Selects(point.Document.Url));
+    }
+
+    /// <summary>Selects the PDB documents that `paths` can name, looking for each document's file once.</summary>
+    sealed class SourceDocumentFilter(HashSet<string> paths)
+    {
+        readonly Dictionary<string, bool> selected = new(StringComparer.Ordinal);
+
+        internal bool Selects(string document)
+        {
+            if (selected.TryGetValue(document, out var known)) return known;
+            // A mapped PDB path may no longer identify the file in this checkout.
+            return selected[document] = !Path.IsPathFullyQualified(document) || !File.Exists(document) ||
+                paths.Contains(Path.GetFullPath(document));
+        }
     }
 
     /// <summary>
-    /// Whether a changed source declares a value the compiler copies into its users' IL, and an assembly beside
-    /// `assembly` was compiled from it, so a method using the value changed with no sequence point in that source.
+    /// Whether an assembly in `directory` was compiled from one of `declaring`, the changed sources that declare a
+    /// value the compiler copies into its users' IL. A method using the value then changed with no sequence point
+    /// in that source.
     /// </summary>
     /// <remarks>
     /// Constants, enum members and optional parameter defaults may come from any assembly the extracted one was
     /// compiled against, which need not be among its references. Sources are matched by text, so a comment or
     /// string can only add a selection, and a removed source counts. Only assemblies with a portable PDB, beside
-    /// `assembly` or embedded, name their sources.
+    /// the extracted one or embedded, name their sources.
     /// </remarks>
-    static bool InlinedConstantChanged(string assembly, HashSet<string> changed)
+    static bool InlinedConstantChanged(string directory, HashSet<string> declaring)
     {
-        var declaring = changed.Where(path => CSharpSource(path) &&
-            (!File.Exists(path) || InlinedConstantDeclaration.IsMatch(File.ReadAllText(path))))
-            .ToHashSet(GatePathComparer);
-        return declaring.Count > 0 && Directory.EnumerateFiles(Path.GetDirectoryName(assembly)!, "*.dll")
-            .Any(path => SourceDocuments(path).Any(document => ChangedDocument(document, declaring)));
+        if (declaring.Count == 0) return false;
+        var documents = new SourceDocumentFilter(declaring);
+        return Directory.EnumerateFiles(directory, "*.dll").Any(path => SourceDocuments(path).Any(documents.Selects));
     }
 
     /// <summary>A possible constant, enum or optional parameter default in a compiled source.</summary>

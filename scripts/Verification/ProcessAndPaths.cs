@@ -93,7 +93,13 @@ partial class Program : IDisposable
     /// followed, the last one included; the components below the deepest existing one follow as spelled. A `..`
     /// names the parent of the location reached so far, as POSIX reads it, so a link before it is followed first.
     /// </summary>
-    internal static string ResolvedPath(string path)
+    internal static string ResolvedPath(string path) => ResolvedPath(path, null);
+
+    /// <summary>
+    /// `ResolvedPath` for one pass over many paths that share directories. `plain` holds the directories the pass
+    /// found to exist and not to be links; a set must not outlive its pass, since a directory can become a link.
+    /// </summary>
+    internal static string ResolvedPath(string path, HashSet<string>? plain)
     {
         char[] separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
         var full = AbsolutePath(path);
@@ -111,9 +117,15 @@ partial class Program : IDisposable
                 continue;
             }
             var next = Path.Join(resolved, component);
+            if (plain?.Contains(next) == true)
+            {
+                resolved = next;
+                continue;
+            }
             var directory = new DirectoryInfo(next);
             if (directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) == 0)
             {
+                plain?.Add(next);
                 resolved = next;
                 continue;
             }
@@ -151,12 +163,12 @@ partial class Program : IDisposable
     /// two spellings of one location agree, and a link cannot carry a path out of `root` unnoticed. Windows reads
     /// `..` before following links and POSIX after, so a path the two readings place apart is refused.
     /// </summary>
-    internal static string? ResolvedRelativePath(string root, string path)
+    internal static string? ResolvedRelativePath(string root, string path, HashSet<string>? plain = null)
     {
-        var relative = RelativeBelow(ResolvedPath(root), ResolvedPath(path));
+        var relative = RelativeBelow(ResolvedPath(root, plain), ResolvedPath(path, plain));
         if (relative is null || !PathNames(root).Contains("..") && !PathNames(path).Contains("..")) return relative;
-        return RelativeBelow(ResolvedPath(Path.GetFullPath(root)), ResolvedPath(Path.GetFullPath(path))) == relative
-            ? relative : null;
+        return RelativeBelow(ResolvedPath(Path.GetFullPath(root), plain),
+            ResolvedPath(Path.GetFullPath(path), plain)) == relative ? relative : null;
     }
 
     /// <summary>
@@ -674,12 +686,11 @@ partial class Program : IDisposable
         var args = command.ToArray();
         var result = Execute(args, cwd, leanPath, streamOutput, progress, environment, beforeRetry: beforeRetry);
 
-        if (result.Code != 0)
-            throw new InvalidOperationException(
-                $"Command failed ({result.Code}): {string.Join(' ', args)}\n{result.Output}");
-
-        return result.Output;
+        return result.Code == 0 ? result.Output : throw CommandFailure(result.Code, args, result.Output);
     }
+
+    static InvalidOperationException CommandFailure(int code, string[] args, string output) =>
+        new($"Command failed ({code}): {string.Join(' ', args)}\n{output}");
 }
 
 /// <summary>

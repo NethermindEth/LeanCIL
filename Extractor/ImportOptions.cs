@@ -56,7 +56,7 @@ internal sealed class ImportOptions
     /// for an unpinned assembly reference. Sources already present are kept as they are.
     /// </summary>
     internal void AddSources(List<ImportResolution.Source> sources, PinnedAssemblies pinned, string assemblyPath,
-        ModuleDefinition module, bool discover)
+        ModuleDefinition module, bool discover, Program.ExtractionBatch? batch)
     {
         string assemblyDirectory = Path.GetDirectoryName(Path.GetFullPath(assemblyPath))!;
         foreach (string sidecar in Paths.Distinct(StringComparer.Ordinal))
@@ -80,7 +80,8 @@ internal sealed class ImportOptions
         {
             if (pinned.References.Any(pin => pin.Module.Assembly.Name.Name == reference.Name)) continue;
             string discovered = Path.Combine(assemblyDirectory, reference.Name + ".leancil.contracts");
-            if (File.Exists(discovered) && !sources.Any(source => source.SidecarPath == discovered))
+            if (!(batch?.IsAbsent(discovered) ?? !File.Exists(discovered)) &&
+                !sources.Any(source => source.SidecarPath == discovered))
                 sources.Add(new(discovered, Path.GetFullPath(Implementations.GetValueOrDefault(reference.Name) ??
                     Path.Combine(Path.GetDirectoryName(discovered)!, reference.Name + ".dll")),
                     Sha256.GetValueOrDefault(reference.Name) ?? "",

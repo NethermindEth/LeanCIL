@@ -273,12 +273,12 @@ internal static partial class Blockers
             var profile = resolvedProfiles[digest];
 
             var blocked = new List<MetadataValidation.Blocked>();
-            var admission = new EntryExtraction(pinned, assemblyPath, origin);
+            var admission = new EntryExtraction(pinned, assemblyPath, origin, profile);
             MethodDefinition[] methods;
             try
             {
                 List<ImportResolution.Source> sources = [];
-                imports.AddSources(sources, pinned, assemblyPath, module, discover: true);
+                imports.AddSources(sources, pinned, assemblyPath, module, discover: true, batch);
                 using var resolution = new ImportResolution(sources);
                 using var enumMetadata = EnumTypes.BeginScope();
                 using var staticValueScope = StaticValues.BeginScope();
@@ -296,8 +296,8 @@ internal static partial class Blockers
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
             if (blocked.Count == 0)
             {
-                var refusal = symbolFailure ?? Extract(batch, assemblyPath, signature, profileName, profile,
-                    expectedAssembly, typeArguments, initializedTypes, references, imports, admission);
+                var refusal = symbolFailure ?? Confirm(batch, assemblyPath, signature, expectedAssembly,
+                    typeArguments, initializedTypes, references, imports, admission);
                 if (refusal is not null) blocked.Add(Rejection(methods[0], refusal));
             }
             var entryMethod = blocked.Count == 0 ? methods[0] : blocked[0].Chain[0];
@@ -437,10 +437,15 @@ internal static partial class Blockers
     [GeneratedRegex(@"\bIL_[0-9a-f]{4,}: ")]
     private static partial Regex SiteLabel { get; }
 
-    /// <summary>One manifest entry borrows the report's pinned modules until its operands are restored.</summary>
-    internal sealed class EntryExtraction(PinnedAssemblies pins, string assemblyPath, string? symbols)
+    /// <summary>
+    /// An extraction that confirms one manifest entry and writes no files. It borrows the report's pinned modules
+    /// until its operands are restored, and the profile the report resolved, whose file may since have changed.
+    /// </summary>
+    internal sealed class EntryExtraction(PinnedAssemblies pins, string assemblyPath, string? symbols,
+        FeatureProfile profile)
     {
         internal string? Symbols => symbols;
+        internal FeatureProfile Profile => profile;
         internal string[]? DecodedMethods { get; set; }
         internal List<Throws.Folded> FoldedThrows { get; } = [];
         internal OperandRewrites Rewrites { get; } = new();
@@ -457,24 +462,16 @@ internal static partial class Blockers
         }
     }
 
-    // Run the ordinary extraction even if validation found no blockers.
-    static Exception? Extract(Program.ExtractionBatch batch, string assemblyPath, string signature, string profileName,
-        FeatureProfile resolved, string? expectedAssembly, string[] typeArguments,
-        IEnumerable<string> initializedTypes, IEnumerable<string> references, ImportOptions imports,
-        EntryExtraction admission)
+    /// <summary>What `extract` refuses in an entry whose validation found no blockers, or null.</summary>
+    static Exception? Confirm(Program.ExtractionBatch batch, string assemblyPath, string signature,
+        string? expectedAssembly, string[] typeArguments, IEnumerable<string> initializedTypes,
+        IEnumerable<string> references, ImportOptions imports, EntryExtraction admission)
     {
-        var output = Path.Combine(Path.GetTempPath(), "leancil-blockers-" + Guid.NewGuid().ToString("N"));
+        // The unwritten manifest states its paths relative to this directory.
+        var output = Path.GetDirectoryName(assemblyPath)!;
         try
         {
-            // Extract from the resolved snapshot. The consumer may replace a profile file during the batch.
-            if (profileName.StartsWith('@'))
-            {
-                Directory.CreateDirectory(output);
-                var snapshot = Path.Combine(output, "profile.json");
-                File.WriteAllBytes(snapshot, JsonSerializer.SerializeToUtf8Bytes(resolved, JsonSerializerOptions.Web));
-                profileName = "@" + snapshot;
-            }
-            Program.RunQuietly(["extract", assemblyPath, signature, output, profileName,
+            Program.RunQuietly(["extract", assemblyPath, signature, output,
                 .. expectedAssembly is null ? Array.Empty<string>() : ["--assembly", expectedAssembly],
                 .. typeArguments.SelectMany(argument => new[] { "--type-argument", argument }),
                 .. initializedTypes.SelectMany(type => new[] { "--assume-initialized", type }),
@@ -483,11 +480,7 @@ internal static partial class Blockers
             return null;
         }
         catch (Exception error) { return error; }
-        finally
-        {
-            admission.Rewrites.Restore();
-            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-        }
+        finally { admission.Rewrites.Restore(); }
     }
 
     static string Summary(string identity, List<Outcome> outcomes, Finding[] findings, string outputPath,

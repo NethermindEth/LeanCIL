@@ -152,6 +152,21 @@ partial class Program
                 "A path whose .. after a link stays inside its package under both readings was rejected.");
             Console.WriteLine("PASS a link inside a package that leaves it is rejected, also when dangling");
 
+            // A pass over many paths shares what it read of their directories, and must still follow every link.
+            var plain = new HashSet<string>(StringComparer.Ordinal);
+            string[] shared = [built, linkedBuilt, package, linkedPackage, outside, escape, source,
+                Path.Combine(escape, "New", "Module.lean"), Path.Combine(dangling, "New.lean"),
+                Path.Combine(alias, "packages"), Path.Combine(package, "Missing", "Module.lean")];
+            foreach (var path in shared.Concat(Enumerable.Reverse(shared)))
+                Require(ResolvedPath(path, plain) == ResolvedPath(path),
+                    "Resolving other paths in the same pass changed where a path leads: " + path);
+            Require(ResolvedRelativePath(package, escape, plain) is null &&
+                ResolvedRelativePath(package, dangling, plain) is null,
+                "A path that leaves its package through a link was accepted after others of the same pass.");
+            Require(plain.Contains(ResolvedPath(outside)),
+                "A pass over many paths did not remember the directories it read.");
+            Console.WriteLine("PASS paths resolved in one pass lead where each leads alone");
+
             var first = Path.Combine(package, "first");
             var second = Path.Combine(package, "second");
             Require(TryLinkDirectory(first, second) && TryLinkDirectory(second, first),

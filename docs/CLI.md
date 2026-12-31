@@ -285,8 +285,9 @@ The manifest lists the entries and the settings shared by all of them:
 | `references` | Pins referenced assemblies for every entry, as `--reference` does; paths are relative to the manifest. |
 | `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | Contract imports for every entry, as the `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256` options of `extract`; paths are relative to the manifest. |
 
-A sidecar beside the assembly is discovered as `extract` discovers it. `--assembly` has its
-`extract` meaning. Any other manifest key is rejected.
+A sidecar beside the assembly is discovered as `extract` discovers it. If one is added there while the
+command runs, the command fails with `Extraction batch input changed` and writes no report.
+`--assembly` has its `extract` meaning. Any other manifest key is rejected.
 
 The report goes to `--output`, by default `blockers.json` next to the manifest, and a short
 summary goes to standard output. The command exits with `0` whenever the report is written,
@@ -294,7 +295,7 @@ whatever the entries' status. Each entry has one status:
 
 | Status | Meaning |
 | --- | --- |
-| `admitted` | `extract` succeeds: an entry with no blockers is extracted into a scratch directory to confirm it. |
+| `admitted` | `extract` succeeds: an entry with no blockers is extracted in memory to confirm it, and no file is written. |
 | `blocked` | At least one blocker is listed. An entry the selector resolves but `extract` rejects by its shape, such as a member of an open generic type, is `blocked`, and its definition is analysed as an entry. |
 | `notChecked` | Nothing was analysed, for the reason given: a selector that matches no method or several, a malformed type argument, an unknown profile, or an assembly, import or assumption that fails before any method is checked. |
 

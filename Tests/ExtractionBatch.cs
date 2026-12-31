@@ -165,6 +165,38 @@ Require(commands.Code != 0 && commands.Output.Contains("extract|check", StringCo
     "Batch accepted an unrelated command");
 Console.WriteLine("PASS duplicate outputs, unsupported command and failing middle request reject the batch");
 
+// Given a rejections file, one batch reports each rejected request as a batch holding only that request does, and
+// extracts the others as if none had been rejected. Every request after the first reuses the pinned assembly.
+var rejections = Path.Combine(root, "rejections.json");
+Request[] mixed =
+[
+    .. new[] { "Missing::Method()", "StaticValues::One()", "GenericMethods::Repeated(ulong)", "StaticValues::Min()",
+        "Loops::Countdown(uint)" }.Select((entry, index) =>
+            new Request(assembly, "Examples", entry, Path.Combine(root, "Mixed-" + index), "scalar"))
+];
+foreach (var request in mixed)
+    if (Directory.Exists(request.Output)) Directory.Delete(request.Output, recursive: true);
+File.Delete(rejections);
+var reported = Invoke("extract", mixed, rejections);
+Require(reported.Code != 0, "A batch with rejected requests succeeded");
+var diagnostics = JsonSerializer.Deserialize<string?[]>(File.ReadAllText(rejections))!;
+Require(diagnostics.Length == mixed.Length && diagnostics.Count(diagnostic => diagnostic is null) == 2 &&
+    reported.Stderr == string.Concat(diagnostics), "The rejections do not match the requests:\n" + reported.Output);
+for (var index = 0; index < mixed.Length; index++)
+{
+    var alone = Invoke("extract", [mixed[index] with { Output = Path.Combine(root, "Alone-" + index) }]);
+    Require((alone.Code == 0) == diagnostics[index] is null && alone.Stderr == (diagnostics[index] ?? ""),
+        mixed[index].Entry + " was reported differently in a batch:\n" + diagnostics[index] + "\n" + alone.Stderr);
+    if (alone.Code == 0)
+        Require(Same(CacheFiles(Path.Combine(root, "Alone-" + index)), CacheFiles(mixed[index].Output)),
+            mixed[index].Entry + " was extracted differently after a rejected request");
+}
+// The file still lists the rejections above, which a caller would read as those of the next batch.
+Require(Invoke("extract", [mixed[2], mixed[4]], rejections).Code == 0 && !File.Exists(rejections),
+    "A batch without rejected requests reported one");
+Require(Invoke("check", [mixed[2]], rejections).Code != 0, "A check request accepted a rejections file");
+Console.WriteLine("PASS one batch reports every rejected request and extracts the others");
+
 // An output deliberately overlaps its input: the final freshness check must reject cached bytes.
 var collision = Path.Combine(root, "Collision");
 Directory.CreateDirectory(collision);
@@ -172,6 +204,13 @@ var collidingAssembly = Path.Combine(collision, "identity.json");
 File.Copy(assembly, collidingAssembly, overwrite: true);
 Reject("extract", [requests[0] with { Assembly = collidingAssembly, Output = collision }],
     "Extraction batch input changed");
+// Rejections from a batch whose input changed describe inputs that no longer exist, so none are reported.
+File.Copy(assembly, collidingAssembly, overwrite: true);
+File.WriteAllText(rejections, "[null, null]");
+var stale = Invoke("extract", [mixed[0], requests[0] with { Assembly = collidingAssembly, Output = collision }],
+    rejections);
+Require(stale.Code != 0 && stale.Output.Contains("Extraction batch input changed", StringComparison.Ordinal) &&
+    !File.Exists(rejections), "A batch reported rejections from changed inputs:\n" + stale.Output);
 var profileDirectory = Path.Combine(root, "ProfileCollision");
 Directory.CreateDirectory(profileDirectory);
 var profilePath = Path.Combine(profileDirectory, "Extracted.lean");
@@ -195,11 +234,12 @@ void Reject(string mode, Request[] batch, string expected)
         "Expected rejection containing " + expected + "\n" + result.Output);
 }
 
-(int Code, string Output, string Stdout, string Stderr) Invoke(string mode, Request[] batch)
+(int Code, string Output, string Stdout, string Stderr) Invoke(string mode, Request[] batch, string? rejections = null)
 {
     var path = Path.Combine(root, "requests.json");
     File.WriteAllText(path, JsonSerializer.Serialize(batch));
-    return Execute(["dotnet", ExtractorPath, "generated-extraction-batch", mode, path]);
+    string[] command = ["dotnet", ExtractorPath, "generated-extraction-batch", mode, path];
+    return Execute(rejections is null ? command : [.. command, rejections]);
 }
 
 static void Require(bool condition, string message)

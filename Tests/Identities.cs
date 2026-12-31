@@ -51,6 +51,11 @@ if (args.Contains("--assembly-cache-only", StringComparer.Ordinal))
     CheckAssemblyCache();
     return;
 }
+if (args.Contains("--manifest-profile-only", StringComparer.Ordinal))
+{
+    CheckManifestProfile();
+    return;
+}
 if (args.Contains("--heap-bounds-only", StringComparer.Ordinal))
 {
     CheckHeapBounds();
@@ -76,6 +81,7 @@ CheckScaling();
 CheckCodeCost();
 if (args.Contains("--scaling-only", StringComparer.Ordinal)) return;
 CheckHeapBounds();
+CheckManifestProfile();
 CheckAssemblyCache();
 CheckFieldReferences();
 CheckPairSignatures();
@@ -707,8 +713,10 @@ static void CheckEquality(string path, ReaderParameters parameters, IdentityCorp
 static void CheckAssemblyCache()
 {
     CheckPlatformBatch();
+    CheckAppearingSidecar();
     CheckBatchIsolation();
     CheckStaticValueIsolation();
+    CheckReferenceIsolation();
 
     byte[] Create(int keyBytes, string name)
     {
@@ -805,6 +813,65 @@ static void CheckPlatformBatch()
     finally { AppContext.SetData(trustedPaths, previousPaths); }
 }
 
+// A contract sidecar beside the assembly joins an extraction. One written while a batch runs would reach only its
+// later requests, so the batch must not complete.
+static void CheckAppearingSidecar()
+{
+    var directory = At("artifacts/Identities/AppearingSidecar");
+    if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+    Directory.CreateDirectory(directory);
+    var assembly = Path.Combine(directory, "Examples.dll");
+    var image = File.ReadAllBytes(At("Examples/Assembly/bin/Examples.dll"));
+    using var pins = new PinnedAssemblies(image, Convert.ToHexStringLower(SHA256.HashData(image)), []);
+    int Discovered(Extractor.ExtractionBatch batch)
+    {
+        List<ImportResolution.Source> sources = [];
+        new ImportOptions().AddSources(sources, pins, assembly, pins.Selected, discover: true, batch);
+        return sources.Count;
+    }
+    const string sidecar = "System.Runtime.leancil.contracts";
+    using (var batch = new Extractor.ExtractionBatch())
+    {
+        if (Discovered(batch) != 0) throw new InvalidOperationException("Discovered a sidecar that does not exist");
+        batch.RequireUnchanged();
+        File.WriteAllText(Path.Combine(directory, sidecar), "{}");
+        if (Discovered(batch) != 0) throw new InvalidOperationException("Requests of one batch saw different sidecars");
+        var rejected = false;
+        try { batch.RequireUnchanged(); }
+        catch (InvalidDataException error) { rejected = error.Message.Contains(sidecar, StringComparison.Ordinal); }
+        if (!rejected)
+            throw new InvalidOperationException("A batch completed although a sidecar appeared while it ran");
+    }
+    using var later = new Extractor.ExtractionBatch();
+    if (Discovered(later) != 1 || Discovered(later) != 1)
+        throw new InvalidOperationException("A batch did not discover the sidecar beside its assembly");
+    later.RequireUnchanged();
+    Console.WriteLine("PASS a contract sidecar that appears during a batch rejects it");
+}
+
+// A manifest records its profile without the serializer, and a check deserializes it. A capability missing from the
+// record would read back as absent and replay the extraction for other hardware.
+static void CheckManifestProfile()
+{
+    var indented = new JsonSerializerOptions { WriteIndented = true };
+    var plain = JsonSerializer.SerializeToNode(FeatureProfile.Scalar)!.AsObject();
+    var capabilities = plain.Where(property => property.Key != nameof(FeatureProfile.LittleEndian) &&
+        property.Value!.GetValueKind() is JsonValueKind.True or JsonValueKind.False)
+        .Select(property => property.Key).ToArray();
+    foreach (var capability in capabilities)
+    {
+        var fields = plain.DeepClone().AsObject();
+        fields[capability] = true;
+        var profile = fields.Deserialize<FeatureProfile>()!;
+        var written = ManifestJson.Object(json => json.WriteProfile("profile", profile));
+        if (!written.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(new { profile }, indented)))
+            throw new InvalidOperationException("The manifest misrecords a profile with " + capability);
+    }
+    if (capabilities.Length != Enum.GetValues<Feature>().Length)
+        throw new InvalidOperationException("A profile has a capability that no feature names");
+    Console.WriteLine($"PASS manifests record each of {capabilities.Length} profile capabilities as serialized");
+}
+
 // Requests share modules, whose operands an extraction rewrites. Each change of assembly also disposes the pins that
 // first read the shared platform modules.
 static void CheckBatchIsolation()
@@ -886,18 +953,77 @@ static void CheckStaticValueIsolation()
         "admission entry");
 }
 
+// A batch keeps the modules of its last request, which the next one may use only for the same references in the same
+// order and with the recorded bytes.
+static void CheckReferenceIsolation()
+{
+    var fixture = new MultiAssemblyFixture("ReferenceIsolation");
+    string Library(string name, int factor) => fixture.Build(name, "ReferenceIsolation.Library",
+        "public static class Library { public static uint Scale(uint value) => value * " + factor + "; }");
+    var library = Library("Library", 3);
+    var changed = Library("Changed", 5);
+    var other = fixture.Build("Other", "ReferenceIsolation.Other", "public static class Other { }");
+    var application = fixture.Build("Application", "ReferenceIsolation.Application", """
+        public static class Application
+        {
+            public static uint Local(uint value) => value + 1;
+            public static uint Calls(uint value) => Library.Scale(value) + 1;
+        }
+        """, references: """<ProjectReference Include="../Library/Library.csproj" />""");
+    string[] Extract(string method, params string[] references) => ["extract", application, "Application::" + method +
+        "(uint)", fixture.Artifact("output"), "scalar", .. references.SelectMany(MultiAssemblyFixture.Reference)];
+
+    var recorded = fixture.Artifact("recorded");
+    var misrecorded = fixture.Artifact("misrecorded");
+    foreach (var output in new[] { recorded, misrecorded })
+    {
+        var request = Extract("Calls", library);
+        request[3] = output;
+        Extractor.RunQuietly(request);
+    }
+    var identityPath = Path.Combine(misrecorded, "identity.json");
+    File.WriteAllText(identityPath, File.ReadAllText(identityPath)
+        .Replace(Sha(library), new string('0', 64), StringComparison.Ordinal));
+
+    var unreferenced = Extract("Calls");
+    string[] mismatched = ["check", misrecorded];
+    RequireIsolated([Extract("Local"), Extract("Local", library), Extract("Local"),
+        Extract("Calls", library), unreferenced, Extract("Calls", changed), Extract("Calls", library),
+        Extract("Calls", library, other), Extract("Calls", other, library), Extract("Calls", library),
+        ["check", recorded], mismatched, Extract("Calls", library)], unreferenced, mismatched);
+
+    // A batch reads each file once, so replaced bytes must reject it rather than reach some of its requests.
+    using (var batch = new Extractor.ExtractionBatch())
+    {
+        Extractor.RunQuietly(Extract("Calls", library), batch);
+        File.Copy(changed, library, overwrite: true);
+        Extractor.RunQuietly(Extract("Calls", library), batch);
+        var rejected = false;
+        try { batch.RequireUnchanged(); }
+        catch (InvalidDataException error)
+        {
+            rejected = error.Message.Contains(Path.GetFileName(library), StringComparison.Ordinal);
+        }
+        if (!rejected)
+            throw new InvalidOperationException("A batch completed although a referenced assembly was replaced");
+    }
+    RequireIsolated([Extract("Calls", library), Extract("Calls", changed)]);
+    Console.WriteLine("PASS batch requests use exactly their own references, in order and with the recorded bytes");
+}
+
 // Every batch request must give the files, or the rejection, that it gives alone, whichever requests ran before it.
 static void RequireIsolated(string[][] requests, params string[][] rejected)
 {
     static string Outcome(string[] request, Extractor.ExtractionBatch? batch)
     {
-        var output = request[3];
+        var output = request[0] == "extract" ? request[3] : null;
         if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
         try { Extractor.RunQuietly(request, batch); }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException)
         {
             return "rejected: " + error.Message;
         }
+        if (output is null) return "accepted";
         return string.Join('\n', Directory.GetFiles(output).Order(StringComparer.Ordinal).Select(path =>
             Path.GetFileName(path) + " " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))));
     }

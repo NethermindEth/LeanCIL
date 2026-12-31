@@ -154,14 +154,16 @@ try
     Fails(Bindings("--check"), "variable helper of row", "An unreferenced nested variable was accepted");
     nestedFamily["rows"]![0]!.AsObject().Remove("helper");
     nestedFamily["assign"]!.AsArray()[0]!["set"]!["step"] = "@leaf@";
-    nestedFamily["assign"]!.AsArray()[0]!["set"]!["leaf"] = "decide";
+    nestedFamily["assign"]!.AsArray()[0]!["set"]!["leaf"] = "decide -- @op@@width@";
     File.WriteAllText(catalog, nestedDoc.ToJsonString());
     var nestedWrite = Bindings();
     Expect(nestedWrite.Code == 0 && nestedWrite.Output.Contains("WARNING ") &&
         nestedWrite.Output.Contains("matches no row") && Bindings("--check").Code == 0,
         "Recursive placeholders or unmatched assign warning failed:\n" + nestedWrite.Output);
-    Expect(File.ReadAllText(Path.Combine(generated, "Add32scalar.lean")).Contains("\n  decide\n",
-        StringComparison.Ordinal), "Recursive placeholder did not expand to its leaf value");
+    // The rows share the assigned texts, and each expands them with its own values.
+    foreach (var name in new[] { "Add32", "Sub64", "Mul8" })
+        Expect(File.ReadAllText(Path.Combine(generated, name + "scalar.lean")).Contains($"\n  decide -- {name}\n",
+            StringComparison.Ordinal), "Recursive placeholders did not expand to the leaf value of row " + name);
 
     // Repetition with @for NAME@ ... @end for@, sep "...", empty lists, nested loops, dynamic scoping and errors.
     Directory.Delete(generated, recursive: true);

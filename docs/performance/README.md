@@ -2,13 +2,15 @@
 
 <!-- audience: maintainers -->
 
-Use these commands to measure LeanCIL's proofs, library modules and CI artifacts.
+Use these commands to measure LeanCIL's proofs, library modules, extractor and CI artifacts.
 
 | You are changing | Measure | Page |
 | --- | --- | --- |
 | Tactics, lemmas or anything proofs elaborate against | Heartbeats and olean bytes per proof | [Proof cost](ProofCost.md) |
 | `cil_instruction_equations`, or the code list of emitted methods | Heartbeats per instruction as methods grow | [Instruction lookups](InstructionLookups.md) |
 | A slow proof inside a `CIL/` module | Elaboration time of that module | [Proof work](ProofWork.md) |
+| The extractor | CPU time, allocated bytes and gen2 collections per workload | [Extraction](Extraction.md) |
+| `leancil watch`, or what it reuses between edits | Time from a save to its certificates, per edit | [Watch](Watch.md) |
 | Packing or restoring the certified library | Archive bytes, pack and restore time | [Library distribution](LibraryDistribution.md) |
 | Packing or restoring the Lean toolchain in CI | Archive bytes, compression and restore time | [Toolchain distribution](ToolchainDistribution.md) |
 | Fold discovery in `CIL/Extraction/Folds.lean` | Kernel time of role discovery | [Fold discovery](#fold-discovery) |

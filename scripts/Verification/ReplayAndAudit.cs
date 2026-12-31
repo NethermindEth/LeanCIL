@@ -477,7 +477,39 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     // Shares assembly bytes, signature validation, platform modules and, between requests on one assembly, its
     // pinned modules. The extractor still checks at the end that no assembly, symbol or profile input changed.
     static void ExtractBatch(string mode, string? identity, IEnumerable<GeneratedExtraction> requests,
-        string? extractor = null)
+        string? extractor = null) => WithExtractionRequests(identity, requests, path =>
+            Run(["dotnet", extractor ?? ExtractorPath, "generated-extraction-batch", mode, path]));
+
+    /// <summary>
+    /// Extracts every request in one process and returns the error of each rejected one, worded as if that process
+    /// had held it alone, or null. Throws when the batch itself fails, as when an input changed while it ran.
+    /// </summary>
+    static string?[] ExtractEach(IReadOnlyCollection<GeneratedExtraction> requests)
+    {
+        var errors = new string?[requests.Count];
+        WithExtractionRequests(null, requests, path =>
+        {
+            string[] command = ["dotnet", ExtractorPath, "generated-extraction-batch", "extract", path];
+            var rejections = Path.ChangeExtension(path, ".rejections.json");
+            try
+            {
+                var result = Execute([.. command, rejections]);
+                if (result.Code == 0) return;
+                // Only a batch that ran to its end writes the file.
+                if (!File.Exists(rejections)) throw CommandFailure(result.Code, command, result.Output);
+                var diagnostics = JsonSerializer.Deserialize<string?[]>(File.ReadAllBytes(rejections));
+                if (diagnostics?.Length != errors.Length)
+                    throw new InvalidDataException("The extraction batch did not report every request.");
+                for (var index = 0; index < errors.Length; index++)
+                    if (diagnostics[index] is { } diagnostic)
+                        errors[index] = CommandFailure(result.Code, command, diagnostic).Message;
+            }
+            finally { File.Delete(rejections); }
+        });
+        return errors;
+    }
+
+    static void WithExtractionRequests(string? identity, IEnumerable<GeneratedExtraction> requests, Action<string> run)
     {
         var path = Path.Combine(Path.GetTempPath(), "leancil-extractions-" + Guid.NewGuid().ToString("N") + ".json");
         try
@@ -488,7 +520,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 profile = request.Profile, initializedTypes = request.InitializedTypes,
                 typeArguments = request.TypeArguments, imports = request.Imports, references = request.References
             })));
-            Run(["dotnet", extractor ?? ExtractorPath, "generated-extraction-batch", mode, path]);
+            run(path);
         }
         finally { File.Delete(path); }
     }
