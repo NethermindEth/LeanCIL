@@ -368,6 +368,7 @@ partial class Program
         var assignMatchKeys = assigns.SelectMany(assign => assign.Match.Keys).ToHashSet(StringComparer.Ordinal);
         var directReferenced = patterns.Prepend(template).SelectMany(TemplateReferences)
             .Concat(assignMatchKeys).ToHashSet(StringComparer.Ordinal);
+        var templates = new ParsedTemplates();
         foreach (var row in rows)
         {
             var usage = new TemplateUsage();
@@ -375,7 +376,7 @@ partial class Program
                 if (row.Values.ContainsKey(key)) usage.Root.Add(key);
             string Fill(string text, string what)
             {
-                try { return Substitute(text, row.Values, usage); }
+                try { return Substitute(text, row.Values, usage, templates); }
                 catch (InvalidDataException error)
                 {
                     throw new InvalidDataException($"{owner}: row {row.Shown} cannot fill the {what}: {error.Message}");
@@ -440,7 +441,7 @@ partial class Program
     static string Instantiate(string template, IReadOnlyDictionary<string, TemplateValue> values)
     {
         var usage = new TemplateUsage();
-        var text = Substitute(template, values, usage);
+        var text = Substitute(template, values, usage, new());
         var unused = FindUnusedKeys(values, usage);
         if (unused.Count > 0)
             throw new InvalidDataException("Template values no placeholder uses: " + string.Join(", ", unused));
@@ -452,7 +453,7 @@ partial class Program
     /// every referenced root and list-entry key in `usage`.
     /// </summary>
     static string Substitute(string text, IReadOnlyDictionary<string, TemplateValue> values,
-        TemplateUsage? usage = null)
+        TemplateUsage usage, ParsedTemplates templates)
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
         var active = new HashSet<(int ScopeIndex, string Name)>();
@@ -468,7 +469,6 @@ partial class Program
 
         void MarkStatic(List<TemplateNode> nodes)
         {
-            if (usage is null) return;
             foreach (var node in nodes)
             {
                 switch (node)
@@ -486,14 +486,14 @@ partial class Program
 
         void MarkNameStatic(string name)
         {
-            if (usage is null || Lookup(name) is not { } found) return;
+            if (Lookup(name) is not { } found) return;
             usage.Mark(found.Scope, name, found.ScopeIndex == 0);
             var key = (found.ScopeIndex, name);
             if (!active.Add(key)) return;
             try
             {
                 if (found.Value is TemplateValue.Text textValue)
-                    MarkStatic(ParseTemplate(textValue.Value));
+                    MarkStatic(templates.Nodes(textValue.Value));
             }
             finally { active.Remove(key); }
         }
@@ -520,8 +520,8 @@ partial class Program
                         if (!active.Add(key))
                             throw new InvalidDataException(
                                 $"Cyclic template placeholder reference: @{placeholder.Name}@.");
-                        usage?.Mark(found.Scope, placeholder.Name, found.ScopeIndex == 0);
-                        try { ExpandNodes(ParseTemplate(textValue.Value), output); }
+                        usage.Mark(found.Scope, placeholder.Name, found.ScopeIndex == 0);
+                        try { ExpandNodes(templates.Nodes(textValue.Value), output); }
                         finally { active.Remove(key); }
                         break;
                     case TemplateNode.Loop loop:
@@ -537,7 +537,7 @@ partial class Program
                         if (!active.Add(loopKey))
                             throw new InvalidDataException(
                                 $"Cyclic template placeholder reference: @for {loop.Name}@.");
-                        usage?.Mark(loopFound.Scope, loop.Name, loopFound.ScopeIndex == 0);
+                        usage.Mark(loopFound.Scope, loop.Name, loopFound.ScopeIndex == 0);
                         try
                         {
                             if (items.Entries.Count == 0)
@@ -563,10 +563,22 @@ partial class Program
         }
 
         var result = new StringBuilder(text.Length);
-        ExpandNodes(ParseTemplate(text), result);
+        ExpandNodes(templates.Nodes(text), result);
         if (missing.Count > 0)
             throw new InvalidDataException("Template placeholders without a value: " + string.Join(", ", missing));
         return result.ToString();
+    }
+
+    /// <summary>The nodes of each text parsed so far. The rows of a family expand the same texts.</summary>
+    sealed class ParsedTemplates
+    {
+        readonly Dictionary<string, List<TemplateNode>> parsed = new(StringComparer.Ordinal);
+
+        internal List<TemplateNode> Nodes(string text)
+        {
+            if (!parsed.TryGetValue(text, out var nodes)) parsed.Add(text, nodes = ParseTemplate(text));
+            return nodes;
+        }
     }
 
     /// <summary>
