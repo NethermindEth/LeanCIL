@@ -216,9 +216,8 @@ foreach (var (name, selector, arguments, values, result) in spanEntries)
 }
 
 // Forged call targets must fail instantiation itself, not a later obligation.
-Dictionary<string, string> Identities(string source) => ExternalIdentityBytes.Matches(source)
-    .ToDictionary(match => match.Groups[1].Value, match => System.Text.Encoding.UTF8.GetString(
-        match.Groups[2].Value.Split(", ").Select(byte.Parse).ToArray()));
+Dictionary<string, string> Identities(string source) => ExternalIdentity.Matches(source)
+    .ToDictionary(match => match.Groups[1].Value, match => IdentityText.ReadLiteral(match.Groups[2].Value));
 string Target(string source, string text) =>
     Identities(source).Single(identity => identity.Value.Contains(text, StringComparison.Ordinal)).Key;
 // Replace a target reference with a literal copy of its identity, edited in one place.
@@ -327,8 +326,9 @@ rejected.Check();
 
 partial class Program
 {
-    [GeneratedRegex(@"(?m)^def (externalIdentity\d+)Bytes : ByteArray := ⟨#\[([0-9, ]*)\]⟩")]
-    private static partial Regex ExternalIdentityBytes { get; }
+    [GeneratedRegex("""(?m)^def (externalIdentity\d+) : String := Extraction\.storedString .* """ +
+        """("(?:\\.|[^"\\])*") \(by""")]
+    private static partial Regex ExternalIdentity { get; }
 
     [GeneratedRegex(@"identity := (\{ owner := ""[^""]*::Examples\.OwnerHelper\\u00601"", [^}]*\})")]
     private static partial Regex OwnerHelperIdentity { get; }

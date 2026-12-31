@@ -566,6 +566,19 @@ theorem byteString_eq {bytes : List Nat} {text : String} (spelling : spelled? by
   exact byteArray_of_spelled spelling
 #print axioms byteString_eq
 
+/-- `text`, stored as the bytes that the kernel found equal to its encoding where the string is
+    defined. Unlike `byteString` it brings no axiom into the declarations that mention it. -/
+def storedString (bytes : List Nat) (text : String)
+    (same : (⟨(numberUnits bytes).toArray⟩ : ByteArray) = text.toByteArray) : String :=
+  { toByteArray := ⟨(numberUnits bytes).toArray⟩, isValidUTF8 := same ▸ text.isValidUTF8 }
+
+/-- A stored string is its text. -/
+theorem storedString_eq {bytes : List Nat} {text : String}
+    (same : (⟨(numberUnits bytes).toArray⟩ : ByteArray) = text.toByteArray) :
+    storedString bytes text same = text :=
+  String.toByteArray_inj.mp same
+#print axioms storedString_eq
+
 /-- The entry of a heap map: the bytes, or `missingHeap`. -/
 def heapEntry (heap : Nat) (entries : SearchTree (List Nat)) (offset : Nat) :
     Except MetadataError (List Nat) :=

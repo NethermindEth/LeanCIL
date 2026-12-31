@@ -7,6 +7,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include PreparedLeanFixtures.cs
+#:include ../Extractor/ByteLiterals.cs
 #:include ../Extractor/ExternalIdentityEvidence.cs
 
 using System.Text;
@@ -22,7 +23,7 @@ try
     malformed.Emit(new StringBuilder());
     throw new InvalidOperationException("Malformed UTF-16 identity was silently replaced.");
 }
-catch (EncoderFallbackException) { }
+catch (InvalidDataException) { }
 RequireLeanFixtures("CIL.Extraction.Translation", "CIL.SymbolicExecution", "CIL.Safety.Execution");
 var leanPath = directory + Path.PathSeparator + FixtureLeanPath();
 var checker = Path.Combine(Run(["lean", "--print-prefix"]).Trim(), "bin",
@@ -43,7 +44,7 @@ void Check(string name, string source, bool accepted, string? diagnostic = null)
 
 var emitter = new ExternalIdentityEvidence();
 var source = new StringBuilder("import CIL.Extraction.Translation\nset_option maxRecDepth 4096\n" +
-    "namespace EncodingFixture\n");
+    "namespace EncodingFixture\nopen CIL\n");
 var identities = new[]
 {
     "", "ASCII", new string('a', 31) + "λ", new string('b', 30) + "漢",
@@ -61,35 +62,43 @@ foreach (var identity in identities)
 }
 source.AppendLine("end EncodingFixture");
 Check("Encoded", source.ToString(), true);
-var invalid = source.ToString().Replace("⟨#[65, 83, 67, 73, 73]⟩", "⟨#[255, 83, 67, 73, 73]⟩",
-    StringComparison.Ordinal);
-if (invalid == source.ToString()) throw new InvalidOperationException("UTF-8 mutation did not apply.");
-Check("InvalidUtf8", invalid, false, "externalIdentityChunk0_valid");
+// Every definition carries one proof, however long its identity is.
+var emitted = source.ToString();
+if (emitted.Split("cil_kernel_rfl").Length - 1 != identities.Length ||
+    emitted.Contains("IsValidUTF8", StringComparison.Ordinal))
+    throw new InvalidOperationException("An external identity does not have exactly one proof.");
+const string refusedBytes = "cil_kernel_rfl: the kernel does not accept the two sides as equal";
+foreach (var (name, code) in new[] { ("InvalidUtf8", "0xFF53434949"), ("ChangedByte", "0x4153434948") })
+{
+    var changedCode = emitted.Replace("fixedBytes 5 0x4153434949", "fixedBytes 5 " + code, StringComparison.Ordinal);
+    if (changedCode == emitted) throw new InvalidOperationException("Byte mutation did not apply: " + name);
+    Check(name, changedCode, false, refusedBytes);
+}
+var shortened = emitted.Replace("fixedBytes 5 0x4153434949", "fixedBytes 4 0x41534349", StringComparison.Ordinal);
+if (shortened == emitted) throw new InvalidOperationException("Truncation did not apply.");
+Check("TruncatedBytes", shortened, false, refusedBytes);
 
 var extraction = Path.Combine(directory, "Extraction");
 Run(Extract("extract", At("Examples/Assembly/bin/Examples.dll"), "Examples",
     "Examples.IntegerMath::AbsInt64(long)", extraction));
 var compiled = File.ReadAllText(Path.Combine(extraction, "Extracted.lean"));
 Check("CompiledHelper", compiled, true);
-var identityBytes = FirstIdentityBytes.Match(compiled);
-if (!identityBytes.Success) throw new InvalidOperationException("Missing compiled helper identity.");
-var bytes = identityBytes.Groups[1].Value.Split(", ").Select(byte.Parse).ToArray();
-var original = Encoding.UTF8.GetString(bytes);
+var definition = FirstIdentity.Match(compiled);
+if (!definition.Success) throw new InvalidOperationException("Missing compiled helper identity.");
+var original = IdentityText.ReadLiteral(definition.Groups[1].Value);
 var forged = original.Replace("::", ":!", StringComparison.Ordinal);
 if (original == forged) throw new InvalidOperationException("Identity mutation did not apply.");
-var changedBytes = string.Join(", ", Encoding.UTF8.GetBytes(forged));
-var changed = compiled.Remove(identityBytes.Index, identityBytes.Length).Insert(identityBytes.Index,
-    "def externalIdentity0Bytes : ByteArray := ⟨#[" + changedBytes + "]⟩");
-// Give the changed bytes a valid UTF-8 proof so rejection must come from scalar call matching.
-changed = FirstIdentityTheorem.Replace(changed,
-    "theorem externalIdentity0Bytes_valid : externalIdentity0Bytes.IsValidUTF8 := by decide +kernel");
+// The forged definition carries a valid proof, so rejection must come from scalar call matching.
+var forgedIdentity = new ExternalIdentityEvidence();
+forgedIdentity.Reference(forged, true);
+var forgedDefinition = new StringBuilder();
+forgedIdentity.Emit(forgedDefinition);
+var changed = compiled.Replace(definition.Value, forgedDefinition.ToString().TrimEnd(), StringComparison.Ordinal);
 Check("ChangedHelper", changed, false, "Extraction.ScalarFlowValid");
 
 partial class Program
 {
-    [GeneratedRegex(@"def externalIdentity0Bytes : ByteArray := ⟨#\[([^\]]+)\]⟩")]
-    private static partial Regex FirstIdentityBytes { get; }
-
-    [GeneratedRegex(@"theorem externalIdentity0Bytes_valid[^\r\n]+")]
-    private static partial Regex FirstIdentityTheorem { get; }
+    [GeneratedRegex("""(?m)^def externalIdentity0 : String := Extraction\.storedString .* """ +
+        """("(?:\\.|[^"\\])*") \(by cil_kernel_rfl\)""")]
+    private static partial Regex FirstIdentity { get; }
 }

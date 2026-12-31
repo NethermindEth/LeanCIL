@@ -6,6 +6,7 @@
 #:include Checking/LeanDiagnostics.cs
 #:include Checking/BindingImage.cs
 #:include Checking/DeepCheckInputs.cs
+#:include ../Extractor/ByteLiterals.cs
 #:include ../Extractor/ExternalIdentityEvidence.cs
 
 using System.Diagnostics;
