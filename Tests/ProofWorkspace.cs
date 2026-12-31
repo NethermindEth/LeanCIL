@@ -71,6 +71,11 @@ File.WriteAllText(Path.Combine(consumer, "Third.cs"), """
     {
         public static ulong Thrice(ulong x) => x + x + x;
     }
+
+    public sealed class Settings
+    {
+        public ulong Limit { get; init; }
+    }
     """);
 Console.WriteLine("Building the workspace consumer fixture");
 Run(["dotnet", "build", project, "-c", "Release"]);
@@ -593,8 +598,9 @@ void CheckCheckout(string checkout, string certified, Action<string> requireUnwr
 
     var otherProof = Path.Combine(checkout, "Other.lean");
     File.WriteAllText(otherProof, "-- second selection\n");
-    selections.Add(KeyOf(Run([.. cli, "workspace", assembly, twiceMethod, "--profile", "scalar", "--proof",
-        otherProof])));
+    // An `init` accessor returns `void modreq(IsExternalInit)`, so its entry holds a `(` before its name.
+    selections.Add(KeyOf(Run([.. cli, "workspace", assembly, "Workspace.Settings::set_Limit(ulong)", "--profile",
+        "scalar", "--proof", otherProof])));
     var edited = Path.Combine(checkout, entry + ".lean");
     File.AppendAllText(edited, "\n-- contributor edit\n");
     var local = Run(open);

@@ -91,8 +91,15 @@ internal static partial class ProofOutline
     [GeneratedRegex(Unquoted + @"(?<![`\w])sorry(?![`\w])")]
     private static partial Regex SorryToken { get; }
 
-    [GeneratedRegex(Unquoted + "-- " + NotOutlined)]
-    private static partial Regex UnoutlinedPath { get; }
+    // What ends where a tactic starts within a line.
+    [GeneratedRegex(@"(?:\b(?:by|try|all_goals)|<;>|^ *(?:case [^=]*=>|[|·])) \z")]
+    private static partial Regex TacticOpener { get; }
+
+    // Strings, quoted names and comments hold metadata and PDB names, which can spell a hole.
+    [GeneratedRegex("""
+        "(?:[^"\\]|\\.)*"|«[^»]*»|/-.*?-/|--[^\n]*
+        """, RegexOptions.Singleline)]
+    private static partial Regex Inert { get; }
 
     /// <summary>The words no binder of an outline can be: Lean's keywords and the names the outline declares or
     /// introduces itself.</summary>
@@ -169,9 +176,8 @@ internal static partial class ProofOutline
                 string.Join(", ", loops.Select(loop => Location(method, loop.Latch))) + ", one inside another; " +
                 "new-proof chains loops in sequence only");
         source = $"import {module}\n" + source;
-        var holes = SorryToken.Count(source);
-        var paths = UnoutlinedPath.Count(source);
-        return new(method.FullName, source, holes - paths, paths);
+        var holes = SorryToken.Count(Inert.Replace(source, " "));
+        return new(method.FullName, source, holes - lean.Unoutlined, lean.Unoutlined);
     }
 
     /// <summary>`parameters` with the array a loop stores into, by index or through a writable span over it,
@@ -278,7 +284,8 @@ internal static partial class ProofOutline
         _ => null
     };
 
-    static Result? DescribeResult(MethodDefinition method, string architecture) => method.ReturnType.FullName switch
+    static Result? DescribeResult(MethodDefinition method, string architecture) =>
+        MethodReturns.Runtime(method.ReturnType).FullName switch
     {
         "System.Void" => null,
         "System.Boolean" => new("Bool", 4, Boolean: true),
@@ -561,7 +568,7 @@ internal static partial class ProofOutline
         {
             lean.Comment("  ", "Choose a fuel bound and step the body with `cil_checked_steps [facts]`,");
             lean.Comment("  ", "splitting cases where it branches.");
-            lean.Noted("  ", "sorry", $"{NotOutlined}{Unstepped(spec.Method, body.Method, spec.Parameters)}; " +
+            lean.UnoutlinedPath("  ", $"{Unstepped(spec.Method, body.Method, spec.Parameters)}; " +
                 "prove its run and Postcondition");
         }
         Footer(lean);
@@ -705,7 +712,13 @@ internal static partial class ProofOutline
         if (fresh is not null)
         {
             lean.Doc($"The element class of the array `{spec.Method.Name}` allocates, as its `newarr` names it.");
-            lean.Wrapped($"def {fresh.Element} : CIL.Extraction.TypeExpr := .object", [fresh.Scope, fresh.Name], "");
+            var element = $"def {fresh.Element} : CIL.Extraction.TypeExpr :=";
+            if (Math.Max(fresh.Scope.Length, fresh.Name.Length) + 4 > Writer.Limit)
+            {
+                lean.Line(element);
+                Definition(lean, $".object {fresh.Scope} {fresh.Name}");
+            }
+            else lean.Wrapped(element + " .object", [fresh.Scope, fresh.Name], "");
             lean.Line();
         }
         foreach (var array in spec.ValueArrays.Where(array => array.ElementDefinition is not null))
@@ -721,7 +734,7 @@ internal static partial class ProofOutline
                 "Choose a fuel bound and step the body with `cil_checked_steps [facts]`, giving a store");
             lean.Comment("  ", "its `Owned.store`; a scalar field's load is read from its fact in the context.");
             var reason = walk.Stopped ?? Unstepped(spec.Method, body.Method, spec.Parameters);
-            lean.Noted("  ", "sorry", $"{NotOutlined}the body meets {reason}; prove its run and Postcondition");
+            lean.UnoutlinedPath("  ", $"the body meets {reason}; prove its run and Postcondition");
         }
         Footer(lean);
         return lean.ToString();
@@ -791,7 +804,8 @@ internal static partial class ProofOutline
         lean.Doc($"`{stub.Method.Name}`, method {program} of the extraction, as `{caller}` calls it: replace the " +
             "`sorry` of `pre` with what the caller must guarantee, or `True`, and the `sorry` of `post` with what " +
             "the caller learns of `result`. The helper reserves its activation identity and leaves caller storage unchanged.");
-        lean.Line($"def {stub.Name}Contract : MethodContract {inputType} {WordType(stub.Result)} where");
+        lean.Wrapped($"def {stub.Name}Contract : MethodContract", [.. Spaced(inputType), WordType(stub.Result)],
+            "where");
         lean.Line($"  args := fun {pattern} => [{arguments}]");
         lean.Line($"  results result := [.scalar ({ScalarConstructor(stub.Result)} result)]");
         lean.Line($"  pre := fun {pattern} memory => sorry");
@@ -825,20 +839,45 @@ internal static partial class ProofOutline
         lean.Doc($"The element of `{array.Name}`, as the extraction names its type.");
         lean.Line($"@[reducible] def {array.ArrayElement} : CIL.ArrayElement :=");
         var term = array.ElementDefinition!;
-        var rest = "  " + (term.StartsWith('(') ? term[1..^1] : term);
-        var quoted = false;
-        while (rest.Length > Writer.Limit)
-        {
-            var cut = rest.LastIndexOf(' ', Writer.Limit - 2);
-            // A gap continues only a string, so the break must fall inside the quoted identity.
-            quoted ^= cut > 0 && rest[..cut].Count(character => character == '"') % 2 == 1;
-            if (!quoted)
-                throw Unsupported($"the element of `{array.Name}` has a term the outline cannot wrap: {term}");
-            lean.Line(rest[..(cut + 1)] + "\\");
-            rest = "    " + rest[(cut + 1)..];
-        }
-        lean.Line(rest);
+        Definition(lean, term.StartsWith('(') ? term[1..^1] : term);
         lean.Line();
+    }
+
+    /// <summary>The value of a definition on lines of its own, broken at spaces or inside a string.</summary>
+    static void Definition(Writer lean, string term)
+    {
+        var (indent, rest, quoted) = ("  ", term, false);
+        while (indent.Length + rest.Length > Writer.Limit)
+        {
+            (var length, quoted) = Break(rest, Writer.Limit - indent.Length - 1, ' ', quoted);
+            if (length == 0) throw Unsupported($"a definition has a term the outline cannot wrap: {term}");
+            lean.Line(indent + rest[..length] + (quoted ? "\\" : ""));
+            (indent, rest) = ("    ", rest[length..]);
+        }
+        lean.Line(indent + rest);
+    }
+
+    /// <summary>How much of `term`, at most `room` characters, a line holds before a break, and whether the break
+    /// falls inside a string, where it needs a gap: up to the last `separator`, or else as much of a string as fits.
+    /// The fields of a record always start a line.
+    /// `quoted` tells whether `term` starts inside a string. The length is 0 when `term` has no such break.</summary>
+    static (int Length, bool Quoted) Break(string term, int room, char separator, bool quoted)
+    {
+        (int Length, bool Quoted) separated = default, filled = default;
+        for (var next = 0; next < term.Length;)
+        {
+            var first = term[next];
+            next += !quoted || first != '\\' ? 1 : term[next + 1] == 'u' ? 6 : 2;
+            if (next > room) break;
+            if (first == '"') quoted = !quoted;
+            // Lean refuses a field left of the first of its record, so the fields start on the next line.
+            if (!quoted && first == '{' && next < room && term[next] == ' ') return (next + 1, false);
+            // A gap would take a space after it, and UTF-8 cannot hold half of a surrogate pair.
+            if (next == term.Length || term[next] == ' ' || char.IsLowSurrogate(term[next])) continue;
+            if (first == separator) separated = (next, quoted);
+            if (quoted) filled = (next, true);
+        }
+        return separated.Length > 0 ? separated : filled;
     }
 
     /// <summary>Why the outline leaves a body to the author: the first argument or operation that
@@ -985,8 +1024,8 @@ internal static partial class ProofOutline
         internal const int Limit = 100;
         readonly StringBuilder text = new();
 
-        /// <summary>A line, broken after a comma inside brackets when it is too long; Lean reads a
-        /// bracketed term across lines, and the deeper indent keeps it inside its tactic.</summary>
+        /// <summary>A line, broken when it is too long after a comma inside brackets, or else at a space, or else in a
+        /// string; the deeper indent of the lines that follow keeps them inside its command or tactic.</summary>
         internal void Line(string line = "")
         {
             // Text already broken into lines, such as a string gap, is measured line by line.
@@ -995,34 +1034,68 @@ internal static partial class ProofOutline
                 foreach (var part in line.Split('\n')) Line(part);
                 return;
             }
+            var (open, quoted) = (0, false);
+            var indent = ContinuationIndent(line);
+            var deeper = indent;
             while (line.Length > Limit)
             {
-                var cut = BreakPoint(line);
-                if (cut < 0) throw new InvalidOperationException("Generated line exceeds 100 characters: " + line);
-                text.Append(line[..(cut + 1)].TrimEnd()).Append('\n');
-                var indent = line.Length - line.TrimStart().Length;
-                line = new string(' ', indent + 4) + line[(cut + 1)..].TrimStart();
+                (var cut, open, var tactic) = BreakPoint(line, open, quoted);
+                if (cut >= 0)
+                {
+                    text.Append(line[..(cut + 1)].TrimEnd()).Append('\n');
+                    var next = line[cut] == ',' ? indent : deeper;
+                    // Lean ends a tactic at a word that does not stand right of its start, except inside brackets.
+                    if (tactic >= 0) deeper = Math.Max(deeper, (tactic == cut ? next : tactic + 1) + 2);
+                    (line, quoted) = (new string(' ', next) + line[(cut + 1)..].TrimStart(), false);
+                    continue;
+                }
+                var start = line.Length - line.TrimStart().Length;
+                (var length, quoted) = Break(line[start..], Limit - start - 1, ' ', quoted);
+                // One word can be wider than a line, and Lean reads a longer line as well. A quoted name has no gaps.
+                if (length == 0 || !quoted || line.Contains('«')) break;
+                text.Append(line[..(start + length)]).Append("\\\n");
+                line = new string(' ', indent) + line[(start + length)..];
             }
             text.Append(line.TrimEnd()).Append('\n');
         }
 
-        static int BreakPoint(string line)
+        /// <summary>The last comma of `line` that fits and stands inside brackets, `open` of which the lines before it
+        /// opened, or else the space before the last tactic that starts within the line, or else the last space; -1
+        /// without any. With it come the brackets open there and the space before the last tactic up to it, or -1.
+        /// `text` tells whether the line starts inside a string.</summary>
+        static (int Cut, int Open, int Tactic) BreakPoint(string line, int open, bool text)
         {
-            var depth = 0;
-            var best = -1;
+            var start = line.Length - line.TrimStart().Length;
+            (int Cut, int Open, int Tactic) none = (-1, open, -1);
+            var (comma, space, tactic) = (none, none, none);
+            int? located = null;
             var quoted = false;
             for (var index = 0; index < Limit && index < line.Length; index++)
             {
-                // A break between guillemets would change the name they quote.
-                if (line[index] is '«' or '»') quoted = line[index] == '«';
+                // A break inside a string or between guillemets would change what they quote.
+                if (text && line[index] == '\\') index++;
+                else if (!quoted && line[index] == '"') text = !text;
+                else if (text) continue;
+                else if (line[index] is '«' or '»') quoted = line[index] == '«';
                 else if (quoted) continue;
-                else if (line[index] is '(' or '[' or '⟨') depth++;
-                else if (line[index] is ')' or ']' or '⟩') depth--;
+                else if (line[index] is '(' or '[' or '⟨') open++;
+                else if (line[index] is ')' or ']' or '⟩')
+                {
+                    if (--open < located) located = null;
+                }
                 // Nothing after a comment's start can continue on the next line.
                 else if (line[index] == '-' && index > 0 && line[index - 1] == '-') break;
-                else if (line[index] == ',' && depth > 0) best = index;
+                else if (line[index] == ',' && open > 0) comma = (index, open, tactic.Cut);
+                else if (line[index] == ' ' && index > start)
+                {
+                    // Lean reads the hypotheses after `at` only right of that word.
+                    if (line.AsSpan(0, index).EndsWith(" at")) located = open;
+                    else if (TacticOpener.IsMatch(line.AsSpan(0, index + 1)))
+                        (tactic, space, located) = ((index, open, index), (index, open, -1), null);
+                    else if (located is null) space = (index, open, -1);
+                }
             }
-            return best;
+            return comma.Cut >= 0 ? comma : tactic.Cut >= 0 ? tactic : space;
         }
 
         /// <summary>Keeps the next definition, whose binders its users fix, from an unused-variable warning for
@@ -1055,6 +1128,9 @@ internal static partial class ProofOutline
 
         void Marked(string indent, string encoded) => Words(indent + "-- ", indent + "-- ", encoded);
 
+        /// <summary>The holes written so far that stand for a path the outline could not step.</summary>
+        internal int Unoutlined { get; private set; }
+
         /// <summary>`code` with a trailing `--` note, or the note on comment lines above it when long.</summary>
         internal void Noted(string indent, string code, string note)
         {
@@ -1065,6 +1141,13 @@ internal static partial class ProofOutline
                 Marked(indent, encoded);
                 Line(indent + code);
             }
+        }
+
+        /// <summary>The hole of a path the outline could not step, and the reason.</summary>
+        internal void UnoutlinedPath(string indent, string reason)
+        {
+            Unoutlined++;
+            Noted(indent, "sorry", NotOutlined + reason);
         }
 
         void Words(string first, string rest, string text)
