@@ -243,6 +243,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         owner.NestedTypes.Add(node);
         (account.Namespace, account.Name) = ("Examples.Owner", "Leaf");
     })),
+    ("DottedElement", module =>
+    {
+        // Read as one string, the name of the class would be `de` in the namespace `Examples.No`.
+        module.GetType("Examples.Node").Name = "No.de";
+        return Method(module, "NodeArrays", "Pair");
+    }),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
     ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
         ["Node::Value", "Node::Next"])),

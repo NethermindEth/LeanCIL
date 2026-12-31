@@ -126,7 +126,7 @@ internal static partial class ProofOutline
             Target is null;
     }
 
-    /// <summary>A `newarr` of `Length` elements of the class `Scope` and `Name` quote, the first write of the body,
+    /// <summary>A `newarr` of `Length` elements of the class `Scope` and `Name` spell, the first write of the body,
     /// which binds the fresh array as `Array`.</summary>
     sealed record Allocation(string Array, string Scope, string Name, int Length, int Stores)
     {
@@ -770,7 +770,7 @@ internal static partial class ProofOutline
                     if (linear || stores > 0 || calls > 0 || Fresh is not null)
                         return Stop("`newarr` after a write, a call or another allocation");
                     Fresh = new Allocation("fresh1", GenericEvidence.Quote(elementScope),
-                        GenericEvidence.Quote(element.FullName), (int)count.Literal, stores);
+                        GenericEvidence.ClassName(element), (int)count.Literal, stores);
                     Steps.Add(Fresh);
                     stores++;
                     stack.Add(new ArrayArgument(Fresh.Array));
