@@ -20,6 +20,8 @@ translator output.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- The method a raw definition denotes at its type arguments, with the supplied link table. -/
 def _root_.CIL.Method.ofRaw? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (source : RawMethod)

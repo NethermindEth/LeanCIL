@@ -16,7 +16,7 @@ private def queryDeclaration : OpenSignature :=
 private def queryOperand : ModelOperand :=
   let name := "IsReferenceOrContainsReferences"
   let owner := "System.Runtime.CompilerServices.RuntimeHelpers"
-  let target := s!"{runtimeScope}::System.Boolean {owner}::{name}()"
+  let target := spelled! "{runtimeScope}::System.Boolean {owner}::{name}()"
   .external (fun _ => queryDeclaration) name (fun _ => some target)
 
 /-- Only the static query closed over one method argument has this result. -/

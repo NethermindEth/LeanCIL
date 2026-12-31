@@ -17,7 +17,7 @@ private def getterEntry (scope : String) (owner : TypeExpr) (ownerName : String)
     ModelEntry :=
   let resultType := TypeExpr.primitive result
   let declared : OpenSignature := { convention := 0, returnType := resultType }
-  let target := s!"{scope}::{result.display} {ownerName}::{name}()"
+  let target := spelled! "{scope}::{result.display} {ownerName}::{name}()"
   let accepts (method : MethodRef) := !method.hasThis && method.genericArity == 0 &&
     method.methodArguments.isEmpty && method.parameters.isEmpty && method.returnType == resultType
   let row : ModelOverload :=

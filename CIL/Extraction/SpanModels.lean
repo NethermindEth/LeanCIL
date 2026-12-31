@@ -10,6 +10,8 @@ parameters. Indexing and empty span construction read the checked element width.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- The operations available on an existing span, including the two static members. -/
 inductive SpanMember where
   | item | length | slice (counted : Bool) | isEmpty | pinnable | readOnly | array | empty
@@ -101,7 +103,7 @@ private def SpanMember.operand (member : SpanMember) (writable : Bool) : ModelOp
       | .slice counted => (owner ++ "<!0>", if counted then "System.Int32,System.Int32"
           else "System.Int32")
       | .readOnly => ("System.ReadOnlySpan`1<!0>", "System.Span`1<!0>")
-    return s!"{runtimeScope}::{result} {owner}<{name}>::{memberName}({parameters})"
+    return spelled! "{runtimeScope}::{result} {owner}<{name}>::{memberName}({parameters})"
 
 /-- The closed receiver, element and signature select this overload. -/
 private def SpanMember.accepts (member : SpanMember) (writable : Bool) (method : MethodRef) :

@@ -24,9 +24,9 @@ private def constructorRow (arity : Nat) (element : PrimitiveType) (width : Nat)
     ModelOverload :=
   let spelled := element.display
   let items := ",".intercalate (List.replicate arity spelled)
-  let parameters := ",".intercalate ((List.range arity).map (s!"!{·}"))
+  let parameters := ",".intercalate ((List.range arity).map (spelled! "!{·}"))
   let target :=
-    s!"{runtimeScope}::System.Void System.ValueTuple`{arity}<{items}>::.ctor({parameters})"
+    spelled! "{runtimeScope}::System.Void System.ValueTuple`{arity}<{items}>::.ctor({parameters})"
   { operand := .external (fun _ => declared arity) ".ctor" (fun _ => some target)
     accepts := fun method => method.hasThis && method.genericArity == 0 &&
       method.methodArguments.isEmpty && method.returnType == .void &&

@@ -12,6 +12,8 @@ instructions carry a typed field reference and read their offset and width from 
 
 namespace CIL.Extraction
 
+attribute [local instance high] conditionDecidable
+
 /-- The native-width negative stride used to subtract an element offset. -/
 def subtractionStride (width : Nat) : Nat := (-(BitVec.ofNat 64 width)).toNat
 

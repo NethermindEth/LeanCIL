@@ -28,6 +28,8 @@ constructor data the same way.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- A successful index construction certifies the materialized lookup tables. -/
 theorem tablesMatch_of_result {metadata : MethodMetadata} {tables : List IndexTables}
     (checked : metadata.tables.toOption = some tables) : tablesMatch metadata tables = true := by
@@ -42,6 +44,7 @@ end CIL.Extraction
 
 namespace CIL.Extraction.DecodedDefinition
 
+open scoped KernelDecisions
 open Lean Meta Elab Command
 
 /-- A list literal whose entries are elaborated at the element type specified by the context. -/

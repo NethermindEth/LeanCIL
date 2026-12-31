@@ -10,6 +10,8 @@ for scoped type names. The ASCII fast path is proved equivalent to Unicode chara
 
 namespace CIL.Extraction
 
+attribute [local instance high] conditionDecidable
+
 /-- Characters allowed in a plain metadata name. -/
 private def plainChar (c : Char) : Bool :=
   c.isAlphanum || c == '_' || c == '.' || c == '/' || c == '`'

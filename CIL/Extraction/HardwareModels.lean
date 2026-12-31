@@ -27,7 +27,7 @@ private def HWType.operand (argument : Operand) (result : TypeExpr) : HWType →
   | .vector width scalar =>
     let (type, name) := scalar.operand argument result
     let head := vectorHead width
-    (.apply (.constructor intrinsicsScope head) type, s!"{head}<{name}>")
+    (.apply (.constructor intrinsicsScope head) type, spelled! "{head}<{name}>")
 
 /-- The allowed instantiations of an open declaration determine its operation. -/
 private structure HardwareRow where
@@ -109,10 +109,11 @@ private def HardwareRow.binding (row : HardwareRow) (slot : HardwareSlot) : Mode
       parameters := row.parameters.map (fun type => (operand type).1) }
   .external declared slot.name fun method => do
     let argument ← row.argument slot method
-    let owner := if slot.genericOwner then s!"{slot.fullOwner}<{argument.2}>" else slot.fullOwner
+    let owner := if slot.genericOwner then spelled! "{slot.fullOwner}<{argument.2}>"
+      else slot.fullOwner
     let operand := HWType.operand binder method.returnType
     let names := ",".intercalate (row.parameters.map (fun type => (operand type).2))
-    return s!"{intrinsicsScope}::{(operand row.result).2} {owner}::{slot.name}({names})"
+    return spelled! "{intrinsicsScope}::{(operand row.result).2} {owner}::{slot.name}({names})"
 
 /-- Only a checked pair layout can receive the tuple produced by hardware division. -/
 private def HardwareRow.model (row : HardwareRow) (slot : HardwareSlot) (reader : CallLayouts)
@@ -463,7 +464,7 @@ private def integerElements : List PrimitiveType := [.byte, .int32, .uint32, .in
 /-- A portable helper uses the named static class or the vector constructor of its width. -/
 private def portableSlot (width : Nat) (key : MetadataName) (name : String)
     (rows : List HardwareRow) (genericOwner := false) : HardwareSlot :=
-  ⟨s!"Vector{width}" ++ (if genericOwner then "`1" else ""), key, name, rows, genericOwner⟩
+  ⟨spelled! "Vector{width}" ++ (if genericOwner then "`1" else ""), key, name, rows, genericOwner⟩
 
 /-- Every integer bitwise declaration keeps its element, arity and vector width. -/
 private def exactVectorSlots (width : Nat) : List HardwareSlot :=

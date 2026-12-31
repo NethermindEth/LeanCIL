@@ -25,8 +25,8 @@ quantifiers/preconditions determine the theorem's practical meaning.
 | Factored extraction modules | Deterministic source transformation, exact regenerated input hash, compiled graph, stability and certificate audit | No proved Lean source-transformation theorem; module names alone grant no trust. |
 | Import location resolution | Selected sidecar/DLL bytes checked against independent pins by extraction | deps.json, assets, RID graphs and location attributes are discovery inputs and are not evidence. |
 
-UTF-8 identity chunk proofs validate the emitted bytes and exact concatenation. They do not prove
-that metadata decoding serialized the intended assembly identity. Preparation and distribution
+One kernel check per external identity proves that its emitted bytes encode the quoted text. It does
+not prove that metadata decoding serialized the intended assembly identity. Preparation and distribution
 commands belong in [CI operation](CI.md) and [validation](VALIDATION.md).
 
 ## Artifact integrity

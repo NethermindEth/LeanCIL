@@ -1182,5 +1182,365 @@
     "from": 596004,
     "to": 666926,
     "reason": "The test now also checks where the equations of observerCount, newobjStep and calliStep are stored."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.accepts_two_strings",
+    "measure": "heartbeats",
+    "from": 4141038,
+    "to": 5243360,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.string_and_throw",
+    "measure": "heartbeats",
+    "from": 12532631,
+    "to": 13292280,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ScalarEvidence",
+    "name": "example@01c7165c",
+    "measure": "heartbeats",
+    "from": 3424666,
+    "to": 4129526,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.parameter_name_loads",
+    "measure": "heartbeats",
+    "from": 3455481,
+    "to": 4140749,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "example@4da00db5",
+    "measure": "heartbeats",
+    "from": 2295692,
+    "to": 2935250,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "example@8f3a9688",
+    "measure": "heartbeats",
+    "from": 2437557,
+    "to": 3076670,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.rejects_missing_constructor",
+    "measure": "heartbeats",
+    "from": 1693489,
+    "to": 2056723,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "example@5673980d",
+    "measure": "heartbeats",
+    "from": 1550210,
+    "to": 1852028,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.rejects_named_other_member",
+    "measure": "heartbeats",
+    "from": 1558975,
+    "to": 1859888,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.PlatformDefinitions",
+    "name": "Tests.PlatformDefinitions.aggregate_argument_keeps_scope",
+    "measure": "heartbeats",
+    "from": 96001,
+    "to": 338427,
+    "reason": "Joined texts associate to the right for the kernel, so this proof rewrites the association instead of closing by rfl."
+  },
+  {
+    "group": "Tests.PlatformDefinitions",
+    "name": "Tests.PlatformDefinitions.constructed_base_kind",
+    "measure": "heartbeats",
+    "from": 148551,
+    "to": 345612,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.rejects_int32_parameter",
+    "measure": "heartbeats",
+    "from": 342011,
+    "to": 508528,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.ThrowEvidence",
+    "name": "Tests.ThrowEvidence.rejects_parameter_count",
+    "measure": "heartbeats",
+    "from": 343917,
+    "to": 510394,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.PoolFrames",
+    "name": "cil_runtime_models pooled",
+    "measure": "heartbeats",
+    "from": 1493431,
+    "to": 1653312,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.PoolFrames",
+    "name": "cil_runtime_models pooledLocal",
+    "measure": "heartbeats",
+    "from": 1494012,
+    "to": 1654210,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.PoolFrames",
+    "name": "cil_runtime_models beforeCall",
+    "measure": "heartbeats",
+    "from": 1507477,
+    "to": 1667589,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.UnsafeModels",
+    "name": "Tests.UnsafeModels.singleton_binding",
+    "measure": "heartbeats",
+    "from": 376404,
+    "to": 510134,
+    "reason": "Joined texts associate to the right for the kernel, so this proof rewrites the association instead of closing by rfl."
+  },
+  {
+    "group": "Tests.PlatformDefinitions",
+    "name": "Tests.PlatformDefinitions.imported_owner_has_no_storage",
+    "measure": "heartbeats",
+    "from": 1009569,
+    "to": 1073311,
+    "reason": "The elaborator takes more steps through the recursor forms that make the kernel checks of an extraction cheaper."
+  },
+  {
+    "group": "Tests.UnsafeModels",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 383800,
+    "to": 403752,
+    "reason": "Joined texts associate to the right for the kernel, so this proof rewrites the association instead of closing by rfl."
+  },
+  {
+    "group": "VectorSummary/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8686,
+    "to": 281125,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "VectorSummary/Extracted",
+    "name": "Extracted.externalIdentity1",
+    "measure": "heartbeats",
+    "from": 8688,
+    "to": 264641,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Hardware/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8705,
+    "to": 222147,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "PastEnd/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8652,
+    "to": 207064,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Escape/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8654,
+    "to": 193942,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanSum/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8657,
+    "to": 264253,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CopyUntilZero/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8672,
+    "to": 263294,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanAllZero/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8657,
+    "to": 263248,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanSum/Extracted",
+    "name": "Extracted.externalIdentity1",
+    "measure": "heartbeats",
+    "from": 8633,
+    "to": 226107,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CopyUntilZero/Extracted",
+    "name": "Extracted.externalIdentity2",
+    "measure": "heartbeats",
+    "from": 8676,
+    "to": 225133,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanAllZero/Extracted",
+    "name": "Extracted.externalIdentity1",
+    "measure": "heartbeats",
+    "from": 8633,
+    "to": 225071,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanDrain/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8657,
+    "to": 223533,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/FeatureLoop/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8661,
+    "to": 222175,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CopyUntilZero/Extracted",
+    "name": "Extracted.externalIdentity1",
+    "measure": "heartbeats",
+    "from": 8659,
+    "to": 207046,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/FillWords/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8654,
+    "to": 207000,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanSum/Extracted",
+    "name": "Extracted.externalIdentity2",
+    "measure": "heartbeats",
+    "from": 8643,
+    "to": 205704,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanAllZero/Extracted",
+    "name": "Extracted.externalIdentity2",
+    "measure": "heartbeats",
+    "from": 8644,
+    "to": 204670,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CopyUntilZero/Extracted",
+    "name": "Extracted.externalIdentity3",
+    "measure": "heartbeats",
+    "from": 8661,
+    "to": 204674,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/SpanDrain/Extracted",
+    "name": "Extracted.externalIdentity1",
+    "measure": "heartbeats",
+    "from": 8635,
+    "to": 202648,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CountUntil/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8690,
+    "to": 190713,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CountUntilRuntime/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8690,
+    "to": 190713,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Loops/CountUntilReplaced/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8690,
+    "to": 190709,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SpanFill/Extraction/Extracted",
+    "name": "Extracted.externalIdentity1",
+    "measure": "heartbeats",
+    "from": 8639,
+    "to": 207030,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SpanFill/Extraction/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8654,
+    "to": 196481,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SpanFill/Extraction/Extracted",
+    "name": "Extracted.externalIdentity2",
+    "measure": "heartbeats",
+    "from": 8640,
+    "to": 195368,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/CountUntil/Extraction/Extracted",
+    "name": "Extracted.externalIdentity0",
+    "measure": "heartbeats",
+    "from": 8690,
+    "to": 190713,
+    "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
   }
 ]

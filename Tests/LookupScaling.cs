@@ -2120,14 +2120,14 @@ void PlatformTableCosts()
             { owner := .genericInst (named "System.ValueTuple`2" {{Parts("System", "ValueTuple`2")}})
                 (.cons (.primitive 8) (.cons (.primitive 10) .nil)),
               name := bytesOf "Item2", declared := .var 1, definition := none }
-            (.primitive 10) false false).isOk = true)
+            (.primitive 10) false none).isOk = true)
         #kernel_cost "platform chain {{size}}"
           ((env{{size}}.chainRoot 0 0 runtimeAssembly {{Parts("System", "Object")}} true).isOk = true)
         #kernel_cost "platform constant {{size}}"
           ((env{{size}}.platformConstant 0
             { owner := .named (named "System.BitConverter" {{Parts("System", "BitConverter")}}),
               name := bytesOf "IsLittleEndian", declared := .primitive 2, definition := none }
-            (.primitive 2) true true).isOk = true)
+            (.primitive 2) true (some .byteOrder)).isOk = true)
         #kernel_cost "platform base {{size}}"
           ((table{{size}}.require 0 runtimeAssembly {{Parts("System", "ValueType")}}
             (baseFits true {{Parts("System", "ValueType")}})).isOk = true)

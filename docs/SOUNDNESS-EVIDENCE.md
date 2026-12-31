@@ -269,8 +269,16 @@ as `CIL.Extraction.fixedBytes count code` ([FixedDigits](../CIL/Extraction/Fixed
 and one number holding the bytes big-endian. The code of a list of at most 256 bytes is one hexadecimal numeral,
 and a longer list's code joins numerals of at most 256 bytes with `Nat.lor` and `Nat.shiftLeft`. Elaborating a
 numeral costs a few allocations, where a list literal costs a numeral and a constructor per byte; the kernel
-computes the list when a check reads it, splitting the code in halves down to words of eight bytes, and the
+computes the list when a check reads it, splitting the code in halves down to words of at most 64 bytes, and the
 checks see the same list values.
+
+The checkers append, compare, measure and search byte lists through the recursor forms of
+[KernelLists](../CIL/Extraction/KernelLists.lean), which the kernel reduces in fewer steps than the compiled
+recursions of the core library. Each form has a theorem that it equals the core function or decides the same
+proposition, and compiled code runs the core function. The checker modules open `CIL.Extraction.KernelDecisions`,
+whose instances decide `==` and `=` on `List Nat` and `=` on `String` by these forms. `spelled!` interpolates a
+string like `s!` and appends its segments from the right, so the kernel visits each segment once; the text is the
+same, but a proof by `rfl` over a symbolic part has to follow that association.
 
 ### Names tied to bytes by equations
 

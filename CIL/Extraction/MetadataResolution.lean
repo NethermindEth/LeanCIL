@@ -21,6 +21,9 @@ Agreement with the platform image bytes remains trusted.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- The storage kind of a named type. A resolved enum retains its integer element code and a
     platform interface is an interface. Other platform types record their value-or-reference
     marker. A modifier read by name alone has no marker. -/
@@ -250,10 +253,10 @@ instance : Repr PinnedIndex where
 
 /-- `Namespace.Name`, or the bare name for the global namespace. -/
 def qualifiedName (namespace_ name : List Nat) : List Nat :=
-  if namespace_.isEmpty then name else namespace_ ++ 46 :: name
+  if namespace_.isEmpty then name else namespace_ +++ 46 :: name
 
 /-- The name of a type nested in an enclosing one. -/
-def nestedName (enclosing name : List Nat) : List Nat := enclosing ++ 47 :: name
+def nestedName (enclosing name : List Nat) : List Nat := enclosing +++ 47 :: name
 
 /-- The full name a type's name parts spell, as `typeRefQualified` spells it: the outermost
     type's namespace and name, then each nested type's name; `none` when the parts are no pairs. -/
@@ -793,7 +796,7 @@ private def signatureHead (env : MetadataEnv) (position : Nat)
       | .inr (scope, name, parts) =>
         match env.externalNamed token scope name parts hint with
         | .error (.missingPlatformDefinition missing) =>
-          let published := containsName env.publishedLayouts (scope.spelling ++ [58, 58] ++ name)
+          let published := containsName env.publishedLayouts (scope.spelling +++ [58, 58] +++ name)
           if hint != some false && published then
             pure { scope := scope.spelling, name, parts, kind := .valueType, pinned := false,
                    assembly := some scope }
@@ -1028,22 +1031,22 @@ def MetadataEnv.resolveToken (env : MetadataEnv) (position token : Nat) :
 /-! ## Spelling -/
 
 /-- `System.`, the namespace of every primitive type with its separator, as bytes. -/
-def systemPrefix : List Nat := systemNamespace ++ [46]
+def systemPrefix : List Nat := systemNamespace +++ [46]
 
 /-- `System.String` as bytes. -/
-def systemStringName : List Nat := systemPrefix ++ [83, 116, 114, 105, 110, 103]
+def systemStringName : List Nat := systemPrefix +++ [83, 116, 114, 105, 110, 103]
 
 /-- `System.Object` as bytes. -/
-def systemObjectName : List Nat := systemPrefix ++ objectName
+def systemObjectName : List Nat := systemPrefix +++ objectName
 
 /-- `ValueTuple\``, the stem of every value tuple's simple name, as bytes. -/
 def valueTupleSimpleStem : List Nat := [86, 97, 108, 117, 101, 84, 117, 112, 108, 101, 96]
 
 /-- `System.ValueTuple\``, the stem of every value tuple's name, as bytes. -/
-def valueTupleStem : List Nat := systemPrefix ++ valueTupleSimpleStem
+def valueTupleStem : List Nat := systemPrefix +++ valueTupleSimpleStem
 
 /-- `ValueTuple\`n`, the simple name of the value tuple of `arity` items, as bytes. -/
-def valueTupleName (arity : Nat) : List Nat := valueTupleSimpleStem ++ [48 + arity]
+def valueTupleName (arity : Nat) : List Nat := valueTupleSimpleStem +++ [48 + arity]
 
 /-- The arity of an admitted value tuple's simple name: a pair or a triple. -/
 def valueTupleArity? (name : List Nat) : Option Nat :=
@@ -1072,22 +1075,22 @@ theorem value_tuple_names_spell :
 /-- The `System` type name of an element type byte, as bytes, so that no decision evaluates a
     string; `primitiveName_spells` gives the text of each. -/
 def primitiveName : Nat → Option (List Nat)
-  | 0x01 => some (systemPrefix ++ [86, 111, 105, 100])
-  | 0x02 => some (systemPrefix ++ [66, 111, 111, 108, 101, 97, 110])
-  | 0x03 => some (systemPrefix ++ [67, 104, 97, 114])
-  | 0x04 => some (systemPrefix ++ [83, 66, 121, 116, 101])
-  | 0x05 => some (systemPrefix ++ [66, 121, 116, 101])
-  | 0x06 => some (systemPrefix ++ [73, 110, 116, 49, 54])
-  | 0x07 => some (systemPrefix ++ [85, 73, 110, 116, 49, 54])
-  | 0x08 => some (systemPrefix ++ [73, 110, 116, 51, 50])
-  | 0x09 => some (systemPrefix ++ [85, 73, 110, 116, 51, 50])
-  | 0x0A => some (systemPrefix ++ [73, 110, 116, 54, 52])
-  | 0x0B => some (systemPrefix ++ [85, 73, 110, 116, 54, 52])
-  | 0x0C => some (systemPrefix ++ [83, 105, 110, 103, 108, 101])
-  | 0x0D => some (systemPrefix ++ [68, 111, 117, 98, 108, 101])
+  | 0x01 => some (systemPrefix +++ [86, 111, 105, 100])
+  | 0x02 => some (systemPrefix +++ [66, 111, 111, 108, 101, 97, 110])
+  | 0x03 => some (systemPrefix +++ [67, 104, 97, 114])
+  | 0x04 => some (systemPrefix +++ [83, 66, 121, 116, 101])
+  | 0x05 => some (systemPrefix +++ [66, 121, 116, 101])
+  | 0x06 => some (systemPrefix +++ [73, 110, 116, 49, 54])
+  | 0x07 => some (systemPrefix +++ [85, 73, 110, 116, 49, 54])
+  | 0x08 => some (systemPrefix +++ [73, 110, 116, 51, 50])
+  | 0x09 => some (systemPrefix +++ [85, 73, 110, 116, 51, 50])
+  | 0x0A => some (systemPrefix +++ [73, 110, 116, 54, 52])
+  | 0x0B => some (systemPrefix +++ [85, 73, 110, 116, 54, 52])
+  | 0x0C => some (systemPrefix +++ [83, 105, 110, 103, 108, 101])
+  | 0x0D => some (systemPrefix +++ [68, 111, 117, 98, 108, 101])
   | 0x0E => some systemStringName
-  | 0x18 => some (systemPrefix ++ [73, 110, 116, 80, 116, 114])
-  | 0x19 => some (systemPrefix ++ [85, 73, 110, 116, 80, 116, 114])
+  | 0x18 => some (systemPrefix +++ [73, 110, 116, 80, 116, 114])
+  | 0x19 => some (systemPrefix +++ [85, 73, 110, 116, 80, 116, 114])
   | 0x1C => some systemObjectName
   | _ => none
 
@@ -1115,24 +1118,24 @@ def cecilName (pointers : Bool) : Nat → ResolvedType → Option (List Nat)
   -- `!` and `!!`
   | _ + 1, .var index => some (33 :: decimalDigits 10 index)
   | _ + 1, .mvar index => some (33 :: 33 :: decimalDigits 10 index)
-  | fuel + 1, .byref element => (· ++ [38]) <$> cecilName pointers fuel element
-  | fuel + 1, .pointer element => (· ++ [42]) <$> cecilName pointers fuel element
-  | fuel + 1, .szarray element => (· ++ [91, 93]) <$> cecilName pointers fuel element
+  | fuel + 1, .byref element => (· +++ [38]) <$> cecilName pointers fuel element
+  | fuel + 1, .pointer element => (· +++ [42]) <$> cecilName pointers fuel element
+  | fuel + 1, .szarray element => (· +++ [91, 93]) <$> cecilName pointers fuel element
   | fuel + 1, .genericInst head arguments => do
     let inner ← cecilNames pointers fuel arguments
-    some (head.name ++ [60] ++ inner ++ [62])
+    some (head.name +++ [60] +++ inner +++ [62])
   | fuel + 1, .modified required modifier element => do
     let spelled ← cecilName pointers fuel element
     -- ` modreq(` and ` modopt(`
     let marker := if required then [32, 109, 111, 100, 114, 101, 113, 40]
       else [32, 109, 111, 100, 111, 112, 116, 40]
-    some (spelled ++ marker ++ modifier.name ++ [41])
+    some (spelled +++ marker +++ modifier.name +++ [41])
   | fuel + 1, .functionPointer _ result parameters =>
     if pointers then do
       let returned ← cecilName pointers fuel result
       let spelled ← cecilNames pointers fuel parameters
       -- `method ` and ` *(`
-      some ([109, 101, 116, 104, 111, 100, 32] ++ returned ++ [32, 42, 40] ++ spelled ++ [41])
+      some ([109, 101, 116, 104, 111, 100, 32] +++ returned +++ [32, 42, 40] +++ spelled +++ [41])
     else none
 
 /-- The names of a chain of types, separated by commas. -/
@@ -1143,7 +1146,7 @@ def cecilNames (pointers : Bool) : Nat → ResolvedList → Option (List Nat)
   | fuel + 1, .cons head tail => do
     let first ← cecilName pointers fuel head
     let rest ← cecilNames pointers fuel tail
-    some (first ++ [44] ++ rest)
+    some (first +++ [44] +++ rest)
 
 end
 
@@ -1155,11 +1158,11 @@ def aggregateSpelling (corlib : Option (List Nat)) : Nat -> ResolvedType -> Opti
   | 0, _ => none
   | _ + 1, .primitive code => do
     let name ← primitiveName code
-    some ((<- corlib) ++ [58, 58] ++ name)
-  | _ + 1, .named named => some (named.scope ++ [58, 58] ++ named.name)
+    some ((<- corlib) +++ [58, 58] +++ name)
+  | _ + 1, .named named => some (named.scope +++ [58, 58] +++ named.name)
   | fuel + 1, .genericInst head arguments => do
     let inner <- aggregateSpellings corlib fuel arguments
-    some (head.scope ++ [58, 58] ++ head.name ++ [60] ++ inner ++ [62])
+    some (head.scope +++ [58, 58] +++ head.name +++ [60] +++ inner +++ [62])
   | _ + 1, _ => none
 
 /-- The identities of a chain of types, separated by commas. -/
@@ -1170,7 +1173,7 @@ def aggregateSpellings (corlib : Option (List Nat)) : Nat -> ResolvedList -> Opt
   | fuel + 1, .cons head tail => do
     let first ← aggregateSpelling corlib fuel head
     let rest ← aggregateSpellings corlib fuel tail
-    some (first ++ [44] ++ rest)
+    some (first +++ [44] +++ rest)
 
 end
 
@@ -1236,7 +1239,7 @@ end
 
 /-- The namespace `System.Runtime.InteropServices` as bytes. -/
 def interopServicesNamespace : List Nat :=
-  systemPrefix ++ [82, 117, 110, 116, 105, 109, 101, 46, 73, 110, 116, 101, 114, 111, 112, 83,
+  systemPrefix +++ [82, 117, 110, 116, 105, 109, 101, 46, 73, 110, 116, 101, 114, 111, 112, 83,
     101, 114, 118, 105, 99, 101, 115]
 
 /-- `InAttribute`, the simple name of the modifier of `in` parameters, as bytes. -/
@@ -1244,7 +1247,7 @@ def inAttributeName : List Nat := [73, 110, 65, 116, 116, 114, 105, 98, 117, 116
 
 /-- The namespace `System.Runtime.CompilerServices` as bytes. -/
 def compilerServicesNamespace : List Nat :=
-  systemPrefix ++ [82, 117, 110, 116, 105, 109, 101, 46, 67, 111, 109, 112, 105, 108, 101, 114,
+  systemPrefix +++ [82, 117, 110, 116, 105, 109, 101, 46, 67, 111, 109, 112, 105, 108, 101, 114,
     83, 101, 114, 118, 105, 99, 101, 115]
 
 /-- `IsExternalInit`, the simple name of the modifier of `init` accessors, as bytes. -/
@@ -1539,7 +1542,7 @@ def typeAdmits (frame : Frame) : Nat → ResolvedType → TypeExpr → Bool
         objectNamed named &&
         (!named.fixedStorage || named.name == systemStringName)
     | .named named, .aggregate identity index =>
-      bytesOf identity == named.scope ++ [58, 58] ++ named.name && valueLike named.kind &&
+      bytesOf identity == named.scope +++ [58, 58] +++ named.name && valueLike named.kind &&
         !named.fixedStorage && frame.layoutMatches index identity named none
     | .named named, .enum identity storage =>
       (named.assembly == some identity.assembly &&
@@ -1567,7 +1570,7 @@ def typeAdmits (frame : Frame) : Nat → ResolvedType → TypeExpr → Bool
           match frame.corlib with
           | some corlib => aggregateSpelling (some corlib) fuel (.genericInst head arguments)
           | none => none
-        else (fun spelled => head.scope ++ [58, 58] ++ spelled) <$>
+        else (fun spelled => head.scope +++ [58, 58] +++ spelled) <$>
           cecilName false fuel (.genericInst head arguments)) == some (bytesOf identity)
     | .genericInst head arguments, expr => appliedAdmits frame fuel head arguments expr
     | .functionPointer convention result parameters,

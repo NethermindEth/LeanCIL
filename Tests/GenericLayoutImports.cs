@@ -11,6 +11,7 @@
 #:include PinnedMetadata.cs
 #:include GenericImportIdentities.cs
 #:include ImportUseFixtures.cs
+#:include ../Extractor/ByteLiterals.cs
 #:include ../Extractor/ExternalIdentityEvidence.cs
 
 using System.Reflection;

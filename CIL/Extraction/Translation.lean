@@ -35,6 +35,8 @@ Generated modules prove each method's evidence separately and assemble it with
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 deriving instance DecidableEq for CIL.Instruction
 deriving instance DecidableEq for CIL.Method
 

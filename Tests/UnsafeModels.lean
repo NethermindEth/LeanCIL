@@ -384,7 +384,8 @@ theorem singleton_binding (key : MetadataName) (name result parameters : String)
          site.parameterCount == site.method.parameters.length &&
          site.returnsValue == (site.returnType != .void))) := by
   simp [unsafeEntry, unsafeOperand, ModelEntry.single, ModelEntry.bindsSite, ModelEntry.select?,
-    ModelEntry.select?.select, ModelOperand.bindsSite, Bool.and_assoc]
+    ModelEntry.select?.select, ModelOperand.bindsSite, Bool.and_assoc, String.append_assoc]
+  rfl
 
 #print axioms singleton_binding
 

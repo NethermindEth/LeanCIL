@@ -11,6 +11,8 @@ signatures that carry a root object reference.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- Exact closed metadata at an imported call; aggregate table indices are not public
     identities. -/
 structure ImportSignature where

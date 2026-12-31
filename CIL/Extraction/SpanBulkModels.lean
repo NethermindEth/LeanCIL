@@ -33,7 +33,7 @@ private def BulkMember.operand (member : BulkMember) : ModelOperand :=
   | .arrayFill counted =>
     let parameters := if counted then "!!0[],!!0,System.Int32,System.Int32" else "!!0[],!!0"
     .external (fun _ => member.signature (.parameter 0)) name fun _ =>
-      some s!"{runtimeScope}::System.Void System.Array::Fill({parameters})"
+      some spelled! "{runtimeScope}::System.Void System.Array::Fill({parameters})"
   | _ =>
     .external (fun _ => member.signature (.ownerParameter 0)) name fun method => do
       let .apply head element := method.owner | none
@@ -42,7 +42,7 @@ private def BulkMember.operand (member : BulkMember) : ModelOperand :=
       let result := if member matches .copy true then "System.Boolean" else "System.Void"
       let parameters := match member with
         | .copy _ => "System.Span`1<!0>" | .fill => "!0" | _ => ""
-      return s!"{runtimeScope}::{result} {owner}<{elementName}>::{name}({parameters})"
+      return spelled! "{runtimeScope}::{result} {owner}<{elementName}>::{name}({parameters})"
 
 /-- The closed receiver or generic argument supplies the element of this overload. -/
 private def BulkMember.element (member : BulkMember) (owner : TypeExpr) (method : MethodRef) :

@@ -33,7 +33,7 @@ private def Source.operand (source : Source) : ModelOperand :=
     let parameters := match source with
       | .array => "!0[]" | .range => "!0[],System.Int32,System.Int32"
       | .pointer => "System.Void*,System.Int32" | .reference => "!0&"
-    return s!"{runtimeScope}::System.Void {owner}<{name}>::.ctor({parameters})"
+    return spelled! "{runtimeScope}::System.Void {owner}<{name}>::.ctor({parameters})"
 
 /-- Array views require admissible array storage. Aggregate widths use the checked layout. -/
 private def Source.constructor (source : Source) (writable : Bool)

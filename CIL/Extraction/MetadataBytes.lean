@@ -20,6 +20,9 @@ length prefix and every string one terminating zero.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- A heap entry or table row: its key (a heap offset, or a token) and its bytes. -/
 abbrev ByteEntry := Nat × List Nat
 
@@ -131,12 +134,41 @@ def readLittle : Nat → List Nat → Option (Nat × List Nat)
     some (byte + 0x100 * high, tail)
   | _ + 1, [] => none
 
+/-- `readLittle` by the recursors of the width and of the bytes, for the kernel. -/
+noncomputable def evaluateLittle (width : Nat) : List Nat → Option (Nat × List Nat) :=
+  Nat.rec (fun rest => some (0, rest))
+    (fun _ read bytes => List.rec none
+      (fun byte rest _ => Option.rec none
+        (fun high => some (Nat.add byte (Nat.mul 0x100 high.1), high.2)) (read rest)) bytes)
+    width
+
+/-- The recursor form reads the same number; compiled code runs `readLittle`. -/
+@[csimp] theorem evaluateLittle_eq : evaluateLittle = readLittle := by
+  funext width
+  induction width with
+  | zero => rfl
+  | succ width ih =>
+    funext bytes
+    cases bytes with
+    | nil => rfl
+    | cons byte rest =>
+      have step : readLittle (width + 1) (byte :: rest) =
+          (evaluateLittle width rest).bind fun high => some (byte + 0x100 * high.1, high.2) := by
+        rw [ih]; rfl
+      rw [step]
+      change (Option.rec none
+        (fun high => some (Nat.add byte (Nat.mul 0x100 high.1), high.2))
+        (evaluateLittle width rest) : Option (Nat × List Nat)) = _
+      cases evaluateLittle width rest <;> rfl
+
+#print axioms evaluateLittle_eq
+
 /-- Split bytes into little-endian columns of the given widths; the bytes must be used up. -/
 def splitColumns : List Nat → List Nat → Option (List Nat)
   | [], [] => some []
   | [], _ :: _ => none
   | width :: widths, bytes => do
-    let (value, rest) ← readLittle width bytes
+    let (value, rest) ← evaluateLittle width bytes
     let values ← splitColumns widths rest
     some (value :: values)
 
@@ -206,7 +238,7 @@ private def readRowCounts (valid : Nat) :
   | 0, _, _ :: _ => .error .malformedTableHeader
   | fuel + 1, table, bytes =>
     if valid / 2 ^ table % 2 == 1 then
-      match readLittle 4 bytes with
+      match evaluateLittle 4 bytes with
       | some (count, rest) => do
         let counts ← readRowCounts valid fuel (table + 1) rest
         .ok ((table, count) :: counts)
@@ -231,11 +263,11 @@ private def tableHeaderFixedSize : Nat := 24
     last row count. Heap-size bits outside the three index flags, and pointer or
     edit-and-continue tables, are unsupported. -/
 def decodeTableHeader (bytes : List Nat) : Except MetadataError TableHeader :=
-  if !bytes.all (· < 256) then .error .invalidByte
-  else if bytes.length < tableHeaderFixedSize then .error .malformedTableHeader
+  if !allBytes bytes then .error .invalidByte
+  else if measured bytes < tableHeaderFixedSize then .error .malformedTableHeader
   else
     let heapSizes := bytes.getD heapSizesOffset 0
-    match readLittle 8 (bytes.drop validOffset) with
+    match evaluateLittle 8 (bytes.drop validOffset) with
     | some (valid, _) =>
       if heapSizes ≥ 8 then .error (.unsupportedTableStream heapSizes)
       else if unsupportedTables.any (fun table => valid / 2 ^ table % 2 == 1) then
@@ -484,7 +516,7 @@ structure MetadataIndex extends IndexTables where
 
 /-- The entries as a tree keyed by offset or token; they must be bytes with ascending keys. -/
 def indexEntries (entries : List ByteEntry) : Except MetadataError (SearchTree (List Nat)) :=
-  if !entries.all (fun entry => entry.2.all (· < 256)) then .error .invalidByte
+  if !entries.all (fun entry => allBytes entry.2) then .error .invalidByte
   else SearchTree.ofEntries entries
 /-- A name tied to bytes by `spelled?` has exactly those bytes, so an equation
     `spelled? bytes = some name` accepts the same names as comparing `bytesOf name` with them. -/
@@ -522,22 +554,30 @@ theorem byteArray_of_spelled {bytes : List Nat} {text : String}
     never encodes `text`; the kernel decides `spelling` once, where the string is defined. -/
 def byteString (bytes : List Nat) (text : String) (spelling : spelled? bytes = some text) :
     String :=
-  { toByteArray := ⟨(bytes.map UInt8.ofNat).toArray⟩,
-    isValidUTF8 := byteArray_of_spelled spelling ▸ text.isValidUTF8 }
+  { toByteArray := ⟨(numberUnits bytes).toArray⟩,
+    isValidUTF8 := (numberUnits_eq bytes).symm ▸ byteArray_of_spelled spelling ▸ text.isValidUTF8 }
 
 /-- A byte-backed string is the string its bytes spell. -/
 theorem byteString_eq {bytes : List Nat} {text : String} (spelling : spelled? bytes = some text) :
     byteString bytes text spelling = text := by
-  have stored := byteArray_of_spelled spelling
-  unfold byteString
-  revert stored spelling
-  cases text with
-  | ofByteArray data valid =>
-    intro spelling stored
-    simp only at stored
-    subst stored
-    rfl
+  apply String.toByteArray_inj.mp
+  show (⟨(numberUnits bytes).toArray⟩ : ByteArray) = _
+  rw [numberUnits_eq]
+  exact byteArray_of_spelled spelling
 #print axioms byteString_eq
+
+/-- `text`, stored as the bytes that the kernel found equal to its encoding where the string is
+    defined. Unlike `byteString` it brings no axiom into the declarations that mention it. -/
+def storedString (bytes : List Nat) (text : String)
+    (same : (⟨(numberUnits bytes).toArray⟩ : ByteArray) = text.toByteArray) : String :=
+  { toByteArray := ⟨(numberUnits bytes).toArray⟩, isValidUTF8 := same ▸ text.isValidUTF8 }
+
+/-- A stored string is its text. -/
+theorem storedString_eq {bytes : List Nat} {text : String}
+    (same : (⟨(numberUnits bytes).toArray⟩ : ByteArray) = text.toByteArray) :
+    storedString bytes text same = text :=
+  String.toByteArray_inj.mp same
+#print axioms storedString_eq
 
 /-- The entry of a heap map: the bytes, or `missingHeap`. -/
 def heapEntry (heap : Nat) (entries : SearchTree (List Nat)) (offset : Nat) :
@@ -563,7 +603,7 @@ def blobBytes (entries : SearchTree (List Nat)) (offset : Nat) :
   let bytes ← heapEntry blobHeap entries offset
   match decodeCompressed bytes with
   | some (length, rest) =>
-    if rest.length == length then .ok rest else .error (.malformedHeap blobHeap offset)
+    if measured rest == length then .ok rest else .error (.malformedHeap blobHeap offset)
   | none => .error (.malformedHeap blobHeap offset)
 
 /-- The bytes of the UTF-16 code units of a string from its UTF-8 bytes. -/
@@ -619,7 +659,7 @@ def userStringUnits (entries : SearchTree (List Nat)) (offset : Nat) :
   let bytes ← heapEntry userStringHeap entries offset
   let some (length, rest) := decodeCompressed bytes
     | throw (.malformedHeap userStringHeap offset)
-  if rest.length != length then throw (.malformedHeap userStringHeap offset)
+  if measured rest != length then throw (.malformedHeap userStringHeap offset)
   let payload := rest.dropLast
   let terminal := rest.getLast?.getD 2
   let some units := littleUnits payload.length payload
@@ -647,7 +687,7 @@ private def TableHeader.rowWidths (header : TableHeader) (table token : Nat) :
 def MetadataIndex.row (index : MetadataIndex) (token : Nat) : Except MetadataError (List Nat) := do
   let widths ← index.header.rowWidths (metadataTableOf token) token
   let some bytes := index.rows.find? token | throw (.missingRow token)
-  if bytes.length == widths.sum then return bytes
+  if measured bytes == widths.sum then return bytes
   throw (.rowLength token widths.sum bytes.length)
 
 /-- Decode one carried row, requiring its columns to consume exactly its bytes. -/

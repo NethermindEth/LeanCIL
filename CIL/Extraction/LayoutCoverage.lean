@@ -11,6 +11,8 @@ through the method's checked layout environment.
 
 namespace CIL.Extraction
 
+attribute [local instance high] conditionDecidable
+
 /-- The raw layout index of a struct type. -/
 private def aggregateIndex : TypeExpr → Option Nat
   | .aggregate _ index => some index

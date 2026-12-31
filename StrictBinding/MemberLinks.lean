@@ -16,6 +16,7 @@ does not read, or a reference into an assembly without a supplied image, leaves 
 namespace StrictBinding.MemberLinks
 
 open CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 open ClassDispatch (Reading physical referencedClass testDefinition)
 
 /-- The first byte of a field signature (II.23.2.4). -/
@@ -262,6 +263,7 @@ end StrictBinding.MemberLinks
 
 namespace StrictBinding
 open CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- Every MemberRef definition link of these method bodies resolves in the pinned images, and
     the completeness bit says whether every link was covered. -/

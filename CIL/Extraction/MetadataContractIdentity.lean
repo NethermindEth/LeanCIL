@@ -9,9 +9,12 @@ signature and its closed arguments. Definition bytes use hexadecimal inside the 
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- A UTF-8 component framed by its byte count. -/
 def contractPart (bytes : List Nat) : List Nat :=
-  bytesOf (toString bytes.length) ++ [58] ++ bytes
+  bytesOf (toString bytes.length) +++ [58] +++ bytes
 
 /-- Uppercase hexadecimal preserves definition bytes without signature punctuation. -/
 def contractHex (bytes : List Nat) : List Nat :=
@@ -27,7 +30,7 @@ def contractValueKind : TypeKind → Option Bool
 
 /-- The scoped named component and its signature class/value marker. -/
 def contractAtom (scope name : List Nat) (valueType : Bool) : List Nat :=
-  bytesOf "atom:" ++ contractPart scope ++ contractPart name ++
+  bytesOf "atom:" +++ contractPart scope +++ contractPart name +++
     [if valueType then 118 else 114]
 
 /-- The primitive integer codes admitted as closed imported method arguments. -/
@@ -60,12 +63,12 @@ def contractTypeKey (frame : Frame) : Nat → ResolvedType → Option (List Nat)
   | _ + 1, .var index => some (bytesOf ("type:" ++ toString index))
   | _ + 1, .mvar index => some (bytesOf ("method:" ++ toString index))
   | fuel + 1, .byref element => do
-    pure (bytesOf "byref:" ++ contractPart (← contractTypeKey frame fuel element))
+    pure (bytesOf "byref:" +++ contractPart (← contractTypeKey frame fuel element))
   | fuel + 1, .genericInst head (.cons element .nil) => do
     guard (contractSpan head element)
     let owner ← contractTypeKey frame fuel (.named head)
     let argument ← contractTypeKey frame fuel element
-    pure (bytesOf "generic:" ++ contractPart owner ++ contractPart (bytesOf "1") ++
+    pure (bytesOf "generic:" +++ contractPart owner +++ contractPart (bytesOf "1") +++
       contractPart argument)
   | _, _ => none
 
@@ -77,11 +80,11 @@ def contractClosedName (argumentNames : SearchTree (List Nat)) :
     cecilName false (fuel + 1) type
   | _ + 1, .mvar index => argumentNames.find? index
   | fuel + 1, .byref element =>
-    (· ++ [38]) <$> contractClosedName argumentNames fuel element
+    (· +++ [38]) <$> contractClosedName argumentNames fuel element
   | fuel + 1, .genericInst head (.cons element .nil) => do
     guard (contractSpan head element)
     let name ← contractClosedName argumentNames fuel element
-    pure (head.name ++ bytesOf "<" ++ name ++ bytesOf ">")
+    pure (head.name +++ bytesOf "<" +++ name +++ bytesOf ">")
   | _, _ => none
 
 end CIL.Extraction

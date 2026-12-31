@@ -46,6 +46,8 @@ def PrimitiveType.narrow : PrimitiveType → Option NarrowKind
 
 namespace Extraction
 
+open scoped KernelDecisions
+
 /-- Whether `declaredNarrow` can be `some` for the type's head: a primitive, an atom or an
     enum. -/
 def TypeExpr.narrowCandidate : TypeExpr → Bool
@@ -202,6 +204,8 @@ theorem Method.returnsValue_of_returnNarrow {body : Method} {kind : NarrowKind}
 /-! ## Argument access -/
 
 namespace Extraction
+
+open scoped KernelDecisions
 
 /-- Below an ascending table, every entry has a larger key than `key`, so none has `key`. -/
 theorem findIdx?_none_of_keysAscend {α : Type} {entries : List (Nat × α)} {lower key : Nat}
@@ -432,6 +436,8 @@ theorem DeclaredSignature.argumentType_this {signature : DeclaredSignature} {rec
 
 namespace Extraction
 
+open scoped KernelDecisions
+
 /-- A list an option-valued function maps entirely has as many results as inputs. -/
 private theorem length_of_mapM {α β : Type} {inputs : List α} {outputs : List β}
     {make : α → Option β} (made : inputs.mapM make = some outputs) :
@@ -626,6 +632,8 @@ theorem Method.elementShape_byRefLike {body : Method} {identity : String} {index
 /-! ## Field and value shapes -/
 
 namespace Extraction
+
+open scoped KernelDecisions
 
 /-- The width and sign extension of a class instance field of `type`: integer, Boolean, Char
     and enum fields only, each fitting one `objectFieldSlot`. -/

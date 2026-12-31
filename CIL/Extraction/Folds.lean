@@ -18,6 +18,9 @@ The feature and scalar checks then enforce those roles.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] numberMemDecidable conditionDecidable
+
 /-- The type operand of `ldtoken` (208). -/
 private def typeHandle : RawInstruction → Option TypeExpr
   | ⟨_, 208, .type type⟩ => some type
@@ -109,8 +112,8 @@ def exceptionConstructor? (site : CallSite) : Option ExceptionType := do
     | .atom _ name _ => name
     | .object .. => "System.String" -- The only class parameter in admittedParameters.
     | _ => ""
-  guard (signature == runtimeScope ++ "::System.Void " ++ raised.ownerName ++ "::.ctor(" ++
-    ",".intercalate names ++ ")")
+  guard (signature == spelled! "{runtimeScope}::System.Void {raised.ownerName}::.ctor(\
+    {",".intercalate names})")
   return raised
 
 /-- The operands of the constructor are the permitted literal or null loads at this throw. -/

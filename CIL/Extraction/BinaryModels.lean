@@ -96,7 +96,7 @@ private def EndianMember.entry (member : EndianMember) : ModelEntry :=
   let tryName := if member.trying then "Try" else ""
   let action := if member.read then "Read" else "Write"
   let order := if member.big then "BigEndian" else "LittleEndian"
-  let name := s!"{tryName}{action}{member.integer.simpleName}{order}"
+  let name := spelled! "{tryName}{action}{member.integer.simpleName}{order}"
   let integerName := member.integer.display
   let integer := TypeExpr.primitive member.integer
   let spanName := if member.read then "System.ReadOnlySpan`1" else "System.Span`1"
@@ -110,8 +110,8 @@ private def EndianMember.entry (member : EndianMember) : ModelEntry :=
   let resultName := if member.trying then "System.Boolean" else if member.read then integerName
     else "System.Void"
   let suffix := if single then "" else "," ++ integerName ++ (if member.read then "&" else "")
-  let arguments := s!"{spanName}<System.Byte>{suffix}"
-  let target := s!"{spanMemoryScope}::{resultName} {owner}::{name}({arguments})"
+  let arguments := spelled! "{spanName}<System.Byte>{suffix}"
+  let target := spelled! "{spanMemoryScope}::{resultName} {owner}::{name}({arguments})"
   let expected : MethodRef :=
     { owner := .atom spanMemoryScope owner .classType, name := member.key, hasThis := false,
       genericArity := 0, parameters, returnType := result }

@@ -14,6 +14,8 @@ index of the body built once.
 
 namespace CIL.Extraction
 
+attribute [local instance high] numberMemDecidable
+
 /-- The alignment the instruction before an access gives it: `some none` without a prefix and
     `some (some n)` after `unaligned. n` for an `n` of 1, 2 or 4. `volatile.` and any other
     alignment give `none`, since extraction refuses both. -/

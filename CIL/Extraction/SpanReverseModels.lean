@@ -16,7 +16,7 @@ private def signature (element : TypeExpr) : OpenSignature :=
 /-- The external identity retains the method type variable from the original MemberRef. -/
 private def operand : ModelOperand :=
   memoryExtensionsOperand "Reverse" signature
-    s!"{spanMemoryScope}::System.Void System.MemoryExtensions::Reverse(System.Span`1<!!0>)"
+    spelled! "{spanMemoryScope}::System.Void System.MemoryExtensions::Reverse(System.Span`1<!!0>)"
 
 /-- Only a static generic method closed over `byte` with this signature selects the overload. -/
 private def overload : ModelOverload :=

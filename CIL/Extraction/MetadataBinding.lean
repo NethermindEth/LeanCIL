@@ -21,6 +21,9 @@ definitions in platform assemblies, imported implementation definitions and publ
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- What a token says that depends on the instruction using it: whether a `Field` row is
     static, when the row is carried. -/
 structure TokenFacts where
@@ -300,7 +303,8 @@ private def layoutColumns (levels : List TypeLevel) : List (MetadataName × Meta
 def Frame.classLayouts (frame : Frame) (scope : List Nat) : ClassLayouts := Id.run do
   let scopePrefix := scope ++ [58, 58]
   let mut names : Std.TreeMap.Raw (List Nat × List (MetadataName × MetadataName)) Unit := {}
-  for row in frame.layoutDeclarations.getD #[] do
+  -- The kernel reaches an array element by walking its list, so the loop runs over the list.
+  for row in (frame.layoutDeclarations.getD #[]).toList do
     if row.arguments.isNone then
       let spelling := bytesOf row.spelling
       if scopePrefix.isPrefixOf spelling then
@@ -681,8 +685,8 @@ def MetadataEnv.methodSite (env : MetadataEnv) (token : Nat) : Except MetadataEr
 /-- Cecil's full name of a method, `result Owner::name(parameters)`, from the full names of its
     parts. -/
 def methodFullName (result owner name : List Nat) (parameters : List (List Nat)) : List Nat :=
-  result ++ [32] ++ owner ++ [58, 58] ++ name ++ [40] ++ (parameters.intersperse [44]).flatten ++
-    [41]
+  result +++ [32] +++ owner +++ [58, 58] +++ name +++ [40] +++
+    (parameters.intersperse [44]).flatten +++ [41]
 
 /-- A successful metadata read supplies the value used by the remaining checks. -/
 private theorem metadataBind_ok {α β : Type} {read : Except MetadataError α}
@@ -831,7 +835,7 @@ def MethodSite.externalName (site : MethodSite) : Option (List Nat) := do
   let result ← cecilName false resolveFuel site.result
   let owner ← cecilName false resolveFuel site.owner
   let parameters ← site.parameters.mapM (cecilName false resolveFuel)
-  some (head.scope ++ [58, 58] ++ methodFullName result owner site.name parameters)
+  some (head.scope +++ [58, 58] +++ methodFullName result owner site.name parameters)
 
 /-- The exact open definition fields of a generic imported contract. -/
 def MethodSite.contractDefinitionKey (site : MethodSite) (frame : Frame) :
@@ -839,12 +843,12 @@ def MethodSite.contractDefinitionKey (site : MethodSite) (frame : Frame) :
   let owner ← site.owner.head
   let result ← contractTypeKey frame resolveFuel site.result
   let parameters ← site.parameters.mapM (contractTypeKey frame resolveFuel)
-  let fields := [contractPart owner.scope ++ contractPart owner.name, site.name,
+  let fields := [contractPart owner.scope +++ contractPart owner.name, site.name,
     bytesOf (toString site.genericArity), bytesOf (toString (site.convention % 0x20)),
     bytesOf (if site.convention / hasThisFlag % 2 == 1 then "1" else "0"),
     bytesOf (if site.convention / explicitThisFlag % 2 == 1 then "1" else "0"), result,
     bytesOf (toString parameters.length)] ++ parameters
-  pure (bytesOf "contract-definition-v1:" ++ (fields.map contractPart).flatten)
+  pure (bytesOf "contract-definition-v1:" +++ (fields.map contractPart).flatten)
 
 /-- The exact closed contract identity, retaining its open definition and scoped arguments. -/
 def MethodSite.contractName (site : MethodSite) (frame : Frame) : Option (List Nat) := do
@@ -860,10 +864,10 @@ def MethodSite.contractName (site : MethodSite) (frame : Frame) : Option (List N
       (argumentNames.zipIdx.map fun (name, index) => (index, name))
     let result ← contractClosedName indexedNames resolveFuel site.result
     let parameters ← site.parameters.mapM (contractClosedName indexedNames resolveFuel)
-    let name := site.name ++ [60] ++ (argumentNames.intersperse [44]).flatten ++ [62] ++
-      bytesOf "|definition|" ++ contractHex definition ++ bytesOf "|arguments|" ++
+    let name := site.name +++ [60] +++ (argumentNames.intersperse [44]).flatten +++ [62] +++
+      bytesOf "|definition|" +++ contractHex definition +++ bytesOf "|arguments|" +++
       (keys.map contractPart).flatten
-    pure (owner.scope ++ [58, 58] ++ methodFullName result owner.name name parameters)
+    pure (owner.scope +++ [58, 58] +++ methodFullName result owner.name name parameters)
 
 /-- Whether the external target exactly spells its member or its closed generic contract. -/
 def MethodSite.externalMatches (site : MethodSite) (frame : Frame) (identity : String) : Bool :=
@@ -1369,7 +1373,7 @@ def instanceSignature (owner name : List Nat) (constructor : Bool) (arity : Nat)
   let spelledParameters ← parameters.mapM spell
   let named ←
     if instantiation.isEmpty || constructor then pure name
-    else (fun spelled => name ++ [60] ++ spelled ++ [62]) <$>
+    else (fun spelled => name +++ [60] +++ spelled +++ [62]) <$>
       cecilNames true resolveFuel (ResolvedList.ofList instantiation)
   pure (methodFullName result owner named spelledParameters)
 
@@ -1429,7 +1433,7 @@ def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
   let some selected := instanceSignature owner.name name (isConstructorRow row.flags name)
       signature.genericArity instantiation returned parameters
     | throw (.methodMismatch method.token)
-  let ownerName := owner.scope ++ [58, 58] ++ owner.name
+  let ownerName := owner.scope +++ [58, 58] +++ owner.name
   let receiverMatches :=
     if method.hasThis then
       match owner.kind with

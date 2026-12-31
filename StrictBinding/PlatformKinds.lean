@@ -6,6 +6,7 @@ import CIL.Extraction.Translation
 namespace StrictBinding
 
 open CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- The ordinal of a GenericParam owned by a TypeDef is its position among that owner's rows. -/
 def physicalTypeArity (image : PreparedImage) (row : Nat) : Except AuditError Nat := do

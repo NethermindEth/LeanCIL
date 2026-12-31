@@ -29,7 +29,7 @@ private def primitiveOperand (type : PrimitiveType) : VectorOperand :=
 /-- The vector constructor applied to an open parameter or concrete element. -/
 private def vectorOperand (width : Nat) (element : VectorOperand) : VectorOperand :=
   let head := vectorOwnerName width ++ "`1"
-  (.apply (.constructor intrinsicsScope head) element.1, s!"{head}<{element.2}>")
+  (.apply (.constructor intrinsicsScope head) element.1, spelled! "{head}<{element.2}>")
 
 /-- The single-word broadcast used by the AVX2 execution lemmas. -/
 def broadcast256Method : MethodRef :=
@@ -54,7 +54,7 @@ private def VectorMember.signature (member : VectorMember) (element : VectorOper
     (vectorOperand 128 word, List.replicate 2 (vectorOperand 64 word))
   | .span width =>
     (vectorOperand width element, [(.apply (.constructor runtimeScope "System.ReadOnlySpan`1")
-      element.1, s!"System.ReadOnlySpan`1<{element.2}>")])
+      element.1, spelled! "System.ReadOnlySpan`1<{element.2}>")])
   | .equal width =>
     (primitiveOperand .boolean, List.replicate 2 (vectorOperand width element))
   | .laneCount _ => (primitiveOperand .int32, [])
@@ -129,7 +129,7 @@ private def VectorMember.row (member : VectorMember) (width : Nat) (key : Metada
     let element ← member.element method
     let declaring := if genericOwner then (vectorOperand width element).2 else owner
     let names := ",".intercalate (parameters.map Prod.snd)
-    return s!"{intrinsicsScope}::{result.2} {declaring}::{name}({names})"
+    return spelled! "{intrinsicsScope}::{result.2} {declaring}::{name}({names})"
   let accepts (method : MethodRef) := (member.element method).any fun element =>
     let (closedResult, closedParams) := member.signature element
     let declaring :=

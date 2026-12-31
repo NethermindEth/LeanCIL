@@ -61,8 +61,8 @@ private def memberOverload (operation : CIL.NullableOperation) : ModelOverload :
           | .value | .valueOrDefault => ("!0", "")
           | .valueOr => ("!0", "!0")
           | .construct | .create => ("System.Void", "!0")
-        return s!"{runtimeScope}::{result} System.Nullable`1<{name}>::{memberName operation}" ++
-          s!"({parameters})"
+        return spelled! "{runtimeScope}::{result} System.Nullable`1<{name}>::{memberName operation}\
+          ({parameters})"
     accepts := fun method => match method.owner with
       | .apply head element =>
         head == nullableHead && method.hasThis && method.genericArity == 0 &&

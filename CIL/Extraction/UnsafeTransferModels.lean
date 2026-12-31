@@ -46,7 +46,7 @@ private def overload (name : String) (aligned store byref : Bool) : ModelOverloa
     else .pointer .void
   let spelling := if byref then "System.Byte&" else "System.Void*"
   { operand := unsafeOperand name (if store then "System.Void" else "!!0")
-      (if store then s!"{spelling},!!0" else spelling)
+      (if store then spelled! "{spelling},!!0" else spelling)
       (unsafeDeclaration (parameters store address) (result store)),
     accepts := accepts store address, resolve := transfer aligned store }
 

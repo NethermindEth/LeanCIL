@@ -5,6 +5,7 @@ import StrictBinding.ContractSidecar
 
 namespace StrictBinding.GenericImports
 open CIL CIL.Extraction StrictBinding
+open scoped CIL.Extraction.KernelDecisions
 
 private def resolveScalar (arity : Nat) : SigType → Option ResolvedType
   | .primitive code => some (.primitive code)
@@ -187,6 +188,7 @@ end StrictBinding.GenericImports
 
 namespace StrictBinding
 open CIL CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- The completeness reported for generic identities follows from the physical method resolution
     and the selected exports of the same extraction. -/

@@ -7,8 +7,9 @@ namespace CIL.Extraction
 /-- The layout identity of a value tuple of `arity` runtime integers, including every argument's
     scope. -/
 def integerTupleIdentity (arity : Nat) (element : String) : String :=
-  let argument := s!"{runtimeScope}::{element}"
-  s!"{runtimeScope}::System.ValueTuple`{arity}<{",".intercalate (List.replicate arity argument)}>"
+  let argument := spelled! "{runtimeScope}::{element}"
+  spelled!
+    "{runtimeScope}::System.ValueTuple`{arity}<{",".intercalate (List.replicate arity argument)}>"
 
 /-- Exactly the requested tuple arity. One extra field rules out even a very large row. -/
 private def tupleFieldCount {α : Type} : Nat → List α → Bool
@@ -71,11 +72,12 @@ private def arithmeticRow (name : String) (form : Form) (element : PrimitiveType
     | _ => element
   let spelled := element.display
   let result := match form with
-    | .tuple => s!"System.ValueTuple`2<{spelled},{spelled}>"
+    | .tuple => spelled! "System.ValueTuple`2<{spelled},{spelled}>"
     | .product128 => "System.Int128"
     | _ => resultType.display
-  let argumentNames := if out then s!"{spelled},{spelled},{spelled}&" else s!"{spelled},{spelled}"
-  let target := s!"{runtimeScope}::{result} System.Math::{name}({argumentNames})"
+  let argumentNames := if out then spelled! "{spelled},{spelled},{spelled}&"
+    else spelled! "{spelled},{spelled}"
+  let target := spelled! "{runtimeScope}::{result} System.Math::{name}({argumentNames})"
   let returns := fun (type : TypeExpr) => match form, type with
     | .tuple, .aggregate identity _ => identity == integerTupleIdentity 2 spelled
     | .tuple, _ => false

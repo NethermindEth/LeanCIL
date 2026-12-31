@@ -19,6 +19,7 @@ listed model (`ModelsResolve`), so the summary's statement names each runtime mo
 
 namespace CIL.Safety
 open CIL.Extraction
+open scoped CIL.Extraction.KernelDecisions
 
 /-- Each record's pinned body bytes, links and reachability mask decode to the method at the
     same index of `program`, and the two lists have the same length. -/

@@ -65,9 +65,6 @@ partial class Program
     [GeneratedRegex(@" := method\d+_instruction_checks(?:\.[12])+(?=\r?$)", RegexOptions.Multiline)]
     private static partial Regex InstructionCheckProjection { get; }
 
-    [GeneratedRegex(@"\AexternalIdentity(?:Chunk\d+|\d+Bytes)_valid\z")]
-    private static partial Regex IdentityWitnessName { get; }
-
     [GeneratedRegex(@"\A(?:method\d+_tables_valid|assembly\d+_identified|pinned_identities_listed)\z")]
     private static partial Regex RetainedObligationName { get; }
 
@@ -283,9 +280,6 @@ partial class Program
         var found = 0;
         var result = GeneratedTheorem.Replace(source, match =>
             {
-                // Byte-backed identity definitions carry these checked UTF-8 witnesses.
-                if (IdentityWitnessName.IsMatch(match.Groups[1].Value))
-                    return match.Value;
                 // A body obligation reads its module's lookup tables through their equality with the metadata, the
                 // identity of each assembly it reaches through the assembly's own proof, and the pins through theirs.
                 if (match.Groups[1].Value != theorem &&

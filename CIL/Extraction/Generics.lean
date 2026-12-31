@@ -23,6 +23,9 @@ Opcodes are numeric ECMA-335 encodings; two-byte opcodes `0xFE nn` appear as `0x
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 
 /-- A decoded instruction operand. A field operand names its owner type, the field's index in
     the owner's raw layout, the type it holds and the name of the metadata row its token names. -/
@@ -216,8 +219,8 @@ def substituteTarget (methodArity : Nat) (openOwner closedOwner : TypeExpr) :
     let (owner, front) ← splitOwner [] head
     if owner != (← ownerTypeName methodArity openOwner) then none else
     let closed ← ownerTypeName methodArity closedOwner
-    return .external (scope ++ "::" ++
-      String.ofList (front.reverse ++ ' ' :: closed ++ ':' :: ':' :: member))
+    return .external (scope ++ ("::" ++
+      String.ofList (front.reverse +++ ' ' :: (closed +++ ':' :: ':' :: member))))
   | target => some target
 
 /-- A call keeps the declaring constructor and uses storage types for its arguments.
@@ -542,9 +545,10 @@ def callOperandMatches (site : CallSite) : Instruction → Bool
 
 /-- Split a scoped declaring type from its ordered generic arguments. -/
 def managedOwner : TypeExpr → Option (String × List TypeExpr)
-  | .primitive type => some (runtimeScope ++ "::" ++ type.display, [])
-  | .atom scope name _ => some (scope ++ "::" ++ name, [])
-  | .object scope name | .constructor scope name | .objectConstructor scope name => do return (scope ++ "::" ++ (← name.signatureName?), [])
+  | .primitive type => some (spelled! "{runtimeScope}::{type.display}", [])
+  | .atom scope name _ => some (spelled! "{scope}::{name}", [])
+  | .object scope name | .constructor scope name | .objectConstructor scope name => do
+      return (spelled! "{scope}::{← name.signatureName?}", [])
   | .aggregate identity _ => some (identity, [])
   | .apply owner argument => do
     let (identity, arguments) ← managedOwner owner
@@ -1304,6 +1308,7 @@ theorem validated_managed_call {methods : List SpecializedMethod} {imports : Lis
     (List.getElem?_eq_getElem present)
   exact pass
 
+attribute [-instance] conditionDecidable in
 /-- An accepted live `call` linked past every extracted method calls a slot with its arity: an
     external site of the slot's identity, or a site of an extracted assembly naming the slot's
     definition token. -/

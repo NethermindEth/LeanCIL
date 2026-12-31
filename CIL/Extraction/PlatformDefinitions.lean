@@ -21,6 +21,8 @@ exact name parts.
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+
 /-- What the metadata checks rely on about a type outside the carried slices. -/
 inductive PlatformKind where
   /-- A class the checks rely on for nothing past being a reference type. -/

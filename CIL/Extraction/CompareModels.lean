@@ -20,7 +20,7 @@ private def compareSignature (type : PrimitiveType) : OpenSignature :=
     modelled. -/
 private def compareEntry (type : PrimitiveType) (spelling : String) (width : Nat)
     (signed : Bool) : ModelEntry :=
-  let target := s!"{runtimeScope}::System.Int32 {spelling}::CompareTo({spelling})"
+  let target := spelled! "{runtimeScope}::System.Int32 {spelling}::CompareTo({spelling})"
   let row : ModelOverload :=
     { operand := .external (fun _ => compareSignature type) "CompareTo" (fun _ => some target)
       accepts := fun method => method.hasThis && method.genericArity == 0 &&

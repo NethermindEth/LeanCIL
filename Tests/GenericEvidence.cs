@@ -9,6 +9,7 @@
 #:include PreparedLeanFixtures.cs
 #:include RejectedEvidence.cs
 #:include GeneratedEvidence.cs
+#:include ../Extractor/ByteLiterals.cs
 #:include ../Extractor/ExternalIdentityEvidence.cs
 
 using System.Text;
@@ -378,7 +379,8 @@ void CheckExternalIdentities()
         "System.Runtime, Version=9.0.0.0, Culture=neutral, PublicKeyToken=0000000000000000::" +
             "System.UInt64 Namespace.Type::Method(System.UInt64)"
     };
-    var lean = new StringBuilder("import Lean\nset_option maxRecDepth 4096\n");
+    const string import = "import CIL.Extraction.MetadataBytes\n";
+    var lean = new StringBuilder(import + "open CIL\nset_option maxRecDepth 4096\n");
     if (identityEvidence.Reference("unreachable only", false) != JsonSerializer.Serialize("unreachable only"))
         throw new InvalidOperationException("Unreachable identity was materialized.");
     identityEvidence.Emit(lean);
@@ -404,21 +406,21 @@ void CheckExternalIdentities()
     }
     baseline = lean.ToString();
     var path = Path.Combine(output, "ExactExternalIdentities.lean");
-    File.WriteAllText(path, "import Lean\nnamespace Extracted\n" +
-        baseline.Replace("import Lean\n", "", StringComparison.Ordinal) + "\nend Extracted\n");
+    File.WriteAllText(path, import + "namespace Extracted\n" +
+        baseline.Replace(import, "", StringComparison.Ordinal) + "\nend Extracted\n");
     evidence.Add(path, "PASS exact external identities: deduplication, unreachable calls and Unicode",
         "exactIdentity2");
     foreach (var (name, source) in new[]
     {
-        ("changed-byte", baseline.Replace("#[83,", "#[84,", StringComparison.Ordinal)),
+        ("changed-byte", baseline.Replace(" 0x53", " 0x54", StringComparison.Ordinal)),
         ("changed-version", baseline.Replace("Version=11.0.0.0", "Version=10.0.0.0", StringComparison.Ordinal)),
         ("changed-token", baseline.Replace("b03f5f7f11d50a3a", "b03f5f7f11d50a3b", StringComparison.Ordinal))
     })
     {
         if (source == baseline) throw new InvalidOperationException("Identity mutation was not applied: " + name);
         var rejectedPath = Path.Combine(output, "Identity-" + name + ".lean");
-        File.WriteAllText(rejectedPath, "import Lean\nnamespace Extracted\n" +
-            source.Replace("import Lean\n", "", StringComparison.Ordinal) + "\nend Extracted\n");
+        File.WriteAllText(rejectedPath, import + "namespace Extracted\n" +
+            source.Replace(import, "", StringComparison.Ordinal) + "\nend Extracted\n");
         rejected.Add(rejectedPath, "PASS exact identity mutation: " + name,
             diagnostic => diagnostic.Contains("rfl", StringComparison.Ordinal) ||
                 diagnostic.Contains("Type mismatch", StringComparison.Ordinal));

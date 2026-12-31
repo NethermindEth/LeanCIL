@@ -1,3 +1,5 @@
+import CIL.Extraction.KernelLists
+
 /-!
 # Numeric search trees
 
@@ -6,6 +8,8 @@ at each key. The extractor can also emit the same constructors directly as a lit
 -/
 
 namespace CIL.Extraction
+
+attribute [local instance high] conditionDecidable
 
 /-- A binary search tree keyed by number, built balanced from entries in ascending key order, so a
     lookup costs the logarithm of the entry count and the tree can be written out as a literal. -/

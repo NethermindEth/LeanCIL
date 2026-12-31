@@ -341,9 +341,9 @@ dotnet run --file Tests/ConsumerBatchSetup.cs
 ### External identity encoding
 
 `Tests/ExternalIdentityEncoding.cs` kernel-checks generated identity strings against their literal
-values, including empty strings, embedded NULs, escaping and Unicode characters crossing chunk
-boundaries. Malformed UTF-16 is rejected before serialization, and invalid UTF-8 fails its
-validity proof. A compiled `Math.Abs` extraction passes, while a changed, valid UTF-8 call
+values, including empty strings, embedded NULs, escaping and Unicode characters of several bytes.
+Malformed UTF-16 is rejected before serialization, and bytes that are not the encoding of the
+quoted text fail the definition's proof. A compiled `Math.Abs` extraction passes, while a changed, valid UTF-8 call
 identity fails `ScalarFlowValid`.
 
 `scripts/BenchmarkExternalIdentities.cs` takes fixed baseline `Extracted.lean` files with `Extracted.externalIdentityNBytes_eq` declarations, replaces only their identity encoding with the current emitter's, compiles both complete modules with one Lean worker and kernel-replays each independently, all chunk declarations included.

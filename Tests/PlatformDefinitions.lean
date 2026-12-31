@@ -279,7 +279,11 @@ theorem interface_from_flags (env : MetadataEnv) (index : MetadataIndex) (pos ow
 theorem aggregate_argument_keeps_scope (head argument : NamedType) (corlib : Option (List Nat)) :
     aggregateSpelling corlib 4 (.genericInst head (.cons (.named argument) .nil)) =
       some (head.scope ++ [58, 58] ++ head.name ++ [60] ++
-        (argument.scope ++ [58, 58] ++ argument.name) ++ [62]) := rfl
+        (argument.scope ++ [58, 58] ++ argument.name) ++ [62]) := by
+  show some (head.scope +++ [58, 58] +++ head.name +++ [60] +++
+    (argument.scope +++ [58, 58] +++ argument.name) +++ [62]) = _
+  repeat rw [joined_eq]
+  repeat rw [List.append_assoc]
 
 #print axioms aggregate_argument_keeps_scope
 

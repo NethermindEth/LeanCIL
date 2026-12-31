@@ -33,6 +33,9 @@ refused, and `checkRegions` decides the structural rules for the clauses on the 
 
 namespace CIL.Extraction
 
+open scoped KernelDecisions
+attribute [local instance high] conditionDecidable
+
 /-- How the operand that follows an opcode is encoded. Variable operands split by short or
     long form and by argument or local, since the opcode decides which one is meant. -/
 inductive OperandKind where
@@ -768,12 +771,12 @@ private def checkVolatileFields (entries : List (Nat × RawOperand)) (statics : 
     exception section after it, whose clauses must pass `checkRegions`. -/
 private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : BodyEvidence)
     (header : BodyHeader) (code sectionBytes : List Nat) : Except BodyError DecodedBody := do
-  if code.length != header.codeSize then
+  if measured code != header.codeSize then
     throw (.codeSizeMismatch header.codeSize code.length)
   let frame ← (env.frame arity ownerArity).mapError BodyError.metadata
   let imports := body.imports.byIdentity
   let tokens <- checkTable env frame imports body.tokens.operands {}
-  let (raw, statics) ← decodeInstructions tokens code.length 0 0 code
+  let (raw, statics) ← decodeInstructions tokens (measured code) 0 0 code
   if !body.imports.calls.isEmpty && !body.imports.checkUses imports raw then
     throw (.metadata (.operandMismatch 0))
   let starts := Thunk.mk fun _ => indexStarts raw
@@ -788,7 +791,7 @@ private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : Body
 
 /-- The header and its payload, after checking every carried byte fits in eight bits. -/
 private def checkedHeader (body : BodyEvidence) : Except BodyError (BodyHeader × List Nat) := do
-  if !body.bytes.all (· < 256) then throw .invalidByte
+  if !allBytes body.bytes then throw .invalidByte
   decodeHeader body.bytes
 
 /-- The checked instructions and sections belonging to one header. -/
