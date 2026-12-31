@@ -1,3 +1,4 @@
+import CIL.Extraction.KernelEquation
 import CIL.Safety.Imports
 import CIL.Safety.StepFlow
 
@@ -220,21 +221,15 @@ private theorem virtualTarget_relocate (f : Nat → Nat) (memory : Memory)
 
 #print axioms virtualTarget_relocate
 
-set_option maxHeartbeats 400000 in
 /-- An instruction that reads no link steps alike whatever link table its body carries. -/
 private theorem step_relinked {body : CIL.Method} (links : List (Nat × CIL.Link))
     {op : CIL.Instruction} (unlinked : op.readsLink = false) (pc : Nat) (args : List Value)
     (frame : Frame) (stack : List Value) (m : Memory) :
     step { body with links := links } op pc args frame stack m =
       step body op pc args frame stack m := by
-  -- A matcher stuck on the stack carries the call arms, which read the table; split the
-  -- stack as deep as the patterns look so the matcher selects this instruction's arm.
-  cases op <;> simp only [CIL.Instruction.readsLink, reduceCtorEq] at unlinked
-  case ldtoken operand => cases operand <;> rfl
-  all_goals first
-    | rfl
-    | (rcases stack with _ | ⟨first, _ | ⟨second, rest⟩⟩
-       all_goals (try cases first) <;> (try cases second) <;> rfl)
+  -- The kernel unfolds a match that waits for an operand and compares the arms this
+  -- instruction can still reach.
+  cases op <;> first | (cases unlinked; done) | cil_kernel_rfl
 
 #print axioms step_relinked
 

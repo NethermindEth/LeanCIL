@@ -120,6 +120,22 @@ right:
 theorem malformed_bytes_are_not_the_empty_name : spelled? [0xC0, 0x80] = some "" := by
   cil_kernel_rfl
 
+/-- An equation about local variables is proved for every value they may have. -/
+theorem locals_are_generalized (first : Nat) (rest : List Nat) :
+    utf8Characters 0 (first :: rest) = none := by cil_kernel_rfl
+
+-- The kernel cannot tell how many bytes a variable list holds.
+/--
+error: cil_kernel_rfl: the kernel does not accept the two sides as equal
+left:
+  utf8Characters 0 bytes
+right:
+  none
+-/
+#guard_msgs in
+theorem every_length_needs_fuel (bytes : List Nat) : utf8Characters 0 bytes = none := by
+  cil_kernel_rfl
+
 /-- The spelling of a string's own bytes is the string, so a name accepted through `spelled?` is
     the name `bytesOf` would have compared. -/
 theorem spelling_inverts_bytes :
