@@ -173,4 +173,21 @@ right:
 private def misstoredText : String :=
   byteString (arithmeticBytes.set 1 121) "Examples.Arithmetic" (by cil_kernel_rfl)
 
+section LongLists
+
+/-- As many bytes as a heap entry may well have; heap entries have no fixed length. -/
+private def manyBytes : List Nat := List.replicate 16384 7
+
+private def manyUnits : List UInt8 := numberUnits manyBytes
+
+-- The kernel evaluates each check at its default recursion limit, however long the list is.
+example : sameNumbers manyBytes manyBytes = true := by decide +kernel
+example : sameUnits manyUnits manyUnits = true := by decide +kernel
+example : startsWithUnits manyUnits manyUnits = true := by decide +kernel
+example : listsNumber 8 manyBytes = false := by decide +kernel
+example : allBytes manyBytes = true := by decide +kernel
+example : measured manyBytes = 16384 := by decide +kernel
+
+end LongLists
+
 end Tests.KernelEquation

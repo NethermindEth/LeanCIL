@@ -10,6 +10,10 @@ the prelude, so a generated image module can load it.
 
 namespace CIL.Extraction
 
+/-- The same value behind a definition. Where one recursor step leads straight to the next, the
+    kernel recurses once per item; unfolding a definition between them keeps its depth constant. -/
+def resume {α : Type u} (value : α) : α := value
+
 /-- `front ++ back`. The operator associates to the right, so a chain visits each segment once. -/
 noncomputable def joined {α : Type u} (front back : List α) : List α :=
   List.rec back (fun item _ rest => item :: rest) front
@@ -35,7 +39,8 @@ noncomputable def joined {α : Type u} (front back : List α) : List α :=
 noncomputable def sameNumbers (left : List Nat) : List Nat → Bool :=
   List.rec (fun right => List.rec true (fun _ _ _ => false) right)
     (fun item _ same right =>
-      List.rec false (fun other rest _ => Bool.rec false (same rest) (Nat.beq item other)) right)
+      List.rec false
+        (fun other rest _ => Bool.rec false (resume (same rest)) (Nat.beq item other)) right)
     left
 
 /-- A number equals itself, by a proof without axioms. -/
@@ -106,7 +111,7 @@ end KernelDecisions
 noncomputable def sameUnits (left : List UInt8) : List UInt8 → Bool :=
   List.rec (fun right => List.rec true (fun _ _ _ => false) right)
     (fun unit _ same right => List.rec false
-      (fun other rest _ => Bool.rec false (same rest)
+      (fun other rest _ => Bool.rec false (resume (same rest))
         (Nat.beq unit.toBitVec.toFin.val other.toBitVec.toFin.val)) right)
     left
 
@@ -179,7 +184,7 @@ end KernelDecisions
 noncomputable def startsWithUnits (pattern : List UInt8) : List UInt8 → Bool :=
   List.rec (fun _ => true)
     (fun unit _ rest text => List.rec false
-      (fun other tail _ => Bool.rec false (rest tail)
+      (fun other tail _ => Bool.rec false (resume (rest tail))
         (Nat.beq unit.toBitVec.toFin.val other.toBitVec.toFin.val)) text)
     pattern
 
@@ -265,7 +270,7 @@ def numberUnitsCompiled (numbers : List Nat) : List UInt8 := numbers.map UInt8.o
 
 /-- Whether `number` is in `numbers`. -/
 noncomputable def listsNumber (number : Nat) (numbers : List Nat) : Bool :=
-  List.rec false (fun item _ found => Bool.rec found true (Nat.beq number item)) numbers
+  List.rec false (fun item _ found => Bool.rec (resume found) true (Nat.beq number item)) numbers
 
 /-- The search finds exactly the members. -/
 theorem listsNumber_iff (number : Nat) (numbers : List Nat) :
@@ -332,7 +337,7 @@ noncomputable def measured {α : Type u} (items : List α) : Nat :=
 
 /-- Whether every number fits in a byte. -/
 noncomputable def allBytes (numbers : List Nat) : Bool :=
-  List.rec true (fun number _ rest => Bool.rec false rest (Nat.blt number 256)) numbers
+  List.rec true (fun number _ rest => Bool.rec false (resume rest) (Nat.blt number 256)) numbers
 
 /-- `allBytes` as a core list predicate, which compiled code runs. -/
 def allBytesCompiled (numbers : List Nat) : Bool := numbers.all (· < 256)

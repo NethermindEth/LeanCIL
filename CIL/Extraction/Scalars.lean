@@ -522,7 +522,7 @@ private noncomputable def evaluateSplit (separator : List UInt8) (fuel : Nat) :
     List UInt8 → List UInt8 → List (List UInt8) :=
   Nat.rec (fun current tail => [current.reverse ++ tail])
     (fun _ split current text => List.rec [current.reverse]
-      (fun unit tail _ => Bool.rec (split (unit :: current) tail)
+      (fun unit tail _ => Bool.rec (resume (split (unit :: current) tail))
         (current.reverse :: split [] ((unit :: tail).drop (measured separator)))
         (startsWithUnits separator (unit :: tail))) text) fuel
 
@@ -642,9 +642,9 @@ private def balancedParentheses : Nat → List UInt8 → Bool
 private noncomputable def evaluateBalance (depth : Nat) (text : List UInt8) : Bool :=
   List.rec (fun depth => Nat.beq depth 0)
     (fun unit _ rest depth => Bool.rec
-      (Bool.rec (rest depth) (Nat.rec false (fun outer _ => rest outer) depth)
+      (Bool.rec (resume (rest depth)) (Nat.rec false (fun outer _ => resume (rest outer)) depth)
         (Nat.beq unit.toBitVec.toFin.val 41))
-      (rest (Nat.succ depth)) (Nat.beq unit.toBitVec.toFin.val 40)) text depth
+      (resume (rest (Nat.succ depth))) (Nat.beq unit.toBitVec.toFin.val 40)) text depth
 
 /-- The recursor form accepts the same texts; compiled code runs `balancedParentheses`. -/
 @[csimp] private theorem evaluateBalance_eq : evaluateBalance = balancedParentheses := by
