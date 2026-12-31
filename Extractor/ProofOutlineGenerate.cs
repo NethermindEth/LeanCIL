@@ -564,7 +564,7 @@ internal static partial class ProofOutline
         {
             lean.Comment("  ", "Choose a fuel bound and step the body with `cil_checked_steps [facts]`,");
             lean.Comment("  ", "splitting cases where it branches.");
-            lean.Noted("  ", "sorry", $"{NotOutlined}{Unstepped(spec.Method, body.Method, spec.Parameters)}; " +
+            lean.UnoutlinedPath("  ", $"{Unstepped(spec.Method, body.Method, spec.Parameters)}; " +
                 "prove its run and Postcondition");
         }
         Footer(lean);
@@ -724,7 +724,7 @@ internal static partial class ProofOutline
                 "Choose a fuel bound and step the body with `cil_checked_steps [facts]`, giving a store");
             lean.Comment("  ", "its `Owned.store`; a scalar field's load is read from its fact in the context.");
             var reason = walk.Stopped ?? Unstepped(spec.Method, body.Method, spec.Parameters);
-            lean.Noted("  ", "sorry", $"{NotOutlined}the body meets {reason}; prove its run and Postcondition");
+            lean.UnoutlinedPath("  ", $"the body meets {reason}; prove its run and Postcondition");
         }
         Footer(lean);
         return lean.ToString();
@@ -1092,7 +1092,6 @@ internal static partial class ProofOutline
         /// <summary>`code` with a trailing `--` note, or the note on comment lines above it when long.</summary>
         internal void Noted(string indent, string code, string note)
         {
-            if (note.StartsWith(NotOutlined, StringComparison.Ordinal)) Unoutlined++;
             var encoded = IdentityText.Comment(note);
             if ((indent + code + " -- " + encoded).Length <= Limit) Line(indent + code + " -- " + encoded);
             else
@@ -1100,6 +1099,13 @@ internal static partial class ProofOutline
                 Marked(indent, encoded);
                 Line(indent + code);
             }
+        }
+
+        /// <summary>The hole of a path the outline could not step, and the reason.</summary>
+        internal void UnoutlinedPath(string indent, string reason)
+        {
+            Unoutlined++;
+            Noted(indent, "sorry", NotOutlined + reason);
         }
 
         void Words(string first, string rest, string text)

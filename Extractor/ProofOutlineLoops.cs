@@ -540,7 +540,7 @@ internal static partial class ProofOutline
                     : output is null ? "it returns nothing to state"
                     : !extraction.Emitted[index].Frame.HasNoLocals ? "it has locals"
                     : Unstepped(callee, extraction.Emitted[index], []);
-                lean.Noted("  ", "sorry", $"{NotOutlined}{callee.Name}'s body against the contract, since " +
+                lean.UnoutlinedPath("  ", $"{callee.Name}'s body against the contract, since " +
                     reason);
             }
             lean.Line();
@@ -1128,14 +1128,14 @@ internal static partial class ProofOutline
                 var happened = Step(state);
                 if (happened == Event.Continue) continue;
                 var what = happened == Event.Stop ? stopReason : $"a branch or call at {Location(pc)}";
-                lean.Noted("    ", "sorry",
-                    $"{NotOutlined}the entry path meets {what}; step it to the loop by hand");
+                lean.UnoutlinedPath("    ",
+                    $"the entry path meets {what}; step it to the loop by hand");
                 return;
             }
             if (Values(state) is not { } values)
             {
-                lean.Noted("    ", "sorry",
-                    $"{NotOutlined}the first loop state holds {stopReason}; step the entry to the loop by hand");
+                lean.UnoutlinedPath("    ",
+                    $"the first loop state holds {stopReason}; step the entry to the loop by hand");
                 return;
             }
             foreach (var array in spanned.Where(array => state.Facts.Contains(array.Name + "Spanned")))
@@ -1177,7 +1177,7 @@ internal static partial class ProofOutline
         string Facts(PathState state) => state.Facts.Count == 0 ? "" : $" [{string.Join(", ", state.Facts)}]";
 
         void Hole(Writer lean, string indent, PathState state, string what) =>
-            lean.Noted(indent, "sorry", $"{NotOutlined}{what}; step on by hand from {Location(state.GoalPc)}");
+            lean.UnoutlinedPath(indent, $"{what}; step on by hand from {Location(state.GoalPc)}");
 
         void Walk(Writer lean, PathState state, string indent)
         {

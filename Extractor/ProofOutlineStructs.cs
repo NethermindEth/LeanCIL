@@ -232,7 +232,7 @@ internal static partial class ProofOutline
             lean.Comment("  ",
                 "Step the body with `cil_checked_steps [facts]`, giving each field access its `add` and");
             lean.Comment("  ", "`loadValue` facts and the store its `write`.");
-            lean.Noted("  ", "sorry", $"{NotOutlined}the body meets {walk.Stopped}; prove its run and Postcondition");
+            lean.UnoutlinedPath("  ", $"the body meets {walk.Stopped}; prove its run and Postcondition");
             Footer(lean);
             return lean.ToString();
         }

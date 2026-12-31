@@ -367,18 +367,21 @@ if (changed.Length == 0)
 
 // A helper and a source file can have the names of holes, also where a comment wraps before the file's name.
 var plainly = Generate("PlainHoles", module => Method(module, "Loops", "CountCalls"));
-var named = Generate("NamedHoles", module =>
+var miscounted = plainly.Failure ?? new[] { "sorry", "not outlined: sorry" }.Select((helper, index) =>
 {
-    var entry = Method(module, "Loops", "CountCalls");
-    Method(module, "Loops", "Decrement").Name = "sorry";
-    foreach (var document in entry.DebugInformation.SequencePoints.Select(point => point.Document).Distinct())
-        document.Url = new string('x', 94) + " not outlined: sorry.cs";
-    return entry;
-});
-var miscounted = plainly.Failure ?? named.Failure ??
-    (!named.Outline.Contains("\n-- not outlined: sorry.cs", StringComparison.Ordinal)
+    var named = Generate($"NamedHoles{index}", module =>
+    {
+        var entry = Method(module, "Loops", "CountCalls");
+        Method(module, "Loops", "Decrement").Name = helper;
+        foreach (var document in entry.DebugInformation.SequencePoints.Select(point => point.Document).Distinct())
+            document.Url = new string('x', 94) + " not outlined: sorry.cs";
+        return entry;
+    });
+    return named.Failure ?? (!named.Outline.Contains("\n-- not outlined: sorry.cs", StringComparison.Ordinal)
         ? "No comment line starts like a path that is not outlined:\n" + named.Outline
-    : named.Holes != plainly.Holes ? $"Names count as holes:\n{plainly.Holes}\n{named.Holes}" : null);
+        : named.Holes != plainly.Holes ? $"The name `{helper}` counts as a hole:\n{plainly.Holes}\n{named.Holes}"
+        : null);
+}).FirstOrDefault(failure => failure is not null);
 if (miscounted is null) Console.WriteLine("PASS names that spell a hole are not counted as one");
 
 // A source without its comments and spacing, which a longer name moves.
