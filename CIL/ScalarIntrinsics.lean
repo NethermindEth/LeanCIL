@@ -240,7 +240,8 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
 theorem createTruncating_word64 (sourceSigned targetSigned : Bool) (bits : W64) :
     evalScalarIntrinsic (.createTruncating 64 sourceSigned 64 targetSigned) [.i64 bits] =
       some (.i64 bits) := by
-  cases sourceSigned <;> simp [evalScalarIntrinsic, guardOperand, wrapInteger]
+  change (guardOperand 64 sourceSigned (.i64 bits)).bind (wrapInteger 64 targetSigned) = _
+  cases sourceSigned <;> simp [guardOperand, wrapInteger]
 
 #print axioms createTruncating_word64
 
