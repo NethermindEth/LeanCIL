@@ -448,9 +448,7 @@ partial class Program
     static HashSet<string> AffectedSources(string root, IEnumerable<string> proofs, HashSet<string> changed)
     {
         var pending = new Queue<string>(proofs);
-        var sources = ConsumerSources(root).Where(path => Path.GetExtension(path) == ".lean")
-            .Select(path => (Path: path, Relative: "/" + Path.GetRelativePath(root, path).Replace('\\', '/')))
-            .ToLookup(source => source.Relative[(source.Relative.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
+        var modules = new PackageModules(root);
         var configuration = LakeConfigurationFiles.Select(name => Path.Combine(root, name)).Where(File.Exists)
             .ToHashSet(StringComparer.Ordinal);
         if (configuration.Any(changed.Contains)) return [.. pending];
@@ -461,17 +459,11 @@ partial class Program
         while (pending.TryDequeue(out var path))
         {
             if (!File.Exists(path) || !reached.Add(path)) continue;
-            foreach (var import in SourceImports(File.ReadAllText(path)).Distinct(StringComparer.Ordinal))
+            foreach (var source in modules.ImportedBy(path))
             {
-                // Every source a module name could resolve to counts, so an ambiguous import only widens the set.
-                var module = "/" + import.Replace('.', '/') + ".lean";
-                foreach (var source in sources[module[(module.LastIndexOf('/') + 1)..]])
-                {
-                    if (!source.Relative.EndsWith(module, StringComparison.Ordinal)) continue;
-                    if (importers.TryGetValue(source.Path, out var known)) known.Add(path);
-                    else importers.Add(source.Path, [path]);
-                    pending.Enqueue(source.Path);
-                }
+                if (importers.TryGetValue(source, out var known)) known.Add(path);
+                else importers.Add(source, [path]);
+                pending.Enqueue(source);
             }
         }
         var affected = new HashSet<string>(StringComparer.Ordinal);
