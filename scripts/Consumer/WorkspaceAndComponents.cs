@@ -117,8 +117,10 @@ partial class Program
     {
         var inputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
         ConsumerDependency[] dependencies = bundled ?? ConsumerDependencies(root);
-        foreach (var directory in new[] { root }.Concat(dependencies.Select(d => d.Directory)))
-            foreach (var path in ConsumerSources(directory, output)) inputs["consumer:" + path] = Sha(path);
+        // A package directory below another is walked twice; both walks name its files alike.
+        var files = dependencies.Select(dependency => dependency.Directory).Prepend(root)
+            .SelectMany(directory => ConsumerSources(directory, output)).Distinct(StringComparer.Ordinal);
+        foreach (var (path, hash) in HashFiles(files.Select(path => (path, path)))) inputs["consumer:" + path] = hash;
         foreach (var dependency in dependencies) inputs["revision:" + dependency.Name] = dependency.Revision;
         if (inputs.Keys.Any(k => k.StartsWith("consumer:", StringComparison.Ordinal) && Path.GetFileName(k) == "Extracted.lean"))
             throw new InvalidDataException("Extracted.lean is reserved for the selected extraction artifact; remove stale generated sources from the consumer package.");
@@ -575,7 +577,12 @@ partial class Program
     /// A prepared consumer workspace: its generated package, the hash of each file placed in it, and the
     /// developer's files among them, so diagnostics cite those originals.
     /// </summary>
-    sealed record ConsumerSession(string Generated, Dictionary<string, string> Copied, SourceCopies Sources);
+    sealed record ConsumerSession(string Generated, SortedDictionary<string, string> Copied, SourceCopies Sources)
+    {
+        /// <summary>Whether a file placed in the session is missing or no longer has the bytes it was given.</summary>
+        public bool SourcesChanged => Copied.Keys.Any(path => !File.Exists(path)) ||
+            !Same(Copied, HashFiles(Copied.Keys.Select(path => (path, path))));
+    }
 
     sealed record ExtractionComponents(string InputHash, string Aggregate, Dictionary<string, string> Sources);
 
@@ -716,6 +723,32 @@ partial class Program
         }
     }
 
+    /// <summary>
+    /// Copies the snapshot's consumer sources into `session`, where each copy must hold the bytes the snapshot
+    /// recorded, and returns their paths relative to `root`.
+    /// </summary>
+    static string[] CopyConsumerSources(string session, string root, SortedDictionary<string, string> snapshot,
+        SourceCopies sources)
+    {
+        var recorded = snapshot.Where(p => p.Key.StartsWith("consumer:", StringComparison.Ordinal))
+            .Select(p => (Path: p.Key["consumer:".Length..], Hash: p.Value)).ToArray();
+        var relative = Array.ConvertAll(recorded, source => Path.GetRelativePath(root, source.Path));
+        // Every destination is resolved before the first copy, so no source is written through a link.
+        var linkFree = new HashSet<string>(StringComparer.Ordinal);
+        var destinations = Array.ConvertAll(relative, path => Within(session, path, linkFree));
+        foreach (var directory in destinations.Select(path => Path.GetDirectoryName(path)!)
+            .Distinct(StringComparer.Ordinal)) Directory.CreateDirectory(directory);
+        ForEachFile(recorded.Length, index =>
+        {
+            var ((source, hash), destination) = (recorded[index], destinations[index]);
+            File.Copy(source, destination);
+            if (Sha(destination) != hash)
+                throw new InvalidDataException("Consumer source changed during copying: " + source);
+            sources.Add(destination, source);
+        });
+        return relative;
+    }
+
     ConsumerSession PrepareConsumerSession(string session, string root, ConsumerDependency[] dependencies,
         SortedDictionary<string, string> snapshot, string certifiedLibrary, ExtractionIdentity extraction,
         IReadOnlyList<(string Module, string Proof)> proofs, string? symbols,
@@ -735,15 +768,7 @@ partial class Program
             else Directory.CreateDirectory(destination);
         }
         var sources = new SourceCopies(session);
-        foreach (var (key, hash) in snapshot.Where(p => p.Key.StartsWith("consumer:", StringComparison.Ordinal)))
-        {
-            var source = key["consumer:".Length..];
-            var destination = Within(session, Path.GetRelativePath(root, source));
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(source, destination);
-            if (Sha(destination) != hash) throw new InvalidDataException("Consumer source changed during copying: " + source);
-            sources.Add(destination, source);
-        }
+        var consumerSources = CopyConsumerSources(session, root, snapshot, sources);
         var framework = dependencies.Single(d => d.Name == "leancil");
         var frameworkCopy = Within(session, Path.GetRelativePath(root, framework.Source));
         // Lake reads the certified library in place and writes only below this session.
@@ -799,8 +824,9 @@ partial class Program
             sources.Add(symbolsPath, Path.Combine(extraction.Output, "Symbols.lean"));
             AddConsumerLibrary(generatedPackage, "ExtractedSymbols");
         }
-        var copied = snapshot.Keys.Where(k => k.StartsWith("consumer:", StringComparison.Ordinal))
-            .Select(k => Within(session, Path.GetRelativePath(root, k["consumer:".Length..])))
+        // Resolved again: a link that has replaced a copy or its directory since must not be followed.
+        var linkFree = new HashSet<string>(StringComparer.Ordinal);
+        var copied = consumerSources.Select(path => Within(session, path, linkFree))
             .Append(Path.Combine(generatedPackage, "Extracted.lean")).ToList();
         if (checkRejectedProofs)
         {
@@ -858,6 +884,6 @@ partial class Program
             copied.Add(target);
         }
         sources.Add(extractedCopy.Item1, extractedCopy.Item2);
-        return new(generatedPackage, copied.ToDictionary(path => path, Sha), sources);
+        return new(generatedPackage, HashFiles(copied.Select(path => (path, path))), sources);
     }
 }

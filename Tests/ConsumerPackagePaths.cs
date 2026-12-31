@@ -90,6 +90,7 @@ partial class Program
             Console.WriteLine("PASS a package reached through a directory link holds its own directories");
 
             CheckSharedPackagesDirectory(work, outside, Require);
+            CheckConsumerSourceCopies(Path.Combine(work, "copies"), Require);
 
             // Lean reports an audited module with links followed; the check still names one file.
             var olean = Path.Combine(built, "Proof.olean");
@@ -174,8 +175,8 @@ partial class Program
             Reject(package, "first/Module.lean", "a cycle of links");
             Console.WriteLine("PASS a cycle of links is rejected");
         }
-        // A recursive delete removes a link without entering the directory it names.
-        finally { Directory.Delete(work, true); }
+        // Links are removed without entering the directories they name.
+        finally { DeleteTree(work); }
     }
 
     /// <summary>
@@ -216,6 +217,85 @@ partial class Program
         }
         catch (InvalidDataException) { }
         Console.WriteLine("PASS dependencies are read from a shared packages directory and stay inside it");
+    }
+
+    /// <summary>
+    /// A session holds the bytes the snapshot recorded: a source or a copy that changed is rejected, also when its
+    /// length and write time are kept, and no source is written through a link or over an existing file.
+    /// </summary>
+    static void CheckConsumerSourceCopies(string work, Action<bool, string> require)
+    {
+        const int sourceCount = 200, changedSource = 60;
+        var root = Path.Combine(work, "package");
+        string Name(int index) => Path.Combine($"Group{index / 50}", "Nested", $"Module{index:000}.lean");
+        for (var index = 0; index < sourceCount; index++)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, Name(index)))!);
+            File.WriteAllText(Path.Combine(root, Name(index)), $"-- module {index:000}\n");
+        }
+        var snapshot = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["revision:leancil"] = "" };
+        foreach (var path in ConsumerSources(root)) snapshot["consumer:" + path] = Sha(path);
+        string Session(string name) => Directory.CreateDirectory(Path.Combine(work, name)).FullName;
+        string Rejection(string session)
+        {
+            try { CopyConsumerSources(session, root, snapshot, new SourceCopies(session)); }
+            catch (Exception error) when (error is IOException or InvalidDataException) { return error.Message; }
+            return "";
+        }
+        // Another text of one length under the old write time: only the content hash tells the two apart.
+        void Replace(string path)
+        {
+            var written = File.GetLastWriteTimeUtc(path);
+            File.WriteAllText(path, File.ReadAllText(path).Replace("module", "forged"));
+            File.SetLastWriteTimeUtc(path, written);
+        }
+
+        var session = Session("session");
+        var copies = new SourceCopies(session);
+        var relative = CopyConsumerSources(session, root, snapshot, copies);
+        require(relative.Length == sourceCount && relative.All(path =>
+                Sha(Path.Combine(session, path)) == snapshot["consumer:" + Path.Combine(root, path)] &&
+                copies.OriginalOf(Path.Combine(session, path)) == Path.Combine(root, path)),
+            "A session lacks a source, holds other bytes or lost the name of an original.");
+        // Copies are recorded by many threads; a lost entry would cite a session file that is deleted at the end.
+        for (var round = 0; round < 20; round++)
+        {
+            var recorded = new SourceCopies(session);
+            Parallel.ForEach(relative, path => recorded.Add(Path.Combine(session, path), Path.Combine(root, path)));
+            require(relative.All(path => recorded.OriginalOf(Path.Combine(session, path)) is not null),
+                "Recording copies on several threads lost an original.");
+        }
+        ConsumerSession prepared = new(session, HashFiles(relative.Select(path => Path.Combine(session, path))
+            .Select(path => (path, path))), copies);
+        require(!prepared.SourcesChanged, "An unchanged session was reported as changed.");
+        Replace(Path.Combine(session, relative[changedSource]));
+        require(prepared.SourcesChanged, "A copy rewritten under its old length and write time was accepted.");
+        File.Copy(Path.Combine(root, relative[changedSource]), Path.Combine(session, relative[changedSource]), true);
+        require(!prepared.SourcesChanged, "A restored session was reported as changed.");
+        File.Delete(Path.Combine(session, relative[^1]));
+        require(prepared.SourcesChanged, "A deleted copy was accepted.");
+
+        var occupied = Session("occupied");
+        var existing = Path.Combine(occupied, Name(0));
+        Directory.CreateDirectory(Path.GetDirectoryName(existing)!);
+        File.WriteAllText(existing, "kept");
+        require(Rejection(occupied).Length > 0 && File.ReadAllText(existing) == "kept",
+            "A source was copied over a file that the session already held.");
+
+        var target = Session("target");
+        var linked = Session("linked");
+        require(TryLinkDirectory(Path.Combine(linked, "Group3"), target), "Could not link a session directory.");
+        require(Rejection(linked).Contains("escapes its package", StringComparison.Ordinal) &&
+                !Directory.EnumerateFileSystemEntries(target).Any(),
+            "A source was written outside the session through a linked directory.");
+
+        // Two changed sources: the first in snapshot order is named, whichever copy finishes first.
+        Replace(Path.Combine(root, Name(changedSource)));
+        Replace(Path.Combine(root, Name(sourceCount - 1)));
+        require(Rejection(Session("changed")) ==
+                "Consumer source changed during copying: " + Path.Combine(root, Name(changedSource)),
+            "A source that changed after the snapshot was copied, or another was named.");
+        Console.WriteLine("PASS a session holds exactly the recorded sources and reports a changed or missing copy");
     }
 
     /// <summary>

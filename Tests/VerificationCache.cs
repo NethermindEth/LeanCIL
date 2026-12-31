@@ -281,6 +281,10 @@ try
     File.WriteAllText(extraPart, "unbound compiled part");
     if (CopySupplied()) throw new Exception("Certified copy accepted an extra compiled part");
     File.Delete(extraPart);
+    // Only Windows stops a reader from opening a file that is held exclusively.
+    if (OperatingSystem.IsWindows())
+        using (new FileStream(suppliedObject, FileMode.Open, FileAccess.Read, FileShare.None))
+            if (CopySupplied()) throw new Exception("Certified copy accepted a file it could not read");
     if (!CopySupplied() || !ValidCertifiedLibrary(checkedCopy, trustedDigest, "toolchain-and-sources", suppliedSources))
         throw new Exception("Restored source bytes failed certified copying");
     Console.WriteLine("PASS fused certified copy preserves manifest, source, file-set and destination integrity");

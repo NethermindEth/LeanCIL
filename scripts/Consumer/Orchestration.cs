@@ -215,6 +215,7 @@ partial class Program
         root = Path.GetFullPath(root);
         if (requests.Any(request => request.ExportAudit is not null) && !freshProofs && !freshLibrary)
             throw new InvalidDataException("Contract exports require fresh independent verification.");
+        if (!checkOnly) StartToolchainQuery();
         var outcomes = requests.Select(_ => new ConsumerOutcome()).ToArray();
         void CompleteTiming(int index) => outcomes[index].ElapsedSeconds = requestClock.Elapsed.TotalSeconds;
         bool Live(int i) => outcomes[i].Error is null && !outcomes[i].Rejected &&
@@ -1091,7 +1092,7 @@ partial class Program
                 RequireInterfaceArtifacts();
                 if (!Same(checkedPhysicalArtifacts!, OtherArtifactHashes()) ||
                     checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()) ||
-                    prepared.Copied.Any(pair => !File.Exists(pair.Key) || Sha(pair.Key) != pair.Value))
+                    prepared.SourcesChanged)
                     throw new InvalidDataException("Deep-check consumer sources or compiled artifacts changed.");
             }
             void RequireDiagnosticInputs()
@@ -1317,7 +1318,7 @@ partial class Program
             Recheck(proceeding);
             proceeding = Pending(proceeding);
             if (proceeding.Length == 0) return;
-            if (prepared.Copied.Any(pair => !File.Exists(pair.Key) || Sha(pair.Key) != pair.Value))
+            if (prepared.SourcesChanged)
                 throw new InvalidOperationException("Sources changed in the fresh consumer build");
             if (checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()))
                 throw new InvalidOperationException("Compiled artifacts changed during consumer verification");
@@ -1338,7 +1339,7 @@ partial class Program
                 if (proceeding.Length == 0) return;
                 RequireGeneratedArtifacts();
                 string auditKind = contractExportAudit ? "contract export audit" : "full import audit";
-                if (prepared.Copied.Any(pair => !File.Exists(pair.Key) || Sha(pair.Key) != pair.Value))
+                if (prepared.SourcesChanged)
                     throw new InvalidOperationException("Sources changed during " + auditKind);
                 if (checkedArtifacts != JsonSerializer.Serialize(ImportArtifactParts()))
                     throw new InvalidOperationException("Compiled artifacts changed during " + auditKind);
@@ -1495,7 +1496,7 @@ partial class Program
             FailInternalErrors(members, names, command, build.Code, build.Output);
             FailProcessInitErrors(members, names, command, build.Code, build.Output);
             var (directories, _) = ConsumerImportDirectories(session);
-            if (prepared.Copied.Any(pair => !File.Exists(pair.Key) || Sha(pair.Key) != pair.Value))
+            if (prepared.SourcesChanged)
                 throw new InvalidDataException("Consumer sources changed during the compile check.");
             for (var index = 0; index < members.Length; index++)
             {

@@ -13,7 +13,8 @@ var output = At("artifacts/VerificationReuse");
 Directory.CreateDirectory(output);
 var proof = Path.Combine(output, "Contract.lean");
 // The support import makes a new session exercise certified dependency reuse, not only proof reuse.
-var baseline = "import Tests.Support\n" + File.ReadAllText(At("Examples/Proofs/Add.lean"));
+var addProof = File.ReadAllText(At("Examples/Proofs/Add.lean"));
+var baseline = "import Tests.Support\n" + addProof;
 File.WriteAllText(proof, baseline);
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 const string entry = "Arithmetic::Add(ulong,ulong)";
@@ -30,6 +31,7 @@ if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LEANCIL_CERTIF
     Environment.SetEnvironmentVariable("LEANCIL_CERTIFIED_LIBRARY", certifiedBase);
 }
 Environment.SetEnvironmentVariable("LEANCIL_CACHE_DIR", isolatedCache);
+CheckToolchainQueries();
 using var verifier = new Program();
 var timer = Stopwatch.StartNew();
 verifier.Verify(assembly, "Examples", entry, proof, output);
@@ -44,6 +46,31 @@ var proofHits = verifier.proofCacheHits;
 File.WriteAllText(proof, baseline + "\n-- A changed proof must be checked again.\n");
 verifier.Verify(assembly, "Examples", entry, proof, output);
 if (verifier.proofCacheHits != proofHits) throw new Exception("Changed proof reused old certification");
+// The authenticated library already certifies its modules, so importing one starts no dependency query or build.
+var importTrace = At("artifacts/VerificationReuseImportTrace");
+if (Directory.Exists(importTrace)) DeleteTree(importTrace);
+var savedTrace = Environment.GetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY");
+string[] DependencyStages(string source)
+{
+    File.WriteAllText(proof, source);
+    var trace = Path.Combine(importTrace, Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);
+    try
+    {
+        using var importer = new Program { freshProofs = true };
+        importer.Verify(assembly, "Examples", entry, proof, output);
+    }
+    finally { Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", savedTrace); }
+    return [.. Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
+        .Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement.GetProperty("stage").GetString()!)
+        .Where(stage => stage is "lean --deps" ||
+            stage.StartsWith("Building proof dependencies", StringComparison.Ordinal))];
+}
+if (DependencyStages(addProof) is { Length: > 0 } redundant)
+    throw new Exception("An import of a certified module was queried or built: " + string.Join(", ", redundant));
+if (DependencyStages(baseline) is not ["lean --deps", _])
+    throw new Exception("A support import beside a certified one was not queried once and built");
+Console.WriteLine("PASS only imports the certified library does not hold are queried and built");
 File.WriteAllText(proof, """
     import Extracted
     import Lean
@@ -144,7 +171,6 @@ Console.WriteLine("PASS fresh proof bypasses proof/support reuse while retaining
     var supportOutput = At("artifacts/ExtractedSupport");
     Directory.CreateDirectory(supportOutput);
     var supportProof = Path.Combine(supportOutput, "Proof.lean");
-    var addProof = File.ReadAllText(At("Examples/Proofs/Add.lean"));
     File.WriteAllText(supportProof, "import Tests.ExtractedSupport\n" + addProof);
     var lakefilePath = At("lakefile.toml");
     var lakefileBytes = File.ReadAllBytes(lakefilePath);
@@ -171,5 +197,68 @@ Console.WriteLine("PASS fresh proof bypasses proof/support reuse while retaining
         if (File.Exists(supportModule)) File.Delete(supportModule);
     }
     Console.WriteLine("PASS a support module importing Extracted cannot be built or cached");
+}
+// A toolchain query started early answers only for the release it was started under. Its failure reaches the reader,
+// and disposal waits for it even when nothing read it.
+static void CheckToolchainQueries()
+{
+    var release = At("lean-toolchain");
+    var releaseBytes = File.ReadAllBytes(release);
+    var traces = At("artifacts/VerificationReuseQueries");
+    if (Directory.Exists(traces)) DeleteTree(traces);
+    var saved = new[] { "LEANCIL_TRACE_DIRECTORY", "PATH" }
+        .ToDictionary(name => name, Environment.GetEnvironmentVariable);
+    int Queries(Action<Program> use, string? resolved = null)
+    {
+        var trace = Path.Combine(traces, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(trace);
+        Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);
+        using (var early = new Program { resolvedToolchain = resolved })
+        {
+            early.StartToolchainQuery();
+            use(early);
+        }
+        return Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines).Count();
+    }
+    try
+    {
+        var expected = QueryToolchain();
+        void RequirePrefix(Program program)
+        {
+            if (program.Toolchain != expected || program.Toolchain != expected)
+                throw new Exception("An early toolchain query changed the toolchain");
+        }
+        if (Queries(RequirePrefix) != 1) throw new Exception("An early toolchain query was repeated or not used");
+        if (Queries(_ => { }) != 1) throw new Exception("Disposal left a toolchain query running");
+        if (Queries(RequirePrefix, expected) != 0) throw new Exception("A known toolchain was queried again");
+        var changed = Queries(program =>
+        {
+            File.AppendAllText(release, "\n");
+            // An unhandled failure would end the process before a finally block restored the checkout's file.
+            var read = Task.Run(() => program.Toolchain);
+            Task.WaitAny(read);
+            File.WriteAllBytes(release, releaseBytes);
+            if (read.GetAwaiter().GetResult() != expected)
+                throw new Exception("Another spelling of the release changed the toolchain");
+        });
+        if (changed != 2) throw new Exception("The answer for an earlier release was used after the release changed");
+        Environment.SetEnvironmentVariable("PATH", "");
+        Queries(_ => { });
+        Queries(program =>
+        {
+            const string missing = "Required command not found: lean";
+            string? reported = null;
+            try { _ = program.Toolchain; }
+            catch (InvalidOperationException error) { reported = error.Message; }
+            if (reported != missing) throw new Exception("The failure of an early toolchain query was not reported");
+            Environment.SetEnvironmentVariable("PATH", saved["PATH"]);
+            RequirePrefix(program);
+        });
+    }
+    finally
+    {
+        foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+    }
+    Console.WriteLine("PASS an early toolchain query is bound to its release, reports its failure and is waited for");
 }
 Console.WriteLine($"PASS certified reuse, proof-edit invalidation, repeated unchecked-theorem rejection and new-session reuse; first={first}ms repeat={repeated}ms new-session={newSession}ms");

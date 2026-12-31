@@ -694,6 +694,10 @@ These tests cover preparation:
   from an empty cache, reuses it, keeps it while a process reads it, reports a whole library that
   cannot be built, completes the whole library, which replaces the entry and is preferred, and
   rejects an import outside a closure from the compiled import header in three spellings.
+- `Tests/LibraryCache.cs` also covers the publication of a built library: it is renamed into
+  place, copied where an open file or another volume refuses the rename, and neither merged with
+  nor put in place of a directory that exists. A copy that fails half way leaves the build whole.
+  The open-file cases run on Windows and the other-volume case on Linux.
 - `Tests/LibraryCache.cs` also covers eviction of library entries. Entries unused for the
   retention period and abandoned staging go. The current entry, an entry whose use lock is held,
   an entry a package pins, a directory without a publisher's manifest and receipt, other names,

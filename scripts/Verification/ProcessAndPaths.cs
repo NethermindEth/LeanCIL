@@ -80,7 +80,39 @@ partial class Program : IDisposable
         !string.Equals(Environment.GetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE"), "true", StringComparison.OrdinalIgnoreCase);
 
 
-    string Toolchain => resolvedToolchain ??= Run(["lean", "--print-prefix"]).Trim();
+    (string Release, Task<string> Prefix)? toolchainQuery;
+
+    static string QueryToolchain() => Run(["lean", "--print-prefix"]).Trim();
+
+    /// <summary>The release that selects the toolchain, or an empty string when its file is missing.</summary>
+    static string SelectedRelease() => File.Exists(At("lean-toolchain")) ? File.ReadAllText(At("lean-toolchain")) : "";
+
+    /// <summary>
+    /// Starts the query behind <see cref="Toolchain"/>, whose first reader receives its answer or its failure.
+    /// </summary>
+    void StartToolchainQuery()
+    {
+        if (resolvedToolchain is null) toolchainQuery ??= (SelectedRelease(), Task.Run(QueryToolchain));
+    }
+
+    /// <summary>Waits until no started toolchain query is running, whatever its result.</summary>
+    void AwaitToolchainQuery()
+    {
+        if (toolchainQuery is { } query) Task.WaitAny(query.Prefix);
+    }
+
+    string Toolchain => resolvedToolchain ??= ResolveToolchain();
+
+    string ResolveToolchain()
+    {
+        AwaitToolchainQuery();
+        // A failed answer is given once, so a program that verifies again asks again.
+        var started = toolchainQuery;
+        toolchainQuery = null;
+        // An answer given for another release than the selected one names the wrong toolchain.
+        return started is { } query && query.Release == SelectedRelease()
+            ? query.Prefix.GetAwaiter().GetResult() : QueryToolchain();
+    }
     SortedDictionary<string, string>? libraryInputs;
 
     static string At(string path) => Path.Combine(Root, path);

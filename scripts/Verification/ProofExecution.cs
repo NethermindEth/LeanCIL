@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -675,6 +676,7 @@ partial class Program
 
         // A failed attempt must not leave an earlier successful report behind.
         File.Delete(reportPath);
+        StartToolchainQuery();
         ProofMessages = null;
         VerifiedStatement = null;
         stage?.Invoke("extraction integrity");
@@ -744,10 +746,13 @@ partial class Program
         }
         RequireReplayedImports(closureRoots ?? []);
         HashSet<string> importSourceNames = extraction.Sources.Keys.ToHashSet(StringComparer.Ordinal);
+        // Only a module that the opened library's authenticated manifest holds is already compiled and replayed; one
+        // merely found in the library's directory, or named like a framework module, is not.
         var support = SupportImportPattern.Matches(proofSource)
             .Select(m => m.Groups[1].Value)
             .Where(n => n is not ("Extracted" or "ExtractedSymbols") && !SelectionModules.Is(n) &&
-                !importSourceNames.Contains(n) && n.Split('.')[0] is not ("Init" or "Lean" or "Std")).ToArray();
+                !importSourceNames.Contains(n) && n.Split('.')[0] is not ("Init" or "Lean" or "Std") &&
+                !baseModules!.ContainsKey(n.Replace('.', '/') + ".olean")).ToArray();
 
         if (support.Length > 0)
         {
@@ -1253,6 +1258,7 @@ partial class Program
 
     void IDisposable.Dispose()
     {
+        AwaitToolchainQuery();
         if (session is not null && Directory.Exists(session))
             Directory.Delete(session, true);
         if (ownsLibrary && library is not null && Directory.Exists(library))
@@ -1481,7 +1487,8 @@ internal sealed partial class SourceCopies(string directory)
     /// <summary>Exception.Data key holding the session's copies when verification fails.</summary>
     internal const string Key = "LeanCIL.SourceCopies";
 
-    readonly Dictionary<string, string> originals = new(Program.LocationComparer);
+    // Sources are copied and recorded concurrently.
+    readonly ConcurrentDictionary<string, string> originals = new(Program.LocationComparer);
     readonly Dictionary<string, string> modules = new(StringComparer.Ordinal);
     // An observed copy's line holding the inserted import, by the copy's path.
     readonly Dictionary<string, int> observedLines = new(Program.LocationComparer);

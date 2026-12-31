@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -539,28 +538,15 @@ partial class Program
             if (!manifest.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(files.Keys.Where(Included))) return false;
             var entries = files.ToArray();
             var valid = new bool[entries.Length];
-            var failures = new ExceptionDispatchInfo?[entries.Length];
-            const int maximumWorkers = 4;
-            Parallel.For(0, entries.Length,
-                new ParallelOptions { MaxDegreeOfParallelism = Math.Min(maximumWorkers, Environment.ProcessorCount) },
-                index =>
-                {
-                    try
-                    {
-                        var (name, path) = entries[index];
-                        var target = Path.Combine(destination, name);
-                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        if (Included(name)) valid[index] = HashAndCopyFile(path, target, manifest[name]);
-                        else { File.Copy(path, target, true); valid[index] = true; }
-                    }
-                    catch (Exception error) { failures[index] = ExceptionDispatchInfo.Capture(error); }
-                });
-            for (var index = 0; index < entries.Length; index++)
+            ForEachFile(entries.Length, index =>
             {
-                failures[index]?.Throw();
-                if (!valid[index]) return false;
-            }
-            return files.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(
+                var (name, path) = entries[index];
+                var target = Path.Combine(destination, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (Included(name)) valid[index] = HashAndCopyFile(path, target, manifest[name]);
+                else { File.Copy(path, target, true); valid[index] = true; }
+            });
+            return valid.All(copied => copied) && files.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(
                 Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories)
                     .Select(path => Path.GetRelativePath(source, path).Replace('\\', '/')));
         }
@@ -599,6 +585,21 @@ partial class Program
             var target = Path.Combine(destination, Path.GetRelativePath(source, path));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(path, target, true);
+        }
+    }
+
+    /// <summary>
+    /// Moves the tree `source` to `destination`, which must not exist: by a rename where the file system allows
+    /// it, otherwise by copying, which leaves `source` in place. A copy that fails leaves what it wrote.
+    /// </summary>
+    static void MoveOrCopyTree(string source, string destination)
+    {
+        try { Directory.Move(source, destination); }
+        // Another volume or a file that a process still holds open refuses the rename.
+        catch (Exception error) when (!Path.Exists(destination) &&
+            error is IOException or UnauthorizedAccessException)
+        {
+            CopyTree(source, destination);
         }
     }
 
@@ -1411,7 +1412,9 @@ partial class Program
                     var staging = cached + "." + Guid.NewGuid().ToString("N");
                     try
                     {
-                        CopyTree(library, staging);
+                        // A run that writes into the library keeps its private build beside the entry.
+                        if (writes) CopyTree(library, staging);
+                        else MoveOrCopyTree(library, staging);
                         PublishEntry(staging, cached);
                         publishedLibrary = cached;
                         publishedEntry = true;
@@ -1424,7 +1427,7 @@ partial class Program
                     {
                         libraryStamps = HashedCacheEntry(cached, manifest)
                             ?? throw new InvalidOperationException("Certified cache changed while copying");
-                        Directory.Delete(library, true);
+                        if (Directory.Exists(library)) Directory.Delete(library, true);
                         library = cached;
                         ownsLibrary = false;
                     }
@@ -1668,11 +1671,11 @@ partial class Program
             if (!ClosureManifest(manifest, CommonInputs(libraryOnly: true), modules))
                 throw new InvalidDataException("Library sources changed during preparation");
             WriteLibraryReceipt(build, key, manifest);
-            CopyTree(build, staging);
+            MoveOrCopyTree(build, staging);
             PublishEntry(staging, directory);
             if (!held) UseEntry(directory);
             File.WriteAllText(record, key);
-            // The published copy, not the build, is what the session reads.
+            // The published entry is what the session reads, so its own files are hashed.
             var published = HashedCacheEntry(directory, manifest)
                 ?? throw new InvalidOperationException("Certified cache changed while copying");
             return new(directory, key, modules, manifest, published, Built: true);

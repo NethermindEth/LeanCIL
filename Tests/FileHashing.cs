@@ -39,10 +39,15 @@ try
 
     try
     {
-        HashFiles([("missing-a", Path.Combine(root, "missing-a")), ("missing-b", Path.Combine(root, "missing-b"))]);
+        HashFiles([files[1], ("missing-a", Path.Combine(root, "missing-a")),
+            .. Enumerable.Range(0, 200).Select(index => ("missing-" + index, Path.Combine(root, "missing-" + index)))]);
         throw new InvalidOperationException("Missing files were accepted.");
     }
-    catch (FileNotFoundException) { }
+    catch (FileNotFoundException error)
+    {
+        if (Path.GetFileName(error.FileName) != "missing-a")
+            throw new InvalidOperationException("The failure of a later file was reported: " + error.FileName);
+    }
     try
     {
         HashFiles([files[0], files[0]]);
@@ -50,5 +55,38 @@ try
     }
     catch (ArgumentException) { }
     Console.WriteLine("PASS parallel file hashes, deterministic manifests, fresh scans and failures");
+
+    CheckWorkers();
 }
 finally { Directory.Delete(root, recursive: true); }
+
+// Every file is attempted even when an earlier one fails, by at most one thread per processor.
+static void CheckWorkers()
+{
+    ThreadPool.GetMinThreads(out var workerThreads, out var completionThreads);
+    var count = Environment.ProcessorCount * 8;
+    // Without idle threads the pool itself would hide a missing bound.
+    ThreadPool.SetMinThreads(Math.Max(workerThreads, Environment.ProcessorCount * 4), completionThreads);
+    int running = 0, most = 0, attempted = 0;
+    try
+    {
+        ForEachFile(count, index =>
+        {
+            var now = Interlocked.Increment(ref running);
+            int seen;
+            while ((seen = Volatile.Read(ref most)) < now) Interlocked.CompareExchange(ref most, now, seen);
+            Thread.Sleep(20);
+            Interlocked.Increment(ref attempted);
+            Interlocked.Decrement(ref running);
+            if (index % 2 == 1) throw new IOException("file " + index);
+        });
+        throw new InvalidOperationException("Failed files were accepted.");
+    }
+    catch (IOException error) when (error.Message == "file 1") { }
+    finally { ThreadPool.SetMinThreads(workerThreads, completionThreads); }
+    if (attempted != count) throw new InvalidOperationException($"Only {attempted} of {count} files were attempted.");
+    if (most > Environment.ProcessorCount)
+        throw new InvalidOperationException(
+            $"{most} files were read at once on {Environment.ProcessorCount} processors.");
+    Console.WriteLine("PASS file workers are bounded, attempt every file and report the first failure");
+}
