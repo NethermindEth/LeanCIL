@@ -232,6 +232,16 @@ static MethodDefinition ReadBoth(ModuleDefinition module, Action<TypeDefinition,
     return entry;
 }
 
+// An entry that allocates an array of a class with this name inside another class.
+static MethodDefinition PairNested(ModuleDefinition module, string name)
+{
+    var node = module.GetType("Examples.Node");
+    module.Types.Remove(node);
+    (node.Namespace, node.Name, node.Attributes) = ("", name, TypeAttributes.NestedPublic);
+    module.GetType("Examples.NodeArrays").NestedTypes.Add(node);
+    return Method(module, "NodeArrays", "Pair");
+}
+
 // An entry that takes an array of an enumeration with this name.
 static MethodDefinition EnumLength(ModuleDefinition module, string name)
 {
@@ -297,6 +307,8 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         return Method(module, "NodeArrays", "Pair");
     }),
     // Lean refuses a field that starts left of the first of its record, and these types are named by records.
+    ("NestedElement", module => PairNested(module, "No.de")),
+    ("LongNestedElement", module => PairNested(module, "No." + new string('d', 150))),
     ("EnumArray", module => EnumLength(module, "Unsigned32")),
     ("LongEnumArray", module => EnumLength(module, new string('n', 150))),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),

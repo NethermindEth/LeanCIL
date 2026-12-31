@@ -709,8 +709,7 @@ internal static partial class ProofOutline
         {
             lean.Doc($"The element class of the array `{spec.Method.Name}` allocates, as its `newarr` names it.");
             var element = $"def {fresh.Element} : CIL.Extraction.TypeExpr :=";
-            // Lean aligns the fields of a name written by its parts, so only a string continues through a gap.
-            if (fresh.Name.StartsWith('"') && Math.Max(fresh.Scope.Length, fresh.Name.Length) + 4 > Writer.Limit)
+            if (Math.Max(fresh.Scope.Length, fresh.Name.Length) + 4 > Writer.Limit)
             {
                 lean.Line(element);
                 Definition(lean, $".object {fresh.Scope} {fresh.Name}");
