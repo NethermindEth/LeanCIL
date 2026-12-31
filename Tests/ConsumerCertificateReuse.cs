@@ -88,8 +88,9 @@ partial class Program
                 throw new InvalidOperationException("Missing fresh certificate audit: " + label);
             var rechecks = stages.Where(stage => stage.GetProperty("stage").GetString() ==
                 "Rechecking consumer inputs").ToArray();
-            if (!measureOnly && rechecks.Length != 1)
-                throw new InvalidOperationException("Ordinary consumer verification must recheck inputs once: " + label);
+            // Before support files are published, and after the statement display has run the imports' initializers.
+            if (!measureOnly && rechecks.Length != 2)
+                throw new InvalidOperationException("Ordinary consumer verification must recheck inputs twice: " + label);
             measurements.Add(new { label, seconds = timer.Elapsed.TotalSeconds, built, auditBuilt,
                 certificateProcesses = certificates.Length,
                 certificateSeconds = certificates.Sum(stage => stage.GetProperty("durationSeconds").GetDouble()),
