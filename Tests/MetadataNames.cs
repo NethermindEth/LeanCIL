@@ -310,6 +310,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         RenameFields(module, ("Tagged::Tag", "PrimaryIdentificationTagValueField"));
         return RenameParameter(module, "Objects", "CopyTag", 1, "sourceTaggedRecordContainer");
     }),
+    // Only a string has gaps, and a `"` between guillemets starts none.
+    ("LongQuotedField", module =>
+    {
+        RenameFields(module, ("Account::Balance", "a\"" + new string('x', 100)));
+        return Method(module, "Objects", "BalanceOf");
+    }),
     // A message of the outline quotes this name.
     ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "values" + new string('x', 33))),
     ("LongAssembly", module =>
