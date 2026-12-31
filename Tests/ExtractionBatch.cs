@@ -191,7 +191,7 @@ for (var index = 0; index < mixed.Length; index++)
         Require(Same(CacheFiles(Path.Combine(root, "Alone-" + index)), CacheFiles(mixed[index].Output)),
             mixed[index].Entry + " was extracted differently after a rejected request");
 }
-File.Delete(rejections);
+// The file still lists the rejections above, which a caller would read as those of the next batch.
 Require(Invoke("extract", [mixed[2], mixed[4]], rejections).Code == 0 && !File.Exists(rejections),
     "A batch without rejected requests reported one");
 Require(Invoke("check", [mixed[2]], rejections).Code != 0, "A check request accepted a rejections file");
@@ -206,6 +206,7 @@ Reject("extract", [requests[0] with { Assembly = collidingAssembly, Output = col
     "Extraction batch input changed");
 // Rejections from a batch whose input changed describe inputs that no longer exist, so none are reported.
 File.Copy(assembly, collidingAssembly, overwrite: true);
+File.WriteAllText(rejections, "[null, null]");
 var stale = Invoke("extract", [mixed[0], requests[0] with { Assembly = collidingAssembly, Output = collision }],
     rejections);
 Require(stale.Code != 0 && stale.Output.Contains("Extraction batch input changed", StringComparison.Ordinal) &&

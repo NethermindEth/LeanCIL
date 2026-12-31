@@ -190,6 +190,8 @@ internal static partial class Program
         var requests = JsonSerializer.Deserialize<ExtractionRequest[]>(File.ReadAllBytes(args[1]),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Missing extraction batch requests.");
+        // Whatever stops this batch, a caller must not read the rejections of an earlier one.
+        if (args.Length == 3) File.Delete(args[2]);
         // Outputs in another case are distinct only where the volume is known to tell case apart; a link never is.
         var outputs = new HashSet<string>(global::Program.CollidingLocationComparer);
         foreach (var request in requests)
