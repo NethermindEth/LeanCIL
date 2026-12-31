@@ -766,10 +766,13 @@ partial class Program
         }
         RequireReplayedImports(closureRoots ?? []);
         HashSet<string> importSourceNames = extraction.Sources.Keys.ToHashSet(StringComparer.Ordinal);
+        // Only a module that the opened library's authenticated manifest holds is already compiled and replayed; one
+        // merely found in the library's directory, or named like a framework module, is not.
         var support = SupportImportPattern.Matches(proofSource)
             .Select(m => m.Groups[1].Value)
             .Where(n => n is not ("Extracted" or "ExtractedSymbols") && !SelectionModules.Is(n) &&
-                !importSourceNames.Contains(n) && n.Split('.')[0] is not ("Init" or "Lean" or "Std")).ToArray();
+                !importSourceNames.Contains(n) && n.Split('.')[0] is not ("Init" or "Lean" or "Std") &&
+                !baseModules!.ContainsKey(n.Replace('.', '/') + ".olean")).ToArray();
 
         if (support.Length > 0)
         {

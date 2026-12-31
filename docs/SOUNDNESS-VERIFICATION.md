@@ -97,8 +97,9 @@ audit runs on every request. Under `--proof-root` the environment is the verifie
 library. A process hashes each certified library part and reads its header once; its later requests
 check the library's file lengths and write times instead.
 
-The single-file verifier's support audit key binds the audit schema, verification policy,
-certified library identity, extraction identity digest, ordered support imports and support
+The single-file verifier builds and audits a proof's support imports, which are those that the opened
+library's authenticated manifest does not hold. Their audit key binds the audit schema, verification
+policy, certified library identity, extraction identity digest, ordered support imports and support
 source hashes. The digest comes from the extraction identity already read for verification.
 Support results are reusable only for the same extraction identity. A changed extraction
 misses entries certified for a different extraction.

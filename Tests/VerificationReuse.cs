@@ -13,7 +13,8 @@ var output = At("artifacts/VerificationReuse");
 Directory.CreateDirectory(output);
 var proof = Path.Combine(output, "Contract.lean");
 // The support import makes a new session exercise certified dependency reuse, not only proof reuse.
-var baseline = "import Tests.Support\n" + File.ReadAllText(At("Examples/Proofs/Add.lean"));
+var addProof = File.ReadAllText(At("Examples/Proofs/Add.lean"));
+var baseline = "import Tests.Support\n" + addProof;
 File.WriteAllText(proof, baseline);
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 const string entry = "Arithmetic::Add(ulong,ulong)";
@@ -44,6 +45,31 @@ var proofHits = verifier.proofCacheHits;
 File.WriteAllText(proof, baseline + "\n-- A changed proof must be checked again.\n");
 verifier.Verify(assembly, "Examples", entry, proof, output);
 if (verifier.proofCacheHits != proofHits) throw new Exception("Changed proof reused old certification");
+// The authenticated library already certifies its modules, so importing one starts no dependency query or build.
+var importTrace = At("artifacts/VerificationReuseImportTrace");
+if (Directory.Exists(importTrace)) DeleteTree(importTrace);
+var savedTrace = Environment.GetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY");
+string[] DependencyStages(string source)
+{
+    File.WriteAllText(proof, source);
+    var trace = Path.Combine(importTrace, Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", trace);
+    try
+    {
+        using var importer = new Program { freshProofs = true };
+        importer.Verify(assembly, "Examples", entry, proof, output);
+    }
+    finally { Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", savedTrace); }
+    return [.. Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
+        .Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement.GetProperty("stage").GetString()!)
+        .Where(stage => stage is "lean --deps" ||
+            stage.StartsWith("Building proof dependencies", StringComparison.Ordinal))];
+}
+if (DependencyStages(addProof) is { Length: > 0 } redundant)
+    throw new Exception("An import of a certified module was queried or built: " + string.Join(", ", redundant));
+if (DependencyStages(baseline) is not ["lean --deps", _])
+    throw new Exception("A support import beside a certified one was not queried once and built");
+Console.WriteLine("PASS only imports the certified library does not hold are queried and built");
 File.WriteAllText(proof, """
     import Extracted
     import Lean
@@ -144,7 +170,6 @@ Console.WriteLine("PASS fresh proof bypasses proof/support reuse while retaining
     var supportOutput = At("artifacts/ExtractedSupport");
     Directory.CreateDirectory(supportOutput);
     var supportProof = Path.Combine(supportOutput, "Proof.lean");
-    var addProof = File.ReadAllText(At("Examples/Proofs/Add.lean"));
     File.WriteAllText(supportProof, "import Tests.ExtractedSupport\n" + addProof);
     var lakefilePath = At("lakefile.toml");
     var lakefileBytes = File.ReadAllBytes(lakefilePath);
