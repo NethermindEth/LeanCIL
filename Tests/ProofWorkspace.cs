@@ -64,15 +64,17 @@ File.WriteAllText(arith, """
     }
     """);
 // Compiled between the other two: editing the first body moves the later ones, whose evidence must not change.
-// An `init` accessor returns `void modreq(IsExternalInit)`, so its entry holds a parenthesis before its name.
-const string thriceMethod = "Workspace.Third::set_Thrice(ulong)";
 File.WriteAllText(Path.Combine(consumer, "Third.cs"), """
     namespace Workspace;
 
-    public sealed class Third
+    public static class Third
     {
-        readonly ulong thrice;
-        public ulong Thrice { get => thrice; init => thrice = value + value + value; }
+        public static ulong Thrice(ulong x) => x + x + x;
+    }
+
+    public sealed class Settings
+    {
+        public ulong Limit { get; init; }
     }
     """);
 Console.WriteLine("Building the workspace consumer fixture");
@@ -596,8 +598,9 @@ void CheckCheckout(string checkout, string certified, Action<string> requireUnwr
 
     var otherProof = Path.Combine(checkout, "Other.lean");
     File.WriteAllText(otherProof, "-- second selection\n");
-    selections.Add(KeyOf(Run([.. cli, "workspace", assembly, twiceMethod, "--profile", "scalar", "--proof",
-        otherProof])));
+    // An `init` accessor returns `void modreq(IsExternalInit)`, so its entry holds a `(` before its name.
+    selections.Add(KeyOf(Run([.. cli, "workspace", assembly, "Workspace.Settings::set_Limit(ulong)", "--profile",
+        "scalar", "--proof", otherProof])));
     var edited = Path.Combine(checkout, entry + ".lean");
     File.AppendAllText(edited, "\n-- contributor edit\n");
     var local = Run(open);
@@ -773,8 +776,8 @@ if (OperatingSystem.IsWindows() && assembly[1] == ':')
     var drive = char.IsUpper(assembly[0]) ? char.ToLowerInvariant(assembly[0]) : char.ToUpperInvariant(assembly[0]);
     alternate = drive + assembly[1..];
 }
-var thriceKey = KeyOf(Run([.. cli, "workspace", alternate, thriceMethod, "--profile", "scalar", "--proof", thriceProof,
-    "--theorem", "ThriceProof.length"]));
+var thriceKey = KeyOf(Run([.. cli, "workspace", alternate, "Workspace.Third::Thrice(ulong)",
+    "--profile", "scalar", "--proof", thriceProof, "--theorem", "ThriceProof.length"]));
 File.WriteAllText(thriceProof, $"""
 import Extracted.{thriceKey}
 namespace ThriceProof
@@ -1122,7 +1125,7 @@ void CheckWatchReuse()
         theorem {otherTheorem} : Extracted.method0.code.length = 999 := by decide
         #print axioms {otherTheorem}
         """);
-    var shared = KeyOf(Run([.. cli, "workspace", assembly, thriceMethod, "--profile",
+    var shared = KeyOf(Run([.. cli, "workspace", assembly, "Workspace.Third::Thrice(ulong)", "--profile",
         "@" + profile, "--proof", otherProof, "--theorem", otherTheorem]));
     if (shared != thriceKey) throw new InvalidOperationException("The second proof selected a different extraction.");
     var module = Path.Combine(editor, "Extracted", shared + ".lean");
