@@ -204,11 +204,10 @@ elab "model_table% " entries:term : term => do
     (mkApp (mkConst ``ModelTable.slotsDistinct) list)
   unless distinct do throwError "model table: two entries share an opcode, owner and name"
   let cells ← literalCells list
-  let mut keys : Array Nat := #[]
-  for cell in cells do
-    let key := mkApp (mkConst ``ModelEntry.key) cell
-    keys := keys.push (← unsafe evalExpr Nat (mkConst ``Nat) key)
-  SearchTree.groupedLiteral (mkConst ``ModelEntry) cells keys
+  let keys ← unsafe evalExpr (List Nat) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
+    (mkApp4 (mkConst ``List.map [0, 0]) (mkConst ``ModelEntry) (mkConst ``Nat)
+      (mkConst ``ModelEntry.key) list)
+  SearchTree.groupedLiteral (mkConst ``ModelEntry) cells keys.toArray
 
 /-- Every model `entry` resolves has `property`. -/
 def ModelEntry.Yields (entry : ModelEntry) (property : RuntimeModel → Prop) : Prop :=
