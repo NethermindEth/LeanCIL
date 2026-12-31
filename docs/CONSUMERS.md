@@ -836,16 +836,38 @@ The editing loop is:
 leancil watch . --project src/Library/Library.csproj
 ```
 
-`leancil watch` polls the projects' C# and MSBuild files, the recorded selections, their
-assemblies and PDBs, and the package's Lean sources and configuration. After a change it
+`leancil watch` checks the contents of C# and MSBuild files, recorded selections, assemblies,
+PDBs, profile files, adjacent contract files, the tool, and the package sources and configuration.
+It waits for edits to settle before starting a cycle. If the tool changes or becomes
+unavailable, the watcher clears its saved results and certificates and exits. Restart
+`leancil watch` with the installed tool.
 
-1. runs `dotnet build` when a project input changed or a previous build failed;
-2. extracts each selection again into a scratch directory, replaces the modules of the methods
-   whose extraction changed and builds those;
-3. runs ordinary `leancil verify --format json` for each proof whose extraction or sources (the
-   proof, the package modules its imports reach and the Lake configuration) changed since its
-   last run. Each proof is verified against its own copy of the extraction under
-   `selections/KEY/proofs/`.
+1. Watch runs `dotnet build` when a project input changes or a previous build failed.
+2. It checks the extraction for each method and rebuilds only changed editor modules.
+3. It verifies proofs whose extraction, imported package sources or Lake configuration changed.
+   Each proof has a separate directory under `selections/KEY/proofs/`. The verifier checks a
+   private copy of the generated sources and a manifest relative to that directory. The
+   editable modules never supply verification inputs.
+
+A live watcher retains one extraction per selection within a 32 MiB budget for source,
+symbol and manifest text. A proof save can reuse it when the assembly and PDB hashes,
+selector, runtime profile, initialization assumptions, tool and toolchain still match.
+An adjacent contract file disables this reuse. The workspace accepts no explicit references,
+imports or external effects. Restarting the watcher or using `--once` prepares selections afresh.
+
+After an assembly edit, watch can also skip generating an extraction for an unchanged
+straight-line integer method in a fieldless static class under the built-in scalar profile.
+It resolves and validates the method again and compares the body bytes, metadata, signature,
+owner, token and editor symbols. This shortcut requires unchanged proofs. A later proof edit
+needs an extraction bound to the current assembly. Other methods get a fresh extraction after
+a rebuild that changes the assembly or PDB.
+
+In a pinned consumer package, watch checks up to two distinct proofs per session with one
+worker. They share source and support preparation. Each keeps its theorem environment,
+extraction checks, kernel replay, audit and certificate. Live progress on standard error
+includes preparation counts and provisional proof outcomes. Use the completed cycle on
+standard output for the result after the final input check. With `--format json`, each
+cycle occupies one JSON line.
 
 In a LeanCIL checkout, `watch` verifies a named theorem as a single-file proof against the
 tool's bundled framework. The proof can import its keyed extraction and symbols, the framework
@@ -877,8 +899,9 @@ Each proof gets one status per cycle:
 | `unverified` | The selection names no `--theorem`; only the editor modules were refreshed. |
 
 A `missing` selection stays recorded until the method returns or its directory is deleted.
-When a save interrupts a build or verification, `watch` skips the remaining checks and
-retries once the inputs settle. With `--once`, a stale cycle exits with status 1.
+When an edit interrupts verification, the active session finishes. Watch discards the
+cycle's results, skips pending sessions and retries once the inputs settle. With `--once`,
+a stale cycle exits with status 1.
 Replacing a selected DLL or PDB after a successful build triggers a refresh without
 rebuilding the project. Watch compares the contents of these files even if their sizes
 and timestamps are unchanged. Keep generated C# sources under `obj` or `bin` so the
@@ -889,9 +912,11 @@ separate directory retries the project build. Every proof stays `stale` until al
 build successfully, then `watch` verifies them again. Later proof-only edits in that
 directory skip the C# build, including edits that fix a failed proof.
 
-A result whose inputs did not change is reported again with `rechecked` false. Such a result
-reports byte-identical extraction text and sources and issues no new certificate: its
-`verified.json` names the assembly it was verified against.
+A result whose inputs did not change has `rechecked` false. Its `verified.json` still names
+the assembly that the verifier checked. Watch rechecks the proof if the certificate,
+manifest or private extraction source changes or disappears.
+
+See [watch measurements](performance/Watch.md) for a reproducible two-method workload.
 
 A proof with no `lakefile.toml` or `lakefile.lean` in its directory or above it needs no setup.
 The command makes that directory a Lake package: it writes a `lakefile.toml` that declares the

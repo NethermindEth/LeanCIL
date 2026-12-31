@@ -59,8 +59,10 @@ partial class Program
         "Examples.Support"];
 
     // Importing one fails later as a missing Lake source; name the module and its replacement instead.
-    static void RejectRepositoryImports(string proof)
+    static void RequireProofSource(string proof)
     {
+        if (!File.Exists(proof))
+            throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proof)}", proof);
         var repository = RepositoryModules();
         var imported = SourceImport.Matches(File.ReadAllText(proof)).Select(import => import.Groups[1].Value)
             .FirstOrDefault(module => repository.Contains(module) ||
@@ -226,25 +228,19 @@ partial class Program
             {
                 if (!TheoremNamePattern.IsMatch(request.theorem))
                     throw new ArgumentException("Invalid theorem name");
-                if (!File.Exists(proofs[i]))
-                    throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proofs[i])}", proofs[i]);
-                RejectRepositoryImports(proofs[i]);
+                RequireProofSource(proofs[i]);
                 if (!Directory.Exists(outputs[i]))
                 {
                     stage = "extraction integrity";
                     throw new DirectoryNotFoundException(
                         $"Extraction directory not found: {CliPaths.Display(outputs[i])}");
                 }
-                var settingsPath = Path.Combine(outputs[i], "verification.json");
                 // As in sequential runs, the last request for an output owns its settings.
                 if (lastForOutput.Contains(i))
                 {
                     File.Delete(Path.Combine(outputs[i], "verified.json"));
                     FailureReports.Delete(outputs[i]);
-                    File.WriteAllText(settingsPath, JsonSerializer.Serialize(new VerificationSettings(1,
-                        Path.GetRelativePath(outputs[i], proofs[i]).Replace('\\', '/'), request.theorem,
-                        Path.GetRelativePath(outputs[i], proofRoot).Replace('\\', '/')), Json) + "\n");
-                    settings[i] = settingsPath;
+                    settings[i] = SaveVerificationSettings(outputs[i], proofs[i], request.theorem, proofRoot);
                 }
                 stage = "extraction integrity";
                 var identity = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outputs[i], "identity.json")));
@@ -428,6 +424,140 @@ partial class Program
         }
     }
 
+    static VerificationSettings ReadVerificationSettings(string path)
+    {
+        var saved = JsonSerializer.Deserialize<VerificationSettings>(File.ReadAllText(path),
+            new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow })
+            ?? throw new InvalidDataException("Missing verification settings.");
+        if (saved.schema != 1 || string.IsNullOrWhiteSpace(saved.proof) || string.IsNullOrWhiteSpace(saved.theorem))
+            throw new InvalidDataException("Invalid verification.json: expected schema 1, proof and theorem.");
+        return saved;
+    }
+
+    // Settings are reusable inputs and survive both successful and failed proofs.
+    static string SaveVerificationSettings(string output, string proof, string theorem, string? proofRoot)
+    {
+        var path = Path.Combine(output, "verification.json");
+        var settings = new VerificationSettings(1, Path.GetRelativePath(output, proof).Replace('\\', '/'), theorem,
+            proofRoot is null ? null : Path.GetRelativePath(output, proofRoot).Replace('\\', '/'));
+        File.WriteAllText(path, JsonSerializer.Serialize(settings, Json) + "\n");
+        return path;
+    }
+
+    static (JsonElement Manifest, string Assembly, string Identity, string Entry) VerificationInputs(string output)
+    {
+        var manifest = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "identity.json")));
+        var assembly = Path.GetFullPath(manifest.GetProperty("assemblyPath").GetString()!, output);
+        return (manifest, assembly, manifest.GetProperty("assemblyIdentity").GetString()!,
+            manifest.GetProperty("entry").GetString()!);
+    }
+
+    // The certificate records the specification the report shows, read with the statement.
+    static void RecordSpecification(string reportPath, Report report, StatementView? view)
+    {
+        if (view?.definitions is { } specification)
+            File.WriteAllText(reportPath,
+                JsonSerializer.Serialize(report with { specification = specification }, Json) + "\n");
+    }
+
+    static JsonObject VerifiedJson(Report report, StatementView? view, ProofMessage[]? messages, string theorem,
+        string proof, string output, string? proofRoot, bool trace, bool goals)
+    {
+        var refutation = FailureReports.Refuted(report.refutation, report.theoremAudit, theorem, proof,
+            output, proofRoot);
+        if (refutation is not null) FailureReports.Write(output, refutation);
+        ProofMessagesReport(Observed(messages, trace, goals).Messages, proof, output);
+        var result = VerifyReports.Result("verified", refutation, report.theorem,
+            proof, output, proofRoot, null, report.axioms, view?.statement ?? StatementOf(report),
+            JsonMessages(messages), trace, messages is not null, goals, Specification(view), report.binding);
+        if (report.assumedContracts is not null)
+            result["assumedContracts"] = JsonSerializer.SerializeToNode(report.assumedContracts);
+        return result;
+    }
+
+    /// <summary>
+    /// Checks independent watch outputs against one pinned consumer snapshot. Reports follow request order,
+    /// progress follows completion order, and the verifier never refreshes the cycle's extractions.
+    /// </summary>
+    static JsonNode?[] VerifyWatchBatch(string root, BatchRequest[] requests, string extractor,
+        Action<int, bool> progress)
+    {
+        var reports = new JsonNode?[requests.Length];
+        var pending = new List<ConsumerRequest>();
+        var indices = new List<int>();
+        for (var i = 0; i < requests.Length; i++)
+        {
+            var (output, proof, theorem, _, _) = requests[i];
+            var stage = "proof selection";
+            try
+            {
+                if (Directory.Exists(output))
+                {
+                    File.Delete(Path.Combine(output, "verified.json"));
+                    File.Delete(Path.Combine(output, ProofMessagesText));
+                    FailureReports.Delete(output);
+                }
+                if (!TheoremNamePattern.IsMatch(theorem))
+                    throw new ArgumentException("Invalid theorem name");
+                RequireProofSource(proof);
+                if (!Directory.Exists(output))
+                {
+                    stage = "extraction integrity";
+                    throw new DirectoryNotFoundException($"Extraction directory not found: {CliPaths.Display(output)}");
+                }
+                var settings = SaveVerificationSettings(output, proof, theorem, root);
+                stage = "extraction integrity";
+                var (_, assembly, _, _) = VerificationInputs(output);
+                pending.Add(new(assembly, output, proof, theorem, settings));
+                indices.Add(i);
+            }
+            catch (Exception error)
+            {
+                Complete(i, new ConsumerOutcome { Stage = stage, Error = error });
+            }
+        }
+        if (pending.Count == 0) return reports;
+        using var verification = new Program
+        {
+            viewsStatement = true, structuredFailures = true, verificationPolicy = extractor
+        };
+        var outcomes = verification.VerifyConsumerRequests(root, pending, null, batch: true, parallelism: 1,
+            finished: (index, outcome) => Complete(indices[index], outcome));
+        // Requests rejected before a workspace starts have no completion callback.
+        for (var index = 0; index < outcomes.Length; index++)
+            if (reports[indices[index]] is null) Complete(indices[index], outcomes[index]);
+        return reports;
+
+        void Complete(int index, ConsumerOutcome outcome)
+        {
+            var (output, proof, theorem, _, _) = requests[index];
+            var reportPath = Path.Combine(output, "verified.json");
+            var messages = outcome.ProofMessages(proof);
+            var error = outcome.Located();
+            if (error is null && outcome.Report is { } report)
+            {
+                try
+                {
+                    RecordSpecification(reportPath, report, outcome.Statement);
+                    reports[index] = VerifiedJson(report, outcome.Statement, messages, theorem, proof, output,
+                        root, trace: false, goals: false);
+                }
+                catch (Exception rejected) { error = rejected; }
+            }
+            if (reports[index] is null)
+            {
+                if (Directory.Exists(output)) File.Delete(reportPath);
+                error ??= new InvalidOperationException("Verification produced no result.");
+                var failed = FailureReports.Failed(outcome.Stage, error, theorem, proof, output, root);
+                FailureReports.Write(output, failed);
+                ProofMessagesReport(Observed(messages, false, false).Messages, proof, output);
+                reports[index] = VerifyReports.Result("failed", failed, failed.theorem, failed.proof, output,
+                    root, outcome.Stage, null, null, JsonMessages(messages), proofChecked: messages is not null);
+            }
+            progress(index, error is null);
+        }
+    }
+
     internal static void VerifyArtifacts(string[] args)
     {
         if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
@@ -554,11 +684,7 @@ partial class Program
         {
             if (File.Exists(settingsPath))
             {
-                var saved = JsonSerializer.Deserialize<VerificationSettings>(File.ReadAllText(settingsPath),
-                    new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow })
-                    ?? throw new InvalidDataException("Missing verification settings.");
-                if (saved.schema != 1 || string.IsNullOrWhiteSpace(saved.proof) || string.IsNullOrWhiteSpace(saved.theorem))
-                    throw new InvalidDataException("Invalid verification.json: expected schema 1, proof and theorem.");
+                var saved = ReadVerificationSettings(settingsPath);
                 proof ??= Path.GetFullPath(saved.proof, output);
                 theorem ??= saved.theorem;
                 if (saved.proofRoot is not null) proofRoot ??= Path.GetFullPath(saved.proofRoot, output);
@@ -578,30 +704,19 @@ partial class Program
                 throw new ArgumentException("Invalid theorem name");
             // Leave the proof implicit for a missing extraction so a rerun reports the same failure.
             if (hasOutput) proof ??= Path.Combine(output, "Proof.lean");
-            if (proof is not null)
-            {
-                if (!File.Exists(proof))
-                    throw new FileNotFoundException($"Proof file not found: {CliPaths.Display(proof)}", proof);
-                RejectRepositoryImports(proof);
-            }
+            if (proof is not null) RequireProofSource(proof);
             if (!hasOutput || proof is null)
             {
                 stage = "extraction integrity";
                 throw new DirectoryNotFoundException($"Extraction directory not found: {CliPaths.Display(output)}");
             }
 
-            // Settings are reusable inputs and survive both successful and failed proofs.
-            var settings = new VerificationSettings(1, Path.GetRelativePath(output, proof).Replace('\\', '/'), theorem,
-                proofRoot is null ? null : Path.GetRelativePath(output, proofRoot).Replace('\\', '/'));
-            File.WriteAllText(settingsPath, JsonSerializer.Serialize(settings, Json) + "\n");
+            SaveVerificationSettings(output, proof, theorem, proofRoot);
             stage = "extraction integrity";
             if (ExtractAgainIfRebuilt(output) is { } reason)
                 (json ? Console.Error : Console.Out).WriteLine("Re-extracted " + CliPaths.Display(output) + ": " +
                     reason + " since extraction.");
-            var manifest = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "identity.json")));
-            var assembly = Path.GetFullPath(manifest.GetProperty("assemblyPath").GetString()!, output);
-            var identity = manifest.GetProperty("assemblyIdentity").GetString()!;
-            var entry = manifest.GetProperty("entry").GetString()!;
+            var (manifest, assembly, identity, entry) = VerificationInputs(output);
 
             if (digestFile is not null)
             {
@@ -642,22 +757,11 @@ partial class Program
             RequireNoOpenGoals();
 
             var view = verification.VerifiedStatement;
-            // The certificate records the specification the report shows, read with the statement.
-            if (view?.definitions is { } specification)
-                File.WriteAllText(reportPath,
-                    JsonSerializer.Serialize(report with { specification = specification }, Json) + "\n");
+            RecordSpecification(reportPath, report, view);
             if (json)
             {
-                var refutation = FailureReports.Refuted(report.refutation, report.theoremAudit, theorem, proof,
-                    output, proofRoot);
-                if (refutation is not null) FailureReports.Write(output, refutation);
-                ProofMessagesReport(Observed(verification.ProofMessages, trace, goals).Messages, proof, output);
-                var result = VerifyReports.Result("verified", refutation, report.theorem,
-                    proof, output, proofRoot, null, report.axioms, view?.statement ?? StatementOf(report),
-                    JsonMessages(verification.ProofMessages), trace, verification.ProofMessages is not null,
-                    goals, Specification(view), report.binding);
-                if (report.assumedContracts is not null)
-                    result["assumedContracts"] = JsonSerializer.SerializeToNode(report.assumedContracts);
+                var result = VerifiedJson(report, view, verification.ProofMessages, theorem, proof, output,
+                    proofRoot, trace, goals);
                 if (revision is not null)
                     result["revision"] = revision;
                 Console.Write(VerifyReports.Serialize(result));

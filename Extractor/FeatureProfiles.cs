@@ -102,22 +102,25 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
         }
     }
 
+    /// <summary>Reads a user profile with all fields checked under the CLI's naming convention.</summary>
+    internal static FeatureProfile FromJson(string path, string json)
+    {
+        JsonSerializerOptions options = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+        using JsonDocument document = JsonDocument.Parse(json);
+        CheckFields(path, document.RootElement, options);
+        FeatureProfile selected = document.RootElement.Deserialize<FeatureProfile>(options)
+            ?? throw new InvalidDataException("Missing execution profile");
+        selected.Validate();
+        return selected;
+    }
+
     internal static FeatureProfile Select(string name)
     {
-        if (name.StartsWith('@'))
-        {
-            JsonSerializerOptions options = new()
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-            };
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(name[1..]));
-            CheckFields(name[1..], document.RootElement, options);
-            FeatureProfile selected = document.RootElement.Deserialize<FeatureProfile>(options)
-                ?? throw new InvalidDataException("Missing execution profile");
-            selected.Validate();
-            return selected;
-        }
+        if (name.StartsWith('@')) return FromJson(name[1..], File.ReadAllText(name[1..]));
         FeatureProfile profile = name switch
         {
             "scalar" => Scalar,
