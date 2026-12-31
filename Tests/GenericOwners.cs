@@ -17,6 +17,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Nethermind.LeanCIL;
 
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/GenericOwners");
