@@ -57,12 +57,21 @@ internal static partial class ClassViews
             .OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
         var shortNames = classes.GroupBy(group => ShortName(group.First().Owner), StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        string PathOf(TypeReference type, string suffix = "")
+        {
+            string[] names = shortNames[ShortName(type)] == 1 ? [ShortName(type)] : type.FullName.Split('.', '/');
+            names[^1] += suffix;
+            return string.Join('.', names.Select(IdentityText.Identifier));
+        }
+        var paths = classes.Select(owner => PathOf(owner.First().Owner)).ToHashSet(StringComparer.Ordinal);
+        var given = new HashSet<string>(StringComparer.Ordinal);
         return [.. classes.Select(owner =>
         {
             var type = owner.First().Owner;
-            var shortName = ShortName(type);
-            var path = shortNames[shortName] == 1 ? IdentityText.Identifier(shortName)
-                : string.Join('.', type.FullName.Split('.', '/').Select(IdentityText.Identifier));
+            var path = PathOf(type);
+            // `A.B.C` and `A.B/C` have one path. The first keeps it, and the other gets a number no class has.
+            if (!given.Add(path))
+                for (var suffix = 1; !paths.Add(path); suffix++) path = PathOf(type, suffix.ToString());
             var used = new HashSet<string>(["type"], StringComparer.Ordinal);
             var fields = owner.GroupBy(access => access.Field)
                 .OrderBy(group => layouts.ClassFieldIndex(type, group.Key))

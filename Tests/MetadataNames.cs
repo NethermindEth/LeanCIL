@@ -210,6 +210,21 @@ static MethodDefinition Widen(ModuleDefinition module, string owner, string name
     return entry;
 }
 
+// An entry that reads a field of each of two classes, once `rename` gives them similar names.
+static MethodDefinition ReadBoth(ModuleDefinition module, Action<TypeDefinition, TypeDefinition> rename)
+{
+    var (node, account) = (module.GetType("Examples.Node"), module.GetType("Examples.Account"));
+    var entry = Method(module, "Objects", "SecondValue");
+    var (body, first) = (entry.Body.GetILProcessor(), entry.Body.Instructions[0]);
+    entry.Parameters.Add(new("account", ParameterAttributes.None, account));
+    body.InsertBefore(first, Instruction.Create(OpCodes.Ldarg_1));
+    var balance = account.Fields.Single(field => field.Name == "Balance");
+    body.InsertBefore(first, Instruction.Create(OpCodes.Ldfld, balance));
+    body.InsertBefore(first, Instruction.Create(OpCodes.Pop));
+    rename(node, account);
+    return entry;
+}
+
 // C# allows these names. An outline that reads one as a keyword, or gives two fields one fact, does not elaborate.
 var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[]
 {
@@ -218,6 +233,16 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
     // The helper's signature, contract and arguments each need more than two lines.
     ("ManyArguments", module => Widen(module, "Gauge", "Twice", "Doubled")),
     ("ManyLoopArguments", module => Widen(module, "Loops", "CountCalls", "Decrement")),
+    ("NestedPath", module => ReadBoth(module, (node, account) =>
+    {
+        // `Examples.Owner/Leaf` and `Examples.Owner.Leaf` have one path when both separators become a `.`.
+        var owner = new TypeDefinition("Examples", "Owner", TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(owner);
+        module.Types.Remove(node);
+        (node.Namespace, node.Name, node.Attributes) = ("", "Leaf", TypeAttributes.NestedPublic);
+        owner.NestedTypes.Add(node);
+        (account.Namespace, account.Name) = ("Examples.Owner", "Leaf");
+    })),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
     ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
         ["Node::Value", "Node::Next"])),
