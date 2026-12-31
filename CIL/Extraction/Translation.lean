@@ -436,6 +436,13 @@ instance (rawLayouts : List RawLayout) (layouts : Array ComputedLayout) (method 
     Decidable (MethodEnvironmentValid rawLayouts layouts method) :=
   inferInstanceAs (Decidable (_ = _))
 
+/-- Only the linked calls and the physical field tokens authorize symbolic field addresses. -/
+def checkedAtomicAddresses (raw : RawMethod) (code : List Instruction)
+    (body : BodyEvidence) : Option (Std.TreeSet Nat) := do
+  let addresses ← atomicAddresses raw code body.imports.calls
+  body.checkAtomicFields raw addresses
+  return addresses
+
 /-- One emitted method against its evidence record: every per-method validator, in the
     order generated modules supply their proofs. `pins` are the assemblies the extraction pins,
     shared by every method. -/
@@ -458,7 +465,8 @@ def MethodEvidenceValid (rawLayouts : List RawLayout) (layouts : Array ComputedL
     item.parameterInput = .ok method ∧
   OpaqueLocalsValid item.closed method ∧
   ObjectOperandsValid item.closed item.reachable method ∧
-  ScalarFlowValid item.closed item.featureStates item.scalarStates method.code ∧
+  ScalarFlowValid item.closed item.featureStates item.scalarStates method.code
+    (checkedAtomicAddresses item.closed method.code item.body) ∧
   ConstrainedCallsValid item.dispatchTypes (specializationTable all) item.closed item.reachable
     method ∧
   BodyDecodes pins platform item.assembly item.body item.original item.arguments item.signature
@@ -554,8 +562,9 @@ theorem MethodEvidenceValid.scalar_checked
     (featureAt : item.featureStates[pc]? = some (some feature))
     (stackAt : item.scalarStates[pc]? = some (some stack))
     (codeAt : method.code[pc]? = some emitted) :
-    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted =
-      true :=
+    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted
+      (atomic := (checkedAtomicAddresses item.closed method.code item.body).any
+        (·.contains pc)) = true :=
   valid.2.2.2.2.2.2.2.2.2.2.2.1.instruction_checked (valid.code_eq.trans (methodCode_eq ..)) rawAt
     roleAt featureAt stackAt codeAt
 

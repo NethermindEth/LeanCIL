@@ -78,6 +78,17 @@ internal sealed class ImportResolution : IDisposable
     /// <summary>Only the method containing the admitted call can use a lock object as an argument or local.</summary>
     internal bool UsesMonitor(MethodDefinition method) => monitorCallers.Contains(method);
 
+    /// <summary>Only the selected call instruction can consume a symbolic field operand.</summary>
+    internal bool AtomicCall(Instruction site)
+    {
+        if (site is not { OpCode.Code: Code.Call, Operand: MethodReference target } ||
+            Slot(site) is not int slot || slot < bindings.Count) return false;
+        var binding = callerBindings[slot - bindings.Count];
+        return binding is { ContractConstant: null, HasThis: false, ReturnsValue: true, Effect.Atomic: true } &&
+            binding.ParameterCount == target.Parameters.Count && binding.Identity == CallerIdentity(target) &&
+            binding.Effect.Signature == target.FullName;
+    }
+
     internal IEnumerable<ExternalEffects.Descriptor> EffectBindings()
     {
         foreach (var binding in bindings)
@@ -262,6 +273,8 @@ internal sealed class ImportResolution : IDisposable
             discovered.TryGetValue(scope.Name, out var source) &&
             (source.ExpectedSha256.Length > 0 || source.ExpectedInterfaceDigest.Length > 0);
         var effect = Effects?.Select(reference, instruction, hasSidecar);
+        if (effect?.Atomic == true && hasSidecar)
+            throw new InvalidDataException("A selected atomic call needs a handler-only import: " + reference.FullName);
         if (effect is not null && !hasSidecar)
         {
             BindEffect(caller, reference, instruction, effect);

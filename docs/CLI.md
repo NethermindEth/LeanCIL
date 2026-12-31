@@ -104,7 +104,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
 | `--assume-interface-contract` and `--assume-interface-source` | A contract the caller assumes of every implementation of an interface member, and the Lean source that states it; see [assumed interface contracts](CONTRACT-INTERFACES.md#assumed-interface-contracts). |
 | `--assume-contracts` | Contracts assumed of methods of the pinned assemblies; see [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods). |
-| `--external-effects` | A manifest selecting static or interface calls for a Lean handler. See [selecting external effects](CONTRACT-INTERFACES.md#selecting-external-effects). |
+| `--external-effects` | A manifest [selecting static or interface calls](CONTRACT-INTERFACES.md#selecting-external-effects) for a Lean handler. Examples cover [Monitor locks](CONTRACT-INTERFACES.md#checking-a-c-lock) and [integer field reads and exchanges](CONTRACT-INTERFACES.md#reading-and-exchanging-an-integer-field). |
 | `--assume-interface-effect` | An [interface member](CONTRACT-INTERFACES.md#selecting-interface-effects) whose non-null calls can suspend for a handler. |
 
 Build the example assembly and extract a method from it:

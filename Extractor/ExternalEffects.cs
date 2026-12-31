@@ -14,7 +14,7 @@ internal sealed class ExternalEffects
 
     /// <summary>A reached call, with the signature read from its MemberRef.</summary>
     internal sealed record Target(string Assembly, string Signature, ContractMethodSignature Metadata,
-        bool Interface = false, bool Monitor = false)
+        bool Interface = false, bool Monitor = false, bool Atomic = false)
     {
         internal Descriptor Describe(int slot, string identity, string? contract) =>
             new(slot, identity, Assembly, Signature, contract, Interface ? "interface" : null);
@@ -35,6 +35,7 @@ internal sealed class ExternalEffects
     readonly string? sha256;
     readonly string[] interfaceEffects;
     internal bool HasMonitor { get; private set; }
+    internal bool HasAtomic { get; private set; }
 
     ExternalEffects(string? path, string? sha256, InterfaceAssumptions interfaces)
     {
@@ -89,6 +90,7 @@ internal sealed class ExternalEffects
             throw new InvalidDataException("External effect requires a full signature including the return type.");
         bool instance = call.Kind == "interface";
         if (!instance && MonitorEffects.Selects(call.Assembly, parsed)) HasMonitor = true;
+        else if (!instance && AtomicEffects.Selects(call.Assembly, parsed)) HasAtomic = true;
         else ValidateShape(parsed);
         var key = (parsed.Type, parsed.Method);
         if (!byMember.TryGetValue(key, out var calls)) byMember.Add(key, calls = []);
@@ -129,6 +131,11 @@ internal sealed class ExternalEffects
         return CheckedTarget(reference, instruction, instance: false);
     }
 
+    /// <summary>A primitive signature element in the exact runtime reference assembly.</summary>
+    internal static bool RuntimeElement(TypeReference type, MetadataType expected) =>
+        type.MetadataType == expected && PinnedAssemblies.Active?.Signatures.IsPrimitiveElement(type) == true &&
+        RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime);
+
     internal static Target CheckedTarget(MethodReference reference, Instruction instruction, bool instance)
     {
         var owner = reference.DeclaringType;
@@ -148,7 +155,8 @@ internal sealed class ExternalEffects
             RuntimeModels.ExactScope(owner, PlatformAssemblies.SystemRuntime);
         bool validOwner = !primitiveOwner && (!instance || !owner.IsValueType);
         bool monitor = !instance && MonitorEffects.Matches(reference);
-        bool parameters = monitor ||
+        bool atomic = !instance && AtomicEffects.Matches(reference);
+        bool parameters = monitor || atomic ||
             reference.Parameters.All(parameter => ContractMethodMetadata.Primitive(parameter.ParameterType));
         if (!direct || !ordinary || generic || !result || !validOwner || !parameters)
             throw new InvalidDataException("Unsupported external effect call: " + reference.FullName);
@@ -159,7 +167,7 @@ internal sealed class ExternalEffects
             ContractType.Read(reference.ReturnType),
             [.. reference.Parameters.Select(Parameter)],
             [.. reference.Parameters.Select(parameter => (int)parameter.Attributes)]);
-        return new(assembly.FullName, reference.FullName, signature, instance, monitor);
+        return new(assembly.FullName, reference.FullName, signature, instance, monitor, atomic);
     }
 
     sealed record Evidence(

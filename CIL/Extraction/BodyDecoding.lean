@@ -838,6 +838,31 @@ private theorem indexedUnsigned?_eq (bytes : List Nat) (width offset site : Nat)
       cases readUnsigned site width rest <;> rfl
 #print axioms indexedUnsigned?_eq
 
+/-- The physical `ldflda` tokens selected by atomic calls name mutable instance integers of
+    the calling class itself. The ordinary operand check binds the field name and index. -/
+def BodyEvidence.checkAtomicFields (body : BodyEvidence) (method : RawMethod)
+    (addresses : Std.TreeSet Nat) : Option Unit := do
+  if addresses.isEmpty then return ()
+  let env ← body.environment.toOption
+  let (header, payload) ← (checkedHeader body).toOption
+  let bytes := (payload.take header.codeSize).toArray
+  let code := method.code.toArray
+  let declaring ← (env.declaringType 0 method.token).toOption
+  for pc in addresses do
+    let site ← code[pc]?
+    guard (site.opcode == 0x7C)
+    let token ← indexedUnsigned? bytes 4 (site.offset + 1)
+    guard (metadataTableOf token == Table.field)
+    let owner ← (env.declaringType 0 token).toOption
+    let named ← (env.plainOwnerOf token).toOption
+    guard (owner == declaring && named.kind == .classType)
+    let index ← (env.slice 0 token).toOption
+    let row ← (index.field token).toOption
+    let signature ← (index.blob row.signature).toOption
+    -- Only the six visibility values and CompilerControlled are allowed. FIELD I4 has no
+    -- custom modifier and is distinct from a field of a named type with the same width.
+    guard (row.flags ≤ 6 && signature == [0x06, 0x08])
+
 /-- Physical tokens at decoded `newobj` and `call` instructions. Multiple sites share indexed
     instructions and bytes. A single site reads the two lists directly. -/
 private def constructorTokens (code : List RawInstruction) (bytes : List Nat) (indexed : Bool) :

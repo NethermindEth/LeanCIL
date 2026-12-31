@@ -10,11 +10,18 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
     IReadOnlyDictionary<int, int> homes, IReadOnlySet<Instruction>? boundConstructors = null)
 {
     readonly InstructionIndex instructions = new(method);
+    HashSet<Instruction>? atomicSites;
 
     internal void Check(Instruction site)
     {
         InstructionPrefixes.ValidatePrefix(method, site);
         if (site.Previous is { } previous) InstructionPrefixes.ValidatePrefix(method, previous);
+        if (imports?.Effects?.HasAtomic == true)
+        {
+            atomicSites ??= AtomicEffects.Sites(method, imports, native, instructions);
+            if (imports.AtomicCall(site) && !atomicSites.Contains(site))
+                throw new InvalidDataException("Selected atomic call requires a live Int32 class field: " + site);
+        }
         if (boundConstructors?.Contains(site) == true || imports?.Slot(site) is not null ||
             Interpolations.Analyze(method).Folded.Contains(site))
         {
@@ -159,7 +166,10 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             throw new InvalidDataException("Unsupported field of a generic class instance: " + operand.FullName +
                 "\n  The heap model locates fields of non-generic classes only.");
         if (ObjectTypes.Candidate(operand.DeclaringType))
-            ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda, layouts);
+        {
+            bool symbolic = atomicSites?.Contains(site) == true;
+            ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda && !symbolic, layouts);
+        }
         else
         {
             InstructionOperands.StructField(operand, field, code, method, profile, layouts);
