@@ -215,6 +215,7 @@ partial class Program
         root = Path.GetFullPath(root);
         if (requests.Any(request => request.ExportAudit is not null) && !freshProofs && !freshLibrary)
             throw new InvalidDataException("Contract exports require fresh independent verification.");
+        if (!checkOnly) StartToolchainQuery();
         var outcomes = requests.Select(_ => new ConsumerOutcome()).ToArray();
         void CompleteTiming(int index) => outcomes[index].ElapsedSeconds = requestClock.Elapsed.TotalSeconds;
         bool Live(int i) => outcomes[i].Error is null && !outcomes[i].Rejected &&

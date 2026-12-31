@@ -697,6 +697,7 @@ partial class Program
 
         // A failed attempt must not leave an earlier successful report behind.
         File.Delete(reportPath);
+        StartToolchainQuery();
         ProofMessages = null;
         VerifiedStatement = null;
         stage?.Invoke("extraction integrity");
@@ -1273,6 +1274,7 @@ partial class Program
 
     void IDisposable.Dispose()
     {
+        AwaitToolchainQuery();
         if (session is not null && Directory.Exists(session))
             Directory.Delete(session, true);
         if (ownsLibrary && library is not null && Directory.Exists(library))
