@@ -97,7 +97,8 @@ static class BindingImage
         for (var page = 0; page < pages; page++)
         {
             text.Append($"{skip}theorem hash{page} : StrictBinding.Sha256.hashBlocks {State(page)} " +
-                $"{PageTerm(page, pages, file.Length)} = {State(page + 1)} := by decide +kernel\n");
+                $"{PageTerm(page, pages, file.Length)} = {State(page + 1)} :=\n" +
+                "  StrictBinding.Sha256.hashBlocks_of_evaluated (by decide +kernel)\n");
         }
         var final = State(pages);
         for (var page = pages - 1; page >= 0; page--)

@@ -85,6 +85,117 @@ def hashBlocks : List Nat → List Nat → List Nat
     let next := compress state block
     bif Nat.beq (next.foldl Nat.add 0) 0 then hashBlocks next blocks else hashBlocks next blocks
 
+/-! ## Kernel evaluation
+
+`expand` and `rounds` match a list at every word, which rebuilds the sixteen-word window 48 times
+per block. The kernel evaluates the forms below instead; `hashBlocks_of_evaluated` returns their
+result to `hashBlocks`, so every statement keeps the definitions above.
+-/
+
+/-- `expand` with its window of sixteen words as arguments. -/
+noncomputable def expandWindow (count : Nat) :
+    Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat →
+    Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → List Nat :=
+  Nat.rec (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => [])
+    (fun _ rest w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =>
+      (fun next => next :: rest w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 next)
+        (add (Nat.add (smallSigma1 w14) w9) (Nat.add (smallSigma0 w1) w0))) count
+
+/-- The window form gives the words of `expand`. -/
+theorem expandWindow_eq (count w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat) :
+    expandWindow count w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 =
+      expand count [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] := by
+  induction count generalizing w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 with
+  | zero => rfl
+  | succ count ih =>
+    change _ :: expandWindow count w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 _ =
+      _ :: expand count [w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, _]
+    rw [ih]
+
+#print axioms expandWindow_eq
+
+/-- The 64 schedule words of a block with the given sixteen words. -/
+noncomputable def schedule (words : List Nat) : List Nat :=
+  match words with
+  | [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] =>
+    words ++ expandWindow 48 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15
+  | _ => words ++ expand 48 words
+
+/-- The schedule is the block's words followed by their expansion. -/
+theorem schedule_eq (words : List Nat) : schedule words = words ++ expand 48 words := by
+  unfold schedule
+  split
+  · rw [expandWindow_eq]
+  · rfl
+
+#print axioms schedule_eq
+
+/-- `rounds` by the list recursor over the round constants. -/
+noncomputable def evaluateRounds (constants : List Nat) :
+    List Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → Nat → List Nat :=
+  List.rec (fun _ a b c d e f g h => [a, b, c, d, e, f, g, h])
+    (fun k _ rest words a b c d e f g h =>
+      List.rec [a, b, c, d, e, f, g, h]
+        (fun w tail _ =>
+          (fun t1 => rest tail (add t1 (Nat.add (bigSigma0 a) (majority a b c))) a b c
+              (add d t1) e f g)
+            (Nat.add (Nat.add (Nat.add h (bigSigma1 e)) (Nat.add (choose e f g) k)) w))
+        words)
+    constants
+
+/-- The recursor form runs the same rounds. -/
+theorem evaluateRounds_eq (constants words : List Nat) (a b c d e f g h : Nat) :
+    evaluateRounds constants words a b c d e f g h = rounds constants words a b c d e f g h := by
+  induction constants generalizing words a b c d e f g h with
+  | nil => cases words <;> rfl
+  | cons k constants ih =>
+    cases words with
+    | nil => rfl
+    | cons w words => rw [rounds, ← ih]; rfl
+
+#print axioms evaluateRounds_eq
+
+/-- `compress` through the evaluated schedule and rounds. -/
+noncomputable def evaluateBlock (state : List Nat) (block : Nat) : List Nat :=
+  match state with
+  | [a, b, c, d, e, f, g, h] =>
+    let words := if block == 0 then List.replicate 64 0 else schedule (blockWords block)
+    match evaluateRounds roundConstants words a b c d e f g h with
+    | [a', b', c', d', e', f', g', h'] =>
+      [add a a', add b b', add c c', add d d', add e e', add f f', add g g', add h h']
+    | _ => []
+  | _ => []
+
+/-- One evaluated block leaves the state `compress` leaves. -/
+theorem evaluateBlock_eq (state : List Nat) (block : Nat) :
+    evaluateBlock state block = compress state block := by
+  unfold evaluateBlock compress
+  split
+  · simp only [schedule_eq]
+    rw [evaluateRounds_eq]
+  · rfl
+
+#print axioms evaluateBlock_eq
+
+/-- `hashBlocks` through the evaluated blocks. -/
+noncomputable def evaluateBlocks : List Nat → List Nat → List Nat
+  | state, [] => state
+  | state, block :: blocks =>
+    let next := evaluateBlock state block
+    bif Nat.beq (next.foldl Nat.add 0) 0 then evaluateBlocks next blocks
+    else evaluateBlocks next blocks
+
+/-- A state the kernel evaluated is the state `hashBlocks` leaves. -/
+theorem hashBlocks_of_evaluated {state blocks next : List Nat}
+    (evaluated : evaluateBlocks state blocks = next) : hashBlocks state blocks = next := by
+  rw [← evaluated]
+  clear evaluated
+  induction blocks generalizing state with
+  | nil => rfl
+  | cons block blocks ih => simp only [evaluateBlocks, hashBlocks, evaluateBlock_eq, ih]
+
+#print axioms hashBlocks_of_evaluated
+
 /-- All pages hashed in order, each from the state the previous one left. -/
 def hashPages : List Nat → List (List Nat) → List Nat
   | state, [] => state
