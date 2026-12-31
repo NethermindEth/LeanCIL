@@ -91,6 +91,10 @@ internal static partial class ProofOutline
     [GeneratedRegex(Unquoted + @"(?<![`\w])sorry(?![`\w])")]
     private static partial Regex SorryToken { get; }
 
+    // What ends where a tactic starts within a line.
+    [GeneratedRegex(@"(?:\b(?:by|try|all_goals)|<;>|^ *(?:case [^=]*=>|[|·])) \z")]
+    private static partial Regex TacticOpener { get; }
+
     // Strings, quoted names and comments hold metadata and PDB names, which can spell a hole.
     [GeneratedRegex("""
         "(?:[^"\\]|\\.)*"|«[^»]*»|/-.*?-/|--[^\n]*
@@ -1018,8 +1022,8 @@ internal static partial class ProofOutline
         internal const int Limit = 100;
         readonly StringBuilder text = new();
 
-        /// <summary>A line, broken when it is too long after a comma inside brackets, or else at a space; the
-        /// deeper indent of the lines that follow keeps them inside its command or tactic.</summary>
+        /// <summary>A line, broken when it is too long after a comma inside brackets, or else at a space, or else inside
+        /// a string; the deeper indent of the lines that follow keeps them inside its command or tactic.</summary>
         internal void Line(string line = "")
         {
             // Text already broken into lines, such as a string gap, is measured line by line.
@@ -1028,25 +1032,41 @@ internal static partial class ProofOutline
                 foreach (var part in line.Split('\n')) Line(part);
                 return;
             }
-            var open = 0;
-            var continuation = new string(' ', ContinuationIndent(line));
+            var (open, quoted) = (0, false);
+            var indent = ContinuationIndent(line);
+            var deeper = indent;
             while (line.Length > Limit)
             {
-                (var cut, open) = BreakPoint(line, open);
-                if (cut < 0) throw new InvalidOperationException("Generated line exceeds 100 characters: " + line);
-                text.Append(line[..(cut + 1)].TrimEnd()).Append('\n');
-                line = continuation + line[(cut + 1)..].TrimStart();
+                (var cut, open, var tactic) = BreakPoint(line, open, quoted);
+                if (cut >= 0)
+                {
+                    text.Append(line[..(cut + 1)].TrimEnd()).Append('\n');
+                    var next = line[cut] == ',' ? indent : deeper;
+                    // Lean ends a tactic at a word that does not stand right of its start, except inside brackets.
+                    if (tactic >= 0) deeper = Math.Max(deeper, (tactic == cut ? next : tactic + 1) + 2);
+                    (line, quoted) = (new string(' ', next) + line[(cut + 1)..].TrimStart(), false);
+                    continue;
+                }
+                var start = line.Length - line.TrimStart().Length;
+                (var length, quoted) = Break(line[start..], Limit - start - 1, ' ', quoted);
+                if (length == 0) throw new InvalidOperationException("Generated line exceeds 100 characters: " + line);
+                text.Append(line[..(start + length)]).Append("\\\n");
+                line = new string(' ', indent) + line[(start + length)..];
             }
             text.Append(line.TrimEnd()).Append('\n');
         }
 
         /// <summary>The last comma of `line` that fits and stands inside brackets, `open` of which the lines before it
-        /// opened, or else the last space; -1 without either. With it come the brackets open there.</summary>
-        static (int Cut, int Open) BreakPoint(string line, int open)
+        /// opened, or else the space before the last tactic that starts within the line, or else the last space; -1
+        /// without any. With it come the brackets open there and the space before the last tactic up to it, or -1.
+        /// `text` tells whether the line starts inside a string.</summary>
+        static (int Cut, int Open, int Tactic) BreakPoint(string line, int open, bool text)
         {
             var start = line.Length - line.TrimStart().Length;
-            var (comma, space) = ((Cut: -1, Open: open), (Cut: -1, Open: open));
-            var (text, quoted) = (false, false);
+            (int Cut, int Open, int Tactic) none = (-1, open, -1);
+            var (comma, space, tactic) = (none, none, none);
+            int? located = null;
+            var quoted = false;
             for (var index = 0; index < Limit && index < line.Length; index++)
             {
                 // A break inside a string or between guillemets would change what they quote.
@@ -1056,13 +1076,23 @@ internal static partial class ProofOutline
                 else if (line[index] is '«' or '»') quoted = line[index] == '«';
                 else if (quoted) continue;
                 else if (line[index] is '(' or '[' or '⟨') open++;
-                else if (line[index] is ')' or ']' or '⟩') open--;
+                else if (line[index] is ')' or ']' or '⟩')
+                {
+                    if (--open < located) located = null;
+                }
                 // Nothing after a comment's start can continue on the next line.
                 else if (line[index] == '-' && index > 0 && line[index - 1] == '-') break;
-                else if (line[index] == ',' && open > 0) comma = (index, open);
-                else if (line[index] == ' ' && index > start) space = (index, open);
+                else if (line[index] == ',' && open > 0) comma = (index, open, tactic.Cut);
+                else if (line[index] == ' ' && index > start)
+                {
+                    // Lean reads the hypotheses after `at` only right of that word.
+                    if (line.AsSpan(0, index).EndsWith(" at")) located = open;
+                    else if (TacticOpener.IsMatch(line.AsSpan(0, index + 1)))
+                        (tactic, space, located) = ((index, open, index), (index, open, -1), null);
+                    else if (located is null) space = (index, open, -1);
+                }
             }
-            return comma.Cut < 0 ? space : comma;
+            return comma.Cut >= 0 ? comma : tactic.Cut >= 0 ? tactic : space;
         }
 
         /// <summary>Keeps the next definition, whose binders its users fix, from an unused-variable warning for

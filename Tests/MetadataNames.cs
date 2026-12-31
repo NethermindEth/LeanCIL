@@ -217,6 +217,14 @@ static MethodDefinition Lengthen(ModuleDefinition module, string owner, string n
     return Method(module, owner, name);
 }
 
+// Gives a parameter of the entry another name.
+static MethodDefinition RenameParameter(ModuleDefinition module, string owner, string name, int index, string renamed)
+{
+    var entry = Method(module, owner, name);
+    entry.Parameters[index].Name = renamed;
+    return entry;
+}
+
 // An entry that reads a field of each of two classes, once `rename` gives them similar names.
 static MethodDefinition ReadBoth(ModuleDefinition module, Action<TypeDefinition, TypeDefinition> rename)
 {
@@ -275,6 +283,16 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         (node.Namespace, node.Name) = ("Examples.Owner", "Leaf");
         (account.Namespace, account.Name) = ("Examples", "Owner.Leaf");
     })),
+    // The tactic a long name stands in must go on right of where it starts, also after `by`, `try` and `case`.
+    ("LongReference", module => RenameParameter(module, "Loops", "FillWords", 0, "destinationBufferData")),
+    ("LongSpan", module => RenameParameter(module, "Loops", "FillThrough", 0, "target" + new string('x', 62))),
+    ("LongObject", module =>
+    {
+        RenameFields(module, ("Tagged::Tag", "PrimaryIdentificationTagValueField"));
+        return RenameParameter(module, "Objects", "CopyTag", 1, "sourceTaggedRecordContainer");
+    }),
+    // A message of the outline quotes this name.
+    ("LongArray", module => RenameParameter(module, "Loops", "SumIndexed", 0, "incomingTransactionSignatureValuesArray")),
     ("LongAssembly", module =>
     {
         // The outline names the class of the elements by its assembly, whose version and key already fill half a line.
@@ -336,8 +354,13 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         return entry;
     })
 };
-var refused = ordinary.AsParallel().AsOrdered().Select(item => Generate(item.Name, item.Edit).Failure)
-    .Where(failure => failure is not null).ToArray();
+// A name the outline mistakes for another can also leave a path that is not outlined.
+var refused = ordinary.AsParallel().AsOrdered().Select(item =>
+{
+    var (_, outline, holes, failure) = Generate(item.Name, item.Edit);
+    return failure ?? (holes.Contains(", 0 paths not outlined", StringComparison.Ordinal)
+        ? null : $"The {item.Name} outline leaves a path:\n{holes}\n{outline}");
+}).Where(failure => failure is not null).ToArray();
 if (refused.Length == 0)
     Console.WriteLine($"PASS {ordinary.Length} methods whose names are keywords or resemble generated ones");
 

@@ -26,6 +26,7 @@ internal static partial class ProofOutline
         while (rest.Length > Writer.Limit - 4 &&
             Break(rest, Writer.Limit - 5, ',', quoted).Length is > 0 and var length)
             (lines, rest, quoted) = (lines + rest[..length] + Gap, rest[length..], true);
+        if (rest.Length > Writer.Limit - 4) throw Unsupported($"the outline cannot wrap the signature {signature}");
         return lines + rest;
     }
 
