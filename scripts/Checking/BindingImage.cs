@@ -119,20 +119,26 @@ static class BindingImage
     /// <summary>The hash state before page k, for k up to the page count: the state after the last page.</summary>
     static uint[][] PageStates(byte[] file, int pages)
     {
-        var padding = (int)(64 - (file.LongLength + 9) % 64) % 64;
-        var message = new byte[file.Length + 1 + padding + 8];
-        file.CopyTo(message, 0);
-        message[file.Length] = 0x80;
-        BinaryPrimitives.WriteUInt64BigEndian(message.AsSpan(message.Length - 8), (ulong)file.Length * 8);
+        var wholeChunks = file.Length / ChunkBytes * ChunkBytes;
+        var rest = file.AsSpan(wholeChunks);
+        const int markerAndLength = 1 + sizeof(ulong);
+        var padded = new byte[rest.Length + markerAndLength <= ChunkBytes ? ChunkBytes : 2 * ChunkBytes];
+        rest.CopyTo(padded);
+        padded[rest.Length] = 0x80;
+        BinaryPrimitives.WriteUInt64BigEndian(padded.AsSpan(padded.Length - sizeof(ulong)), (ulong)file.Length * 8);
         var states = new uint[pages + 1][];
         var schedule = new uint[64];
         uint[] state = [.. InitialState];
         states[0] = InitialState;
+        void Hash(ReadOnlySpan<byte> chunks)
+        {
+            for (; !chunks.IsEmpty; chunks = chunks[ChunkBytes..]) Compress(state, schedule, chunks[..ChunkBytes]);
+        }
         for (var page = 0; page < pages; page++)
         {
-            var end = page + 1 < pages ? (page + 1) * PageBytes : message.Length;
-            for (var offset = page * PageBytes; offset < end; offset += ChunkBytes)
-                Compress(state, schedule, message.AsSpan(offset, ChunkBytes));
+            var first = page * PageBytes;
+            Hash(file.AsSpan(first, Math.Min(wholeChunks - first, PageBytes)));
+            if (page + 1 == pages) Hash(padded);
             states[page + 1] = [.. state];
         }
         var final = new byte[32];
