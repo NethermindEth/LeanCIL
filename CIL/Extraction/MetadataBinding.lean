@@ -300,7 +300,8 @@ private def layoutColumns (levels : List TypeLevel) : List (MetadataName × Meta
 def Frame.classLayouts (frame : Frame) (scope : List Nat) : ClassLayouts := Id.run do
   let scopePrefix := scope ++ [58, 58]
   let mut names : Std.TreeMap.Raw (List Nat × List (MetadataName × MetadataName)) Unit := {}
-  for row in frame.layoutDeclarations.getD #[] do
+  -- The kernel reaches an array element by walking its list, so the loop runs over the list.
+  for row in (frame.layoutDeclarations.getD #[]).toList do
     if row.arguments.isNone then
       let spelling := bytesOf row.spelling
       if scopePrefix.isPrefixOf spelling then
