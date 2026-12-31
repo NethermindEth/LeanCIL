@@ -835,12 +835,12 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   these integers with other local kinds, narrow or native-sized local homes, uninitialized homes,
   escaped local addresses and reference-field or reference-array effects are unsupported. Helper
   summaries allow at most one field store and no nested calls.
-- An array argument of structs or vectors binds `valuesLength` and is passed as
+- An array argument of structs, vectors or enumerations binds `valuesLength` and is passed as
   `.array ⟨.address values, valuesLength, element⟩`, with the premise
   `WholeArray initial element values valuesLength`. The element is the `elementType` of a field
   that holds such arrays, such as `Tiles.Pairs.elementType`, or a literal such as `.signed32`; a
-  struct or vector element no field names is a reducible `valuesElement` def. A load of a field
-  holding a value array, before any write, binds the array and its length, such as
+  struct, vector or enumeration element no field names is a reducible `valuesElement` def. A load
+  of a field holding a value array, before any write, binds the array and its length, such as
   `samplesValuesArray` and `samplesValuesLength`, with premises that the field holds it and that
   it is whole. A store into such a field of an argument or loaded array steps through
   `Owned.store_whole`, and each `ldlen`, local, call argument and return of an array is stepped

@@ -232,6 +232,15 @@ static MethodDefinition ReadBoth(ModuleDefinition module, Action<TypeDefinition,
     return entry;
 }
 
+// An entry that takes an array of an enumeration with this name.
+static MethodDefinition EnumLength(ModuleDefinition module, string name)
+{
+    var (entry, element) = (Method(module, "PrimitiveArrays", "Length"), module.GetType("Examples.Unsigned32"));
+    element.Name = name;
+    entry.Parameters[0].ParameterType = new ArrayType(element);
+    return entry;
+}
+
 // C# allows these names. An outline that reads one as a keyword, or gives two fields one fact, does not elaborate.
 var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[]
 {
@@ -287,6 +296,9 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         module.GetType("Examples.Node").Name = "No.de";
         return Method(module, "NodeArrays", "Pair");
     }),
+    // Lean refuses a field that starts left of the first of its record, and these types are named by records.
+    ("EnumArray", module => EnumLength(module, "Unsigned32")),
+    ("LongEnumArray", module => EnumLength(module, new string('n', 150))),
     ("KeywordField", module => RenameToKeywords(module, "Objects", ["SecondValue"], ["Node::Value", "Node::Next"])),
     ("KeywordObjectCallee", module => RenameToKeywords(module, "Objects", ["LinkedValue", "Link", "SecondValue"],
         ["Node::Value", "Node::Next"])),
