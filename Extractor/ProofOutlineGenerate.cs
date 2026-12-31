@@ -713,8 +713,7 @@ internal static partial class ProofOutline
         {
             lean.Doc($"The element class of the array `{spec.Method.Name}` allocates, as its `newarr` names it.");
             var element = $"def {fresh.Element} : CIL.Extraction.TypeExpr :=";
-            // Lean aligns the fields of a name written by its parts, so only a string continues through a gap.
-            if (fresh.Name.StartsWith('"') && Math.Max(fresh.Scope.Length, fresh.Name.Length) + 4 > Writer.Limit)
+            if (Math.Max(fresh.Scope.Length, fresh.Name.Length) + 4 > Writer.Limit)
             {
                 lean.Line(element);
                 Definition(lean, $".object {fresh.Scope} {fresh.Name}");
@@ -860,6 +859,7 @@ internal static partial class ProofOutline
 
     /// <summary>How much of `term`, at most `room` characters, a line holds before a break, and whether the break
     /// falls inside a string, where it needs a gap: up to the last `separator`, or else as much of a string as fits.
+    /// The fields of a record always start a line.
     /// `quoted` tells whether `term` starts inside a string. The length is 0 when `term` has no such break.</summary>
     static (int Length, bool Quoted) Break(string term, int room, char separator, bool quoted)
     {
@@ -870,6 +870,8 @@ internal static partial class ProofOutline
             next += !quoted || first != '\\' ? 1 : term[next + 1] == 'u' ? 6 : 2;
             if (next > room) break;
             if (first == '"') quoted = !quoted;
+            // Lean refuses a field left of the first of its record, so the fields start on the next line.
+            if (!quoted && first == '{' && next < room && term[next] == ' ') return (next + 1, false);
             // A gap would take a space after it, and UTF-8 cannot hold half of a surrogate pair.
             if (next == term.Length || term[next] == ' ' || char.IsLowSurrogate(term[next])) continue;
             if (first == separator) separated = (next, quoted);
