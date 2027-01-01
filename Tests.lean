@@ -141,6 +141,7 @@ import Tests.ShuffleContract
 import Tests.SignWindowContract
 import Tests.SimdCarryCalls
 import Tests.SimdLanes
+import Tests.SliceMerge
 import Tests.SnapshotWriteScaling
 import Tests.SpanEvidence
 import Tests.SpanFieldSteps

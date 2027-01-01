@@ -34,6 +34,7 @@ RequireLeanFixtures("CIL.Extraction.Translation", "CIL.Safety.Execution");
 
 CheckInterpolation();
 CheckArgumentMessages();
+CheckTwoOverloads();
 CheckNamedThrows();
 
 void CheckNamedThrows()
@@ -202,6 +203,45 @@ void CheckArgumentMessages()
             Path.Combine(output, "Verified"), Theorem: "ExceptionConstructorProof.correctness", Assembly: dll),
             () => Console.WriteLine($"PASS {name}: every input runs the bound ArgumentException constructor"));
     }
+}
+
+// Percent raises ArgumentOutOfRangeException above 100 and otherwise calls a helper that raises ArgumentException, so
+// one extraction holds two methods whose constructors need different dependency slices.
+void CheckTwoOverloads()
+{
+    var output = Path.Combine(root, "TwoOverloads");
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    using (var image = ModuleDefinition.ReadModule(assembly))
+    {
+        var methods = image.GetType("Examples.Throws").Methods;
+        var percent = methods.Single(candidate => candidate.Name == "Percent").Body;
+        var helper = methods.Single(candidate => candidate.Name == "ThrowDestination");
+        var il = percent.GetILProcessor();
+        var exit = percent.Instructions[^1];
+        il.InsertBefore(exit, il.Create(OpCodes.Ldstr, "value"));
+        il.InsertBefore(exit, il.Create(OpCodes.Call, helper));
+        image.Write(dll);
+    }
+    var compiled = Assembly.Load(File.ReadAllBytes(dll)).GetType("Examples.Throws")!.GetMethod("Percent")!;
+    foreach (var (value, raised) in new[]
+    {
+        (0u, typeof(ArgumentException)), (100u, typeof(ArgumentException)), (101u, typeof(ArgumentOutOfRangeException))
+    })
+    {
+        try
+        {
+            compiled.Invoke(null, [value]);
+        }
+        catch (TargetInvocationException error) when (error.InnerException?.GetType() == raised)
+        {
+            continue;
+        }
+        throw new InvalidOperationException($"Expected {raised.Name} for {value}.");
+    }
+    queue.Add(new("Throws::Percent(uint)", At("Tests/ExceptionConstructor/TwoOverloads.lean"),
+        Path.Combine(output, "Verified"), Theorem: "TwoOverloadsProof.correctness", Assembly: dll),
+        () => Console.WriteLine("PASS two overloads in two methods run their own CoreLib constructors"));
 }
 
 void CheckInterpolation()

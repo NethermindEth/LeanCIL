@@ -147,8 +147,8 @@ foreach (var (mutation, marker) in new[]
         throw new InvalidOperationException($"Accepted {mutation}:\n{result.Output}");
     Console.WriteLine("PASS rejection: " + mutation);
 }
-// A literal-message construction of another overload earlier in the extraction keeps its fold, and the base call
-// still binds whatever the method order.
+// Only the slices of a bound base call define System.Exception for the reader's class, so a literal-message
+// construction of another overload in a method that allocates that class keeps its fold, and the base call still binds.
 var ordered = Path.Combine(root, "Accept-other-overload-first");
 Directory.CreateDirectory(ordered);
 var orderedDll = Path.Combine(ordered, "Examples.dll");
@@ -176,5 +176,29 @@ var accepted = Execute(Extract("extract", orderedDll, "Examples", Selector, orde
 if (accepted.Code != 0 || !File.Exists(Path.Combine(ordered, "Extracted.lean")))
     throw new InvalidOperationException("Another overload earlier in the extraction unbound the base call:\n" +
         accepted.Output);
-Console.WriteLine("PASS the base call binds after another overload's construction");
+var orderedProof = Path.Combine(ordered, "Proof.lean");
+File.WriteAllText(orderedProof, $$"""
+    import Extracted
+    import CIL.Safety.Execution
+    import CIL.Safety.LiteralImage
+    namespace ExampleProof
+    /-- Each input past a byte raises the exception its path constructs. The program holds the CoreLib
+        constructor of the reader's base call and none for the folded construction. -/
+    theorem correctness :
+        (match {{Loaded}} with
+          | .ok memory =>
+            (match {{Run(1000, "memory")}}, {{Run(256, "memory")}} with
+              | .error ⟨0, 6, .thrown .argument⟩, .error ⟨0, 12, .thrownClass identity⟩ =>
+                decide (identity = {{readerClass}})
+              | _, _ => false)
+          | .error _ => false) = true ∧
+        [CIL.Runtime.Net11WinX64.Core.ExceptionMessageCtor.definition.token,
+          CIL.Runtime.Net11WinX64.Core.ArgumentCtor.definition.token].map
+            (Extracted.specializedMethods.map (·.closed.token)).contains = [true, false] := by
+      exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+    #print axioms correctness
+    end ExampleProof
+    """);
+queue.Add(new(Selector, orderedProof, Path.Combine(ordered, "Verified"), Assembly: orderedDll, Profile: "x64-v3"),
+    () => Console.WriteLine("PASS the base call binds after another overload's construction, which keeps its fold"));
 queue.Flush();

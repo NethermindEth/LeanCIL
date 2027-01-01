@@ -1,4 +1,5 @@
 import CIL.Extraction.ManagedPackage
+import CIL.Extraction.SliceMerge
 import CIL.Runtime.Net11WinX64.ActualValueCtor
 import CIL.Runtime.Net11WinX64.ArgumentMessageCtor
 import CIL.Runtime.Net11WinX64.BoundCaller
@@ -44,84 +45,92 @@ theorem coreIdentified : AssemblyIdentified coreAssembly coreIdentity :=
   ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms coreIdentified
 
+/- The heap keys of the dependency slices below follow one numbering per assembly, and a row carries
+the key of every name that any of them carries, so slices of one assembly merge by key. -/
+
 /-- Caller-side facade and CoreLib slices for the two-string range constructor. -/
-private def rangeMemberDependencies (token : Nat) (methodRow signature : List Nat) :
-    List MetadataSlice := [{
+private def rangeMemberDependencies (token : Nat) (methodRow : List Nat) (signatureKey : Nat)
+    (signature : List Nat) : List MetadataSlice := [{
       assembly := facadeAssembly,
-      rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100040000000000)),
-        (654311462, (fixedBytes 14 0x0000200000000000010003000500)),
-        (654311851, (fixedBytes 14 0x0000200000000000020003000500))],
-      strings := [(0, (fixedBytes 1 0x00)), (1, (fixedBytes 28 0x417267756D656E744F75744F6652616E6765457863657074696F6E00)),
-        (2, (fixedBytes 7 0x4F626A65637400)), (3, (fixedBytes 7 0x53797374656D00)),
-        (4, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
+      rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+        (654311462, (fixedBytes 14 0x0000200000000000030008000500)),
+        (654311851, (fixedBytes 14 0x0000200000000000070008000500))],
+      strings := [(0, (fixedBytes 1 0x00)),
+        (3, (fixedBytes 28 0x417267756D656E744F75744F6652616E6765457863657074696F6E00)),
+        (7, (fixedBytes 7 0x4F626A65637400)),
+        (8, (fixedBytes 7 0x53797374656D00)),
+        (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
       blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
       userStrings := [],
       corlib := 1,
       links := []}, {
       assembly := coreAssembly,
-      rows := [(33554594, (fixedBytes 18 0x0120100004000000050000000000FE021C07)),
-        (33554595, (fixedBytes 18 0x09011000FFFFFFFF050000003003FE022507)),
-        (33554673, (fixedBytes 18 0x012010000200000005000000A407B603E00C)),
-        (33554675, (fixedBytes 18 0x012010000300000005000000C403B703F80C)),
-        (33554676, (fixedBytes 18 0x01201000FFFFFFFF05000000A407B803130D)),
+      rows := [(33554594, (fixedBytes 18 0x0120100003000000040000000000FE021C07)),
+        (33554595, (fixedBytes 18 0x09011000FFFFFFFF040000003003FE022507)),
+        (33554673, (fixedBytes 18 0x012010000800000004000000A407B603E00C)),
+        (33554675, (fixedBytes 18 0x012010000A00000004000000C403B703F80C)),
+        (33554676, (fixedBytes 18 0x01201000FFFFFFFF04000000A407B803130D)),
         (token, methodRow),
         (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
         (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
         (704643224, (fixedBytes 12 0x00002200D0010000FFFFFFFF)),
         (704643225, (fixedBytes 12 0x00000000EE010000FFFFFFFF))],
-      strings := [(1, (fixedBytes 6 0x2E63746F7200)), (2, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
-        (3, (fixedBytes 28 0x417267756D656E744F75744F6652616E6765457863657074696F6E00)),
-        (4, (fixedBytes 7 0x4F626A65637400)), (5, (fixedBytes 7 0x53797374656D00))],
-      blobs := [(1, signature)],
+      strings := [(1, (fixedBytes 6 0x2E63746F7200)),
+        (3, (fixedBytes 7 0x4F626A65637400)),
+        (4, (fixedBytes 7 0x53797374656D00)),
+        (8, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+        (10, (fixedBytes 28 0x417267756D656E744F75744F6652616E6765457863657074696F6E00))],
+      blobs := [(signatureKey, signature)],
       userStrings := [],
       corlib := 0,
       links := [⟨1, token, 2, 33554675⟩]}]
 
 /-- Forwarded MethodDef and signature for the two-string overload. -/
 def rangeDependencies := rangeMemberDependencies 100666618
-  (fixedBytes 20 0x000000000000861801000000010000002F190000) (fixedBytes 6 0x052002010E0E)
+  (fixedBytes 20 0x000000000000861801000000070000002F190000) 7 (fixedBytes 6 0x052002010E0E)
 
 /-- Forwarded MethodDef and signature for the overload with an actual value. -/
 private def actualDependencies := rangeMemberDependencies 100666620
-  (fixedBytes 20 0x0000000000008618010000000100000033190000) (fixedBytes 7 0x062003010E1C0E)
+  (fixedBytes 20 0x0000000000008618010000000900000033190000) 9 (fixedBytes 7 0x062003010E1C0E)
 
 /-- Forwarders and MethodDef for the argument constructor carrying an inner exception. -/
 private def argumentInnerDependencies : List MetadataSlice := [{
     assembly := facadeAssembly,
-    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100050000000000)),
-      (654311460, (fixedBytes 14 0x0000200000000000010004000500)),
-      (654311620, (fixedBytes 14 0x0000200000000000020004000500)),
-      (654311851, (fixedBytes 14 0x0000200000000000030004000500))],
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+      (654311460, (fixedBytes 14 0x0000200000000000010008000500)),
+      (654311620, (fixedBytes 14 0x0000200000000000050008000500)),
+      (654311851, (fixedBytes 14 0x0000200000000000070008000500))],
     strings := [(0, (fixedBytes 1 0x00)),
       (1, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
-      (2, (fixedBytes 10 0x457863657074696F6E00)),
-      (3, (fixedBytes 7 0x4F626A65637400)),
-      (4, (fixedBytes 7 0x53797374656D00)),
-      (5, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
+      (5, (fixedBytes 10 0x457863657074696F6E00)),
+      (7, (fixedBytes 7 0x4F626A65637400)),
+      (8, (fixedBytes 7 0x53797374656D00)),
+      (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
     blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
     userStrings := [],
     corlib := 1,
     links := [] }, {
     assembly := CoreLib.assembly,
-    rows := [(33554576, (fixedBytes 18 0x0120100003000000050000008802A802E505)),
+    rows := [(33554576, (fixedBytes 18 0x0120100002000000040000008802A802E505)),
       (33554577, (fixedBytes 18 0x05010000FFFFFFFF000000002402B8021A06)),
-      (33554594, (fixedBytes 18 0x0120100004000000050000000000FE021C07)),
-      (33554595, (fixedBytes 18 0x09011000FFFFFFFF050000003003FE022507)),
-      (33554673, (fixedBytes 18 0x012010000200000005000000A407B603E00C)),
-      (33554674, (fixedBytes 18 0x01201000FFFFFFFF05000000C403B703EE0C)),
-      (33554921, (fixedBytes 18 0x01201000060000000500000040022F067826)),
-      (100666595, (fixedBytes 20 0x000000000000861801000000010000000D190000)),
+      (33554594, (fixedBytes 18 0x0120100003000000040000000000FE021C07)),
+      (33554595, (fixedBytes 18 0x09011000FFFFFFFF040000003003FE022507)),
+      (33554673, (fixedBytes 18 0x012010000800000004000000A407B603E00C)),
+      (33554674, (fixedBytes 18 0x012010000900000004000000C403B703EE0C)),
+      (33554921, (fixedBytes 18 0x012010000E0000000400000040022F067826)),
+      (100666595, (fixedBytes 20 0x0000000000008618010000000B0000000D190000)),
       (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
       (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
       (704643224, (fixedBytes 12 0x00002200D0010000FFFFFFFF)),
       (704643225, (fixedBytes 12 0x00000000EE010000FFFFFFFF))],
     strings := [(1, (fixedBytes 6 0x2E63746F7200)),
-      (2, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
-      (3, (fixedBytes 10 0x457863657074696F6E00)),
-      (4, (fixedBytes 7 0x4F626A65637400)),
-      (5, (fixedBytes 7 0x53797374656D00)),
-      (6, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
-    blobs := [(1, (fixedBytes 9 0x082003010E0E128240))],
+      (2, (fixedBytes 10 0x457863657074696F6E00)),
+      (3, (fixedBytes 7 0x4F626A65637400)),
+      (4, (fixedBytes 7 0x53797374656D00)),
+      (8, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+      (9, (fixedBytes 22 0x417267756D656E744E756C6C457863657074696F6E00)),
+      (14, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
+    blobs := [(11, (fixedBytes 9 0x082003010E0E128240))],
     userStrings := [],
     corlib := 0,
     links := [⟨1, 100666595, 2, 33554673⟩] }]
@@ -130,40 +139,40 @@ private def argumentInnerDependencies : List MetadataSlice := [{
 exception. -/
 private def invalidOperationInnerDependencies : List MetadataSlice := [{
     assembly := facadeAssembly,
-    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100050000000000)),
-      (654311620, (fixedBytes 14 0x0000200000000000010004000500)),
-      (654311720, (fixedBytes 14 0x0000200000000000020004000500)),
-      (654311851, (fixedBytes 14 0x0000200000000000030004000500))],
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+      (654311620, (fixedBytes 14 0x0000200000000000050008000500)),
+      (654311720, (fixedBytes 14 0x0000200000000000060008000500)),
+      (654311851, (fixedBytes 14 0x0000200000000000070008000500))],
     strings := [(0, (fixedBytes 1 0x00)),
-      (1, (fixedBytes 10 0x457863657074696F6E00)),
-      (2, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
-      (3, (fixedBytes 7 0x4F626A65637400)),
-      (4, (fixedBytes 7 0x53797374656D00)),
-      (5, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
+      (5, (fixedBytes 10 0x457863657074696F6E00)),
+      (6, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
+      (7, (fixedBytes 7 0x4F626A65637400)),
+      (8, (fixedBytes 7 0x53797374656D00)),
+      (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
     blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
     userStrings := [],
     corlib := 1,
     links := [] }, {
     assembly := CoreLib.assembly,
-    rows := [(33554576, (fixedBytes 18 0x0120100002000000050000008802A802E505)),
+    rows := [(33554576, (fixedBytes 18 0x0120100002000000040000008802A802E505)),
       (33554577, (fixedBytes 18 0x05010000FFFFFFFF000000002402B8021A06)),
-      (33554594, (fixedBytes 18 0x0120100004000000050000000000FE021C07)),
-      (33554595, (fixedBytes 18 0x09011000FFFFFFFF050000003003FE022507)),
-      (33554816, (fixedBytes 18 0x012010000300000005000000A4078205631B)),
-      (33554817, (fixedBytes 18 0x01211000FFFFFFFF05000000A4078205671B)),
-      (33554921, (fixedBytes 18 0x01201000060000000500000040022F067826)),
-      (100670309, (fixedBytes 20 0x00000000000086180100000001000000DF310000)),
+      (33554594, (fixedBytes 18 0x0120100003000000040000000000FE021C07)),
+      (33554595, (fixedBytes 18 0x09011000FFFFFFFF040000003003FE022507)),
+      (33554816, (fixedBytes 18 0x012010000C00000004000000A4078205631B)),
+      (33554817, (fixedBytes 18 0x01211000FFFFFFFF04000000A4078205671B)),
+      (33554921, (fixedBytes 18 0x012010000E0000000400000040022F067826)),
+      (100670309, (fixedBytes 20 0x0000000000008618010000000A000000DF310000)),
       (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
       (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
       (704643390, (fixedBytes 12 0x00001800E6020000FFFFFFFF)),
       (704643391, (fixedBytes 12 0x0000010006030000FFFFFFFF))],
     strings := [(1, (fixedBytes 6 0x2E63746F7200)),
       (2, (fixedBytes 10 0x457863657074696F6E00)),
-      (3, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
-      (4, (fixedBytes 7 0x4F626A65637400)),
-      (5, (fixedBytes 7 0x53797374656D00)),
-      (6, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
-    blobs := [(1, (fixedBytes 8 0x072002010E128240))],
+      (3, (fixedBytes 7 0x4F626A65637400)),
+      (4, (fixedBytes 7 0x53797374656D00)),
+      (12, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
+      (14, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
+    blobs := [(10, (fixedBytes 8 0x072002010E128240))],
     userStrings := [],
     corlib := 0,
     links := [⟨1, 100670309, 2, 33554816⟩] }]
@@ -172,14 +181,14 @@ private def invalidOperationInnerDependencies : List MetadataSlice := [{
 message. -/
 private def invalidOperationMessageDependencies : List MetadataSlice := [{
     assembly := facadeAssembly,
-    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100040000000000)),
-      (654311720, (fixedBytes 14 0x0000200000000000010003000500)),
-      (654311851, (fixedBytes 14 0x0000200000000000020003000500))],
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+      (654311720, (fixedBytes 14 0x0000200000000000060008000500)),
+      (654311851, (fixedBytes 14 0x0000200000000000070008000500))],
     strings := [(0, (fixedBytes 1 0x00)),
-      (1, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
-      (2, (fixedBytes 7 0x4F626A65637400)),
-      (3, (fixedBytes 7 0x53797374656D00)),
-      (4, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
+      (6, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
+      (7, (fixedBytes 7 0x4F626A65637400)),
+      (8, (fixedBytes 7 0x53797374656D00)),
+      (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
     blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
     userStrings := [],
     corlib := 1,
@@ -187,20 +196,20 @@ private def invalidOperationMessageDependencies : List MetadataSlice := [{
     assembly := CoreLib.assembly,
     rows := [(33554594, (fixedBytes 18 0x0120100003000000040000000000FE021C07)),
       (33554595, (fixedBytes 18 0x09011000FFFFFFFF040000003003FE022507)),
-      (33554816, (fixedBytes 18 0x012010000200000004000000A4078205631B)),
+      (33554816, (fixedBytes 18 0x012010000C00000004000000A4078205631B)),
       (33554817, (fixedBytes 18 0x01211000FFFFFFFF04000000A4078205671B)),
-      (33554921, (fixedBytes 18 0x01201000050000000400000040022F067826)),
-      (100670308, (fixedBytes 20 0x00000000000086180100000001000000DE310000)),
+      (33554921, (fixedBytes 18 0x012010000E0000000400000040022F067826)),
+      (100670308, (fixedBytes 20 0x00000000000086180100000003000000DE310000)),
       (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
       (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
       (704643390, (fixedBytes 12 0x00001800E6020000FFFFFFFF)),
       (704643391, (fixedBytes 12 0x0000010006030000FFFFFFFF))],
     strings := [(1, (fixedBytes 6 0x2E63746F7200)),
-      (2, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
       (3, (fixedBytes 7 0x4F626A65637400)),
       (4, (fixedBytes 7 0x53797374656D00)),
-      (5, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
-    blobs := [(1, (fixedBytes 5 0x042001010E))],
+      (12, (fixedBytes 26 0x496E76616C69644F7065726174696F6E457863657074696F6E00)),
+      (14, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
+    blobs := [(3, (fixedBytes 5 0x042001010E))],
     userStrings := [],
     corlib := 0,
     links := [⟨1, 100670308, 2, 33554816⟩] }]
@@ -209,14 +218,14 @@ private def invalidOperationMessageDependencies : List MetadataSlice := [{
 parameter name. -/
 private def argumentNameDependencies : List MetadataSlice := [{
     assembly := facadeAssembly,
-    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100040000000000)),
-      (654311460, (fixedBytes 14 0x0000200000000000010003000500)),
-      (654311851, (fixedBytes 14 0x0000200000000000020003000500))],
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+      (654311460, (fixedBytes 14 0x0000200000000000010008000500)),
+      (654311851, (fixedBytes 14 0x0000200000000000070008000500))],
     strings := [(0, (fixedBytes 1 0x00)),
       (1, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
-      (2, (fixedBytes 7 0x4F626A65637400)),
-      (3, (fixedBytes 7 0x53797374656D00)),
-      (4, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
+      (7, (fixedBytes 7 0x4F626A65637400)),
+      (8, (fixedBytes 7 0x53797374656D00)),
+      (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
     blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
     userStrings := [],
     corlib := 1,
@@ -224,20 +233,21 @@ private def argumentNameDependencies : List MetadataSlice := [{
     assembly := CoreLib.assembly,
     rows := [(33554594, (fixedBytes 18 0x0120100003000000040000000000FE021C07)),
       (33554595, (fixedBytes 18 0x09011000FFFFFFFF040000003003FE022507)),
-      (33554673, (fixedBytes 18 0x012010000200000004000000A407B603E00C)),
-      (33554674, (fixedBytes 18 0x01201000FFFFFFFF04000000C403B703EE0C)),
-      (33554921, (fixedBytes 18 0x01201000050000000400000040022F067826)),
-      (100666596, (fixedBytes 20 0x0000000000008618010000000100000010190000)),
+      (33554673, (fixedBytes 18 0x012010000800000004000000A407B603E00C)),
+      (33554674, (fixedBytes 18 0x012010000900000004000000C403B703EE0C)),
+      (33554921, (fixedBytes 18 0x012010000E0000000400000040022F067826)),
+      (100666596, (fixedBytes 20 0x0000000000008618010000000700000010190000)),
       (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
       (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
       (704643224, (fixedBytes 12 0x00002200D0010000FFFFFFFF)),
       (704643225, (fixedBytes 12 0x00000000EE010000FFFFFFFF))],
     strings := [(1, (fixedBytes 6 0x2E63746F7200)),
-      (2, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
       (3, (fixedBytes 7 0x4F626A65637400)),
       (4, (fixedBytes 7 0x53797374656D00)),
-      (5, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
-    blobs := [(1, (fixedBytes 6 0x052002010E0E))],
+      (8, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+      (9, (fixedBytes 22 0x417267756D656E744E756C6C457863657074696F6E00)),
+      (14, (fixedBytes 16 0x53797374656D457863657074696F6E00))],
+    blobs := [(7, (fixedBytes 6 0x052002010E0E))],
     userStrings := [],
     corlib := 0,
     links := [⟨1, 100666596, 2, 33554673⟩] }]
@@ -246,35 +256,35 @@ private def argumentNameDependencies : List MetadataSlice := [{
 with only a message. The handler rows cover a caller that interpolates that message. -/
 private def argumentMessageDependencies : List MetadataSlice := [{
     assembly := facadeAssembly,
-    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100050000000000)),
-      (654311460, (fixedBytes 14 0x0000200000000000010004000500)),
-      (654311851, (fixedBytes 14 0x0000200000000000030004000500)),
-      (654312018, (fixedBytes 14 0x0000200000000000020006000500))],
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+      (654311460, (fixedBytes 14 0x0000200000000000010008000500)),
+      (654311851, (fixedBytes 14 0x0000200000000000070008000500)),
+      (654312018, (fixedBytes 14 0x000020000000000004000A000500))],
     strings := [(0, (fixedBytes 1 0x00)),
       (1, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
-      (2, (fixedBytes 33 0x44656661756C74496E746572706F6C61746564537472696E6748616E646C657200)),
-      (3, (fixedBytes 7 0x4F626A65637400)),
-      (4, (fixedBytes 7 0x53797374656D00)),
-      (5, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200)),
-      (6, (fixedBytes 32 0x53797374656D2E52756E74696D652E436F6D70696C6572536572766963657300))],
+      (4, (fixedBytes 33 0x44656661756C74496E746572706F6C61746564537472696E6748616E646C657200)),
+      (7, (fixedBytes 7 0x4F626A65637400)),
+      (8, (fixedBytes 7 0x53797374656D00)),
+      (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200)),
+      (10, (fixedBytes 32 0x53797374656D2E52756E74696D652E436F6D70696C6572536572766963657300))],
     blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
     userStrings := [],
     corlib := 1,
     links := [] }, {
     assembly := CoreLib.assembly,
-    rows := [(33554594, (fixedBytes 18 0x0120100006000000070000000000FE021C07)),
-      (33554595, (fixedBytes 18 0x09011000FFFFFFFF070000003003FE022507)),
-      (33554636, (fixedBytes 18 0x812010000B0000000700000088029E03CC0B)),
-      (33554673, (fixedBytes 18 0x012010000400000007000000A407B603E00C)),
-      (33554674, (fixedBytes 18 0x01201000FFFFFFFF07000000C403B703EE0C)),
-      (33554921, (fixedBytes 18 0x01201000090000000700000040022F067826)),
-      (33556422, (fixedBytes 18 0x0901100005000000080000003003DC160984)),
-      (33556423, (fixedBytes 18 0x01011000FFFFFFFF08000000DC01E1162584)),
-      (100666593, (fixedBytes 20 0x000000000000861801000000020000000A190000)),
-      (100697097, (fixedBytes 20 0x00000000000086180100000003000000C2E20000)),
-      (100697102, (fixedBytes 20 0x00000000000086000A00000001000000CDE20000)),
-      (100697105, (fixedBytes 20 0x00000000000186000300000002000000CDE20000)),
-      (100697106, (fixedBytes 20 0x00000000000086000200000004000000CEE20000)),
+    rows := [(33554594, (fixedBytes 18 0x0120100003000000040000000000FE021C07)),
+      (33554595, (fixedBytes 18 0x09011000FFFFFFFF040000003003FE022507)),
+      (33554636, (fixedBytes 18 0x81201000110000000400000088029E03CC0B)),
+      (33554673, (fixedBytes 18 0x012010000800000004000000A407B603E00C)),
+      (33554674, (fixedBytes 18 0x012010000900000004000000C403B703EE0C)),
+      (33554921, (fixedBytes 18 0x012010000E0000000400000040022F067826)),
+      (33556422, (fixedBytes 18 0x090110000B0000000D0000003003DC160984)),
+      (33556423, (fixedBytes 18 0x01011000FFFFFFFF0D000000DC01E1162584)),
+      (100666593, (fixedBytes 20 0x000000000000861801000000030000000A190000)),
+      (100697097, (fixedBytes 20 0x00000000000086180100000006000000C2E20000)),
+      (100697102, (fixedBytes 20 0x00000000000086001000000004000000CDE20000)),
+      (100697105, (fixedBytes 20 0x00000000000186000700000003000000CDE20000)),
+      (100697106, (fixedBytes 20 0x00000000000086000600000008000000CEE20000)),
       (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
       (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
       (704643224, (fixedBytes 12 0x00002200D0010000FFFFFFFF)),
@@ -282,24 +292,59 @@ private def argumentMessageDependencies : List MetadataSlice := [{
       (704643904, (fixedBytes 12 0x000000007C0F0000FFFFFFFF)),
       (704643905, (fixedBytes 12 0x00000000B40F0000FFFFFFFF))],
     strings := [(1, (fixedBytes 6 0x2E63746F7200)),
-      (2, (fixedBytes 16 0x417070656E64466F726D617474656400)),
-      (3, (fixedBytes 14 0x417070656E644C69746572616C00)),
-      (4, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
-      (5, (fixedBytes 33 0x44656661756C74496E746572706F6C61746564537472696E6748616E646C657200)),
-      (6, (fixedBytes 7 0x4F626A65637400)),
-      (7, (fixedBytes 7 0x53797374656D00)),
-      (8, (fixedBytes 32 0x53797374656D2E52756E74696D652E436F6D70696C6572536572766963657300)),
-      (9, (fixedBytes 16 0x53797374656D457863657074696F6E00)),
-      (10, (fixedBytes 17 0x546F537472696E67416E64436C65617200)),
-      (11, (fixedBytes 10 0x56616C75655479706500))],
-    blobs := [(1, (fixedBytes 4 0x0320000E)),
-      (2, (fixedBytes 5 0x042001010E)),
-      (3, (fixedBytes 6 0x052002010808)),
-      (4, (fixedBytes 7 0x06300101011E00))],
+      (3, (fixedBytes 7 0x4F626A65637400)),
+      (4, (fixedBytes 7 0x53797374656D00)),
+      (6, (fixedBytes 16 0x417070656E64466F726D617474656400)),
+      (7, (fixedBytes 14 0x417070656E644C69746572616C00)),
+      (8, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+      (9, (fixedBytes 22 0x417267756D656E744E756C6C457863657074696F6E00)),
+      (11, (fixedBytes 33 0x44656661756C74496E746572706F6C61746564537472696E6748616E646C657200)),
+      (13, (fixedBytes 32 0x53797374656D2E52756E74696D652E436F6D70696C6572536572766963657300)),
+      (14, (fixedBytes 16 0x53797374656D457863657074696F6E00)),
+      (16, (fixedBytes 17 0x546F537472696E67416E64436C65617200)),
+      (17, (fixedBytes 10 0x56616C75655479706500))],
+    blobs := [(3, (fixedBytes 5 0x042001010E)),
+      (4, (fixedBytes 4 0x0320000E)),
+      (6, (fixedBytes 6 0x052002010808)),
+      (8, (fixedBytes 7 0x06300101011E00))],
     userStrings := [],
     corlib := 0,
     links := [⟨1, 100666593, 2, 33554673⟩, ⟨1, 100697097, 2, 33556422⟩,
       ⟨1, 100697102, 2, 33556422⟩, ⟨1, 100697105, 2, 33556422⟩, ⟨1, 100697106, 2, 33556422⟩] }]
+
+/-- The CoreLib MethodDef of `ArgumentNullException.ThrowIfNull(object, string)`. -/
+private def throwIfNullDefinition := 100666611
+
+/-- Forwarder and CoreLib rows for `ArgumentNullException.ThrowIfNull(object, string)`, which a
+bound caller may also call. The runtime model of the guard stands for its body. -/
+def nullGuardDependencies : List MetadataSlice := [{
+    assembly := facadeAssembly,
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100090000000000)),
+      (654311461, (fixedBytes 14 0x0000200000000000020008000500))],
+    strings := [(0, (fixedBytes 1 0x00)),
+      (2, (fixedBytes 22 0x417267756D656E744E756C6C457863657074696F6E00)),
+      (8, (fixedBytes 7 0x53797374656D00)),
+      (9, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200))],
+    blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
+    userStrings := [],
+    corlib := 1,
+    links := [] }, {
+    assembly := CoreLib.assembly,
+    rows := [(33554673, (fixedBytes 18 0x012010000800000004000000A407B603E00C)),
+      (33554674, (fixedBytes 18 0x012010000900000004000000C403B703EE0C)),
+      (33554675, (fixedBytes 18 0x012010000A00000004000000C403B703F80C)),
+      (throwIfNullDefinition, (fixedBytes 20 0x00000000000096000F0000000500000025190000)),
+      (704643224, (fixedBytes 12 0x00002200D0010000FFFFFFFF)),
+      (704643225, (fixedBytes 12 0x00000000EE010000FFFFFFFF))],
+    strings := [(4, (fixedBytes 7 0x53797374656D00)),
+      (8, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+      (9, (fixedBytes 22 0x417267756D656E744E756C6C457863657074696F6E00)),
+      (10, (fixedBytes 28 0x417267756D656E744F75744F6652616E6765457863657074696F6E00)),
+      (15, (fixedBytes 12 0x5468726F7749664E756C6C00))],
+    blobs := [(5, (fixedBytes 6 0x050002011C0E))],
+    userStrings := [],
+    corlib := 0,
+    links := [⟨1, throwIfNullDefinition, 2, 33554674⟩] }]
 
 /-- The CoreLib MethodDefs of the interpolated string handler methods a fold admits. -/
 private def interpolationMembers : List (MetadataName × Nat) :=
@@ -513,6 +558,15 @@ private def boundOverloads : List (ExceptionType × List TypeExpr × BoundOverlo
         some invalidOperationResource, [loadString, loadNull]⟩),
     (.baseException, [message], ⟨exceptionMessageDependencies, coreBytes.drop 3, none, []⟩)]
 
+/-- Each token, heap key and link source of a carried slice names one item, and the slices of every
+bound overload merge with each other and with those of the `ThrowIfNull` guard. -/
+private theorem overload_slices_merge :
+    (nullGuardDependencies ++ boundOverloads.flatMap (·.2.2.dependencies)).all (decide ·.Keyed) ∧
+      ((boundOverloads.map (·.2.2.dependencies)).foldlM mergeSlices?
+        nullGuardDependencies).isSome := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms overload_slices_merge
+
 /-- Select the bound overload from the exception owner and its exact parameter types, as the
 extractor's selector does. Binding then checks that the MemberRef resolves to the head method's
 MethodDef. -/
@@ -532,42 +586,52 @@ private def boundOverload? (opcode : Nat) (constructor : CallSite) : Option Boun
 private def firstByKey (key : α → Nat) (items : List α) : List α :=
   items.foldl (fun kept item => if kept.any (key · == key item) then kept else kept ++ [item]) []
 
-/-- The runtime definitions, declared getters and dependency slices bound for a set of
-constructor overloads. A definition or getter shared between overloads appears once, at its
-first use, so each call in the image selects a unique slot. -/
+/-- The runtime definitions and declared getters bound for a set of constructor overloads. A
+definition or getter shared between overloads appears once, at its first use, so each call in the
+image selects a unique slot. -/
 structure ConstructorImage where
-  dependencies : List MetadataSlice
   methods : List (BodyEvidence × RawMethod)
   getters : List ResourceGetter
 
-/-- The image of the overloads named by exception owner and exact parameter types. Every overload
-must resolve through the same dependency slices. -/
+/-- The image of the overloads named by exception owner and exact parameter types. The overloads may
+have different dependency slices: each bound caller carries those of the overloads it constructs,
+merged into one set. -/
 def ConstructorImage.of? (overloads : List (ExceptionType × List TypeExpr)) :
     Option ConstructorImage := do
   let selected ← overloads.mapM fun (raised, parameters) => selectOverload? raised parameters
-  -- Comparing the first slices with themselves would make `decide` over the program evaluate them.
-  let first :: rest := selected | none
-  guard (rest.all fun overload => overload.dependencies == first.dependencies)
+  guard (!selected.isEmpty)
   return {
-    dependencies := first.dependencies,
     methods := firstByKey (·.2.token) (selected.flatMap (·.methods)),
     getters := firstByKey (·.token) (selected.flatMap (·.getter.toList)) }
 
-/-- The image's links use positions immediately after the caller's own slice. When the caller
+/-- The dependency links use positions immediately after the caller's own slice. When the caller
 already carries other assemblies, the runtime slices follow them at correspondingly higher
 positions. The caller's existing links keep their positions. -/
-private def ConstructorImage.dependenciesFor (image : ConstructorImage)
-    (metadata : MethodMetadata) : List MetadataSlice :=
-  if metadata.others.isEmpty then image.dependencies else
-  image.dependencies.map fun slice =>
+private def placedAfter (metadata : MethodMetadata) (dependencies : List MetadataSlice) :
+    List MetadataSlice :=
+  if metadata.others.isEmpty then dependencies else
+  dependencies.map fun slice =>
     { slice with links := slice.links.map fun link =>
         { link with slice := metadata.others.length + link.slice } }
+
+/-- The MemberRefs of `ArgumentNullException.ThrowIfNull(object, string)` in an operand table, each
+with the CoreLib MethodDef it resolves to. -/
+private def nullGuards (operands : List (Nat × RawOperand)) : List (Nat × Nat) :=
+  operands.filterMap fun
+    | (token, .call site) =>
+      if site.method.name == nullGuardEntry.name && site.method.owner == nullGuardEntry.owner &&
+          nullGuardEntry.bindsSite site then some (token, throwIfNullDefinition)
+      else none
+    | _ => none
 
 /-- Bind the live exception constructions at `pcs` in a caller whose program places the image's
 methods from slot `base`. Each site selects an overload of the image, and every entry to its
 `newobj` runs that overload's literal loads, so a declared getter is never reached. A `call` site
-is a base-constructor call, linked directly to the overload's head definition. An interpolated
-string handler local and its calls name the CoreLib definitions that the facade forwards to. -/
+is a base-constructor call, linked directly to the overload's head definition. The caller carries
+one slice set merged from the slices of the overloads it constructs. Slices that disagree about a
+token, heap entry or link bind nothing. An interpolated string handler local and its calls name the
+CoreLib definitions that the facade forwards to. A `ThrowIfNull` call resolves to its CoreLib
+definition and keeps its runtime model. -/
 def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body : BodyEvidence)
     (source : RawMethod) (pcs : List Nat) : Option BoundCaller := do
   let sites ← pcs.mapM fun pc => do
@@ -579,18 +643,25 @@ def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body :
     guard (overload.getter.all fun getter => image.getters.any (·.token == getter.token))
     let (_, callee) ← overload.methods.head?
     let ordinal ← image.methods.findIdx? (·.2.token == callee.token)
-    return (pc, site.opcode, overload.loads, callee, base + ordinal)
+    return (pc, site.opcode, overload, callee, base + ordinal)
+  let guards := nullGuards body.tokens.operands
+  let first :: rest := firstByKey (fun (_, _, _, callee, _) => callee.token) sites | none
+  let carried := rest.map (fun (_, _, overload, _) => overload.dependencies) ++
+    if guards.isEmpty then [] else [nullGuardDependencies]
+  let (_, _, overload, _) := first
+  let dependencies ← carried.foldlM mergeSlices? overload.dependencies
   let source := { source with locals := source.locals.map fun type =>
     if type == interpolationHandler then coreInterpolationHandler else type }
   let bound ← body.bindConstructors? source
     (sites.map fun (pc, _, _, callee, _) => (pc, ⟨[], callee, ⟨coreLibraryAssembly⟩⟩))
-    (image.dependenciesFor body.metadata) interpolationMembers
+    (placedAfter body.metadata dependencies) interpolationMembers guards
   let code ← (checkBody bound source []).toOption
   let raw := { source with
     code := code.code, initLocals := code.initLocals, handlers := code.handlers }
   let targets := branchTargets raw.code
   -- Link kind and any required literal loads must agree with the decoded instructions.
-  guard (sites.all fun (pc, opcode, loads, _, _) =>
+  guard (sites.all fun (pc, opcode, overload, _, _) =>
+    let loads := overload.loads
     let start := pc - loads.length
     (raw.code[pc]?.map (·.opcode)) == some opcode &&
       pc ≥ loads.length && !targets.contains pc &&

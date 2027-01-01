@@ -362,12 +362,11 @@ internal static class LeanEmitter
             SortedSet<int>? linkedMethods = templateInputs ? [] : null;
             var linkEntries = callSites.Links(m, reachable, methodIndices, importResolution,
                 layoutContext, linkedMethods);
-            var binding = package?.Of(m) is { } packaged
-                ? ManagedConstructorPackage.Binding(m, packaged, methods.Length) : null;
+            var binding = package is null ? null : ManagedConstructorPackage.Binding(m, package, methods.Length);
             if (binding is not null)
             {
                 linkEntries = [.. linkEntries.Concat(binding.Links).OrderBy(entry => entry.Pc)];
-                linkedMethods?.Add(binding.Evidence.Base);
+                linkedMethods?.UnionWith(binding.Constructors);
             }
             lean.AppendLine($"def method{n}Signature : String := {IdentityText.Quote(m.FullName)}");
             if (MethodSpecialization.Source(m) is { } origin)
@@ -478,7 +477,7 @@ internal static class LeanEmitter
             $"⟨method{n}TypeArgumentsRaw, method{n}Closed, assembly{pinned.Index(methods[n].Module)}⟩");
         // A package appends the image's CoreLib rows, so every per-method check reads the callable table.
         var callTable = package is null ? "methodEvidence" : "callableMethods";
-        var runtimeCount = package?.Overload.Definitions ?? 0;
+        var runtimeCount = package?.DefinitionCount ?? 0;
         if (package is null)
         {
             lean.AppendLine("def managedDeclarations : List Extraction.MethodEvidence := []");
