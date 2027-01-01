@@ -265,7 +265,7 @@ var operands = new Dictionary<Type, object[]>
     [typeof(long)] = new object[] { long.MinValue, -7L, -1L, 0L, 1L, 3L, long.MaxValue },
     [typeof(ulong)] = new object[] { 0UL, 1UL, 3UL, 1UL << 63, ulong.MaxValue },
     [typeof(nint)] = new object[] { nint.MinValue, (nint)(-7), (nint)(-1), (nint)0, (nint)1, (nint)3, nint.MaxValue },
-    [typeof(nuint)] = new object[] { (nuint)0, (nuint)1, (nuint)3, (nuint)(1UL << 63), nuint.MaxValue }
+    [typeof(nuint)] = new object[] { (nuint)0, (nuint)1, (nuint)3, nuint.MaxValue / 2 + 1, nuint.MaxValue }
 };
 // Each case projects its equation from one kernel evaluation and `correctness` keeps its statement.
 string BoundaryProof(IReadOnlyList<(string Left, string Right)> claims)

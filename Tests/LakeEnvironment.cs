@@ -7,6 +7,8 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
+using System.Text.Json;
+
 // Windows holds at most 32,767 characters in one variable, so the padding is spread over several.
 const int PaddingVariables = 8;
 const int PaddingCharacters = 8192;
@@ -27,5 +29,40 @@ try
     Run(["lake", "build", "Probe"], package, environment: padding);
     if (!File.Exists(Path.Combine(package, ".lake", "build", "lib", "lean", "Probe.olean")))
         throw new InvalidOperationException("Lake reported success without building the importing module.");
+    CheckCheckoutManifest(package);
 }
 finally { Directory.Delete(package, true); }
+
+static void CheckCheckoutManifest(string library)
+{
+    var directory = Path.Combine(library, ".lake", "leancil-checkout");
+    var manifest = Path.Combine(directory, "lake-manifest.json");
+    void Configure()
+    {
+        WriteCheckoutConfiguration(directory, library);
+        using var published = JsonDocument.Parse(File.ReadAllBytes(manifest));
+        if (published.RootElement.GetProperty("packages").GetArrayLength() != 1)
+            throw new Exception("A checkout reader saw an incomplete manifest.");
+    }
+    Concurrently(Configure, Configure, Configure, Configure);
+    File.WriteAllText(manifest, "");
+    Configure();
+    using var expected = JsonDocument.Parse(File.ReadAllBytes(manifest));
+    File.SetLastWriteTimeUtc(manifest, DateTime.UtcNow.AddDays(-1));
+    var stamp = File.GetLastWriteTimeUtc(manifest);
+    void Read()
+    {
+        Configure();
+        if (!ConsumerSourceDirectories(directory, []).Any(path =>
+                LocationComparer.Equals(ResolvedPath(path), ResolvedPath(library))))
+            throw new Exception("Lake did not resolve the local framework.");
+    }
+    Concurrently(Read, Read);
+    if (File.GetLastWriteTimeUtc(manifest) != stamp)
+        throw new Exception("Reading the checkout rewrote its manifest.");
+    Run(["lake", "update"], directory);
+    using var generated = JsonDocument.Parse(File.ReadAllBytes(manifest));
+    if (!JsonElement.DeepEquals(expected.RootElement, generated.RootElement))
+        throw new Exception("The checkout manifest differs from Lake's.\n" + generated.RootElement);
+    Console.WriteLine("PASS concurrent checkout readers use the complete local Lake manifest");
+}

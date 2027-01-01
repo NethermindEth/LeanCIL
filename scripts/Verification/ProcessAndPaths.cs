@@ -117,6 +117,45 @@ partial class Program : IDisposable
 
     static string At(string path) => Path.Combine(Root, path);
 
+    // Only the file-based harness has a terminating exception reporter.
+    static partial void TrackScratch(string path);
+    static partial void ForgetScratch(string path);
+
+    /// <summary>A private working directory, owned from creation through any setup writes.</summary>
+    static string CreateScratch(string prefix, string? parent = null, Action<string>? prepare = null)
+    {
+        var path = Path.Combine(parent ?? Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
+        var directory = Directory.CreateDirectory(path).FullName;
+        try
+        {
+            TrackScratch(directory);
+            prepare?.Invoke(directory);
+            return directory;
+        }
+        catch
+        {
+            // Keep the setup error. The fixture reporter can retry a locked directory at exit.
+            try { DeleteScratch(directory); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
+    /// <summary>A private sibling for atomic publication. A rename needs the path to be absent.</summary>
+    static string ScratchBeside(string destination)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        var staging = full + "." + Guid.NewGuid().ToString("N");
+        TrackScratch(staging);
+        return staging;
+    }
+
+    static void DeleteScratch(string directory)
+    {
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        ForgetScratch(directory);
+    }
+
     /// <summary>Links one path may expand through before it is taken for a cycle, the bound POSIX sets.</summary>
     const int MaximumPathLinks = 40;
 
