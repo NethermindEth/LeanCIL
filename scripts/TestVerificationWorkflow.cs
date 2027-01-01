@@ -143,12 +143,14 @@ static string Block(string yaml, string header, string indent) => string.Join('\
 // Runs the workflow's own step text with a stand-in for dotnet, so no check is built.
 void HelperChecks()
 {
+    var workflow = File.ReadAllText(".github/workflows/verification.yml").ReplaceLineEndings("\n");
+    Require(workflow.Split("        env:\n          REPORT: *check-runner\n").Length == 3,
+        "Both suite helper steps must reuse the report script in an explicit environment");
     if (!OperatingSystem.IsLinux())
     {
         Console.WriteLine("SKIP concurrent helper checks: the steps use the Linux runner's xargs and flock");
         return;
     }
-    var workflow = File.ReadAllText(".github/workflows/verification.yml").ReplaceLineEndings("\n");
     var tools = Directory.CreateDirectory(Path.Combine(root, "stand-in")).FullName;
     void StandIn(string name, string body)
     {
@@ -169,7 +171,7 @@ void HelperChecks()
     {
         ["PATH"] = tools + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
         ["RUNNER_TEMP"] = root,
-        ["REPORT"] = Block(workflow, "          REPORT: |\n", "            ")
+        ["REPORT"] = Block(workflow, "          REPORT: &check-runner |\n", "            ")
     };
     var step = Path.Combine(root, "helper step");
     (int Code, string Output) Run(string failing)
