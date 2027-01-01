@@ -1275,17 +1275,19 @@ private def evaluationEquations (fact : Term) : TacticM (Array Expr) := do
   let states (type : Expr) : MetaM Bool := return (type.find? evaluatesIntrinsic).isSome
   unless ← suppliedFactSatisfies fact states do return #[]
   let proof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm fact none
-  (← equationConjuncts evaluatesIntrinsic proof).mapM fun equation => do
+  (← equationConjuncts evaluatesIntrinsic proof).filterMapM fun equation => do
     forallTelescope (← inferType equation) fun variables conclusion => do
-      let some (_, evaluation, _) := conclusion.consumeMData.eq? | return equation
+      let some (_, evaluation, _) := conclusion.consumeMData.eq? | return none
       if evaluation.isAppOf ``CIL.Safety.checkedIntrinsic then return equation
-      mkLambdaFVars variables
-        (← mkAppM ``checkedIntrinsic_of_eval #[mkAppN equation variables])
+      -- A conjunct that states a fault has no value, and must not discard the others.
+      observing? do
+        mkLambdaFVars variables (← mkAppM ``checkedIntrinsic_of_eval #[mkAppN equation variables])
 
 open Lean Elab Tactic Meta in
 /-- Rewrite the intrinsic evaluation the goal waits for with a supplied fact that states it, so
     that no `cil_eval` rule evaluates it first. The fact and the goal may spell a literal operand
-    in different ways. A goal that no fact matches is left untouched. -/
+    in different ways. A fact with an open premise does not apply. A goal that no fact rewrites is
+    left untouched. -/
 elab "cil_supplied_evaluation " "[" facts:term,* "]" : tactic => withMainContext do
   let target ← instantiateMVars (← getMainTarget)
   for fact in facts.getElems do
@@ -1295,8 +1297,12 @@ elab "cil_supplied_evaluation " "[" facts:term,* "]" : tactic => withMainContext
         let goal ← getMainGoal
         let rewritten ← goal.rewrite target equation (config := { transparency := .instances })
         for premise in rewritten.mvarIds do
+          unless ← isProp (← premise.getType) do
+            throwError "The operands do not determine a variable of the evaluation fact"
           let side ← `(tactic| cil_checked_side [$facts,*])
-          unless (← Tactic.run premise (evalTactic side)).isEmpty do
+          -- Error recovery would admit an open premise, and the fact would apply without it.
+          unless (← Tactic.run premise <| Term.withoutErrToSorry <| withoutRecover <|
+              evalTactic side).isEmpty do
             throwError "A premise of the evaluation fact is open"
         replaceMainGoal [← goal.replaceTargetEq rewritten.eNew rewritten.eqProof]
         return

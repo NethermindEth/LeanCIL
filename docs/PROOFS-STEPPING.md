@@ -302,11 +302,15 @@ nonnegative `BitVec.ofInt` literals become `BitVec.ofNat` literals before matchi
 An evaluation fact supplied to the tactic applies before every `@[cil_eval]` lemma, including the
 library's own, which `import CIL` loads. The step pushes the value the fact states. The fact states
 `CIL.evalIntrinsic operation operands = some result` or
-`CIL.Safety.checkedIntrinsic operation operands = .ok result`. It may be quantified, and the other
-supplied facts must discharge its premises. It may spell a literal operand as a numeral, such as
-`.i32 27`, or as `BitVec.ofNat 32 27`, whichever spelling the operand on the stack has. Every other
-value in the state keeps its spelling. When no supplied fact matches the operation and its
-operands, the `@[cil_eval]` lemmas apply.
+`CIL.Safety.checkedIntrinsic operation operands = .ok result`. It may be quantified over variables
+that the operands determine, and the other supplied facts must discharge its premises. It may spell
+a literal operand as a numeral, such as `.i32 27`, or as `BitVec.ofNat 32 27`, whichever of the two
+the operand on the stack has. Using the fact does not respell the other values in the state. A fact
+about `evalIntrinsic` does not apply to an operand with unspecified bits.
+
+When several supplied facts apply, the step uses the first in the list. When none applies, because
+no fact matches the operation and its operands or a premise stays open, the `@[cil_eval]` lemmas
+apply.
 
 The tactic keeps the fact's or lemma's result form, then removes literal stack `take`, `drop`,
 `reverse` and append expressions before the next step. These rewrites do not simplify consumer

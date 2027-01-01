@@ -264,6 +264,27 @@ theorem fact_with_premise (valid : BitVec 256 → Prop) (f : BitVec 256 → BitV
 
 #print axioms fact_with_premise
 
+/-- A fact whose premise is false does not stop a later fact about the same operands. -/
+theorem premise_selects_fact (p : Prop) (f g : BitVec 256 → BitVec 256)
+    (otherwise : ¬p → ∀ v, CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 v, .i32 27] =
+      some (.v256 (g v)))
+    (eval : p → ∀ v, CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 v, .i32 27] =
+      some (.v256 (f v)))
+    (holds : p) :
+    Pushes (.avx2 .permute4x64) [.scalar (.v256 v), pushed 27] (.v256 (f v)) := by
+  push_by [otherwise, eval, holds]
+
+#print axioms premise_selects_fact
+
+/-- A conjunct that states a fault does not discard the conjunct that states a result. -/
+theorem result_beside_fault (f : BitVec 256 → BitVec 256)
+    (eval : ∀ v, CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 v, .i32 300] = none ∧
+      CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 v, .i32 27] = some (.v256 (f v))) :
+    Pushes (.avx2 .permute4x64) [.scalar (.v256 v), pushed 27] (.v256 (f v)) := by
+  push_by [eval]
+
+#print axioms result_beside_fault
+
 /-! ## The library's evaluation -/
 
 /-- With no fact, the library evaluates the intrinsic. -/
@@ -283,6 +304,35 @@ theorem other_immediate (f : BitVec 256 → BitVec 256)
   push_by [_eval]
 
 #print axioms other_immediate
+
+/-- A fact with an open premise does not apply, so the library evaluates the intrinsic. -/
+theorem open_premise (valid : BitVec 256 → Prop) (f : BitVec 256 → BitVec 256)
+    (_eval : ∀ v, valid v → CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 v, .i32 27] =
+      some (.v256 (f v))) :
+    Pushes (.avx2 .permute4x64) [.scalar (.v256 v), pushed 27]
+      (.v256 (CIL.Vector.permute4x64 v (BitVec.ofNat 8 27))) := by
+  push_by [_eval]
+
+#print axioms open_premise
+
+/-- A fact whose result depends on a variable the operands do not fix does not apply. -/
+theorem undetermined_result (f : BitVec 256 → Nat → BitVec 256)
+    (_eval : ∀ v k, CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 v, .i32 27] =
+      some (.v256 (f v k))) :
+    Pushes (.avx2 .permute4x64) [.scalar (.v256 v), pushed 27]
+      (.v256 (CIL.Vector.permute4x64 v (BitVec.ofNat 8 27))) := by
+  push_by [_eval]
+
+#print axioms undetermined_result
+
+/-- `evalIntrinsic` does not decide an operand with unspecified bits, so a fact about it does not
+    apply there. -/
+theorem unspecified_operand (low : BitVec 64) (f : BitVec 64 → BitVec 64)
+    (_eval : ∀ low, CIL.evalIntrinsic (.vector .lower64) [.v128Low64 low] = some (.i64 (f low))) :
+    Pushes (.vector .lower64) [.scalar (.v128Low64 low)] (.i64 low) := by
+  push_by [_eval]
+
+#print axioms unspecified_operand
 
 end
 
