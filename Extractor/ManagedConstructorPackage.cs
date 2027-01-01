@@ -54,11 +54,12 @@ internal static class ManagedConstructorPackage
             { Raised: ExceptionType.BaseException } => MessageBases[1..],
             _ => throw new InvalidOperationException($"No constructor definitions for {Raised}.")
         };
-
-        static readonly string[] Roots = ["ExceptionCtor", "ObjectCtor", "SetHResult"];
-        static readonly string[] MessageBases = ["SystemExceptionCtor", "ExceptionMessageCtor", .. Roots];
-        static readonly string[] InnerBases = ["SystemInnerCtor", "ExceptionInnerCtor", .. Roots];
     }
+
+    // Outside Overload: a static field gives a type a static constructor, and extraction refuses its methods.
+    static readonly string[] Roots = ["ExceptionCtor", "ObjectCtor", "SetHResult"];
+    static readonly string[] MessageBases = ["SystemExceptionCtor", "ExceptionMessageCtor", .. Roots];
+    static readonly string[] InnerBases = ["SystemInnerCtor", "ExceptionInnerCtor", .. Roots];
 
     /// <summary>
     /// A caller's construction links, the program slots of the constructors they name, and the binding its evidence
