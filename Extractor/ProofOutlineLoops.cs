@@ -859,8 +859,10 @@ internal static partial class ProofOutline
             // A destructured array reaches the head only through its length.
             var candidates = spec.Parameters.Select(parameter => Indexed.Contains(parameter)
                 ? (Name: parameter.Name + "Length", Lean: "Nat") : (parameter.Name, parameter.Lean)).ToArray();
-            headerParameters[active] = candidates.Select(candidate => candidate.Name)
-                .Where(name => stack.Any(item => Mentions(HeaderName, item, name))).ToList();
+            // A probe also binds a parameter here when a library name alone spells it, so that the name is refused.
+            var naming = extraction.Naming;
+            headerParameters[active] = candidates.Select(candidate => candidate.Name).Where(name => stack.Any(item =>
+                Mentions(HeaderName, naming.Spelled(item), naming.Spelled(name)))).ToList();
             var binders = (spec.Symbolic ? new[] { "(memory : Memory)" } : [])
                 .Concat(Grouped(candidates.Where(candidate => headerParameters[active].Contains(candidate.Name))))
                 .Concat(Writes ? [$"(written : {Footprint})"] : [])
@@ -1426,7 +1428,7 @@ internal static partial class ProofOutline
                 return;
             }
             // The liveness hole names the loop head's memory, which a call or a store replaces.
-            if (!VariableName.IsMatch(term) || state.Called || state.Moved)
+            if (!VariableName.IsMatch(extraction.Naming.Spelled(term)) || state.Called || state.Moved)
             {
                 Hole(lean, indent, state,
                     $"the null test at {Location(state.Pc)} of an object the outline cannot name");

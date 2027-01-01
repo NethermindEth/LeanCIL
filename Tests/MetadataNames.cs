@@ -439,17 +439,22 @@ if (refused.Length == 0)
 
 // A parameter can have any name its outline uses for something else: a class, a hypothesis made from another
 // parameter, or a library theorem. No command of an outline may bind a parameter to a name it uses itself.
-var shared = new (string Owner, string Method)[]
+var shared = new (string Owner, string Method, string Local)[]
 {
-    ("Objects", "Replace"), ("NodeArrays", "At"), ("Counter", "Add"), ("Loops", "FillWords"), ("Gauge", "Twice")
+    ("Objects", "Replace", ""), ("NodeArrays", "At", ""), ("Counter", "Add", ""), ("Loops", "FillWords", ""),
+    ("Gauge", "Twice", ""),
+    // The cutpoint of a loop binds only the parameters it mentions.
+    ("Loops", "Fill", ""),
+    // No parameter takes the name of the local, from which the null test makes others.
+    ("ItemPool", "IsIdle", "node")
 };
 var captured = shared.AsParallel().AsOrdered().Select(item =>
 {
-    var (owner, method) = item;
+    var (owner, method, local) = item;
     var plain = Commands(Generate($"{owner}{method}Plain", module => Method(module, owner, method),
         elaborate: false).Outline);
     var names = plain.SelectMany(command => command.Names).Except(plain.SelectMany(command => command.Bound))
-        .Distinct().ToArray();
+        .Except([local]).ToArray();
     var crowded = Commands(Generate($"{owner}{method}Crowded", module =>
     {
         var entry = Method(module, owner, method);
@@ -609,7 +614,7 @@ partial class Program
     [GeneratedRegex(@"(?<![\w.])(?!(?<=\()\w+ :=)[A-Za-z_]\w*")]
     private static partial Regex UnqualifiedName { get; }
 
-    [GeneratedRegex(@"\((?:(?<name>\w+)\s+)+: ")]
+    [GeneratedRegex(@"\((?:(?<name>\w+)\s+)+:\s")]
     private static partial Regex BinderNames { get; }
 
     [GeneratedRegex(@"\n(?=\S)")]

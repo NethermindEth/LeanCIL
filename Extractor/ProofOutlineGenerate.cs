@@ -1036,6 +1036,8 @@ internal static partial class ProofOutline
         internal static bool IsGiven(string name) => name.Contains(Mark);
 
         /// <summary>`text` with each token replaced by its C# name.</summary>
+        /// <remarks>A test of how a name is spelled must use this, or a probe takes another path than the outline.
+        /// </remarks>
         internal string Spelled(string text) => given is null ? text : Token.Replace(text, token =>
             // Metadata can hold a name that looks like a token.
             int.TryParse(token.Groups["index"].ValueSpan, out var index) && index < given.Count
