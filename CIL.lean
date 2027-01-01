@@ -122,6 +122,7 @@ import CIL.Safety.RunCut
 import CIL.Safety.MissingFacts
 import CIL.Safety.ModelledCalls
 import CIL.Safety.NullAccess
+import CIL.Safety.NullAccessLemmas
 import CIL.Safety.NumericHomes
 import CIL.Safety.NumericLocalLoad
 import CIL.Safety.NumericLocalStore
