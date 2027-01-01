@@ -5023,9 +5023,8 @@ elab_rules : tactic
     let mut remaining : List MVarId := []
     let mut continuation? : Option MVarId := none
     for g in goals do
-      let tag ← g.getTag
-      if tag == `wellFormed || tag.getRoot == `wellFormed ||
-          tag == `precondition || tag.getRoot == `precondition then
+      -- An obligation taken for the continuation is overwritten by it and never shown.
+      if [`wellFormed, `issued, `precondition].contains (← g.getTag).getRoot then
         remaining := remaining ++ [g]
       else
         continuation? := some g
