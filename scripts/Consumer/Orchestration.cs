@@ -574,9 +574,16 @@ partial class Program
         string supportKey = "";
         string[] relativeImportDirectories = [];
         // Certified extraction-independent support shared by later workspaces.
-        var support = Path.Combine(Path.GetTempPath(), "leancil-consumer-restored-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(support);
+        var support = CreateScratch("leancil-consumer-restored-");
         var supportArtifacts = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+        // Only the first workspace can replace the shared directory, before parallel readers start.
+        void ShareSupport(string collected)
+        {
+            var previous = support;
+            support = collected;
+            DeleteScratch(previous);
+        }
 
         void VerifyGroup(int[] members, string session, bool first, bool share)
         {
@@ -707,8 +714,7 @@ partial class Program
             SortedDictionary<string, string> RestoreCertificateSupport(string key, bool? dependent,
                 IReadOnlyCollection<string>? requiredModules = null)
             {
-                var own = Path.Combine(Path.GetTempPath(), "leancil-consumer-dependent-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(own);
+                var own = CreateScratch("leancil-consumer-dependent-");
                 try
                 {
                     var dependentFiles = RestoreConsumerSupport(key, bound, own, dependent, requiredModules);
@@ -723,7 +729,7 @@ partial class Program
                     RequireDeepBindingStable();
                     return dependentFiles;
                 }
-                finally { Directory.Delete(own, true); }
+                finally { DeleteScratch(own); }
             }
             if (supportKey.Length > 0) RestoreCertificateSupport(supportKey, dependent: true);
             if (checkOnly)
@@ -1403,8 +1409,7 @@ partial class Program
                         }
                         if (share)
                         {
-                            Directory.Delete(support, true);
-                            Directory.Move(collected, support);
+                            ShareSupport(collected);
                             // Later workspaces restore their own extraction-dependent modules.
                             var record = ReadConsumerSupportRecord(Path.Combine(support, ConsumerSupportRecordName));
                             foreach (var file in record?.Values.Where(module => module.Sources.ContainsKey(ExtractedSourceKey))
@@ -1414,7 +1419,7 @@ partial class Program
                         }
                     }
                 }
-                finally { if (collected is not null && Directory.Exists(collected)) Directory.Delete(collected, true); }
+                finally { if (collected is not null && collected != support) DeleteScratch(collected); }
             }
             if (deep is null) PublishSupport();
             Dictionary<int, Report> reports = new();
@@ -1556,9 +1561,7 @@ partial class Program
             var dependent = DependentModules(graph, ["Extracted", "ExtractedSymbols",
                 .. extractions[members[0]].Sources.Keys, .. names]);
             var collected = CollectConsumerSupport(session, modules, graph, dependent, dependent, bound);
-            if (collected is null) return;
-            Directory.Delete(support, true);
-            Directory.Move(collected, support);
+            if (collected is not null) ShareSupport(collected);
         }
 
         void RunGroup(int[] members, bool first, bool share)
@@ -1587,8 +1590,8 @@ partial class Program
         }
         finally
         {
-            Directory.Delete(support, true);
-            if (Directory.Exists(export.Staging)) Directory.Delete(export.Staging, true);
+            try { DeleteScratch(support); }
+            finally { if (Directory.Exists(export.Staging)) Directory.Delete(export.Staging, true); }
         }
         return outcomes;
     }

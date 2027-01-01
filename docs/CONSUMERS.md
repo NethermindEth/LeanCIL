@@ -1045,6 +1045,9 @@ A later run restores support per module:
 - Each generation records every module's source, compiled-import and artifact hashes. A later
   run restores the largest import-closed set of modules whose sources are unchanged, so editing
   one helper or adding unrelated proof files keeps the rest.
+- Each restore uses files from one authenticated generation. If copying fails, the verifier
+  discards the incomplete copy before trying another generation. Failed collection also
+  removes the private staging directory when the filesystem permits it.
 - Modules that transitively depend on `Extracted` (but not on the extraction certificate audit
   or a proof module) are also bound to the generated `Extracted.lean` text. That text carries
   no assembly hash, so an assembly change outside the extracted program keeps it

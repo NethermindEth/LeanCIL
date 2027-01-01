@@ -175,6 +175,8 @@ try
     }
     if (Family() != originalFamily) throw new Exception("Unchanged framework cannot recover its support generation");
     Console.WriteLine("PASS authenticated generated support requires the exact compiled framework parts");
+    CheckCollectionFailure(producer, root);
+    CheckRestoreFallback(producer, root);
 }
 finally
 {
@@ -248,7 +250,7 @@ try
             ?? throw new Exception("Missing source-bound compiled generation");
         var family = Path.GetFileName(package);
         try { producer.PublishSuccess(family + "-generation", publication, family); }
-        finally { Directory.Delete(publication, true); }
+        finally { DeleteScratch(publication); }
     }
     if (Sha(Artifact(first, "Component")) == Sha(Artifact(second, "Component")))
         throw new Exception("Fixture must produce two different valid compiled generations");
@@ -261,9 +263,17 @@ try
         throw new Exception("Mixed authenticated generations did not reproduce the extraction rewrite");
     Console.WriteLine("PASS mixed authenticated generations reproduce a Lake extraction rewrite during proof build");
 
-    var complete = producer.RestoreConsumerSupport("Second", bound, destination,
+    var generation = Path.Combine(root, "Complete");
+    var complete = producer.RestoreConsumerSupport("Second", bound, generation,
         requiredModules: ["Component", "Extracted"]);
     if (complete.Count == 0) throw new Exception("A complete authenticated extraction closure was not restored");
+    // The verifier applies a complete generation to the package only after a successful restore.
+    foreach (var file in complete.Keys)
+    {
+        var target = Within(destination, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(Within(generation, file), target, true);
+    }
     var coherent = Sha(Artifact(destination, "Extracted"));
     File.AppendAllText(Path.Combine(destination, "Proof.lean"), "\n-- Recheck the changed proof.\n");
     var checkedProof = Run(["lake", "build", "+Proof:olean"], destination);
@@ -280,4 +290,77 @@ finally
     Environment.SetEnvironmentVariable("LEANCIL_CACHE_DIR", previousCache);
     Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", previousDisabled);
     Directory.Delete(root, true);
+}
+
+static void CheckCollectionFailure(Program producer, string root)
+{
+    var session = Directory.CreateDirectory(Path.Combine(root, "Session")).FullName;
+    var temp = Directory.CreateDirectory(Path.Combine(root, "Staging")).FullName;
+    var modules = new Dictionary<string, string>
+    {
+        ["First"] = Path.Combine(session, "First.olean"),
+        ["Last"] = Path.Combine(root, "Last.olean")
+    };
+    foreach (var file in modules.Values) File.WriteAllText(file, "compiled");
+    var graph = modules.Keys.ToDictionary(name => name, _ => Array.Empty<string>());
+    var sources = modules.Keys.ToDictionary(name => name + ".lean", _ => "current");
+    var variables = new[] { "TMP", "TEMP", "TMPDIR" }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+    try
+    {
+        foreach (var name in variables.Keys) Environment.SetEnvironmentVariable(name, temp);
+        if (!LocationComparer.Equals(ResolvedPath(Path.GetTempPath()), ResolvedPath(temp)))
+            throw new Exception("The fixture needs an isolated temporary directory.");
+        // The second module is outside the session. The first file is already in the private copy.
+        try
+        {
+            producer.CollectConsumerSupport(session, modules, graph, [], [], sources);
+            throw new Exception("Collected a module outside the session.");
+        }
+        catch (InvalidDataException error) when (error.Message.Contains("Consumer path escapes its package")) { }
+        if (Directory.EnumerateDirectories(temp, "leancil-consumer-support-*").Any() ||
+            modules.Values.Any(file => File.ReadAllText(file) != "compiled"))
+            throw new Exception("Failed collection left a private copy or changed a source file.");
+        Console.WriteLine("PASS failed support collection removes the incomplete copy");
+    }
+    finally
+    {
+        foreach (var (name, value) in variables) Environment.SetEnvironmentVariable(name, value);
+    }
+}
+
+static void CheckRestoreFallback(Program producer, string root)
+{
+    const string family = "fallback";
+    var sources = new Dictionary<string, string>();
+    void Publish(string suffix, params string[] names)
+    {
+        var path = Directory.CreateDirectory(Path.Combine(root, suffix)).FullName;
+        var record = new SortedDictionary<string, ConsumerSupportModule>(StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            var file = name + ".olean";
+            sources[name + ".lean"] = "current";
+            record[name] = new(new(StringComparer.Ordinal) { [name + ".lean"] = "current" }, [], [file]);
+            File.WriteAllText(Path.Combine(path, file), name);
+        }
+        File.WriteAllText(Path.Combine(path, ConsumerSupportRecordName),
+            System.Text.Json.JsonSerializer.Serialize(record));
+        producer.PublishSuccess(family + "-" + suffix, path, family);
+    }
+    Publish("larger", "A", "B");
+    Publish("smaller", "C");
+    var destination = Path.Combine(root, "Retry");
+    var blocked = Directory.CreateDirectory(Path.Combine(destination, "B.olean")).FullName;
+    var unrelated = Path.Combine(destination, "keep");
+    File.WriteAllText(unrelated, "unrelated");
+    var first = Path.Combine(destination, "A.olean");
+    var last = Path.Combine(destination, "C.olean");
+    var miss = producer.RestoreConsumerSupport(family, sources, destination, requiredModules: ["A", "B"]);
+    if (miss.Count != 0 || File.Exists(first) || File.Exists(last))
+        throw new Exception("A failed restore left files in its destination.");
+    var restored = producer.RestoreConsumerSupport(family, sources, destination);
+    if (restored.Count != 1 || restored.GetValueOrDefault("C.olean") != Sha(last) || File.Exists(first) ||
+        File.ReadAllText(last) != "C" || !Directory.Exists(blocked) || File.ReadAllText(unrelated) != "unrelated")
+        throw new Exception("A fallback combined generations or changed another file.");
+    Console.WriteLine("PASS a failed restore cannot contribute files to the next generation");
 }
