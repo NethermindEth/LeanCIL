@@ -1685,6 +1685,19 @@ def linkedOpcodes : List Lean.Name :=
   [``CIL.Instruction.call, ``CIL.Instruction.callvirt,
     ``CIL.Instruction.newobj, ``CIL.Instruction.calli]
 
+open Lean Meta in
+/-- The method a call's link fact names and the one the call's stated `result` enters, when both
+    are numerals and differ. No such step exists, because a call enters the method it links. -/
+private def calleeMismatch? (linked result : Expr) : MetaM (Option (Nat × Nat)) := do
+  let some #[_, _, action] := argumentsOf? result ``Except.ok 3 | return none
+  let some #[entered, _, _, _] := argumentsOf? action ``FrameAction.call 4 | return none
+  let some entered ← getNatValue? entered | return none
+  let some (_, _, stated) := (← inferType linked).consumeMData.eq? | return none
+  let some #[_, link] := argumentsOf? stated ``Option.some 2 | return none
+  let some #[callee] := argumentsOf? link ``CIL.Link.direct 1 | return none
+  let some callee ← getNatValue? callee | return none
+  return if callee == entered then none else some (callee, entered)
+
 open Lean Elab Tactic in
 /-- The targets of the open goals. -/
 private def openTargets : TacticM (Array Expr) := do
@@ -2648,6 +2661,8 @@ elab_rules : tactic
     if let (true, some proof) := (operation == ``CIL.Instruction.call &&
         instructionFacts.isEmpty, linkProof) then
       unless ← statesNone proof do
+        if let some (callee, entered) ← calleeMismatch? proof rhs then
+          throwError "The call enters method {callee} by its link, not method {entered}"
         -- Prefer the compositional direct-call rule when an argument carries a conditional or
         -- width extension (such as `clt.un` + `conv.i8`), so the kernel never unfolds `callStep`
         -- or `List.mapM` over complex argument expressions.
