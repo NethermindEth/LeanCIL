@@ -5,6 +5,10 @@ namespace Nethermind.LeanCIL;
 /// <summary>The stack effects the extractor's evaluation-stack walkers share.</summary>
 internal static class StackEffects
 {
+    /// <summary>Catch and filter handlers receive the thrown exception. Finally and fault start empty.</summary>
+    internal static bool ReceivesException(ExceptionHandler handler) =>
+        handler.HandlerType is ExceptionHandlerType.Catch or ExceptionHandlerType.Filter;
+
     /// <summary>The number of values an opcode with a fixed pop behaviour removes; null for a variable one.</summary>
     internal static int? FixedPops(OpCode opcode) => opcode.StackBehaviourPop switch
     {

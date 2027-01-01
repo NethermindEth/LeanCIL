@@ -780,12 +780,14 @@ Conditional compilation determines which expressions the analyzer sees.
 | Warning | Source location | Suggested action |
 | --- | --- | --- |
 | `LCIL0001` | Boxing conversion | Keep the value in its concrete type. |
-| `LCIL0002` | Arrow of a lambda with a captured variable | Pass state explicitly or use a static lambda. |
+| `LCIL0002` | `=>` in a capturing lambda or `delegate` in a capturing anonymous method | Pass state explicitly. |
 | `LCIL0003` | `when` in a catch filter | Keep the filter outside the method being verified. |
 
 These warnings predict possible extraction problems. The compiler may optimize away a
-conversion. The capture check covers lambda expressions, excluding anonymous `delegate`
-expressions. Roslyn's lambda data flow can miss indirect captures through local functions.
+conversion. The analyzer checks lambdas and anonymous methods for captured variables.
+If an inner function captures a parameter of its enclosing function, only the inner
+function gets a warning for that capture. The capture check skips local functions and
+can miss indirect captures through them.
 A clean build gives no assurance about the emitted CIL or a proof. Run
 [`leancil extract`](CLI.md#extract) on the built assembly to check the actual instructions,
 then verify the proof for that extraction.
@@ -793,7 +795,7 @@ then verify the proof for that extraction.
 ### Matching warnings to compiled methods
 
 Each warning carries the selected method's XML ID in `Diagnostic.Properties["documentationId"]`,
-including warnings inside nested lambdas. The SDK's default `ErrorLog` format records this
+including warnings inside nested functions. The SDK's default `ErrorLog` format records this
 value under `properties.customProperties.documentationId` on each result.
 
 1. Capture the diagnostics and DLL from the same fresh build. Keep each configuration and

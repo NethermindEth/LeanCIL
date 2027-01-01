@@ -40,8 +40,7 @@ internal static class MemoryFlow
         Enter(method.Body.Instructions[0], []);
         foreach (var handler in method.Body.ExceptionHandlers)
         {
-            Enter(handler.HandlerStart, handler.HandlerType is ExceptionHandlerType.Catch or
-                ExceptionHandlerType.Filter ? [null] : []);
+            Enter(handler.HandlerStart, StackEffects.ReceivesException(handler) ? [null] : []);
             if (handler.FilterStart is { } filter) Enter(filter, [null]);
         }
         while (pending.TryPop(out var site))

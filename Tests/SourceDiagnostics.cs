@@ -46,10 +46,31 @@ const string source = """
         public static Func<int> Capture(int seed) => () => seed;
         public Func<int> Read() => () => Current;
         public static Func<int, Func<int>> Nested() => offset => () => offset;
+        public static int Anonymous(int seed)
+        {
+            Func<int> read = delegate { return seed; };
+            return read();
+        }
+        public static Func<long> Anonymous(long seed) => delegate { return seed; };
+        public static Func<int, Func<int>> NestedDelegate() =>
+            delegate(int offset) { return delegate { return offset; }; };
+        public static int Recover(int divisor)
+        {
+            int result = 0;
+            try { result = 10 / divisor; }
+            catch (DivideByZeroException) { result = -1; }
+            finally { result++; }
+            return result;
+        }
         public static int Filter(int divisor)
         {
             try { return 10 / divisor; }
             catch (Exception) when (divisor == 0) { return -1; }
+        }
+        public static int FilterCall(int divisor)
+        {
+            try { return 10 / divisor; }
+            catch (System.Exception) when (Environment.TickCount == divisor) { return -1; }
         }
         public static object Config(int input)
         {
@@ -57,6 +78,15 @@ const string source = """
             return input + 1;
     #else
             return "release";
+    #endif
+        }
+        public Func<int> ConfigDelegate(int input)
+        {
+    #if DEBUG
+            Func<int> capture = delegate() { return Current + input; };
+            return capture;
+    #else
+            return static delegate() { return 0; };
     #endif
         }
         public static Func<int, int> Ordinary()
@@ -79,8 +109,13 @@ const string targets = """
     M:Fixture.Input.Capture(System.Int32)
     M:Fixture.Input.Read
     M:Fixture.Input.Nested
+    M:Fixture.Input.Anonymous(System.Int32)
+    M:Fixture.Input.NestedDelegate
+    M:Fixture.Input.Recover(System.Int32)
     M:Fixture.Input.Filter(System.Int32)
+    M:Fixture.Input.FilterCall(System.Int32)
     M:Fixture.Input.Config(System.Int32)
+    M:Fixture.Input.ConfigDelegate(System.Int32)
     M:Fixture.Input.Ordinary
     """;
 
@@ -232,7 +267,9 @@ static void CheckAdmission(OptimizationLevel level, string directory, byte[] com
     [
         ("Fixture.Input::Box(int)", "scalar"), (add, "scalar"), (add, "arm64-advsimd"),
         ("Fixture.Input::Config(int)", "scalar"), ("Fixture.Input::CollisionB(int)", "scalar"),
-        ("Fixture.Input::Variable(int)", "scalar"), ("Fixture.Input::Missing(int)", "scalar")
+        ("Fixture.Input::Variable(int)", "scalar"), ("Fixture.Input::Anonymous(int)", "scalar"),
+        ("Fixture.Input::Recover(int)", "scalar"), ("Fixture.Input::Filter(int)", "scalar"),
+        ("Fixture.Input::FilterCall(int)", "scalar"), ("Fixture.Input::Missing(int)", "scalar")
     ];
     var located = Run(methods);
     var pdb = Path.Combine(directory, "out", "Fixture.pdb");
@@ -284,6 +321,19 @@ static void CheckAdmission(OptimizationLevel level, string directory, byte[] com
     Check(2, "Box", [typeof(int), typeof(int)], "admitted", warned: false);
     Check(3, "Config", [typeof(int)], "blocked", warned: false);
     Check(4, "CollisionB", [typeof(int)], "blocked", warned: true);
+    Check(6, "Anonymous", [typeof(int)], "blocked", warned: true);
+    Check(7, "Recover", [typeof(int)], "admitted", warned: false);
+    Check(8, "Filter", [typeof(int)], "blocked", warned: true);
+    Check(9, "FilterCall", [typeof(int)], "blocked", warned: true);
+    var constructs = report.GetProperty("blockers").EnumerateArray().ToDictionary(
+        blocker => blocker.GetProperty("id").GetString()!, blocker => blocker.GetProperty("construct").GetString()!);
+    IEnumerable<string> Blockers(int index) => entries[index].GetProperty("blockers").EnumerateArray()
+        .Select(id => constructs[id.GetString()!]).Order(StringComparer.Ordinal);
+    string[] filter = ["Unsupported exception clause: filter", "Unsupported instruction: endfilter",
+        "Unsupported type test: isinst System.Exception"];
+    if (!Blockers(8).SequenceEqual(filter) || !Blockers(9).SequenceEqual(
+        ["Rejected external call: System.Int32 System.Environment::get_TickCount()", .. filter]))
+        throw new InvalidOperationException($"Unexpected filter blockers: {entries[8]}, {entries[9]}");
     if (entries[1].GetProperty("profileSha256").GetString() == entries[2].GetProperty("profileSha256").GetString())
         throw new InvalidOperationException("Different profiles must have distinct identities for the same MethodDef.");
 
@@ -369,15 +419,23 @@ foreach (var level in new[] { OptimizationLevel.Debug, OptimizationLevel.Release
         At("LCIL0002", "Capture(int seed) => () ", "=>", "Capture(System.Int32)"),
         At("LCIL0002", "Read() => () ", "=>", "Read"),
         At("LCIL0002", "offset => () ", "=>", "Nested"),
-        At("LCIL0003", "catch (Exception) ", "when", "Filter(System.Int32)")
+        At("LCIL0002", "Func<int> read = ", "delegate", "Anonymous(System.Int32)"),
+        At("LCIL0002", "delegate(int offset) { return ", "delegate", "NestedDelegate"),
+        At("LCIL0003", "catch (Exception) ", "when", "Filter(System.Int32)"),
+        At("LCIL0003", "catch (System.Exception) ", "when", "FilterCall(System.Int32)")
     ];
     if (level == OptimizationLevel.Debug)
+    {
         expected.Add(At("LCIL0001", "return ", "input + 1", "Config(System.Int32)"));
+        expected.Add(At("LCIL0002", "capture = ", "delegate", "ConfigDelegate(System.Int32)"));
+    }
     await Expect(selected, [.. expected]);
     await Expect(Analyze(compilation, null));
     await Expect(Analyze(compilation, "M:Fixture.Input.box(System.Int32)"));
     await Expect(Analyze(compilation, "M:Fixture.Input.Box(System.Int64)"),
         At("LCIL0001", "=> ", "other", "Box(System.Int64)"));
+    await Expect(Analyze(compilation, "M:Fixture.Input.Anonymous(System.Int64)"),
+        At("LCIL0002", "Anonymous(long seed) => ", "delegate", "Anonymous(System.Int64)"));
     if (!assemblies.Add(CheckBuild(level, expected, extractor)))
         throw new InvalidOperationException("Debug and Release builds reused the same assembly.");
     Console.WriteLine(extractor is null ? $"PASS {level} source diagnostics and unchanged assembly bytes" :
