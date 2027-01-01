@@ -923,9 +923,10 @@ break or other invisible character in a name is written as its code, such as `\u
 
 A parameter or local whose name is a keyword, no plain Lean identifier or a name the outline uses
 for something else is bound under another name. The header gives the name of each such parameter of
-the method. Facts about a field whose name is no plain identifier are named by the field's offset,
-such as `accountField8_`. The extraction adds a number to the name of a field that the descriptors
-of its class already use, so a field named `rfl` gets the descriptor `Account.rfl1`.
+the method. Facts about a field are named by the field's offset, such as `accountField8_`, when its
+name is no plain identifier or gives a fact the name of another, as the fields `limit` and `Limit`
+of one class do. The extraction adds a number to the name of a field that the descriptors of its
+class already use, so a field named `rfl` gets the descriptor `Account.rfl1`.
 
 `new-proof` writes this outline for the countdown:
 

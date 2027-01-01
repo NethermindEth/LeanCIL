@@ -12,7 +12,8 @@ internal static partial class ProofOutline
     /// <summary>A field an extraction names by the Lean term `Lean`: a word of `Width` bytes, an object reference,
     /// or the origin of a whole array of `Element`, a Lean `ArrayElement` term.</summary>
     /// <remarks>`Stem` names the field inside longer names, such as its facts, so it is always a plain identifier:
-    /// the field's name, or `Field` and its offset, which starts no other field's name.</remarks>
+    /// the field's name, or `Field` and its offset, which starts no other field's name, when the field's name is not
+    /// plain or a longer name would be one the outline already uses.</remarks>
     sealed record ViewField(string Lean, string Stem, ClassViews.FieldKind Kind, int? Width, Arrays.Element? Element,
         int Offset, bool Stored, int[] Loaders, int[] Storers);
 
@@ -29,10 +30,14 @@ internal static partial class ProofOutline
             string[] plain = [.. extraction.Views.SelectMany(view => view.Fields).Select(field => field.Name)
                 .Where(IdentityText.IsPlain).Select(Capitalized)];
             foreach (var view in extraction.Views)
-                classes[view.Type] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
-                    IdentityText.IsPlain(field.Name) ? field.Name : OffsetStem(field.Offset, plain), field.Kind,
-                    field.Width, field.Element, field.Offset, field.Storers.Length > 0, field.Loaders,
-                    field.Storers))];
+                classes[view.Type] = [.. view.Fields.Select(field =>
+                {
+                    var lean = $"{view.Path}.{field.Lean}";
+                    var stem = IdentityText.IsPlain(field.Name) && extraction.Naming.Allows(lean)
+                        ? extraction.Naming.Give(field.Name, lean) : OffsetStem(field.Offset, plain);
+                    return new ViewField(lean, stem, field.Kind, field.Width, field.Element, field.Offset,
+                        field.Storers.Length > 0, field.Loaders, field.Storers);
+                })];
         }
 
         // Fact names continue a stem with digits or words. An object's fields differ in offset, also from its bases',

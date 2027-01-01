@@ -375,6 +375,12 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
     ("ClassName", module => RenameParameter(module, "Objects", "Replace", 0, "Account")),
     ("LengthName", module => RenameParameter(module, "NodeArrays", "At", 1, "nodesLength")),
     ("TheoremName", module => RenameParameter(module, "Counter", "Add", 0, "add")),
+    ("InitialCase", module =>
+    {
+        // The facts of both fields add the name with a capital first letter to the name of their object.
+        RenameFields(module, ("Account::Limit", "balance"));
+        return Method(module, "Account", "get_Headroom");
+    }),
     ("PrimedMemory", module =>
     {
         // The outline replaces the memory `initial`, which this name ends in.
