@@ -259,27 +259,51 @@ private def formattedPrimitive : TypeExpr → Bool
     | _ => false
   | _ => false
 
+/-- The name a carried CoreLib signature gives a primitive or `System.String`. -/
+private def coreLibraryType : TypeExpr → TypeExpr
+  | .primitive type => .atom coreLibraryScope type.display .valueType
+  | .object scope name => .object (if scope == runtimeScope then coreLibraryScope else scope) name
+  | type => type
+
+/-- A handler call whose MemberRef links to the carried MethodDef `definition`. Its declared
+    signature keeps the caller's names, as does the closed signature of a generic method. -/
+def CallSite.bindHandler (site : CallSite) (definition : Nat) : CallSite :=
+  let named := if site.method.genericArity == 0 then coreLibraryType else id
+  { site with
+    method := { site.method with
+      owner := coreInterpolationHandler, returnType := named site.returnType,
+      parameters := site.parameterTypes.map named }
+    target := .managed definition }
+
+/-- The handler's name and the names in a nongeneric method's closed signature. They come from
+    System.Runtime for an external member and from CoreLib for a member linked to its definition. -/
+private def handlerNames : MethodId → TypeExpr × (TypeExpr → TypeExpr)
+  | .external _ => (interpolationHandler, id)
+  | .managed _ => (coreInterpolationHandler, coreLibraryType)
+
 /-- A direct call to a nongeneric handler method with the required signature. -/
 private def handlerCall (name : MetadataName) (parameters : List TypeExpr) (result : TypeExpr)
     (instruction : RawInstruction) : Bool :=
   match instruction.opcode, instruction.operand with
   | 40, .call site =>
-    site.declaringType == interpolationHandler && site.method.name == name && site.hasThis &&
+    let (handler, named) := handlerNames site.target
+    site.declaringType == handler && site.method.name == name && site.hasThis &&
       site.method.genericArity == 0 && site.method.methodArguments.isEmpty &&
       site.typeArguments.isEmpty && site.ownerArgumentCount == 0 &&
-      !site.staticVirtualInterfaceSlot && (site.target matches .external _) &&
-      site.parameterTypes == parameters && site.parameterCount == parameters.length &&
-      site.returnType == result && site.returnsValue == (result != .void) &&
-      site.declared == site.method.signature 0x20
+      !site.staticVirtualInterfaceSlot &&
+      site.parameterTypes == parameters.map named && site.parameterCount == parameters.length &&
+      site.returnType == named result && site.returnsValue == (result != .void) &&
+      site.declared == ({ convention := 0x20, returnType := result, parameters } : OpenSignature)
   | _, _ => false
 
 /-- A direct call of the handler's `AppendFormatted<T>(T)` for a supported primitive. -/
 private def formattedCall (instruction : RawInstruction) : Bool :=
   match instruction.opcode, instruction.operand with
   | 40, .call site =>
-    site.declaringType == interpolationHandler && site.method.name == name!"AppendFormatted" &&
+    site.declaringType == (handlerNames site.target).1 &&
+      site.method.name == name!"AppendFormatted" &&
       site.hasThis && site.method.genericArity == 1 && site.ownerArgumentCount == 0 &&
-      !site.staticVirtualInterfaceSlot && (site.target matches .external _) &&
+      !site.staticVirtualInterfaceSlot &&
       (match site.method.methodArguments, site.typeArguments, site.parameterTypes with
         | [argument], [type], [parameter] =>
           formattedPrimitive argument && type == argument && parameter == argument

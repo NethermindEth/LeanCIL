@@ -461,7 +461,7 @@ def closedArgumentsWith (layouts : List RawLayout) (closed : RawMethod)
   let parameters ← closed.parameters.mapM fun type =>
     nativeDispatchStorage context type <|> typeStorage layouts type
   let locals ← closed.locals.zipIdx.mapM fun (type, index) =>
-    if type == interpolationHandler then some .object else
+    if isInterpolationHandler type then some .object else
     nativeDispatchStorage context type (some index) pointer <|> typeStorage layouts type
   let code ← closed.code.mapM argumentOperation
   let receiver := if closed.objectReceiver then StorageType.object else .reference
@@ -535,6 +535,16 @@ private def managedCallTarget (opcode : Nat) (link : Option Link) :
     | some (.direct target) => if opcode = 111 then some (target, method.argumentCount) else none
     | _ => none
   | _ => none
+
+/-- What a complete interpolation fold emits at an unlinked `call` of the handler's carried
+    definition: a fresh string for `ToStringAndClear` and a no-op for every other member. -/
+private def foldedHandlerCall (opcode : Nat) (site : CallSite) (link : Option Link)
+    (emitted : Instruction) : Bool :=
+  opcode == 40 && link.isNone && site.declaringType == coreInterpolationHandler &&
+    match emitted with
+    | .nop => site.method.name != name!"ToStringAndClear"
+    | .newString => site.method.name == name!"ToStringAndClear"
+    | _ => false
 
 /-- A `call` names the method its raw operand names, unless a `constrained.` prefix lowered the
     operand to the resolved implementation; the constrained-call check ties that operand. -/
@@ -958,7 +968,7 @@ def validateManagedCallWith (methodCount : Nat)
   match raw.operand with
   | .call site => match site.target with
     | .managed token => match managedCallTarget raw.opcode link emitted with
-      | none => false
+      | none => foldedHandlerCall raw.opcode site link emitted
       | some (target, count) => match methods target with
         | none => localSlotCallWith methodCount imports site token target count emitted &&
             callOperandMatches site emitted
@@ -1214,7 +1224,7 @@ theorem ManagedCallsValid.direct_callee {methods : List SpecializedMethod}
     | some callee =>
       simp only [selected, Bool.and_eq_true] at checked
       exact ⟨checked.2, callee, rfl, checked.1.1.1⟩
-  · simp [opcode] at checked
+  · simp [opcode, foldedHandlerCall] at checked
 
 #print axioms ManagedCallsValid.direct_callee
 
@@ -1256,7 +1266,7 @@ theorem ManagedCallsValid.slot_call {methods : List SpecializedMethod}
         refine ⟨entry, rfl, ?_⟩
         simp only [localSlotCallWith, slot, Bool.and_eq_true] at slotted
         simpa using slotted.2.1.1.1.1.1
-  · simp [opcode] at checked
+  · simp [opcode, foldedHandlerCall] at checked
 
 #print axioms ManagedCallsValid.slot_call
 
@@ -1350,7 +1360,7 @@ theorem validated_import_call {methods : List SpecializedMethod} {imports : List
           · simpa using bound.1.2
           · simpa using bound.2
           · simpa using bound.1.1.1.1.1
-      · simp [call] at valid
+      · simp [call, foldedHandlerCall] at valid
     | external identity =>
       simp only [validateManagedCall, validateManagedCallWith, validateImportCallWith,
         Bool.not_true, Bool.false_eq_true,
