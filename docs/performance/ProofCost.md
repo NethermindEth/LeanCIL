@@ -58,10 +58,14 @@ happens once at entry and, in the snapshot walk, once after each store. The chec
 call walks exceed their limits if they prepare their facts at every step. The snapshot walk passes
 an empty fact list, so its limit does not detect repeated preparation.
 
+`Tests.ContractCalls.wrong_callee` and `wrong_argument` give `cil_contract_step` evidence that does
+not match the call, under limits of 300 and 550. They need up to 240 and 440, and one more attempt
+to step the call exceeds either limit.
+
 Build the walks, which fails if one exceeds its limit:
 
 ```sh
-lake build Tests.StoreFacts Tests.MethodContract Tests.LocalSnapshotSteps
+lake build Tests.StoreFacts Tests.MethodContract Tests.LocalSnapshotSteps Tests.ContractCalls
 ```
 
 To find the need again, lower the `maxHeartbeats` line above the walk until its module fails to

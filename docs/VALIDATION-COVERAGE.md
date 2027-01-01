@@ -868,7 +868,8 @@ The outline suites check `new-proof` outlines:
     integer type declares, each stepped whole, and splits on unsigned and signed word tests;
   - straight-line methods over class instances, string fields and arrays of class references,
     including element facts carried across element and field stores and across helper calls that
-    store nothing, and an array the method allocates;
+    store nothing, and an array the method allocates; a method that reads through an object a field
+    holds, or returns it after clearing the field, lists no fact that the held object forms;
   - methods over value arrays of words, structs and vectors that class fields hold, including a
     struct element named across lines that equals the element its span constructor resolves;
   - struct instance methods storing fields.
@@ -903,8 +904,15 @@ they spell an escape, or not at all, must keep distinct descriptors. The same mu
 - fields, parameters and locals named by keywords, also in an object, word or span callee;
 - a new array of a class whose name has 150 characters;
 - a field named like the offset-based name of another field's facts;
+- fields named `rfl`, `_root_`, `true`, `false` or like a generated method, and two fields that differ in
+  the case of their first letter;
+- parameters named like a class, the length of another parameter's array or a library theorem;
+- a getter's result stored in a field, also after a store to another object;
 - a field whose name holds words, spaces, commas and comment marks the generator acts on elsewhere.
   The outline must equal that of the unrenamed method except for the field's name.
+
+Seven methods get a parameter for every name their outline uses. No command of the new outline may
+bind a parameter to a name it uses for something else.
 
 A parameter name that puts `import Examples.Support` at the start of a comment line must not count
 as an import. The identifiers in Lean's token table, with the library modules the generated files

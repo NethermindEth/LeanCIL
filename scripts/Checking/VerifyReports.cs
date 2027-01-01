@@ -19,7 +19,7 @@ internal static partial class VerifyReports
 
     /// <summary>`CIL.Safety.obligationTags`, the first component of every tag a LeanCIL tactic gives a goal.</summary>
     internal static readonly string[] ObligationTags =
-        ["invariant", "measure", "precondition", "wellFormed", "staticWorld", "raises", "postcondition"];
+        ["invariant", "measure", "precondition", "wellFormed", "issued", "staticWorld", "raises", "postcondition"];
 
     static readonly JsonSerializerOptions Json = new()
     {

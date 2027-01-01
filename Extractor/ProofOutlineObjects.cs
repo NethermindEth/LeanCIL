@@ -12,7 +12,8 @@ internal static partial class ProofOutline
     /// <summary>A field an extraction names by the Lean term `Lean`: a word of `Width` bytes, an object reference,
     /// or the origin of a whole array of `Element`, a Lean `ArrayElement` term.</summary>
     /// <remarks>`Stem` names the field inside longer names, such as its facts, so it is always a plain identifier:
-    /// the field's name, or `Field` and its offset, which starts no other field's name.</remarks>
+    /// the field's name, or `Field` and its offset, which starts no other field's name, when the field's name is not
+    /// plain or a longer name would be one the outline already uses.</remarks>
     sealed record ViewField(string Lean, string Stem, ClassViews.FieldKind Kind, int? Width, Arrays.Element? Element,
         int Offset, bool Stored, int[] Loaders, int[] Storers);
 
@@ -29,10 +30,14 @@ internal static partial class ProofOutline
             string[] plain = [.. extraction.Views.SelectMany(view => view.Fields).Select(field => field.Name)
                 .Where(IdentityText.IsPlain).Select(Capitalized)];
             foreach (var view in extraction.Views)
-                classes[view.Type] = [.. view.Fields.Select(field => new ViewField($"{view.Path}.{field.Lean}",
-                    IdentityText.IsPlain(field.Name) ? field.Name : OffsetStem(field.Offset, plain), field.Kind,
-                    field.Width, field.Element, field.Offset, field.Storers.Length > 0, field.Loaders,
-                    field.Storers))];
+                classes[view.Type] = [.. view.Fields.Select(field =>
+                {
+                    var lean = $"{view.Path}.{field.Lean}";
+                    var stem = IdentityText.IsPlain(field.Name) && extraction.Naming.Allows(lean)
+                        ? extraction.Naming.Give(field.Name, lean) : OffsetStem(field.Offset, plain);
+                    return new ViewField(lean, stem, field.Kind, field.Width, field.Element, field.Offset,
+                        field.Storers.Length > 0, field.Loaders, field.Storers);
+                })];
         }
 
         // Fact names continue a stem with digits or words. An object's fields differ in offset, also from its bases',
@@ -163,6 +168,7 @@ internal static partial class ProofOutline
         bool IContractCall.OnlyWords => Passed.Length == 0;
         internal string? Input { get; init; }
         internal string? Where { get; init; }
+        public Reached[] Waiting { get; init; } = [];
     }
 
     /// <summary>The object `Target` that `Holder`'s reference `Field` holds at a call and the fact `Held` that
@@ -180,6 +186,7 @@ internal static partial class ProofOutline
     sealed record StubCall(Stub Stub, string Input, int Stores, int Number, string Where, int Executed)
         : IContractCall
     {
+        public Reached[] Waiting { get; init; } = [];
         string IContractCall.Contract => Stub.Name;
         string IContractCall.Result => WordType(Stub.Result);
         bool IContractCall.OnlyWords => true;
@@ -196,6 +203,8 @@ internal static partial class ProofOutline
         int Number { get; }
         /// <summary>How many instructions of the path have run once the call returns.</summary>
         int Executed { get; }
+        /// <summary>The objects on the stack below the call's arguments.</summary>
+        Reached[] Waiting { get; }
     }
 
     /// <summary>The end of a callee's path that throws at `Where`; its contract's `pre` must exclude the path.
@@ -397,6 +406,7 @@ internal static partial class ProofOutline
                     Stopped = StopAt(spec.Method, pc, reason, showInstruction);
                     return false;
                 }
+                Reached[] Waiting() => [.. stack.OfType<Instance>().Select(instance => instance.Object).Distinct()];
                 // Walks each side of a test from where it continues, with what the path holds so far.
                 bool Branch(string condition, bool takenWhenTrue, int target)
                 {
@@ -739,7 +749,8 @@ internal static partial class ProofOutline
                             terms[position] = term;
                         }
                         var input = terms.Length == 1 ? Operand(terms[0]) : $"({string.Join(", ", terms)})";
-                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc), executed));
+                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc), executed)
+                            { Waiting = Waiting() });
                         stack.Add(new Word($"output{calls}", stub.Result));
                         continue;
                     }
@@ -757,6 +768,7 @@ internal static partial class ProofOutline
                     if (arguments.Any(argument => argument is Word { Term: null }) && !linear)
                         return Stop($"a call to `{callee.Spec.Method.Name}` with a value the outline does not name");
                     if (Call(callee, arguments) is { } reason) return Stop(reason);
+                    Steps[^1] = (CallStep)Steps[^1] with { Waiting = Waiting() };
                     var width = callee.Spec.Result is { Width: 8 } ? 8 : 4;
                     if (callee.Open)
                     {
@@ -1244,7 +1256,7 @@ internal static partial class ProofOutline
         var method = extraction.Methods[index];
         try
         {
-            var names = new Names();
+            var names = new Names(extraction.Naming);
             var receiver = method.HasThis ? new[] { Receiver(method, names, views) } : [];
             var parameters = receiver.Concat(method.Parameters.Select(parameter =>
                 Describe(method, parameter, names, views, extraction.Architecture))).ToArray();
@@ -1312,7 +1324,7 @@ internal static partial class ProofOutline
     {
         if (!spec.Parameters.Any(parameter => parameter.Shape == ParameterShape.Object)) return;
         var views = new FieldViews(extraction);
-        var names = new Names();
+        var names = new Names(extraction.Naming);
         var summaries = new Dictionary<int, Callee?>();
         Callee? Summary(int index) => summaries.TryGetValue(index, out var known) ? known
             : summaries[index] = Summarize(extraction, index, names.Claim("callee" + index, "callee" + index), views);
@@ -1474,7 +1486,9 @@ internal static partial class ProofOutline
             or ElementAccess { Kind: not ElementKind.Store });
         if (!walk.NumericHomes && readsOnly)
         {
-            foreach (var live in walk.Objects.Select(reached => reached.Name + "Live"))
+            // Entry checks that the arguments form, never an object that a field holds.
+            foreach (var live in walk.Objects.Where(reached => reached.Holder is null)
+                .Select(reached => reached.Name + "Live"))
             {
                 lean.Line($"  have {live}Caller := {live}.formed");
                 entryEqualities.Add(live + "Caller");
@@ -1492,8 +1506,11 @@ internal static partial class ProofOutline
             foreach (var reached in walk.Objects)
             {
                 var live = reached.Name + "Live";
-                lean.Line($"  have {live}Caller := {live}.formed");
-                entryEqualities.Add(live + "Caller");
+                if (reached.Holder is null)
+                {
+                    lean.Line($"  have {live}Caller := {live}.formed");
+                    entryEqualities.Add(live + "Caller");
+                }
                 lean.Wrapped($"  have {live} :=", [$"{live}.after_confined", framed], "");
                 foreach (var field in reached.Fields)
                 {
@@ -2226,6 +2243,8 @@ internal static partial class ProofOutline
         {
             var (memory, output, result) =
                 ($"stored{call.Stores + 1}", $"output{call.Number}", $"call{call.Number}");
+            // The steps may push these in the memory the call starts in, which they read from the context to form.
+            foreach (var waiting in call.Waiting) _ = Live(waiting, call.Stores);
             if (counted)
             {
                 WriteFacts($"{indent}cil_contract_steps {call.Executed - composed}", facts, "");
@@ -2350,8 +2369,14 @@ internal static partial class ProofOutline
                 // The store checks the stored reference is formed in the memory it writes.
                 if (target is null && formed != "rfl") Add(formed!);
             }
-            else lean.Wrapped($"{indent}obtain ⟨stored{stores}, written{stores}, framed{stores}, held{stores}⟩ :=",
-                [$"{fact}.store {access.Value}"], "");
+            else
+            {
+                lean.Wrapped($"{indent}obtain ⟨stored{stores}, written{stores}, framed{stores}, held{stores}⟩ :=",
+                    [$"{fact}.store {access.Value}"], "");
+                // The stack can hold a field read after a call, which these equate with the value `written` names.
+                foreach (var (equality, read) in fieldEqualities)
+                    if (access.Value!.Contains(read.Lean + ".of ", StringComparison.Ordinal)) Add(equality);
+            }
             // The object's fact is carried to this memory, where the steps read that it forms.
             _ = Live(access.Object, access.Stores);
             Add($"written{stores}");

@@ -1536,8 +1536,9 @@ def cilContractChild (methodFound instructionFound : Term) (facts : Array Term) 
   let mut candidates := facts
   let current := ((← getMainTarget).find? (·.isAppOfArity ``CIL.Safety.run 8)).bind
     (·.getAppArgs[7]?)
+  let supplied ← suppliedHypotheses facts
   for declaration in ← getLCtx do
-    unless declaration.isImplementationDetail do
+    unless declaration.isImplementationDetail || supplied.contains declaration.fvarId do
       if cilInvocationEvidence declaration.type then
         let type ← instantiateMVars declaration.type
         let starts ← match current, cilInvocationMemory? type with

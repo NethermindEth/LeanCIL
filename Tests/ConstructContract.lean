@@ -513,6 +513,30 @@ theorem wellFormed_stays_open_when_absent (lowHolds : Defaults.lowContract.Holds
   cil_contract_steps [size, high, zero]
   rfl
 
+/-- When the context does not bound the frame's activation, `cil_contract_construct` leaves the
+    bound under the plain tag `issued`, which the library lists among its obligations. -/
+theorem issued_stays_open_when_absent (lowHolds : Defaults.lowContract.Holds Defaults.program 1)
+    (x : CIL.W64) (m : Memory) (formed : m.WellFormed) (activation : Nat)
+    (late : True → activation ≤ m.nextIdentity) :
+    WP (Execution (fun fuel => run Defaults.program fuel 0 1 [.scalar (.i64 x)]
+      ⟨activation, [], [], 0, []⟩ [.scalar (.i64 x)] m))
+      (fun result => result.2 = [.scalar (.i64 0)]) := by
+  cil_contract_construct lowHolds Defaults.low_constructs (fun this => ⟨this, x⟩) []
+  run_tac do
+    let tag ← (← Lean.Elab.Tactic.getMainGoal).getTag
+    unless tag == `issued && obligationOf? tag == some `issued do
+      throwError "The activation bound has the tag {tag}"
+  case issued => exact late trivial
+  intro t _ _ _ _ _ _
+  have size : (Defaults.lowBytes ⟨t, x⟩).length = 16 := by simp [Defaults.lowBytes, numberBytes]
+  have high : ((Defaults.lowBytes ⟨t, x⟩).drop 8).take 8 = List.replicate 8 0 := by
+    simp [Defaults.lowBytes, numberBytes, List.take_of_length_le]
+  have zero : BitVec.ofNat 64 (byteNumber (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
+  cil_contract_steps [size, high, zero]
+  rfl
+
+#print axioms issued_stays_open_when_absent
+
 /-- Constructor contract with an extra non-storage precondition (`input.low ≠ 0`). -/
 private def nonzeroLowContract : MethodContract Defaults.LowInput Unit where
   args input := [.reference (.address input.this), .scalar (.i64 input.low)]
