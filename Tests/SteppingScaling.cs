@@ -20,6 +20,9 @@ const double HypothesisCostLimit = 100.0;
 // Limit the frontend and kernel heartbeats for checked fields and intrinsic calls relative to their references.
 const double DecodedFrontendLimit = 1.03;
 const double DecodedKernelLimit = 1.08;
+// Most work per instruction of a scalar or memory body, relative to its reference at the same size. Heartbeats and
+// bytes repeat between runs, so the margin is the growth one library change may add before the reference is reviewed.
+const double InstructionCostLimit = 1.10;
 const int Repetitions = 3;
 const int LocalCount = 8;
 const int HypothesisBodyCycles = 30;
@@ -117,11 +120,13 @@ var report = new
     TimingIsolation = "External machine load is not controlled; wall times are observations",
     Measurement = "Frontend includes its initial kernel check; kernel columns are separate rechecks. " +
         "Module command time excludes imports. Compiled proof bytes subtract the same body without its proof.",
-    Budgets = new { WorkGrowthLimit, HypothesisCostLimit },
+    Budgets = new { WorkGrowthLimit, HypothesisCostLimit, InstructionCostLimit },
     Rows = rows
 };
 File.WriteAllText(reportPath,
     JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+foreach (var row in rows.Where(row => row.Workload is "scalar" or "memory"))
+    CheckInstructionBudget(row);
 foreach (var workload in rows.GroupBy(row => row.Workload))
 {
     var measurements = workload.OrderBy(row => row.Size).ToArray();
@@ -1038,6 +1043,16 @@ static void ScalingChecks()
     if (!Rejects(() => CheckReferenceBudget(fieldBody with { KernelHeartbeats = 2 * fieldBody.KernelHeartbeats })) ||
         !Rejects(() => CheckReferenceBudget(fieldBody with { FrontendHeartbeats = 2 * fieldBody.FrontendHeartbeats })))
         throw new InvalidOperationException("The field budget accepted twice the reference cost.");
+    // Each metric is limited on its own, and a slower clock alone is no failure.
+    var (frontend, kernel, bytes) = InstructionReference("scalar", 64);
+    var budgeted = baseline with { Workload = "scalar", Size = 64, Instructions = 100, FrontendMs = 1_000_000,
+        FrontendHeartbeats = 109 * frontend, KernelHeartbeats = 109 * kernel, ProofBytes = 109 * bytes };
+    CheckInstructionBudget(budgeted);
+    if (!Rejects(() => CheckInstructionBudget(budgeted with { FrontendHeartbeats = 111 * frontend })) ||
+        !Rejects(() => CheckInstructionBudget(budgeted with { KernelHeartbeats = 111 * kernel })) ||
+        !Rejects(() => CheckInstructionBudget(budgeted with { ProofBytes = 111 * bytes })) ||
+        !Rejects(() => CheckInstructionBudget(budgeted with { ProofBytes = 0 })))
+        throw new InvalidOperationException("The instruction budget accepted a cost above its limit.");
     // With the same instructions at every size, per-instruction cost must stay flat in the size: a
     // step that scans each hypothesis in scope grows with it.
     var flat = baseline with { Size = 256, FrontendHeartbeats = 17000, KernelHeartbeats = 1700 };
@@ -1079,6 +1094,35 @@ static void CheckReferenceBudget(SteppingMeasurement decoded)
         if (referenceCost <= 0 || ratio > limit)
             throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"""{decoded.Workload} {metric}: {ratio:F4} of reference at size {decoded.Size}; limit {limit:F4}"""));
+    }
+}
+
+// Lean 4.37.1 heartbeats and compiled proof bytes of one instruction, rounded up.
+static (int Frontend, int Kernel, int Bytes) InstructionReference(string workload, int size) => (workload, size) switch
+{
+    ("scalar", 16) => (89_232, 3_913, 5_857),
+    ("scalar", 64) => (59_415, 1_860, 2_777),
+    ("scalar", 256) => (52_592, 1_408, 2_099),
+    ("memory", 16) => (106_611, 4_498, 7_064),
+    ("memory", 64) => (64_572, 2_074, 3_179),
+    ("memory", 256) => (54_574, 1_503, 2_268),
+    _ => throw new InvalidOperationException($"Missing reference cost for {workload} {size}.")
+};
+
+// Growth budgets compare sizes of one run, so only these limits catch a change that raises every size alike.
+static void CheckInstructionBudget(SteppingMeasurement measured)
+{
+    var (frontend, kernel, bytes) = InstructionReference(measured.Workload, measured.Size);
+    Check("frontend heartbeats", measured.FrontendHeartbeatsPerInstruction, frontend);
+    Check("kernel heartbeats", measured.KernelHeartbeatsPerInstruction, kernel);
+    Check("proof bytes", measured.ProofBytesPerInstruction, bytes);
+
+    void Check(string metric, double cost, int reference)
+    {
+        var limit = reference * InstructionCostLimit;
+        if (cost <= 0 || cost > limit)
+            throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{measured.Workload} {metric}/instruction: {cost:F0} at size {measured.Size}; limit {limit:F0}."));
     }
 }
 
