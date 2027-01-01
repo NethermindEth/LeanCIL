@@ -20,7 +20,7 @@ const double HypothesisCostLimit = 100.0;
 // Limit the frontend and kernel heartbeats for checked fields and intrinsic calls relative to their references.
 const double DecodedFrontendLimit = 1.03;
 const double DecodedKernelLimit = 1.08;
-// Most work per instruction of a scalar or memory body, relative to its reference at the same size. Heartbeats and
+// The highest accepted work per instruction of a scalar or memory body, as a factor of its reference. Heartbeats and
 // bytes repeat between runs, so the margin is the growth one library change may add before the reference is reviewed.
 const double InstructionCostLimit = 1.10;
 const int Repetitions = 3;

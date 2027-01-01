@@ -389,7 +389,8 @@ foreach (var name in linkedObjectCases.Where(Selected))
     var linkedOutline = File.ReadAllText(Path.Combine(outlineRoot, name, "Proof.lean"));
     if (!linkedOutline.Contains("cil_contract_steps", StringComparison.Ordinal) ||
         linkedOutline.Contains(".formed", StringComparison.Ordinal))
-        throw new InvalidOperationException($"The {name} outline states that an object forms:\n{linkedOutline}");
+        throw new InvalidOperationException(
+            $"The {name} outline states that an object forms, or does not step the body:\n{linkedOutline}");
 }
 if (linkedObjectCases.Any(Selected))
     Console.WriteLine("PASS an outline steps past an object a field holds without stating that it forms");
