@@ -922,11 +922,13 @@ def arrayAddress (element : CIL.ArrayElement) (writable : Bool) (stack : List Va
     .error (.thrown .nullReference)
   | _ => .error .invalidState
 
-/-- Copies non-overlapping bytes at the admitted alignment. A zero count touches no memory. -/
+/-- Copies from a readable source to a writable, non-overlapping destination at the admitted
+    alignment. A zero count touches no memory. -/
 def copyBlockBytes (alignment : Nat) (stack : List Value) (memory : Memory) :
     ExecutionResult (Memory × List Value) := do
   match stack with
-  | .scalar (.i32 count) :: .reference source :: .reference destination :: rest =>
+  | .scalar (.i32 count) :: .reference source :: .reference destination :: rest
+  | .scalar (.i32 count) :: .readOnlyReference source :: .reference destination :: rest =>
     let width := count.toNat
     if width = 0 then return (memory, rest) else
       let src ← referenceAt source
@@ -951,6 +953,23 @@ def initBlockBytes (alignment : Nat) (stack : List Value) (memory : Memory) :
       return (← checkedAt destination width
         (write memory dst (List.replicate width (value.setWidth 8)) alignment), rest)
   | _ => .error .invalidState
+
+/-- Reinterprets a span as complete target elements without changing its write permission. -/
+def reinterpretSpan (view : SpanView) (targetWidth : Nat) (rest : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  if 0 < targetWidth ∧ targetWidth < 2^64 then pure () else .error .invalidState
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  let length := view.length * view.width / targetWidth
+  if length < 2^31 then pure () else .error (.thrown .overflow)
+  let result : SpanView := { view with width := targetWidth, length }
+  let _ ← checkedAt result.reference 0 (result.validate memory)
+  return (memory, .bufferSpan result :: rest)
+
+/-- Only the pointer constructor throws. A negative MemoryMarshal length cannot describe
+    a checked span extent, so it supplies no evidence about the caller's behavior. -/
+def negativeSpanLength : CIL.SpanSource → ExecutionFault
+  | .pointer => .thrown .argumentOutOfRange
+  | .memoryMarshal => .unsupported "Negative MemoryMarshal span length"
 
 /-- Executes the remaining memory operations after the shared operand guard. -/
 def otherMemoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : Memory) :
@@ -1068,22 +1087,19 @@ def otherMemoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memo
     let _ ← checkedAt .null 0 (view.validate memory)
     return (memory, .bufferSpan view :: rest)
   | .spanReinterpret sourceWidth targetWidth writable, .bufferSpan view :: rest =>
-    if view.width == sourceWidth && view.writable == writable &&
-        (0 < targetWidth ∧ targetWidth < 2^64) then pure () else .error .invalidState
-    let _ ← checkedAt view.reference 0 (view.validate memory)
-    let length := view.length * sourceWidth / targetWidth
-    if length < 2^31 then pure () else .error (.thrown .overflow)
-    let result : SpanView := { view with width := targetWidth, length }
-    let _ ← checkedAt result.reference 0 (result.validate memory)
-    return (memory, .bufferSpan result :: rest)
-  | .spanFromReference width writable, .scalar (.i32 length) :: .reference reference :: rest =>
-    if length.toInt < 0 then .error (.thrown .argumentOutOfRange) else pure ()
+    if view.width != sourceWidth || view.writable != writable then .error .invalidState
+    else reinterpretSpan view targetWidth rest memory
+  | .spanReinterpret sourceWidth targetWidth false, .span reference length :: rest =>
+    reinterpretSpan ⟨reference, length, sourceWidth, false⟩ targetWidth rest memory
+  | .spanFromReference source width writable,
+      .scalar (.i32 length) :: .reference reference :: rest =>
+    if length.toInt < 0 then .error (negativeSpanLength source) else pure ()
     let view : SpanView := ⟨reference, length.toNat, width, writable⟩
     let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
     return (memory, .bufferSpan view :: rest)
-  | .spanFromReference width false,
+  | .spanFromReference source width false,
       .scalar (.i32 length) :: .readOnlyReference reference :: rest =>
-    if length.toInt < 0 then .error (.thrown .argumentOutOfRange) else pure ()
+    if length.toInt < 0 then .error (negativeSpanLength source) else pure ()
     let view : SpanView := ⟨reference, length.toNat, width, false⟩
     let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
     return (memory, .bufferSpan view :: rest)

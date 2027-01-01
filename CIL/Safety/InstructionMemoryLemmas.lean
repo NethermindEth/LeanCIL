@@ -1211,7 +1211,8 @@ theorem otherMemoryInstruction_contract (operation : CIL.MemoryOp)
     (executed : otherMemoryInstruction operation stack memory = .ok (result, values)) :
     InstructionContract memory result stack values := by
   unfold otherMemoryInstruction at executed
-  simp only [copyBlockBytes, initBlockBytes, Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  simp only [copyBlockBytes, initBlockBytes, reinterpretSpan, Bind.bind, Except.bind, Pure.pure,
+    Except.pure] at executed
   repeat' first
     | solve | cases executed; instruction_contract_close
     | cases executed

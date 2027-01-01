@@ -212,9 +212,10 @@ and reference-bearing pointees are unsupported.
 
 ## Block memory and alignment prefixes
 
-`initblk` takes a value whose low eight bits it writes; `cpblk` needs initialized, readable
-source bytes. Both take checked managed references and an unsigned 32-bit byte count, and need
-writable destination bytes in reference-free storage. Every nonempty overlapping copy, including
+`initblk` writes the low eight bits of its value. `cpblk` accepts a readonly source reference
+and needs initialized, readable bytes. Both take checked managed references and an unsigned
+32-bit byte count and need writable destination bytes in reference-free storage.
+Every nonempty overlapping copy, including
 an exact alias, is rejected because CLI overlap behaviour is unspecified. Zero counts access no
 memory and permit null references. The lifetime, bounds and authority checks are in
 [arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory).
@@ -450,6 +451,9 @@ tail call, a call cycle and a call to an imported method leave both edges live.
 integer Vector128/256/512 types are admitted as by-value parameters and reusable locals.
 Length, indexing, slicing and readonly conversion keep the element width and allocation
 lifetime. `MemoryMarshal.CreateSpan` and `CreateReadOnlySpan` form views over existing storage.
+For a negative length .NET preserves that length, but the checked interpreter stops with
+`unsupported` because a span view requires a nonnegative extent. The pointer constructor
+`new Span<T>(void*, int)` throws `ArgumentOutOfRangeException` for a negative length.
 Forming a view or a reference from one preserves the backing allocation, lifetime and readonly capability.
 It allocates nothing, neither reads nor initializes bytes and grants no byte-access authority.
 Other writable aliases can still update a readonly view's memory ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
@@ -544,9 +548,9 @@ readable destination bytes, access no bytes for an empty span and preserve neigh
 including other slices of the same allocation. Readonly views do not admit these members.
 
 `MemoryMarshal.AsBytes` and `Cast<TFrom,TTo>` reinterpret admitted integer, enum, aggregate
-and integer-vector spans without copying or reading their bytes. The result length is the source
-byte extent divided by the target element width, rounded down; a length above `int.MaxValue`
-raises `OverflowException`.
+and integer-vector spans without copying or reading their bytes. A [static span table](#static-span-tables)
+yields a readonly view. The result length is the source byte extent divided by the target
+element width, rounded down. A length above `int.MaxValue` raises `OverflowException`.
 
 `CopyTo` and `TryCopyTo` copy from a writable or readonly source span to a writable destination
 span of the same element type. They capture the initialized, readable source bytes before

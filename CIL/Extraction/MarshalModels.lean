@@ -85,7 +85,7 @@ private def Member.operation (member : Member) (reader : CallLayouts)
     return .spanReinterpret kind.width (← transferKind? reader target).width writable
   | .createSpan | .createReadOnlySpan =>
     let _ ← reader.storage (spanOf (member == .createSpan) source)
-    return .spanFromReference kind.width (member == .createSpan)
+    return .spanFromReference .memoryMarshal kind.width (member == .createSpan)
   | .read | .tryRead => return .marshalRead kind (member == .tryRead)
   | .write | .tryWrite =>
     return .marshalWrite kind (member == .tryWrite)

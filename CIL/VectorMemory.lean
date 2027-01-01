@@ -69,6 +69,11 @@ inductive ArraySpanRange where
 def ArraySpanRange.argumentCount : ArraySpanRange → Nat
   | .whole => 1 | .fromStart => 2 | .counted => 3
 
+/-- The pointer constructor checks the length; the MemoryMarshal factories accept any Int32. -/
+inductive SpanSource where
+  | pointer | memoryMarshal
+  deriving DecidableEq, Repr
+
 /-- Reference-free representations transferred by the checked MemoryMarshal helpers. -/
 inductive TransferKind where
   | scalar (width : Nat) (signed : Bool)
@@ -147,7 +152,7 @@ inductive MemoryOp where
   | createSpan (width : Nat) | spanItem (width : Nat) | spanLength
   /-- Primitive spans over supplied storage; these operations never grant memory authority. -/
   | spanEmpty (width : Nat) (writable : Bool)
-  | spanFromReference (width : Nat) (writable : Bool)
+  | spanFromReference (source : SpanSource) (width : Nat) (writable : Bool)
   | spanSingleReference (width : Nat) (writable : Bool)
   /-- `Slice` of a span whose call names element width `width` and access `writable`; a view of
       another type faults, since the element offset depends on the width. -/

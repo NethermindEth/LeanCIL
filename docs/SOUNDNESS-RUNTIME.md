@@ -142,6 +142,14 @@ Array conversions also reject byref-like elements. The three array overloads of
 type and require the exact System.Memory target. Their calls construct writable views using
 the checked array element storage and layout width.
 
+The [MemoryMarshal entries](../CIL/Extraction/MarshalModels.lean) bind `CreateSpan` and
+`CreateReadOnlySpan` to the `memoryMarshal` source of `spanFromReference`. Both factories
+preserve any signed length in .NET. A negative length cannot describe the nonnegative
+extent required by [`SpanView.validate`](../CIL/Safety/SpanViews.lean), so
+[`negativeSpanLength`](../CIL/Safety/InstructionMemory.lean) returns `unsupported` for
+either factory. That outcome cannot refute a contract. The `pointer` source represents
+the pointer constructor, which throws `ArgumentOutOfRangeException` for a negative length.
+
 The memory entries bind the byte members of `System.Memory<T>` and `System.ReadOnlyMemory<T>`
 to span operations on the view the memory's `Span` gives: `Span` is the identity on that view,
 and `Length`, `IsEmpty`, `Slice`, `Empty`, the array constructors and conversions and the byte
@@ -178,6 +186,9 @@ The open declaration distinguishes writable and readonly spans and fixes the pos
 the method parameters. The closed reference fixes their types. `transferKind?` reads the
 scalar width and signedness, integer-vector width or aggregate size from the layout environment;
 a struct with span fields has no transfer.
+`AsBytes` and `Cast` preserve the source view's write permission. For a static span table,
+the closed source type supplies the element width and the view is readonly. The model checks
+the source and result extents against the same allocation.
 `step_call_model` executes the memory operation bound to the resolved method.
 
 The decoder reads the checked fold role before resolving a call.
@@ -340,8 +351,9 @@ Each member takes a `uint` byte count and returns void. Copy takes two addresses
 and initialization takes an address and a byte. The aligned helpers require eight-byte alignment
 and the unaligned helpers require one-byte alignment on every supported profile.
 
-Block copies require disjoint regions; `cpobj` permits identical addresses but rejects partial
-overlap. Nonempty block accesses check lifetime, bounds, permissions, initialization, alignment and
+Block copies accept a readonly source and require a writable destination in a disjoint region.
+`cpobj` permits identical addresses but rejects partial overlap.
+Nonempty block accesses check lifetime, bounds, permissions, initialization, alignment and
 GC-reference exclusion. Block alignment is eight unless a valid `unaligned.` prefix selects 1/2/4.
 Zero-byte blocks access no memory, including through null. Prefix operands/followers and entry edges
 are validated; correspondence to CoreCLR remains assumed.

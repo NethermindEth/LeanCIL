@@ -39,13 +39,13 @@ It rejects a matching new slot below the requested slot's owner, including on an
 | Owner | Guarantee | Required input or limit | Evidence |
 | --- | --- | --- | --- |
 | [`CIL.step`](../CIL/Semantics.lean) | Evaluates a supported instruction on stack values and returns an optional action | The calling interpreter handles frames and the surrounding execution | [Instruction rules](SOUNDNESS-EXECUTION.md#definitions-and-proved-properties) |
-| [`CIL.Safety.step`](../CIL/Safety/Execution.lean) | Steps one instruction in its checked frame | Requires a body, current arguments, frame, stack and memory | [Checked semantics](SOUNDNESS-EXECUTION.md) |
+| [`CIL.Safety.step`](../CIL/Safety/Execution.lean) | Steps one instruction in its checked frame. [Block copies](OPCODES.md#block-memory-and-alignment-prefixes) accept a readonly source but require a writable destination. | Requires a body, current arguments, frame, stack and memory | [Checked semantics](SOUNDNESS-EXECUTION.md) |
 | [`invoke`](../CIL/Safety/Execution.lean) | Enters a method in a fresh frame and produces a result or a located fault | Execution is fuel bounded and proofs state their input conditions | [Invocation proofs](SOUNDNESS-EXECUTION.md) |
 | [`ExternalEffects`](../Extractor/ExternalEffects.cs) | Checks the assembly and signature of each reached effect and replays its selection and slot binding. [Integer field selection](../Extractor/AtomicEffects.cs) also requires a direct call and the caller's own mutable `Int32` FieldDef. | The handler supplies the behavior of a method whose implementation the caller does not extract | [Selecting external effects](CONTRACT-INTERFACES.md#selecting-external-effects) |
 | [`Resumable.invoke`](../CIL/Safety/ResumableImports.lean) | Checks primitive widths, interface receivers, [Monitor objects and readable, writable Enter flags](CONTRACT-INTERFACES.md#checking-a-c-lock) and [selected field operands](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands). `retryAt` rechecks retained arguments and permissions in the supplied memory. | The handler supplies the responses and scheduling policy. Responses carry no exception object. | [Resuming an imported call](CONTRACT-INTERFACES.md#resuming-an-imported-call) |
 | [`Resumable.Ensures`](../CIL/Safety/ResumableContracts.lean) | Requires a finite normal return under the selected handler and retry bound | The consumer supplies the initial world and proves any invariant across returns, raises and blocks. Imported contracts remain separate obligations. | [Postconditions and world invariants](CONTRACT-INTERFACES.md#postconditions-and-world-invariants) |
 | [`access`](../CIL/Safety/Memory.lean) | Checks formation, byte bounds, reference slots, alignment and authority | The operation specifies width, alignment and read or write intent | [Storage model](SOUNDNESS-EXECUTION.md#allocation-and-access) |
-| [`runModel`](../CIL/Safety/Execution.lean) | Checks a modeled external call | The runtime implementation must satisfy the selected model | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
+| [`runModel`](../CIL/Safety/Execution.lean) | Checks a modeled external call. [Span reinterpretation](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory) preserves write permission and checks both extents. | The runtime implementation must satisfy the selected model | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
 | [`FeatureProfile.Valid`](../CIL/Features.lean) | Checks consistency conditions on the feature flags | Deployment must match the chosen target and available features | [Target selection](RUNTIME-PROFILES.md) |
 | [`Schedule.step?`](../CIL/Safety/ResumableSchedules.lean) | Advances one enabled worker and preserves the other executions | The consumer supplies shared state, handler and wake rules, and scheduling choices | [Scheduling resumable executions](CONTRACT-INTERFACES.md#scheduling-resumable-executions) |
 
@@ -134,6 +134,7 @@ chooses the response and supplies any serialization guarantee.
 | `RuntimeModel` | Runtime | `constant` `referenceCompare` `referenceSubtract` `typedTransfer` `skipInit` `objectConstructor` `typeFromHandle` `typeEquality` `spanInPlace` |
 | `RuntimeModel` | Runtime | `arrayPool` `list` `emptyArray` `spanToArray` `stackProbe` `stringFill` |
 | `ArraySpanRange` | Runtime | `whole` `fromStart` `counted` |
+| `SpanSource` | Runtime | `pointer` `memoryMarshal` |
 | `TransferKind` | Runtime | `scalar` `snapshot` |
 | `ViewObservation` | Runtime | `spanEmpty` `spanPinnable` `arrayData` |
 | `UnsafeVectorWidth` | Runtime | `vector128` `vector256` `vector64` |

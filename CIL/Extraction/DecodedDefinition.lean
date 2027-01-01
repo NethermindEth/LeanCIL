@@ -134,6 +134,7 @@ deriving instance ToExpr for ComparisonGuard
 deriving instance ToExpr for NullableOperation
 deriving instance ToExpr for ZeroGuard
 deriving instance ToExpr for ArraySpanRange
+deriving instance ToExpr for SpanSource
 deriving instance ToExpr for SnapshotShape
 deriving instance ToExpr for TransferKind
 deriving instance ToExpr for UnsafeVectorWidth

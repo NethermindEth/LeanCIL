@@ -89,8 +89,39 @@ if (args.Length != 0)
     return;
 }
 
-// Model-owned scalar homes retain natural alignment, including addressed parameters.
 var runtimeBlocks = Assembly.LoadFile(assembly).GetType("Examples.Blocks")!;
+
+// C# initializes the stack buffer from a static table before writing the variable element.
+var copyStatic = runtimeBlocks.GetMethod("CopyStatic")!.CreateDelegate<Func<int, int>>();
+var staticBytes = runtimeBlocks.GetMethod("StaticBytes")!.CreateDelegate<Func<int>>();
+Prove(assembly, "Blocks::CopyStatic(int)", "CopyStatic",
+    ["(Extracted.method0.code.any (fun op => match op with | .cpblk _ => true | _ => false)) = true",
+    $$"""
+    (CIL.Safety.invoke Extracted.program 64 0 [.scalar (.i32 1)]
+      { CIL.Safety.Memory.empty with stackLimit := 65536 }).map Prod.snd =
+        .ok [.scalar (.i32 {{copyStatic(1)}})]
+    """,
+    """
+    (CIL.Safety.memoryInstruction (.copyBlock 1)
+      [.scalar (.i32 1), .reference (.address ⟨1, 0⟩),
+        .readOnlyReference (.address ⟨0, 0⟩)] memory).map Prod.snd = .error .invalidState
+    """]);
+Prove(assembly, "Blocks::StaticBytes()", "StaticBytes",
+    [$$"""
+    (CIL.Safety.invoke Extracted.program 64 0 [] CIL.Safety.Memory.empty).map Prod.snd =
+      .ok [.scalar (.i32 {{staticBytes()}})]
+    """,
+    """
+    (CIL.Safety.memoryInstruction (.spanReinterpret 4 1 false)
+      [.span (.address ⟨1, 0⟩) 4] memory).map Prod.snd =
+        .ok [.bufferSpan ⟨.address ⟨1, 0⟩, 16, 1, false⟩]
+    """,
+    """
+    (CIL.Safety.memoryInstruction (.spanReinterpret 4 1 true)
+      [.span (.address ⟨1, 0⟩) 4] memory).map Prod.snd = .error .invalidState
+    """]);
+
+// Model-owned scalar homes retain natural alignment, including addressed parameters.
 foreach (var name in new[] { "FillLocal", "FillParameter", "CopyLocal", "CopyParameter" })
 {
     var method = runtimeBlocks.GetMethod(name)!;

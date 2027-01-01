@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:property AllowUnsafeBlocks=true
 #:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
@@ -16,6 +17,7 @@ using Mono.Cecil.Cil;
 using System.Text.RegularExpressions;
 
 using var verification = new Program();
+CheckNegativePointerLength();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/SpanConstructors");
 Directory.CreateDirectory(root);
@@ -78,7 +80,7 @@ foreach (var profile in method.Name == "LayoutLocal" ? new[] { "x64-sse42", "arm
             .error (.memory .expiredLifetime (.address ⟨0, 0⟩) 4) := by rfl
         #print axioms expired
         /-- An empty pointer span may start at the end of its allocation. -/
-        theorem emptyAtEnd : CIL.Safety.memoryInstruction (.spanFromReference 32 true)
+        theorem emptyAtEnd : CIL.Safety.memoryInstruction (.spanFromReference .pointer 32 true)
             [.scalar (.i32 0), .reference (.address ⟨0, 128⟩)] memory =
             .ok (memory, [.bufferSpan ⟨.address ⟨0, 128⟩, 0, 32, true⟩]) := by rfl
         #print axioms emptyAtEnd
@@ -91,16 +93,18 @@ foreach (var profile in method.Name == "LayoutLocal" ? new[] { "x64-sse42", "arm
         theorem readOnly : CIL.Safety.memoryInstruction (.spanSingleReference 4 true)
             [.readOnlyReference (.address ⟨0, 0⟩)] memory = .error .invalidState := by rfl
         #print axioms readOnly
-        /-- A negative pointer length raises the specified runtime exception. -/
-        theorem negative : CIL.Safety.memoryInstruction (.spanFromReference 32 true)
-            [.scalar (.i32 (-1)), .reference (.address ⟨0, 0⟩)] memory =
-            .error (.thrown .argumentOutOfRange) := by rfl
+        """ : "") + (name == "Pointer" ? """
+        /-- The extracted pointer constructor throws for a negative length. -/
+        theorem negative :
+            (CIL.Safety.invoke Extracted.program 64 0
+              [.reference (.address ⟨0, 0⟩), .scalar (.i32 (-1))] memory).mapError (·.fault) =
+              .error (.thrown .argumentOutOfRange) := by rfl
         #print axioms negative
         """ : "") + "\nend ExampleProof\n");
     if (modelSites.TryGetValue(name, out var modelPc))
     {
         var capability = writable ? "true" : "false";
-        var form = empty ? "spanEmpty" : counted ? "spanFromReference" : "spanSingleReference";
+        var form = empty ? "spanEmpty" : counted ? "spanFromReference .pointer" : "spanSingleReference";
         File.AppendAllText(proof, StatedModelFact(modelPc, $".memory (.{form} {width} {capability})"));
     }
     queue.Add(new(method.FullName, proof, output, Profile: profile),
@@ -139,7 +143,8 @@ var rejected = new RejectedEvidence(Path.Combine(root, "RejectedEvidence"));
 foreach (var (name, model) in new[]
 {
     ("Single", ".memory (.spanSingleReference 8 true)"), ("ReadOnlySingle", ".memory (.spanSingleReference 4 true)"),
-    ("Aggregate", ".memory (.spanSingleReference 24 true)"), ("Pointer", ".memory (.spanFromReference 16 true)"),
+    ("Aggregate", ".memory (.spanSingleReference 24 true)"),
+    ("Pointer", ".memory (.spanFromReference .pointer 16 true)"),
     ("AggregateLocal", ".memory (.spanSingleReference 16 false)"),
     ("AggregateLocal", ".memory (.spanSingleReference 32 true)"),
     ("Empty", ".memory (.spanEmpty 8 true)"), ("ReadOnlyEmpty", ".memory (.spanEmpty 32 true)"),
@@ -219,6 +224,17 @@ foreach (var mutation in new[] { "reset-scope", "reset-unscoped", "reset-interio
 
 partial class Program
 {
+    static unsafe void CheckNegativePointerLength()
+    {
+        int first = 7;
+        try
+        {
+            _ = new Span<int>(&first, -1);
+            throw new InvalidOperationException("The pointer constructor accepted a negative length");
+        }
+        catch (ArgumentOutOfRangeException) { }
+    }
+
     [GeneratedRegex(@"\.aggregate ""[^""]+"" 0")]
     private static partial Regex AggregateIdentity { get; }
 }
