@@ -497,6 +497,15 @@ partial def cleanWalk (flagged : Expr → Bool) (known : PersistentHashSet Expr)
     (seen.insert expr found, if found || expr.hasLooseBVars then clean else clean.push expr)
   return found
 
+/-- Whether some term below `target` satisfies `flagged`. In a running step the record keeps,
+    under `name`, the terms below which none does, so a step reads only what it added to the goal. -/
+def foundBelow (name : String) (flagged : Expr → Bool) (target : Expr) : MetaM Bool := do
+  if (← usableNormalNodes).isNone then return (target.find? flagged).isSome
+  let (found, (_, clean)) := (cleanWalk flagged (← normalNodesFor name) target).run ({}, #[])
+  -- The terms below which no flagged term occurs stay so, whatever the step does next.
+  recordNormalNodes name clean
+  return found
+
 initialize registerTraceClass `CIL.record
 
 /-- The key of the facts a step is given: what the facts state and prove, not how they are

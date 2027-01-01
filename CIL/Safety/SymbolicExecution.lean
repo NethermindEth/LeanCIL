@@ -1088,16 +1088,9 @@ elab "cil_literal_operands" : tactic => do
   -- A step that closed its goal leaves nothing to normalise.
   if (← getGoals).isEmpty then return
   withMainContext do
-  let name := "cil_literal_operands"
   let target ← instantiateMVars (← getMainTarget)
-  let found ← if (← usableNormalNodes).isNone then pure (hasClosedLiteralOperand target)
-    else do
-      let (found, (_, clean)) :=
-        (cleanWalk closedLiteralOperand (← normalNodesFor name) target).run ({}, #[])
-      -- The terms below which no operand occurs stay so, whatever the step does next.
-      recordNormalNodes name clean
-      pure found
-  if found then evalTactic (← `(tactic| cil_try_simp_only [cil_literal]))
+  if ← foundBelow "cil_literal_operands" closedLiteralOperand target then
+    evalTactic (← `(tactic| cil_try_simp_only [cil_literal]))
 
 open Lean Elab Tactic Meta in
 /-- State the goal with each decided `localResult` as the value it loads as
@@ -1109,13 +1102,7 @@ elab "cil_local_results" : tactic => do
     let target ← instantiateMVars (← goal.getType)
     let name := "cil_local_results"
     let known ← normalNodesFor name
-    let isLocalResult (term : Expr) := term.isConstOf ``CIL.Safety.localResult
-    let found ← if (← usableNormalNodes).isNone then pure (target.find? isLocalResult).isSome
-      else do
-        let (found, (_, clean)) := (cleanWalk isLocalResult known target).run ({}, #[])
-        recordNormalNodes name clean
-        pure found
-    if found then
+    if ← foundBelow name (·.isConstOf ``CIL.Safety.localResult) target then
       let reduced ← reduceLocalResults target known.contains
       unless reduced == target do replaceMainGoal [← goal.replaceTargetDefEq reduced]
 
@@ -1126,9 +1113,9 @@ elab "cil_stack_cleanup_extra" : tactic => do
   if (← getGoals).isEmpty then return
   withMainContext do
     let target ← instantiateMVars (← getMainTarget)
-    let hasExtra := (target.find? fun e =>
-      e.isConstOf ``CIL.Safety.snapshotValue || e.isConstOf ``CIL.NarrowKind.extend).isSome
-    if hasExtra then
+    if ← foundBelow "cil_stack_cleanup_extra" (fun term =>
+        term.isConstOf ``CIL.Safety.snapshotValue || term.isConstOf ``CIL.NarrowKind.extend)
+        target then
       evalTactic (← `(tactic| cil_try_simp_only [
         CIL.Safety.snapshotValue_known_aggregate, CIL.Safety.snapshotValue_known_vector128,
         CIL.Safety.snapshotValue_known_vector256, CIL.Safety.snapshotValue_known_vector512,
