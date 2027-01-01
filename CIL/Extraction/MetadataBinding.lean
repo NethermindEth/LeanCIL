@@ -1056,8 +1056,28 @@ private def MetadataEnv.atomicMethodSite (env : MetadataEnv) (token : Nat)
   if site.parameters != parameters || site.result != word then throw (.operandMismatch token)
   return site
 
+/-- A MemberRef of a System.Runtime type that the carried facade forwards to CoreLib, as the
+    caller's own row names it. `methodSite` has already matched its name and signature with the
+    carried CoreLib definition. Any other member keeps its definition, so an external operand
+    cannot name it. -/
+private def MetadataEnv.forwardedSite (env : MetadataEnv) (token : Nat) (site : MethodSite) :
+    Except MetadataError MethodSite := do
+  let .named owner := site.owner | return site
+  if site.definition.isNone || owner.assembly != some coreLibraryAssembly ||
+      metadataTableOf token != Table.memberRef then return site
+  let parent := (← (← env.slice 0 token).memberRef token).parent
+  if metadataTableOf parent != Table.typeRef then return site
+  let (named, _, _) ← typeRefQualified env 0 resolveFuel parent
+  if named != runtimeAssembly then return site
+  return { site with
+    owner := .named { owner with
+      scope := named.spelling, assembly := some named, pinned := false }
+    definition := none }
+
 /-- Resolve selected threading calls against their platform classes, other imports against their
-    opaque owners and ordinary calls against the metadata environment. -/
+    opaque owners and ordinary calls against the metadata environment. An external operand that
+    System.Runtime forwards to a carried CoreLib definition resolves under its System.Runtime
+    name. -/
 def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : CallSite)
     (slot : Option ImportSlot) : Except MetadataError MethodSite :=
   match slot, call.target with
@@ -1082,7 +1102,8 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
       | .error (.missingPlatformDefinition missing) => do
         if ← env.undescribedOwner token missing then env.importMethodSite token frame identity
         else throw (.missingPlatformDefinition missing)
-      | result => result
+      | .ok site => env.forwardedSite token site
+      | .error refused => throw refused
     | none, _ => env.methodSite token
 
 /-- The operand target and typed reference both name the method at the token. -/

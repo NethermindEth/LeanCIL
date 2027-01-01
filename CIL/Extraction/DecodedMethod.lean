@@ -126,10 +126,12 @@ at `pc`. The defining assembly, MethodDef and signature must match `callee`. Sev
 one MemberRef bind it once to one callee. The caller retains its own bytes, rows and declared
 signature. Its pins gain each missing defining assembly. A carried facade stays unpinned. A carried
 facade also resolves the caller's interpolated string handler, so each handler call links to the
-CoreLib MethodDef that `handlerMembers` names. -/
+CoreLib MethodDef that `handlerMembers` names. `forwarded` pairs the MemberRef of each other call
+through the facade with its CoreLib MethodDef. Such a call keeps its external operand. -/
 def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     (sites : List (Nat × SpecializedMethod)) (dependencies : List MetadataSlice)
-    (handlerMembers : List (MetadataName × Nat) := []) : Option BodyEvidence := do
+    (handlerMembers : List (MetadataName × Nat) := []) (forwarded : List (Nat × Nat) := []) :
+    Option BodyEvidence := do
   let arity := source.genericParameters.length
   let ownerArity := source.ownerParameters.length
   guard (!sites.isEmpty)
@@ -159,7 +161,9 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
   let handler ← handlerCalls? (← (env.slice 0 first).toOption) (positionOf coreLibraryAssembly)
     handlerMembers body.tokens.operands
   -- Instances of one generic handler method share its MemberRef and need one link.
-  let members := constructors ++ (handler.map (·.2.2)).eraseDups
+  let others ← forwarded.mapM fun (token, definition) => do
+    return (⟨linkDefinition, token, ← positionOf coreLibraryAssembly, definition⟩ : MetadataLink)
+  let members := constructors ++ (handler.map (·.2.2)).eraseDups ++ others
   -- Carrying a facade also changes how the caller's references resolve their base types.
   let originals ← body.metadata.slices.zipIdx.mapM fun (slice, position) => do
     let index ← (env.slice position first).toOption
