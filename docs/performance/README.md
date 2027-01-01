@@ -130,9 +130,17 @@ A job's summary and each suite's transcript report the suite's verification time
 ## Integer math fixtures
 
 The `math` suite proves 40 wrappers of `Math` against a table of 21,804 runtime results. It splits
-them into one shard per processor, up to eight, and then replays all shards together. To repeat the
-figures below with four shards, set `DOTNET_PROCESSOR_COUNT=4`, `LEAN_NUM_THREADS=1` and a directory
-in `LEANCIL_TRACE_DIRECTORY`, whose `.jsonl` files record the time of each shard:
+them into one shard per processor, up to eight, and then replays all shards together.
+Each shard starts a Lean process. Within a process, asynchronous elaboration can check several
+declarations concurrently. The Lean 4.37.1 frontend uses hardware concurrency for each shard.
+`LEAN_NUM_THREADS` controls the native replay worker pool. To limit frontend workers when
+profiling a generated `Batch.lean` file directly, pass `-j` to `lean`.
+
+For the four-shard figures below, set `DOTNET_PROCESSOR_COUNT=4`, `LEAN_NUM_THREADS=1` and
+`LEANCIL_TRACE_DIRECTORY` to a directory for the per-shard `.jsonl` traces. Changing
+`DOTNET_PROCESSOR_COUNT` also affects other .NET work in the suite. Compare elapsed time
+for the complete run and record CPU time and peak memory across all processes. Shard times
+overlap.
 
 ```sh
 dotnet run --file scripts/Test.cs -- --suite math
