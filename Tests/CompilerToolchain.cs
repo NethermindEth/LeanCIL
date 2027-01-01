@@ -8,9 +8,13 @@ partial class Program
 
     sealed record CompilerToolchain(string Packages, string References);
 
-    static CompilerToolchain RestoreCompilerToolchain(string[]? versions = null)
+    /// <summary>
+    /// Restores the compilers of `versions` in the folder of `fixture`. Fixtures can run at the same time, and a
+    /// restore removes its assets file before it writes the new one, so no two of them may share a folder.
+    /// </summary>
+    static CompilerToolchain RestoreCompilerToolchain(string fixture, string[]? versions = null)
     {
-        var directory = At("artifacts/CompilerToolchain");
+        var directory = Path.Combine(At("artifacts/CompilerToolchain"), fixture);
         Directory.CreateDirectory(directory);
         var project = Path.Combine(directory, "Inputs.csproj");
         var packageVersions = string.Join(';',

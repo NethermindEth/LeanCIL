@@ -32,7 +32,7 @@ if (advisory)
 }
 var root = At(advisory ? "artifacts/CompilerCoverageLatest" : "artifacts/CompilerCoverage");
 Directory.CreateDirectory(root);
-var toolchain = RestoreCompilerToolchain(versions);
+var toolchain = RestoreCompilerToolchain("CompilerCoverage", versions);
 var source = At("Tests/CompilerCorpus/Corpus.cs");
 var sourceHash = Sha(source);
 var report = new List<object>();
