@@ -962,15 +962,16 @@ message, the `HResult` or the stack trace.
 
 ### Faults in optimized code
 
-The listed accesses raise the exception in unoptimized and in optimized .NET 11 code for any field
-offset, also when nothing uses the value or the address. The JIT tests the object address of
-a field access
+Outside the cases below, the listed accesses raise the exception in unoptimized and in optimized
+.NET 11 code for any field offset, also when nothing uses the value or the address. The JIT tests
+the object address of a field access
 ([`fgMorphExpandInstanceField`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3742)).
 It leaves the test to the access itself only when the field is near enough to address zero for the
 access to fault
 ([`fgMarkAddrModeForFieldAddr`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3609)).
 
-Optimized .NET 11 code departs from the CIL in three cases, and LeanCIL covers only the first:
+Optimized .NET 11 code is known to depart from the CIL in three cases, and LeanCIL covers only the
+first:
 
 - It drops an `X86Base.X64.DivRem` whose result nothing uses, because the JIT records no exception
   for a hardware intrinsic other than a memory access or a vector division
@@ -988,7 +989,10 @@ Optimized .NET 11 code departs from the CIL in three cases, and LeanCIL covers o
 - It can move a faulting operation with the same operands in every iteration to the front of its
   loop, past assignments to local variables
   ([`optimizer.cpp`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/optimizer.cpp#L4842-L4864)).
-  The right handler runs, and reads those locals as they were before the loop.
+  A handler then reads those locals as they were before the loop. The operation can also pass an
+  earlier one that faults, and the handler of the later fault runs. This happens in a loop whose
+  variables fill the registers, where the JIT moves a division but leaves a cheap read in place
+  ([`optIsProfitableToHoistTree`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/optimizer.cpp#L4055)).
 
 The model follows the CIL in the last two cases, so a theorem about such a method can be false of
 its optimized code. No check reports them.

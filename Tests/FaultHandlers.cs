@@ -231,7 +231,8 @@ Type Compiled(string image, string suffix, CompilerOptions level)
     return result;
 }
 
-// Three methods whose optimized code departs from CIL. Each takes a null reference and returns 1 where it does not.
+// Four methods whose optimized code departs from CIL. Each takes a null reference and a zero, and returns 1 where it
+// does not depart.
 static void AddKnownDepartures(TypeDefinition type)
 {
     var module = type.Module;
@@ -271,6 +272,37 @@ static void AddKnownDepartures(TypeDefinition type)
         body.Emit(OpCodes.Blt, top);
     });
 
+    // result = 1; try { do { _ = address; _ = 1 / zero; counters += index; } while (++index < 10); }
+    // catch (NullReferenceException) { } catch (DivideByZeroException) { result = 0; } return result;
+    Add("ReorderedFaults", 1, typeof(NullReferenceException), body =>
+    {
+        // The JIT leaves a cheap read in a loop whose variables fill the registers, and still moves the division.
+        var counters = Enumerable.Range(0, 40).Select(_ => new VariableDefinition(module.TypeSystem.Int32)).ToArray();
+        foreach (var counter in counters) body.Body.Variables.Add(counter);
+        var top = Instruction.Create(OpCodes.Ldarg_0);
+        body.Append(top);
+        body.Emit(OpCodes.Ldind_I8);
+        body.Emit(OpCodes.Pop);
+        body.Emit(OpCodes.Ldc_I4_1);
+        body.Emit(OpCodes.Ldarg_1);
+        body.Emit(OpCodes.Div);
+        body.Emit(OpCodes.Pop);
+        foreach (var counter in counters)
+        {
+            body.Emit(OpCodes.Ldloc, counter);
+            body.Emit(OpCodes.Ldloc_1);
+            body.Emit(OpCodes.Add);
+            body.Emit(OpCodes.Stloc, counter);
+        }
+        body.Emit(OpCodes.Ldloc_1);
+        body.Emit(OpCodes.Ldc_I4_1);
+        body.Emit(OpCodes.Add);
+        body.Emit(OpCodes.Stloc_1);
+        body.Emit(OpCodes.Ldloc_1);
+        body.Emit(OpCodes.Ldc_I4, 10);
+        body.Emit(OpCodes.Blt, top);
+    }, typeof(DivideByZeroException));
+
     // result = 1; try { DivRem(1, 0, 0); result = 0; } catch (DivideByZeroException) { } return result;
     Add("DroppedDivision", 1, typeof(DivideByZeroException), body =>
     {
@@ -283,12 +315,14 @@ static void AddKnownDepartures(TypeDefinition type)
         body.Emit(OpCodes.Stloc_0);
     });
 
-    void Add(string name, int initial, Type caught, Action<ILProcessor> protectedRange)
+    // A catch of `caught` keeps the result and a catch of `misplaced` clears it.
+    void Add(string name, int initial, Type caught, Action<ILProcessor> protectedRange, Type? misplaced = null)
     {
         var integer = module.TypeSystem.Int32;
         var method = new MethodDefinition(name,
             Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, integer);
         method.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.UInt64)));
+        method.Parameters.Add(new ParameterDefinition(integer));
         method.Body.InitLocals = true;
         method.Body.Variables.Add(new VariableDefinition(integer));
         method.Body.Variables.Add(new VariableDefinition(integer));
@@ -302,21 +336,34 @@ static void AddKnownDepartures(TypeDefinition type)
         body.Emit(OpCodes.Leave, end);
         body.Append(handler);
         body.Emit(OpCodes.Leave, end);
+        var clearing = end;
+        if (misplaced is not null)
+        {
+            clearing = Instruction.Create(OpCodes.Pop);
+            body.Append(clearing);
+            body.Emit(OpCodes.Ldc_I4_0);
+            body.Emit(OpCodes.Stloc_0);
+            body.Emit(OpCodes.Leave, end);
+        }
         body.Append(end);
         body.Emit(OpCodes.Ret);
-        method.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
-        {
-            TryStart = start, TryEnd = handler, HandlerStart = handler, HandlerEnd = end,
-            CatchType = module.ImportReference(caught)
-        });
+        Catch(caught, handler, clearing);
+        if (misplaced is not null) Catch(misplaced, clearing, end);
         type.Methods.Add(method);
+
+        void Catch(Type exception, Instruction first, Instruction next) =>
+            method.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+            {
+                TryStart = start, TryEnd = handler, HandlerStart = first, HandlerEnd = next,
+                CatchType = module.ImportReference(exception)
+            });
     }
 }
 
 // docs/SOUNDNESS-RUNTIME.md names each case here, so a runtime that no longer departs fails until the text changes.
 void CheckKnownDepartures()
 {
-    foreach (var name in new[] { "DroppedRead", "HoistedRead", "DroppedDivision" })
+    foreach (var name in new[] { "DroppedRead", "HoistedRead", "ReorderedFaults", "DroppedDivision" })
     {
         if (name == "DroppedDivision" && !X86Base.X64.IsSupported)
         {
@@ -329,7 +376,7 @@ void CheckKnownDepartures()
         Console.WriteLine($"PASS {name}: optimized code departs as documented");
     }
     int Result(string level, string name) =>
-        loaded[level].GetMethod(name)!.CreateDelegate<Departure>()(ref Unsafe.NullRef<ulong>());
+        loaded[level].GetMethod(name)!.CreateDelegate<Departure>()(ref Unsafe.NullRef<ulong>(), 0);
 }
 
 // The comparison says nothing about optimized code unless the runtime reports that optimized code ran.
@@ -358,7 +405,7 @@ void CheckCompilation()
     Console.WriteLine($"PASS compilation: {called.Length} methods ran at the optimization level they were given");
 }
 
-delegate int Departure(ref ulong address);
+delegate int Departure(ref ulong address, int zero);
 
 // How the runtime reports that it compiled each example method, and which of their callees it inlined.
 sealed class CompiledMethods : EventListener
