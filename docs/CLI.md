@@ -1020,7 +1020,7 @@ writing nothing; the message names the parameter, local, loop or test and what i
 
 ```text
 leancil verify output-directory [--proof proof.lean] [--theorem name] [--proof-root package]
-    [--fresh] [--rebuild-library] [--goals] [--trace] [--format text|json]
+    [--fresh] [--rebuild-library] [--goals] [--trace] [--dependencies] [--format text|json]
     [--force-full-verify] [--full-artifact Lib=directory]...
 ```
 
@@ -1048,6 +1048,7 @@ Lean and Lake must be installed.
 | `--rebuild-library` | Rebuild the library as well. CI bypasses the local library cache automatically. |
 | `--goals` | Print the goal at each hole; see [goals of an unfinished proof](#goals-of-an-unfinished-proof). |
 | `--trace` | Log each step the proof takes; see [trace the proof's steps](#trace-the-proofs-steps). |
+| `--dependencies` | Print the [proof dependencies](#proof-dependencies) in text or include the full input map in JSON. |
 | `--format json` | Print one JSON report; see [machine-readable verify output](#machine-readable-verify-output). |
 | `--force-full-verify`, `--full-artifact` | Re-check imported libraries; see [verify with imported contracts](#verify-with-imported-contracts). `--full-artifact` requires `--force-full-verify`. |
 
@@ -1316,6 +1317,52 @@ Verified: ExampleProof.addTwo_holds
   reuses the proof shows them too. They are also printed on failure, after the diagnostic, so
   query commands work while a proof is unfinished, including under `--proof-root` when proof
   checking itself fails.
+
+### Proof dependencies
+
+Use `leancil verify artifacts/Add --dependencies` to see the audited statement, its inputs
+and any assumptions. To inspect the same information in a tool, use `--format json`.
+Every successful verification report includes `proofGraph`. A failed proof or a compile-only
+check has no graph. In a batch, each graph belongs to its request, even if another request
+writes the final certificate in the same directory.
+
+The graph has `schema` 1, a `root` node ID, `nodes` and directed `edges`. Each edge has
+`from`, `relation` and `to`. Resolve IDs within that graph. Each node has an `id`, a
+`kind`, its `evidence` and the corresponding `detail` from the verification.
+
+- Start at `theorem`. Its `detail.name` and `detail.statement` identify the exact theorem
+  as the auditor printed it. A `checked-with` edge identifies the extraction used in the
+  proof. An arbitrary theorem can ignore that extraction. Read the statement to see what
+  the theorem establishes about the method.
+- Follow `depends-on` to the theorem's audited axioms. A `references` edge identifies a
+  [shared theorem](CONSUMERS.md#local-support-cache) and the hashes of its compiled module.
+  These direct references cover extraction-independent consumer support. The graph omits
+  intermediate proof steps and indirect theorem references.
+- Definitions marked `display` give the specification when available. Batch verification
+  omits the separate pretty-printing pass. A displayed definition alone establishes no
+  contract match. A gate can also supply an audited claim,
+  a contract pin, a comparison result or a separate witness of one permitted execution.
+- An `assumes` edge identifies a premise of the original proof. A published contract
+  carries its slot, implementation and interface digests, source of assurance and deployment
+  obligation. Only a separately checked composition theorem can add a `discharges` edge
+  for an independently verified import. Local gate matching does not replace that theorem.
+- Check the profile, initialization assumptions, external effects and binding coverage.
+  The `trusted-binding` node lists all binding facts the verifier takes as premises.
+  Benchmarks and runtime comparisons supply no kernel evidence and cannot discharge
+  an assumption in this graph.
+- Follow `recheck-on-change` to the assembly and extraction digests, framework key and
+  proof inputs. The extraction digest covers the profile and import pins. A change to
+  any of these inputs requires verification against the new inputs.
+
+Use `--dependencies --format json` with `verify` or `verify-batch` to include each request's
+full input map in the `inputs` node under `detail.inputs`. Compare those maps to identify
+changed files and settings. The keys can contain absolute paths. The shorter reports
+include `proofSha256` and `inputsSha256`. The latter hashes the UTF-8 bytes of the map
+in ordinal key order, serialized with the default `System.Text.Json` options.
+
+The verifier constructs the graph from the checked result and its matching extraction
+identity, including on an authenticated cache hit. A saved report is a record of that run.
+Run `verify` to establish the result against the current files.
 
 ### Goals of an unfinished proof
 

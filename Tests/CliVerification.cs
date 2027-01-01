@@ -493,11 +493,18 @@ foreach (var (postcondition, evidence, printed, checkReuseAndJson) in new[]
     }
     if (checkReuseAndJson)
     {
-        var specifiedJson = JsonNode.Parse(Exited(Execute([.. cli, "verify", specificationOutput, "--proof",
-            specifiedProof, "--format", "json"]), 0).Stdout)?["specification"]?.AsArray();
+        var verified = JsonNode.Parse(Exited(Execute([.. cli, "verify", specificationOutput, "--proof",
+            specifiedProof, "--format", "json"]), 0).Stdout)!;
+        var specifiedJson = verified["specification"]?.AsArray();
         if (specifiedJson is not { Count: 2 } || specifiedJson[0]!["text"]!.GetValue<string>() != postconditionText)
             throw new InvalidOperationException("verify --format json does not report the specification: " +
                 specifiedJson?.ToJsonString());
+        var definitions = verified["proofGraph"]!["nodes"]!.AsArray()
+            .Where(node => node!["kind"]!.GetValue<string>() == "definition").ToArray();
+        if (definitions.Length != specifiedJson.Count || definitions.Where((node, index) =>
+            node!["evidence"]!.GetValue<string>() != "display" ||
+            !JsonNode.DeepEquals(node["detail"], specifiedJson[index])).Any())
+            throw new InvalidOperationException("The graph must keep displayed definitions separate from proofs.");
     }
 }
 Console.WriteLine("PASS CLI prints and records the specification a theorem is stated with, and a changed one");
@@ -631,6 +638,22 @@ if (batch.Code != 1 || WithoutStageProgress(batch.Stderr).Length != 0 ||
     batchRequests[1]!["report"]!["binding"] is not null)
     throw new InvalidOperationException("verify-batch --format json --trace did not print one report per request: " +
         batch.Output);
+if (batchRequests[0]?["report"]?["proofGraph"] is not JsonObject verifiedGraph ||
+    batchRequests[1]?["report"]?["proofGraph"] is not null)
+    throw new InvalidOperationException("Only the certified request should report proof dependencies.");
+var graphNodes = verifiedGraph["nodes"]!.AsArray();
+var graphBinding = graphNodes.Single(node => node!["kind"]!.GetValue<string>() == "binding")!;
+var summary = graphNodes.Single(node => node!["kind"]!.GetValue<string>() == "inputs")!["detail"]!;
+if (!JsonNode.DeepEquals(graphBinding["detail"], batchRequests[0]!["report"]!["binding"]) ||
+    summary["inputs"] is not null || summary["inputsSha256"]?.GetValue<string>().Length != 64)
+    throw new InvalidOperationException("Default JSON should report bindings and a digest of the input map.");
+var trusted = graphNodes.Single(node => node!["kind"]!.GetValue<string>() == "trusted-binding")!;
+var expectedFacts = batchFacts.Select(fact => fact!["id"]!.GetValue<string>());
+if (trusted["evidence"]!.GetValue<string>() != "assumption" ||
+    !trusted["detail"]!["facts"]!.AsArray().Select(fact => fact!.GetValue<string>()).SequenceEqual(expectedFacts) ||
+    !verifiedGraph["edges"]!.AsArray().Any(edge => edge!["from"]!.GetValue<string>() == "theorem" &&
+        edge["relation"]!.GetValue<string>() == "assumes" && JsonNode.DeepEquals(edge["to"], trusted["id"])))
+    throw new InvalidOperationException("Every trusted binding fact must be an explicit premise.");
 Console.WriteLine("PASS CLI verify-batch reports each request as JSON and traces each request's steps");
 Console.WriteLine("PASS CLI shows Lean messages, with control characters escaped, when a --proof-root proof fails");
 
@@ -1125,7 +1148,7 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
         ("obligations", SourceSlice("Extractor/ProofInspection.cs", "internal static int Run("), []),
         ("verify-batch", batchOptions, []),
         ("gates", SourceSlice("Extractor/ProofGates.cs", "static GateOptions ParseGateOptions(") + "\n" +
-            batchOptions, []),
+            batchOptions, ["--dependencies"]),
         ("bindings", SourceSlice("Extractor/ProofBindingCatalog.cs", "internal static int RunBindings(",
             "var catalog ="), []),
         ("audit-library", SourceSlice("scripts/Checking/LibraryAudit.cs", "internal static int AuditLibrary(",
@@ -1140,6 +1163,14 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
             throw new InvalidOperationException(
                 $"`leancil --help` for `{command}` omits accepted options: {string.Join(", ", missing)}");
     }
+    // Gates only forward options accepted by their own parser.
+    var gateOption = Execute([.. cli, "gates", batchManifest, "--dependencies"]);
+    if (gateOption.Code == 0 || !gateOption.Output.Contains("Unknown or duplicate option: --dependencies") ||
+        HelpText("gates").Contains("--dependencies", StringComparison.Ordinal))
+        throw new InvalidOperationException("Only verify and verify-batch should accept --dependencies.");
+    var checkOption = Execute([.. cli, "verify-batch", batchManifest, "--check", "--dependencies"]);
+    if (checkOption.Code == 0 || !checkOption.Output.Contains("--dependencies requires a verified proof"))
+        throw new InvalidOperationException("A compile-only batch cannot report proof dependencies.");
     foreach (var option in effectOptions)
         if (!HelpText("extract").Contains(option, StringComparison.Ordinal) ||
             HelpText("check").Contains(option, StringComparison.Ordinal) ||

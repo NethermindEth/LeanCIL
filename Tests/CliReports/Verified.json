@@ -142,5 +142,266 @@
     "ExampleProof.correctness",
     "--format",
     "json"
-  ]
+  ],
+  "proofGraph": {
+    "schema": 1,
+    "root": "theorem",
+    "nodes": [
+      {
+        "id": "theorem",
+        "kind": "theorem",
+        "evidence": "kernel-checked",
+        "detail": {
+          "name": "ExampleProof.correctness",
+          "statement": "ExampleProof.correctness : ∀ (x y : CIL.W64),\n  Exists fun result =>\n    And\n      (Eq\n        (Except.map Prod.snd\n          (CIL.Safety.invoke Extracted.program 4 0\n            (List.cons (CIL.Safety.Value.scalar (CIL.Value.i64 x))\n              (List.cons (CIL.Safety.Value.scalar (CIL.Value.i64 y)) List.nil))\n            CIL.Safety.Memory.empty))\n        (Except.ok (List.cons (CIL.Safety.Value.scalar (CIL.Value.i64 result)) List.nil)))\n      (Eq (BitVec.toNat result) (HMod.hMod (HAdd.hAdd (BitVec.toNat x) (BitVec.toNat y)) (HPow.hPow 2 64)))",
+          "refutation": null
+        }
+      },
+      {
+        "id": "axiom-1",
+        "kind": "axiom",
+        "evidence": "assumption",
+        "detail": {
+          "name": "propext"
+        }
+      },
+      {
+        "id": "axiom-2",
+        "kind": "axiom",
+        "evidence": "assumption",
+        "detail": {
+          "name": "Classical.choice"
+        }
+      },
+      {
+        "id": "axiom-3",
+        "kind": "axiom",
+        "evidence": "assumption",
+        "detail": {
+          "name": "Quot.sound"
+        }
+      },
+      {
+        "id": "extraction-4",
+        "kind": "extraction",
+        "evidence": "checked",
+        "detail": {
+          "entry": "System.UInt64 Examples.Arithmetic::Add(System.UInt64,System.UInt64)",
+          "assembly": "Examples, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+          "assemblySha256": "<sha256>",
+          "identitySha256": "<sha256>"
+        }
+      },
+      {
+        "id": "profile-5",
+        "kind": "profile",
+        "evidence": "input",
+        "detail": {
+          "Name": "scalar",
+          "Architecture": "scalar",
+          "NativeWidth": 64,
+          "LittleEndian": true,
+          "AdvSimd": false,
+          "Sse2": false,
+          "Ssse3": false,
+          "Sse42": false,
+          "Avx": false,
+          "Avx2": false,
+          "Avx512F": false,
+          "Avx512FVL": false,
+          "Bmi1": false,
+          "Sse41": false,
+          "Avx512DQ": false,
+          "Avx512DQVL": false,
+          "Bmi2": false,
+          "ArmBase64": false,
+          "Vector256Accelerated": false,
+          "X86Base64": false,
+          "Vector128Accelerated": false,
+          "Avx512Vbmi": false,
+          "Aes": false,
+          "ArmAes": false,
+          "ArmSha3": false,
+          "Vector512Accelerated": false
+        }
+      },
+      {
+        "id": "binding-6",
+        "kind": "binding",
+        "evidence": "coverage",
+        "detail": {
+          "mode": "default",
+          "digests": null,
+          "sources": null,
+          "images": [],
+          "facts": [
+            {
+              "id": "body-bytes",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "metadata-rows",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "member-links",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "platform-type-kinds",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "enum-underlying-types",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "value-tuple-field-order",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "object-fields",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "layout-content",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "dispatch-catalogs",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "static-data",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "generic-constraints",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "public-key-tokens",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "import-identities",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            },
+            {
+              "id": "imported-layouts",
+              "status": "trusted",
+              "theorem": null,
+              "reason": null
+            }
+          ]
+        }
+      },
+      {
+        "id": "trusted-binding-7",
+        "kind": "trusted-binding",
+        "evidence": "assumption",
+        "detail": {
+          "facts": [
+            "body-bytes",
+            "metadata-rows",
+            "member-links",
+            "platform-type-kinds",
+            "enum-underlying-types",
+            "value-tuple-field-order",
+            "object-fields",
+            "layout-content",
+            "dispatch-catalogs",
+            "static-data",
+            "generic-constraints",
+            "public-key-tokens",
+            "import-identities",
+            "imported-layouts"
+          ]
+        }
+      },
+      {
+        "id": "inputs-8",
+        "kind": "inputs",
+        "evidence": "input",
+        "detail": {
+          "assemblySha256": "<sha256>",
+          "identitySha256": "<sha256>",
+          "libraryKey": "<sha256>",
+          "consumerSupportSha256": null,
+          "batchSourceSha256": null,
+          "proofSha256": "<sha256>",
+          "inputsSha256": "<sha256>",
+          "inputs": null
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "theorem",
+        "relation": "depends-on",
+        "to": "axiom-1"
+      },
+      {
+        "from": "theorem",
+        "relation": "depends-on",
+        "to": "axiom-2"
+      },
+      {
+        "from": "theorem",
+        "relation": "depends-on",
+        "to": "axiom-3"
+      },
+      {
+        "from": "theorem",
+        "relation": "checked-with",
+        "to": "extraction-4"
+      },
+      {
+        "from": "extraction-4",
+        "relation": "uses",
+        "to": "profile-5"
+      },
+      {
+        "from": "extraction-4",
+        "relation": "records",
+        "to": "binding-6"
+      },
+      {
+        "from": "theorem",
+        "relation": "assumes",
+        "to": "trusted-binding-7"
+      },
+      {
+        "from": "theorem",
+        "relation": "recheck-on-change",
+        "to": "inputs-8"
+      }
+    ]
+  }
 }
