@@ -840,7 +840,9 @@ Test("each way to reach another repository is found in a scratch copy of a workf
         string consumer = File.ReadAllText(Path.Combine(root, ".github/workflows/consumer.yml"));
         string called = Path.Combine(workflowDirectory, "consumer.yml");
         foreach (string unpinned in new[] { consumer.Replace("job.workflow_sha", "github.sha"),
-            consumer.Replace("job.workflow_repository", "github.repository") })
+            consumer.Replace("job.workflow_repository", "github.repository"),
+            consumer.Replace("steps.verifier-source.outputs.revision", "inputs.revision"),
+            consumer.Replace("steps.verifier-source.outputs.repository", "github.repository") })
         {
             File.WriteAllText(called, unpinned);
             Require(ExternalSources.Scan(scratch, [called]).Any(rule => rule.EndsWith("checkout-repository")),
@@ -950,12 +952,16 @@ static partial class ExternalSources
             string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
             bool workflow = relative.StartsWith(".github/", StringComparison.Ordinal);
             string[] lines = File.ReadAllLines(file);
+            bool calledWorkflow = relative == ".github/workflows/consumer.yml" &&
+                lines.Any(line => line.Trim() == "SOURCE: ${{ job.workflow_repository }}") &&
+                lines.Any(line => line.Trim() == "REVISION: ${{ job.workflow_sha }}");
             for (int index = 0; index < lines.Length; index++)
             {
-                // The reusable workflow checks out its own actions from the commit defining this job.
-                if (relative == ".github/workflows/consumer.yml" &&
-                    lines[index].Trim() == "repository: ${{ job.workflow_repository }}" &&
-                    lines.ElementAtOrDefault(index + 1)?.Trim() == "ref: ${{ job.workflow_sha }}") continue;
+                // Only the checked identity of the workflow defining this job may select a second repository.
+                if (calledWorkflow &&
+                    lines[index].Trim() == "repository: ${{ steps.verifier-source.outputs.repository }}" &&
+                    lines.ElementAtOrDefault(index + 1)?.Trim() == "ref: ${{ steps.verifier-source.outputs.revision }}")
+                    continue;
                 foreach (string rule in Broken(root, file, workflow, lines[index]))
                     if (!Exempt.ContainsKey((relative, rule))) found.Add($"{relative}:{index + 1}: {rule}");
             }
