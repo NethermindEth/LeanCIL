@@ -7443,10 +7443,21 @@ elab_rules : tactic
     goal; fails if it takes none. -/
 syntax "cil_checked_steps" "[" term,* "]" : tactic
 
+open Lean Elab Tactic Meta in
+/-- States the goal without `let` terms, as the simplifications of a step leave it. Lean writes a
+    list literal of 64 or more entries with `let`, and the kernel would compare the two forms. -/
+private def expandLets : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let target ← instantiateMVars (← goal.getType)
+  if (target.find? (·.isLet)).isSome then
+    let expanded ← zetaReduce target (zetaDelta := false) (beta := false)
+    replaceMainGoal [← goal.replaceTargetDefEq (ShareCommon.shareCommon' expanded)]
+
 open Lean Elab Tactic in
 elab_rules : tactic
   | `(tactic| cil_checked_steps [$facts:term,*]) => do
     evalTactic (← `(tactic| (cil_supply_fuel; cil_unfold_contracts)))
+    expandLets
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_checked_steps_normalized [$[$prepared:term],*]))
 
