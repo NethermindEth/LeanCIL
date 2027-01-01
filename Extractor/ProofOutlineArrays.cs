@@ -67,10 +67,10 @@ internal static partial class ProofOutline
 
     /// <summary>The outline of a method returning one element of its array: a split on whether the index is in
     /// bounds, the in-bound side stepped through the element's load and the other a precondition hole.</summary>
-    static string ArrayReadLine(Specification spec, ArrayAccess access, Writer lean)
+    static string ArrayReadLine(Specification spec, ArrayAccess access, Naming naming, Writer lean)
     {
         var (array, index) = (access.Array, access.Index);
-        var names = new Names();
+        var names = new Names(naming);
         foreach (var binder in spec.Binders) names.Claim(binder.Name, binder.Name);
         var helper = access.Helper is { } called
             ? called with { Name = names.Claim(char.ToLowerInvariant(called.Method.Name[0]) + called.Method.Name[1..],

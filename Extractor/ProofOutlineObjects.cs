@@ -1244,7 +1244,7 @@ internal static partial class ProofOutline
         var method = extraction.Methods[index];
         try
         {
-            var names = new Names();
+            var names = new Names(extraction.Naming);
             var receiver = method.HasThis ? new[] { Receiver(method, names, views) } : [];
             var parameters = receiver.Concat(method.Parameters.Select(parameter =>
                 Describe(method, parameter, names, views, extraction.Architecture))).ToArray();
@@ -1312,7 +1312,7 @@ internal static partial class ProofOutline
     {
         if (!spec.Parameters.Any(parameter => parameter.Shape == ParameterShape.Object)) return;
         var views = new FieldViews(extraction);
-        var names = new Names();
+        var names = new Names(extraction.Naming);
         var summaries = new Dictionary<int, Callee?>();
         Callee? Summary(int index) => summaries.TryGetValue(index, out var known) ? known
             : summaries[index] = Summarize(extraction, index, names.Claim("callee" + index, "callee" + index), views);

@@ -257,12 +257,13 @@ internal static partial class ProofOutline
         var unsignedLoads = new List<string>();
         foreach (var width in walk.Fields.Select(field => field.Width).Where(width => width < 4).Distinct())
         {
-            lean.Line($"  have loadSigned{width} (memory : Memory) (address : Reference) (value : BitVec {8 * width})");
-            lean.Line($"      (contents : Contents memory address {width} [value]) :");
+            lean.Line($"  have loadSigned{width} (memory : Memory) (address : Reference) " +
+                $"(stored : BitVec {8 * width})");
+            lean.Line($"      (contents : Contents memory address {width} [stored]) :");
             lean.Line($"      loadValue memory (.address address) {width} true = " +
-                ".ok (.i32 (value.signExtend 32)) := by");
-            lean.Line("    have loaded := loadValue_signed_of_read (by decide) (contents 0 value rfl)");
-            lean.Line($"    simpa only [Reference.element_zero, element_value (width := {width}) value, " +
+                ".ok (.i32 (stored.signExtend 32)) := by");
+            lean.Line("    have loaded := loadValue_signed_of_read (by decide) (contents 0 stored rfl)");
+            lean.Line($"    simpa only [Reference.element_zero, element_value (width := {width}) stored, " +
                 "signedOfWidth,");
             lean.Line("      BitVec.ofNat_toNat, BitVec.setWidth_eq] using loaded");
         }

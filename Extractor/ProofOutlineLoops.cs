@@ -737,11 +737,11 @@ internal static partial class ProofOutline
         }
 
         /// <summary>A distinct binder for each parameter of a callee, its own name where Lean allows it.</summary>
-        static string[] Variables(IEnumerable<string> parameters)
+        string[] Variables(IEnumerable<string> parameters)
         {
-            var names = new Names();
-            return [.. parameters.Select(parameter => names.Distinct(
-                VariableName.IsMatch(parameter) && !Reserved.Contains(parameter) ? parameter : "argument"))];
+            var names = new Names(extraction.Naming);
+            return [.. parameters.Select(parameter =>
+                names.Claim(Reserved.Contains(parameter) ? null : parameter, "argument"))];
         }
 
         IEnumerable<(string Name, string Type)> EntryBinders =>

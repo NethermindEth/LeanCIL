@@ -116,9 +116,23 @@ internal static partial class ProofOutline
     // `module` is the keyed extraction module the outline imports, ahead of the library modules its form needs.
     static Outline Generate(Extraction extraction, string module)
     {
+        var naming = new Naming();
+        try
+        {
+            while (naming.Refuse(probe => Write(extraction with { Naming = probe }, module).Source)) { }
+        }
+        catch (NotSupportedException)
+        {
+            // The message names a probe's tokens. The outline below fails in the same way and names C#.
+        }
+        return Write(extraction with { Naming = naming }, module);
+    }
+
+    static Outline Write(Extraction extraction, string module)
+    {
         var method = extraction.Methods[0];
         var emitted = extraction.Emitted[0];
-        var names = new Names();
+        var names = new Names(extraction.Naming);
         var views = new FieldViews(extraction);
         var receiver = method.HasThis ? new[] { Receiver(method, names, views) } : [];
         var body = new Body(emitted);
@@ -158,11 +172,11 @@ internal static partial class ProofOutline
         if (spanStore is { } store)
             source = SpanStoreLine(spec, store.Lemma, lean);
         else if (structReceiver && loops.Count > 0)
-            source = new ReceiverLoop(spec, body, lean).Generate();
+            source = new ReceiverLoop(spec, body, extraction.Naming, lean).Generate();
         else if (structReceiver)
             source = StructStraightLine(spec, body, names, lean);
         else if (loops.Count == 0 && !spec.Framed && ArrayRead(extraction, spec, body.Method) is { } read)
-            source = ArrayReadLine(spec, read, lean);
+            source = ArrayReadLine(spec, read, extraction.Naming, lean);
         else if (loops.Count == 0)
             source = StraightLine(extraction, spec, body, lean);
         // Loops in sequence chain from each exit into the next; a nested or interleaved loop has no such order.
@@ -660,7 +674,7 @@ internal static partial class ProofOutline
         bool stubsOnly = false)
     {
         var views = new FieldViews(extraction);
-        var names = new Names();
+        var names = new Names(extraction.Naming);
         foreach (var parameter in spec.Parameters) names.Claim(parameter.Name, parameter.Name);
         var summaries = new Dictionary<int, Callee?>();
         var calleeNames = new Dictionary<int, string>();
@@ -813,7 +827,7 @@ internal static partial class ProofOutline
             method.Parameters.Any(parameter => ElementWidth(parameter.ParameterType) is null) ||
             !(LoopOutline.Computes(extraction, index) || LoopOutline.Branches(extraction, index)))
             return null;
-        var names = new Names();
+        var names = new Names(extraction.Naming);
         return new Stub(index, name, method,
             [.. method.Parameters.Select(parameter => names.Claim(parameter.Name, "argument" + parameter.Index))],
             [.. method.Parameters.Select(parameter => ElementWidth(parameter.ParameterType)!.Value)], result);
@@ -1001,23 +1015,107 @@ internal static partial class ProofOutline
         lean.Line("end ExampleProof");
     }
 
+    /// <summary>The C# names an outline may bind. A name is refused when the outline also uses it for something
+    /// else, which Lean would read as the C# one.</summary>
+    /// <remarks>A probe is an outline with a token in place of each C# name, so that the identifiers written for
+    /// other reasons can be told from them.</remarks>
+    internal sealed partial class Naming
+    {
+        // No identifier of an outline holds a letter outside ASCII, because a name with one is quoted.
+        const char Mark = '\u02B9';
+
+        readonly HashSet<string> refused = new(StringComparer.Ordinal);
+        readonly List<(string Key, string Name)>? given;
+
+        internal Naming() { }
+
+        Naming(HashSet<string> refused) => (this.refused, given) = (refused, []);
+
+        internal bool Allows(string key) => !refused.Contains(key);
+
+        internal static bool IsGiven(string name) => name.Contains(Mark);
+
+        /// <summary>`text` with each token replaced by its C# name.</summary>
+        internal string Spelled(string text) => given is null ? text : Token.Replace(text, Spelled);
+
+        /// <summary>`name`, or its token in a probe. `key` identifies the C# name to refuse.</summary>
+        internal string Give(string name, string key)
+        {
+            if (given is null) return name;
+            var index = given.IndexOf((key, name));
+            if (index < 0)
+            {
+                index = given.Count;
+                given.Add((key, name));
+            }
+            return $"given{index}{Mark}";
+        }
+
+        /// <summary>Refuses a C# name for each two identifiers that `outline` writes in one command and that would be
+        /// the same text. Returns whether there were any.</summary>
+        internal bool Refuse(Func<Naming, string> outline)
+        {
+            var (probe, before) = (new Naming(refused), refused.Count);
+            foreach (var command in CommandStart.Split(Inert.Replace(outline(probe), " ")))
+            {
+                var written = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (Match match in Identifier.Matches(command))
+                {
+                    var text = probe.Spelled(match.Value);
+                    if (!written.TryAdd(text, match.Value) && written[text] != match.Value)
+                        refused.Add(probe.Clashing(written[text], match.Value));
+                }
+            }
+            return refused.Count > before;
+        }
+
+        (string Key, string Name) Given(Match token) =>
+            given![int.Parse(token.Groups["index"].ValueSpan, System.Globalization.CultureInfo.InvariantCulture)];
+
+        string Spelled(Match token) =>
+            token.Value[0] == 'G' ? Capitalized(Given(token).Name) : Given(token).Name;
+
+        /// <summary>The key of the name to refuse: one that is a whole identifier, so that a parameter yields to the
+        /// names made from another, or else a field's, which is the capitalized part of a longer name.</summary>
+        string Clashing(string first, string second)
+        {
+            var tokens = Token.Matches(first).Concat(Token.Matches(second)).ToArray();
+            return Given(tokens.FirstOrDefault(token => token.Value == first || token.Value == second)
+                ?? tokens.LastOrDefault(token => token.Value[0] == 'G') ?? tokens[^1]).Key;
+        }
+
+        [GeneratedRegex(@"[gG]iven(?<index>\d+)\u02B9")]
+        private static partial Regex Token { get; }
+
+        // `(name := term)` names an argument of the applied constant, which no binder captures.
+        [GeneratedRegex(@"(?<![\w.])(?!(?<=\()\w+ :=)[A-Za-z_]\w*")]
+        private static partial Regex Identifier { get; }
+
+        // A binder is known only in its own command.
+        [GeneratedRegex(@"\n(?=\S)")]
+        private static partial Regex CommandStart { get; }
+    }
+
     /// <summary>Lean identifiers for metadata and PDB names, unique and clear of generated names.</summary>
-    sealed class Names
+    sealed class Names(Naming naming)
     {
         readonly HashSet<string> used = new(Reserved, StringComparer.Ordinal);
 
         internal string Claim(string? wanted, string fallback)
         {
+            var name = naming.Spelled(wanted ?? "");
             // A parameter named like a generated hypothesis would be captured by the names the proof introduces.
-            return Distinct(wanted is not null && VariableName.IsMatch(wanted) && !Generated.IsMatch(wanted)
-                ? wanted : fallback);
+            if (wanted is null || !VariableName.IsMatch(name) || Generated.IsMatch(name) || !naming.Allows(name))
+                return Distinct(fallback);
+            return wanted == fallback || Naming.IsGiven(wanted) ? Distinct(wanted)
+                : naming.Give(Distinct(wanted), wanted);
         }
 
         /// <summary>`name`, with a number when it is reserved or already claimed.</summary>
         internal string Distinct(string name)
         {
             var candidate = name;
-            for (var suffix = 1; !used.Add(candidate); suffix++) candidate = name + suffix;
+            for (var suffix = 1; !used.Add(naming.Spelled(candidate)); suffix++) candidate = name + suffix;
             return candidate;
         }
     }
