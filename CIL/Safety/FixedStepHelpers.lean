@@ -259,6 +259,27 @@ abbrev TestedAlike (mapping : AllocationRenaming)
   ∀ value, value.Below mapping.sourceLimit →
     ResultRenamed mapping Eq (test value) (testTarget (mapping.managedReference value))
 
+/-- A value array keeps its nullness and extent check when allocation identities change. -/
+abbrev ArrayTestsAlike (mapping : AllocationRenaming)
+    (test testTarget : ArrayView → ManagedReference → ExecutionResult Bool) : Prop :=
+  ∀ view other, view.reference.Below mapping.sourceLimit →
+    ResultRenamed mapping Eq (test view other)
+      (testTarget (mapping.arrayView view) (mapping.managedReference other))
+
+/-- Renaming preserves array null tests and the rejection of comparisons with non-null objects. -/
+theorem Memory.Renamed.arrayNullTest (related : Memory.Renamed mapping scopes source target)
+    (present : Bool) : ArrayTestsAlike mapping (arrayNullTest source present)
+      (arrayNullTest target present) := by
+  intro view other bound
+  cases other with
+  | address _ => exact .error .invalidState
+  | null =>
+    apply (related.checkedArray view bound view.reference 0).bind
+    intro left right same
+    obtain ⟨reference, _, _⟩ := view
+    cases reference <;> exact .ok rfl
+#print axioms Memory.Renamed.arrayNullTest
+
 -- Each lemma below relates one operand test over a stack and over the stack it is renamed to.
 -- Operands the test does not name leave the related tails.
 
@@ -281,34 +302,42 @@ local macro "operand_test" "(" arm:tacticSeq ")" : tactic => `(tactic| (
 theorem ResultRenamed.comparedValues
     {types : Extraction.TypeExpr → Extraction.TypeExpr → ExecutionResult Bool}
     {objects objectsTarget : ManagedReference → ManagedReference → ExecutionResult Bool}
+    {arrays arraysTarget : ArrayView → ManagedReference → ExecutionResult Bool}
     (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (typesAlike : ∀ left right, ResultRenamed mapping Eq (types left right) (types left right))
     (objectsAlike : ComparedAlike mapping objects objectsTarget)
+    (arraysAlike : ArrayTestsAlike mapping arrays arraysTarget)
     (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
       (resumeTarget holds (rest.map (indices.value mapping))))
     (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
-    (observable : SuccessOrThrow (Dispatch.comparedValues types objects resume tail stack)) :
-    ResultRenamed mapping relation (Dispatch.comparedValues types objects resume tail stack)
-      (Dispatch.comparedValues types objectsTarget resumeTarget tailTarget
+    (observable :
+      SuccessOrThrow (Dispatch.comparedValues types objects arrays resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.comparedValues types objects arrays resume tail stack)
+      (Dispatch.comparedValues types objectsTarget arraysTarget resumeTarget tailTarget
         (stack.map (indices.value mapping))) := by
   operand_test (first
     | exact (typesAlike _ _).bind _ _ fun _ _ same => same ▸ resumes _ _
+    | exact (arraysAlike _ _ secondBound).bind _ _ fun _ _ same => same ▸ resumes _ _
+    | exact (arraysAlike _ _ firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _
     | exact (objectsAlike _ _ secondBound firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
 
 /-- Comparisons of objects agree on both sides. -/
 theorem ResultRenamed.comparedObjects
     {objects objectsTarget : ManagedReference → ManagedReference → ExecutionResult Bool}
+    {arrays arraysTarget : ArrayView → ManagedReference → ExecutionResult Bool}
     (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (objectsAlike : ComparedAlike mapping objects objectsTarget)
+    (arraysAlike : ArrayTestsAlike mapping arrays arraysTarget)
     (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
       (resumeTarget holds (rest.map (indices.value mapping))))
     (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
-    (observable : SuccessOrThrow (Dispatch.comparedObjects objects resume tail stack)) :
-    ResultRenamed mapping relation (Dispatch.comparedObjects objects resume tail stack)
-      (Dispatch.comparedObjects objectsTarget resumeTarget tailTarget
+    (observable : SuccessOrThrow (Dispatch.comparedObjects objects arrays resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.comparedObjects objects arrays resume tail stack)
+      (Dispatch.comparedObjects objectsTarget arraysTarget resumeTarget tailTarget
         (stack.map (indices.value mapping))) := by
-  operand_test (exact (objectsAlike _ _ secondBound firstBound).bind _ _ fun _ _ same =>
-    same ▸ resumes _ _)
+  operand_test (first
+    | exact (arraysAlike _ _ secondBound).bind _ _ fun _ _ same => same ▸ resumes _ _
+    | exact (objectsAlike _ _ secondBound firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
 #print axioms ResultRenamed.comparedObjects
 
 /-- Comparisons of references agree on both sides. -/
@@ -345,16 +374,20 @@ theorem ResultRenamed.testedObject
 /-- Tests of a reference agree on both sides. -/
 theorem ResultRenamed.testedReference
     {references referencesTarget : ManagedReference → ExecutionResult Bool}
+    {arrays arraysTarget : ArrayView → ManagedReference → ExecutionResult Bool}
     (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (referencesAlike : TestedAlike mapping references referencesTarget)
+    (arraysAlike : ArrayTestsAlike mapping arrays arraysTarget)
     (resumes : ∀ holds rest, ResultRenamed mapping relation (resume holds rest)
       (resumeTarget holds (rest.map (indices.value mapping))))
     (tails : SuccessOrThrow tail → ResultRenamed mapping relation tail tailTarget)
-    (observable : SuccessOrThrow (Dispatch.testedReference references resume tail stack)) :
-    ResultRenamed mapping relation (Dispatch.testedReference references resume tail stack)
-      (Dispatch.testedReference referencesTarget resumeTarget tailTarget
+    (observable : SuccessOrThrow (Dispatch.testedReference references arrays resume tail stack)) :
+    ResultRenamed mapping relation (Dispatch.testedReference references arrays resume tail stack)
+      (Dispatch.testedReference referencesTarget arraysTarget resumeTarget tailTarget
         (stack.map (indices.value mapping))) := by
-  operand_test (exact (referencesAlike _ firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
+  operand_test (first
+    | exact (arraysAlike _ .null firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _
+    | exact (referencesAlike _ firstBound).bind _ _ fun _ _ same => same ▸ resumes _ _)
 #print axioms ResultRenamed.testedReference
 
 /-- A computation over two references is related where the operands are references. -/

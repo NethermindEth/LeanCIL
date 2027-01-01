@@ -275,6 +275,13 @@ private def mixedNative (left right : ScalarKind) : Bool :=
 private def compatibleBinary (left right : ScalarKind) : Bool :=
   numeric left && numeric right && (left == right || mixedNative left right)
 
+/-- Value arrays support equality with null and a presence test, but no identity comparison. -/
+private def arrayNullComparison (opcode : Nat) (left right : ScalarKind) : Bool :=
+  match left, right with
+  | .array _, .nullObject => opcode ∈ [46, 51, 59, 64, 65025, 65027]
+  | .nullObject, .array _ => opcode ∈ [46, 51, 59, 64, 65025]
+  | _, _ => false
+
 /-- Object references and null support equality, and `cgt.un` against null tests presence;
     only managed references support unsigned ordering. -/
 private def referenceComparison (opcode : Nat) (left right : ScalarKind) : Bool :=
@@ -283,7 +290,12 @@ private def referenceComparison (opcode : Nat) (left right : ScalarKind) : Bool 
       (opcode ∈ [52, 53, 54, 55, 65, 66, 67, 68, 65027, 65029] && left == .reference))) ||
     (opcode ∈ [46, 51, 59, 64, 65025] && left ∈ [.object, .nullObject] &&
       right ∈ [.object, .nullObject]) ||
-    (opcode == 65027 && left == .object && right == .nullObject)
+    (opcode == 65027 && left == .object && right == .nullObject) ||
+    arrayNullComparison opcode left right
+
+/-- The operand of a zero or null test in an emitted conditional branch. -/
+private def truthOperand (value : ScalarKind) : Bool :=
+  numeric value || value ∈ [.reference, .nullObject, .object] || (value matches .array _)
 
 /-- The constant an `ldc` instruction must emit; an out-of-range operand has none. -/
 private def literal (instruction : RawInstruction) : Option Instruction :=
@@ -315,11 +327,9 @@ def scalarOpMatches (previous : Option RawInstruction) (instruction : RawInstruc
   else if instruction.opcode ∈ [44, 45, 57, 58] then
     match instruction.operand, stack, emitted with
     | .target target, value :: _, .brfalse actual =>
-      instruction.opcode ∈ [44, 57] && target == actual &&
-        (numeric value || value ∈ [.reference, .nullObject, .object])
+      instruction.opcode ∈ [44, 57] && target == actual && truthOperand value
     | .target target, value :: _, .brtrue actual =>
-      instruction.opcode ∈ [45, 58] && target == actual &&
-        (numeric value || value ∈ [.reference, .nullObject, .object])
+      instruction.opcode ∈ [45, 58] && target == actual && truthOperand value
     | _, _, _ => false
   else if 21 <= instruction.opcode && instruction.opcode <= 33 then
     match literal instruction, emitted with
@@ -967,7 +977,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     if instruction.operand == .none then return .nullObject :: stack else none
   if opcode ∈ [44, 45, 57, 58] then
     let value :: tail := stack | none
-    if numeric value || value ∈ [.reference, .nullObject, .object, .opaque] then return tail
+    if truthOperand value || value == .opaque then return tail
     else none
   if compareBranch opcode then
     let right :: left :: tail := stack | none
@@ -996,6 +1006,9 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     if !numeric left || right ∉ [.word32, .native] then none else return left :: tail
   if opcode == 101 || opcode == 102 || conversion opcode then
     let value :: tail := stack | none
+    -- The span pointer fold keeps the local's reference, never a numeric address.
+    if opcode == 224 && role == some .interior then
+      if value == .reference then return stack else none
     if !numeric value then none else
       return (if conversion opcode then resultKind opcode else value) :: tail
   -- Stores to locals and arguments must fit the slot.
@@ -1037,9 +1050,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
           site.method.owner == nullGuardEntry.owner && nullGuardEntry.bindsSite site
         then [.object, .object] else
       if opcode == 40 && pointerDisplacementSite site then [.word32, .reference] else
-      if (opcode == 115 || opcode == 40) && site.name == ".ctor" &&
-          site.parameterTypes.head? == some (.pointer .void) &&
-          spanConstructorEntries.any (·.bindsSite site)
+      if (opcode == 115 || opcode == 40) && spanPointerConstructor site
       then [.word32, .reference] ++
         (if opcode == 40 then [scalarType (.byref site.declaringType)] else []) else
       site.parameterTypes.reverse.map scalarType ++

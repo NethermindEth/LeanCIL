@@ -37,6 +37,36 @@ CheckArgumentMessages();
 CheckTwoOverloads();
 CheckNamedTypes();
 CheckNamedThrows();
+CheckPointerSignatures();
+
+void CheckPointerSignatures()
+{
+    // A tuple in either position names a System.Runtime type outside the constructor's slice.
+    foreach (var (name, tupleResult, tupleArgument) in new[]
+    {
+        ("PrimitivePointer", false, false), ("TupleResult", true, false), ("TupleArgument", false, true)
+    })
+    {
+        var dll = Path.Combine(root, name + ".dll");
+        using var module = ModuleDefinition.ReadModule(assembly);
+        var method = module.GetType("Examples.Throws").Methods.Single(candidate => candidate.Name == "Message");
+        var tuple = module.GetType("Examples.ValueTuples").Methods.Single(candidate => candidate.Name == "Pair")
+            .ReturnType;
+        var pointer = new FunctionPointerType { ReturnType = tupleResult ? tuple : module.TypeSystem.Int32 };
+        pointer.Parameters.Add(new ParameterDefinition(tupleArgument ? tuple : module.TypeSystem.Int32));
+        method.Parameters.Add(new ParameterDefinition(pointer));
+        module.Write(dll);
+
+        var folder = Path.Combine(root, name);
+        Run(Extract("extract", dll, "Examples", method.FullName, folder));
+        var extracted = Path.Combine(folder, "Extracted.lean");
+        var bound = File.ReadAllText(extracted).Contains("def program : Program := boundPackage.methods",
+            StringComparison.Ordinal);
+        if (bound != (!tupleResult && !tupleArgument))
+            throw new InvalidOperationException("Unexpected constructor binding for " + method.FullName);
+        controls.Add(extracted, "PASS constructor selection and pointer layout: " + name);
+    }
+}
 
 void CheckNamedThrows()
 {

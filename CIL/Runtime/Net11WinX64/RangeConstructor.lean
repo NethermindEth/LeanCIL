@@ -430,32 +430,35 @@ private def inferFlow? (raw : RawMethod) (method : Method) (reachable : List Boo
   guard (sites.size > 0 && facts.all (·.size == sites.size) && code.size == sites.size)
   let context := nativeDispatchContext raw reachable
   let locals := ScalarLocals.indexed raw context
-  let rec visit : Nat → List Nat → Array (Option (List ScalarKind)) → Option ScalarCertificate
-    | _, [], states => some states.toList
+  -- A tree shares unchanged subtrees across updates during kernel reduction.
+  let rec visit : Nat → List Nat → Std.TreeMap Nat (List ScalarKind) → Option ScalarCertificate
+    | _, [], states => some ((List.range sites.size).map states.get?)
     | 0, _ :: _, _ => none
     | fuel + 1, pc :: pending, states => do
-      let (op, role) ← sites[pc]?
-      let some stack ← states[pc]? | none
-      let emitted ← code[pc]?
+      let (op, role) ← indexedRead? sites pc
+      let stack ← states.get? pc
+      let emitted ← indexedRead? code pc
       if scalarStoreFault raw op stack emitted locals then return ← visit fuel pending states
       let features ← match facts with
         | none => some (List.replicate stack.length none)
-        | some known => (known[pc]?).join.map (·.stack)
+        | some known => (indexedRead? known pc).join.map FeatureFacts.stack
       let after ← scalarTransfer raw op stack role context locals
-        (rawBefore (fun index => (sites[index]?).map Prod.fst) pc)
+        (rawBefore (fun index => (indexedRead? sites index).map Prod.fst) pc)
       let next ← featureSuccessors role pc op features
       let mut todo := pending
       let mut incoming := states
       for target in next do
-        match ← incoming[target]? with
+        guard (target < sites.size)
+        match incoming.get? target with
         | some known => guard (known == after)
         | none =>
-          incoming := incoming.set! target (some after)
+          incoming := incoming.insert target after
           todo := target :: todo
       visit fuel todo incoming
   let roots := (0, []) :: raw.handlers.map fun clause => (clause.handlerStart, clause.entryKinds)
-  let seeded := roots.foldl (fun states (pc, stack) => states.set! pc (some stack))
-    (Array.replicate sites.size none)
+  guard (roots.all fun (pc, _) => pc < sites.size)
+  let seeded : Std.TreeMap Nat (List ScalarKind) :=
+    roots.foldl (fun states (pc, stack) => states.insert pc stack) ∅
   let states ← visit (sites.size + roots.length) (roots.map Prod.fst) seeded
   let features := supplied.getD (states.map (·.map fun stack =>
     { stack := List.replicate stack.length none, locals := [] }))

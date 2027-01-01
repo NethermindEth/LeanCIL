@@ -23,6 +23,7 @@ Directory.CreateDirectory(root);
 var evidence = new GeneratedEvidence(root, args.Contains("--measure", StringComparer.Ordinal));
 var rejected = new RejectedEvidence(root);
 var runtime = Assembly.Load(File.ReadAllBytes(assembly)).GetType("Examples.PrimitiveArrays")!;
+CheckArrayNulls(root, evidence);
 RequireLeanFixtures("CIL.Extraction.Translation", "Tests.PrimitiveArrays");
 var elements = new (Type Type, string Lean, int Width)[]
 {
@@ -546,4 +547,94 @@ foreach (var signature in new[]
     if (rejection.Code == 0 || !rejection.Output.Contains("unsupported", StringComparison.OrdinalIgnoreCase))
         throw new Exception("Expected unsupported array rejection: " + signature + "\n" + rejection.Output);
     Console.WriteLine("PASS unsupported array rejection: " + signature);
+}
+
+static void CheckArrayNulls(string root, GeneratedEvidence evidence)
+{
+    var image = typeof(ArrayNullCases).Assembly.Location;
+    const string words = ".array ⟨held, 0, .signed32⟩";
+    const string owner = ".object (.address ⟨0, 0⟩)";
+    const string flags = """.array ⟨held, 0, .enumeration { assembly := Extracted.assembly0.identity, """ +
+        """typeNamespace := name!"", name := name!"ArrayFlag" } .unsigned8⟩""";
+    static int[]? Input(bool present) => present ? [] : null;
+    static ArrayOwner Owner(bool present) => new() { Numbers = Input(present) };
+    var tests = new (string Method, string Signature, string Arguments, Func<bool, int> Call)[]
+    {
+        ("Argument", "System.Int32[]", words, present => ArrayNullCases.Argument(Input(present))),
+        ("IsNull", "System.Int32[]", words, present => ArrayNullCases.IsNull(Input(present))),
+        ("Present", "System.Int32[]", words, present => ArrayNullCases.Present(Input(present))),
+        ("Field", "ArrayOwner", owner, present => ArrayNullCases.Field(Owner(present))),
+        ("Branch", "ArrayOwner", owner, present => ArrayNullCases.Branch(Owner(present))),
+        ("Local", "System.Int32[],System.Int32", words + ", .scalar (.i32 0)",
+            present => ArrayNullCases.Local(Input(present), 0)),
+        ("Flags", "ArrayFlag[]", flags, present => ArrayNullCases.Flags(present ? [] : null))
+    };
+    ExtractBatch("extract", null, tests.Select(test => new GeneratedExtraction(image,
+        $"ArrayNullCases::{test.Method}({test.Signature})", Path.Combine(root, test.Method))));
+    foreach (var (method, _, arguments, call) in tests)
+    {
+        var source = File.ReadAllText(Path.Combine(root, method, "Extracted.lean"));
+        var proof = Path.Combine(root, method + ".lean");
+        var checks = new List<string>();
+        void Expect(string inputs, Func<bool, int> run) =>
+            checks.Add($"agrees [{inputs}] (if present then {run(true)} else {run(false)})");
+        Expect(arguments, call);
+        if (method == nameof(ArrayNullCases.Local))
+            Expect(words + ", .scalar (.i32 1)", present => ArrayNullCases.Local(Input(present), 1));
+        File.WriteAllText(proof, source + $$"""
+
+            open CIL.Safety
+            /-- A null array and a non-null empty array give the same results as the CLR. -/
+            theorem array_null_test :
+                ([false, true].all fun present =>
+                  let held : ManagedReference := if present then .address ⟨1, 0⟩ else .null
+                  let owner : RuntimeType := ⟨.object Extracted.assembly0Scope "ArrayOwner", []⟩
+                  let memory : Memory := { Memory.empty with
+                    allocations := fun id =>
+                      if id == 0 then some ⟨.object owner, ⟨8, 8, []⟩, true, [8]⟩
+                      else if id == 1 then some ⟨.managedHeap, ⟨0, 8, []⟩, true, [0]⟩ else none
+                    slots := fun id offset => if id == 0 && offset == 0 then held else .null
+                    views := [⟨0, 0, 8, true, true⟩]
+                    nextIdentity := 2 }
+                  let agrees := fun inputs expected =>
+                    match invoke Extracted.program 64 0 inputs memory with
+                    | .ok (_, values) => values == [.scalar (.i32 expected)]
+                    | .error _ => false
+                  {{string.Join(" &&\n      ", checks)}}) = true := by decide +kernel
+            #print axioms array_null_test
+            """);
+        evidence.Add(proof, "PASS CLR and checked value-array null test: " + method);
+    }
+    var rejected = Execute(["dotnet", ExtractorPath, "extract", image,
+        "ArrayNullCases::Same(System.Int32[],System.Int32[])", Path.Combine(root, "Same")]);
+    if (rejected.Code != 1 || !rejected.Output.Contains("Array identity is not modelled", StringComparison.Ordinal))
+        throw new Exception("Expected rejection of value-array identity: " + rejected.Output);
+}
+
+sealed class ArrayOwner
+{
+    public int[]? Numbers;
+}
+
+enum ArrayFlag : byte { Off, On }
+
+static class ArrayNullCases
+{
+    public static int Argument(int[]? value) => value == null ? 1 : 0;
+    public static int IsNull(int[]? value) => value is null ? 1 : 0;
+    public static int Present(int[]? value) => value != null ? 1 : 0;
+    public static int Field(ArrayOwner owner) => owner.Numbers == null ? 1 : 0;
+    public static int Branch(ArrayOwner owner)
+    {
+        if (owner.Numbers == null) return 1;
+        return 0;
+    }
+    public static int Local(int[]? value, int clear)
+    {
+        var local = value;
+        if (clear != 0) local = null;
+        return local is null ? 1 : 0;
+    }
+    public static int Flags(ArrayFlag[]? flags) => flags is null ? 1 : 0;
+    public static bool Same(int[]? left, int[]? right) => left == right;
 }

@@ -43,6 +43,8 @@ internal static class NativeOperands
 
         internal Kind Kind => CallableKind(Metadata) ?? shape;
 
+        internal bool IsValueArray => Kind is >= Kind.ArraySigned8 and <= Kind.ArrayComposite;
+
         /// <summary>The signature of a callable pointer or table.</summary>
         internal CallableSignature Signature => Metadata switch
         {
@@ -157,6 +159,7 @@ internal static class NativeOperands
         FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null, bool monitor = false)
     {
         var dispatch = new NativeDispatch(method, reachable);
+        InstructionIndex? indexByInstruction = null;
         var throws = Throws.Analyze(method, boundConstructors);
         var interpolations = Interpolations.Analyze(method);
         StackType Slot(TypeReference type, int? local = null) => dispatch.Kind(type, local) is { } kind
@@ -234,6 +237,14 @@ internal static class NativeOperands
                     throw new InvalidDataException("localloc requires only an int32 or native byte count");
                 stack.Add(Kind.Reference);
             }
+            else if (code == Code.Conv_U && stack.Count != 0 && stack[^1].Kind == Kind.Reference)
+            {
+                // Only a plain local reference qualifies. A tagged span or memory home retains its metadata.
+                if (stack[^1] != Kind.Reference ||
+                    !Spans.LocalPointer(instruction, indexByInstruction ??= new InstructionIndex(method),
+                        profile.Architecture))
+                    throw new InvalidDataException($"Unsupported conv.u of a reference: {instruction}");
+            }
             else if (code is Code.Cpblk or Code.Initblk)
             {
                 var count = Pop();
@@ -256,6 +267,15 @@ internal static class NativeOperands
             {
                 var right = Pop();
                 var left = Pop();
+                if (left.IsValueArray || right.IsValueArray)
+                {
+                    bool equality = code is Code.Ceq or Code.Beq or Code.Beq_S or Code.Bne_Un or Code.Bne_Un_S;
+                    bool nullTest = right == Kind.NullObject && (equality || code == Code.Cgt_Un) ||
+                        left == Kind.NullObject && equality;
+                    if (!nullTest)
+                        throw new InvalidDataException("Value arrays support only comparisons with null. " +
+                            $"Array identity is not modelled: {instruction}");
+                }
                 var referenceOffset = code == Code.Add ? ReferenceAddition(left, right) :
                     code == Code.Sub && left == Kind.Reference && right.Kind is Kind.Word32 or Kind.Native;
                 var referenceDifference = code == Code.Sub && left == Kind.Reference && right == Kind.Reference;

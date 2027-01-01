@@ -14,7 +14,7 @@ when the definition changes.
 | [`RawInstruction`](../CIL/Extraction/Generics.lean) | Records the byte offset, opcode and operand with branch targets as instruction indices | The decoder needs body bytes and token evidence. A C# `static volatile int` requires a [checked FieldDef](../CIL/Extraction/MetadataBinding.lean) and [a volatile prefix at every load or store](../CIL/Extraction/BodyDecoding.lean). Both instructions must be unreachable. | [Body decoding](SOUNDNESS-EVIDENCE.md#method-body-decoding) |
 | [`Instruction`](../CIL/Instructions.lean) | Names a case of the executable CIL instruction set | A represented opcode may fault or be unreachable | [Opcode coverage](OPCODES.md) |
 | [`TranslationValid`](../CIL/Extraction/Translation.lean) | Checks the emitted program against supplied evidence. Full correspondence with raw CIL requires further proof. | The ordinary check takes raw rows, assembly pins and platform definitions as inputs | [Checked relations](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
-| [`MethodEvidenceValid.code_eq`](../CIL/Extraction/Translation.lean) | The whole instruction list equals the decoding of the closed body | Uses the validated record and its links. An unlinked external MethodSpec on an undescribed owner still requires its closed identity | [Decoding checks](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
+| [`MethodEvidenceValid.code_eq`](../CIL/Extraction/Translation.lean) | The whole instruction list equals the decoding of the closed body. The [span pointer fold](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) keeps a local's reference through `conv.u`. | Uses the validated record and its links. An unlinked external MethodSpec on an undescribed owner still requires its closed identity | [Decoding checks](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
 | [`MethodEvidenceValid.modelsAgree`](../CIL/Extraction/Translation.lean) | Live calls satisfy the model or link checks, folded calls match their roles and dead calls keep holes | The selected models still require runtime correspondence | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
 | [`MethodEvidenceValid.ofBody?`](../CIL/Extraction/DecodedMethod.lean) | Reconstructs the same method from a validated record | Uses the method profile, environment, reachability and links | [Decoded body equality](../CIL/Extraction/DecodedMethod.lean) |
 | [`decodedProgram?_eq_some`](../CIL/Safety/DecodedSummary.lean) | Decoding yields the specified program | Requires valid program bindings and body decodings under one profile and layout environment | [`BodiesDecode`](../CIL/Safety/DecodedSummary.lean) |
@@ -50,6 +50,12 @@ It rejects a matching new slot below the requested slot's owner, including on an
 | [`runModel`](../CIL/Safety/Execution.lean) | Checks a modeled external call. [Span reinterpretation](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory) preserves write permission and checks both extents. | The runtime implementation must satisfy the selected model | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
 | [`FeatureProfile.Valid`](../CIL/Features.lean) | Checks consistency conditions on the feature flags | Deployment must match the chosen target and available features | [Target selection](RUNTIME-PROFILES.md) |
 | [`Schedule.step?`](../CIL/Safety/ResumableSchedules.lean) | Advances one enabled worker and preserves the other executions | The consumer supplies shared state, handler and wake rules, and scheduling choices | [Scheduling resumable executions](CONTRACT-INTERFACES.md#scheduling-resumable-executions) |
+
+For [value-array null tests](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory),
+[`ScalarFlowValid`](../CIL/Extraction/Scalars.lean) checks the operand kinds and
+[`arrayNullTest`](../CIL/Safety/Execution.lean) checks the array extent. A comparison may
+observe nullness only. The model gives empty arrays fresh identities even when the runtime
+shares them.
 
 ## Verification and reuse
 

@@ -44,22 +44,27 @@ def pushTest (frame : Frame) (memory : Memory) (next : Nat) (holds : Bool)
     (rest : List Value) : ExecutionResult FrameAction :=
   return .next next (.scalar (.i32 (if holds then 1 else 0)) :: rest) frame memory
 
-/-- Resumes with the comparison of two type identities or of two objects, deepest first; other
-    operands run `tail`. -/
+/-- Compares type identities, object references or a value array and null.
+    Other operands run `tail`. -/
 def comparedValues
     (types : Extraction.TypeExpr → Extraction.TypeExpr → ExecutionResult Bool)
     (objects : ManagedReference → ManagedReference → ExecutionResult Bool)
+    (arrays : ArrayView → ManagedReference → ExecutionResult Bool)
     (resume : Bool → List Value → ExecutionResult FrameAction)
     (tail : ExecutionResult FrameAction) : List Value → ExecutionResult FrameAction
   | .runtimeType right :: .runtimeType left :: rest => do resume (← types left right) rest
   | .object right :: .object left :: rest => do resume (← objects left right) rest
+  | .object other :: .array view :: rest
+  | .array view :: .object other :: rest => do resume (← arrays view other) rest
   | _ => tail
 
-/-- Resumes with the comparison of two objects, deepest first; other operands run `tail`. -/
+/-- Compares two objects or tests an array against null. Other operands run `tail`. -/
 def comparedObjects (objects : ManagedReference → ManagedReference → ExecutionResult Bool)
+    (arrays : ArrayView → ManagedReference → ExecutionResult Bool)
     (resume : Bool → List Value → ExecutionResult FrameAction)
     (tail : ExecutionResult FrameAction) : List Value → ExecutionResult FrameAction
   | .object right :: .object left :: rest => do resume (← objects left right) rest
+  | .object other :: .array view :: rest => do resume (← arrays view other) rest
   | _ => tail
 
 /-- Resumes with the comparison of two references, deepest first, readonly or not; other
@@ -82,10 +87,12 @@ def testedObject {α : Type} (objects : ManagedReference → ExecutionResult α)
   | .object value :: rest => do resume (← objects value) rest
   | _ => tail
 
-/-- Resumes with the test of a reference, readonly or not; another operand runs `tail`. -/
+/-- Resumes with the null test of a value array or a reference, readonly or not. -/
 def testedReference (references : ManagedReference → ExecutionResult Bool)
+    (arrays : ArrayView → ManagedReference → ExecutionResult Bool)
     (resume : Bool → List Value → ExecutionResult FrameAction)
     (tail : ExecutionResult FrameAction) : List Value → ExecutionResult FrameAction
+  | .array view :: rest => do resume (← arrays view .null) rest
   | .reference value :: rest | .readOnlyReference value :: rest => do
     resume (← references value) rest
   | _ => tail
@@ -253,16 +260,18 @@ theorem step_sub : step body .sub pc args frame stack memory = specified .sub st
       (sharedTail body.profile .sub pc frame stack memory) stack) := by
   cil_kernel_rfl
 
-/-- `ceq` compares two type identities, objects or references. -/
+/-- `ceq` compares types, objects or references, or tests a value array against null. -/
 theorem step_ceq : step body .ceq pc args frame stack memory = specified .ceq stack
-    (comparedValues runtimeTypeEqual (objectEqual memory) (pushTest frame memory (pc + 1))
+    (comparedValues runtimeTypeEqual (objectEqual memory) (arrayNullTest memory false)
+      (pushTest frame memory (pc + 1))
       (referencePair (referenceCompareCall .same pc frame stack memory)
         (sharedTail body.profile .ceq pc frame stack memory) stack) stack) := by
   cil_kernel_rfl
 
-/-- `cgt_un` tests an object against null or compares two references. -/
+/-- `cgt_un` tests an object or array against null or compares two references. -/
 theorem step_cgt_un : step body .cgt_un pc args frame stack memory = specified .cgt_un stack
-    (comparedObjects (objectAboveNull memory) (pushTest frame memory (pc + 1))
+    (comparedObjects (objectAboveNull memory) (arrayNullTest memory true)
+      (pushTest frame memory (pc + 1))
       (referencePair (referenceCompareCall .greater pc frame stack memory)
         (sharedTail body.profile .cgt_un pc frame stack memory) stack) stack) := by
   cil_kernel_rfl
@@ -323,7 +332,7 @@ theorem step_newarr (element : Extraction.TypeExpr) :
 /-- `beq` compares two operands and jumps when they are equal. -/
 theorem step_beq :
     step body (.beq target) pc args frame stack memory = specified (.beq target) stack
-      (comparedValues runtimeTypeEqual (objectEqual memory)
+      (comparedValues runtimeTypeEqual (objectEqual memory) (arrayNullTest memory false)
         (branchTo frame memory target (pc + 1))
         (comparedReferences (referenceEqual memory) (branchTo frame memory target (pc + 1))
           (sharedTail body.profile (.beq target) pc frame stack memory) stack) stack) := by
@@ -332,7 +341,7 @@ theorem step_beq :
 /-- `bne_un` compares two operands and jumps when they differ. -/
 theorem step_bne_un :
     step body (.bne_un target) pc args frame stack memory = specified (.bne_un target) stack
-      (comparedValues runtimeTypeEqual (objectEqual memory)
+      (comparedValues runtimeTypeEqual (objectEqual memory) (arrayNullTest memory false)
         (branchTo frame memory (pc + 1) target)
         (comparedReferences (referenceEqual memory) (branchTo frame memory (pc + 1) target)
           (sharedTail body.profile (.bne_un target) pc frame stack memory) stack) stack) := by
@@ -372,7 +381,8 @@ theorem step_ble_un :
 theorem step_brfalse :
     step body (.brfalse target) pc args frame stack memory = specified (.brfalse target) stack
       (testedObject (objectNonNull memory) (branchTo frame memory (pc + 1) target)
-        (testedReference (referenceNonNull memory) (branchTo frame memory (pc + 1) target)
+        (testedReference (referenceNonNull memory) (arrayNullTest memory true)
+          (branchTo frame memory (pc + 1) target)
           (sharedTail body.profile (.brfalse target) pc frame stack memory) stack) stack) := by
   cil_kernel_rfl
 
@@ -380,7 +390,8 @@ theorem step_brfalse :
 theorem step_brtrue :
     step body (.brtrue target) pc args frame stack memory = specified (.brtrue target) stack
       (testedObject (objectNonNull memory) (branchTo frame memory target (pc + 1))
-        (testedReference (referenceNonNull memory) (branchTo frame memory target (pc + 1))
+        (testedReference (referenceNonNull memory) (arrayNullTest memory true)
+          (branchTo frame memory target (pc + 1))
           (sharedTail body.profile (.brtrue target) pc frame stack memory) stack) stack) := by
   cil_kernel_rfl
 

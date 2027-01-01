@@ -248,7 +248,10 @@ remain outside the model. [CoreCLR array allocation](https://github.com/dotnet/r
 `Array.Empty<T>()` and `ToArray` on `Span<T>` and `ReadOnlySpan<T>` bind their exact System.Runtime declarations, closed over a primitive integer, Boolean or character element.
 Each allocates as `newarr` does, with the same length ceiling and the same assumption of heap availability.
 The runtime returns one shared empty array per element type, for `Array.Empty<T>()` and for `ToArray` on an empty span alike. The model issues a fresh identity each time.
-No admitted operation observes the difference: value arrays have no identity test, and an empty array yields only end pointers, whose comparison across allocations is unsupported.
+The [extractor](../Extractor/NativeOperands.cs) rejects identity comparisons between two value
+arrays. [Null tests](OPCODES.md#reference-observations) distinguish null from a non-null array
+of any length without comparing allocation identities. An empty array yields only end pointers,
+whose comparison across allocations is unsupported.
 `ToArray` reads the span's whole extent through `SpanView.bytes`, then copies those bytes into the fresh payload with one checked write.
 The runtime allocates before it reads. A span whose bytes the model cannot read therefore faults even when its length would make the runtime throw, and no successful run returns a different array.
 
