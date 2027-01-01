@@ -129,7 +129,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |
 | `evidence` | extraction certificates and malformed evidence rejection, metadata names against Cecil's, inline arrays, primitive `CompareTo` and integer `Nullable<T>` |
 | `evidence-memory` | static fields, arrays and element references, spans, pointers, managed references, objects and lists |
-| `evidence-calls` | throws and exception classes, guards and call-site agreement |
+| `evidence-calls` | throws and exception classes, typed handlers of faulting instructions, guards and call-site agreement |
 | `dispatch` | constrained and managed dispatch, constant calls, stack allocation and pinned compiler coverage |
 | `loops` | cyclic control flow, universal termination, divergence and wrong-return refutations of the same contracts, and class/word-array composition |
 | `outlines` | representative control-flow, object and buffer proof outlines, completed proofs and rejection checks |

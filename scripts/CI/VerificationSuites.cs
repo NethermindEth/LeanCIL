@@ -154,7 +154,7 @@ internal static class VerificationSuites
         new("evidence-memory", "Tests/ExtractionMemory.cs",
             "static field, array, span, pointer, managed reference, object and collection evidence"),
         new("evidence-calls", "Tests/ExtractionCalls.cs",
-            "exception and guard calls and call-site agreement"),
+            "exception and guard calls, typed handlers of faulting instructions and call-site agreement"),
         new("dispatch", "Tests/DispatchEvidence.cs",
             "constrained and managed dispatch, constant calls, stack allocation and pinned compiler coverage"),
         new("loops", "Tests/Loops.cs",
