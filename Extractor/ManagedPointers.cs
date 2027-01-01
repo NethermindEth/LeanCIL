@@ -46,6 +46,10 @@ internal static class ManagedPointers
         _ => null
     };
 
+    /// <summary>A Cecil function pointer names types through its signature and has no element type.</summary>
+    internal static IEnumerable<TypeReference> SignatureTypes(FunctionPointerType pointer) =>
+        pointer.Parameters.Select(parameter => parameter.ParameterType).Prepend(pointer.ReturnType);
+
     internal static void Validate(IMethodSignature signature, ModuleDefinition module, string architecture)
     {
         if (signature.HasThis || signature.ExplicitThis ||

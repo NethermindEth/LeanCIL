@@ -698,7 +698,13 @@ executable table from the original body, metadata and flow inputs. For a single 
 and those runtime bodies. The public translation certificate binds exactly
 that table and its separate managed declarations. The package checks every method against the
 same table, pins, layouts and platform, including their scalar and feature flow, static storage
-and call targets. When the constructor reads a default message from `System.SR` for a null
+and call targets.
+
+Constructor binding checks the result and parameter types of managed function pointers in the
+caller's metadata. A pointer taking and returning `int` permits binding. A `ValueTuple<int, int>`
+in either position requires its layout and keeps the construction folded.
+
+When the constructor reads a default message from `System.SR` for a null
 message, the final slot declares that physical getter. Lean checks its body bytes and signature
 and supplies no return-value fact for that declaration. Such a constructor is admitted only when
 the loads directly before `newobj` make the message a string literal on every path: `ldstr` for

@@ -346,6 +346,7 @@ internal static class ManagedConstructorPackage
     static IEnumerable<TypeReference> Named(TypeReference type) => type switch
     {
         GenericInstanceType generic => Named(generic.ElementType).Concat(generic.GenericArguments.SelectMany(Named)),
+        FunctionPointerType pointer => ManagedPointers.SignatureTypes(pointer).SelectMany(Named),
         TypeSpecification specification => Named(specification.ElementType),
         GenericParameter => [],
         _ => [type]

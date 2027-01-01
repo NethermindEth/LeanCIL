@@ -146,14 +146,13 @@ internal static class LeanEmitter
                 ? ObjectTypes.StructFields(m.DeclaringType, metadata).Select(entry => entry.Type) : []))
             .Select(t => t is ByReferenceType r ? r.ElementType : t)
             .Select(t => t is ArrayType array ? array.ElementType : t)
-            .Select(t => Spans.Is(t) ? ((GenericInstanceType)t).GenericArguments[0] : t)
-            .Where(metadata.IsLayout);
+            .Select(t => Spans.Is(t) ? ((GenericInstanceType)t).GenericArguments[0] : t);
         List<TypeReference> layouts = [];
         HashSet<TypeReference> seenReferences = new(ReferenceEqualityComparer.Instance);
         Dictionary<string, StructuralSignatures.Signature> identities = new(StringComparer.Ordinal);
         void IncludeLayout(TypeReference reference)
         {
-            if (!seenReferences.Add(reference)) return;
+            if (!metadata.IsLayout(reference) || !seenReferences.Add(reference)) return;
             var spelling = LayoutEvidence.Identity(reference);
             var signature = metadata.Signature(reference);
             if (identities.TryGetValue(spelling, out var previous))
@@ -167,10 +166,16 @@ internal static class LeanEmitter
                 throw new InvalidDataException($"Ambiguous imported layout identity: {spelling}");
             metadata.RequireEmittableName(type);
             layouts.Add(type);
-            foreach (MetadataValidation.InstanceField field in metadata.Fields(type))
-                if (metadata.IsLayout(field.Type)) IncludeLayout(field.Type);
+            foreach (MetadataValidation.InstanceField field in metadata.Fields(type)) IncludeLayout(field.Type);
         }
-        foreach (TypeReference type in types) IncludeLayout(type);
+        foreach (var type in types)
+        {
+            // Callable identities omit layout indices, but Lean checks each index in the raw signature.
+            if (type is FunctionPointerType pointer)
+                foreach (var member in ManagedPointers.SignatureTypes(pointer))
+                    IncludeLayout(member is ByReferenceType reference ? reference.ElementType : member);
+            else IncludeLayout(type);
+        }
         return layouts.ToArray();
     }
 
