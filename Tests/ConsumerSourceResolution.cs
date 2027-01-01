@@ -85,20 +85,29 @@ partial class Program
             snapshot.Add("consumer:" + path, Sha(path));
             return path;
         }
-        var proof = Source("Proof.lean", "import Shared.Helper\nimport Alias\nimport Shared.Helper\n");
+        foreach (var (module, path) in new[]
+        {
+            ("Shared.Helper", "Shared/Helper.lean"), ("«My Lemmas»", "My Lemmas.lean"),
+            ("Shared.«My.Lemmas».Base", "Shared/My.Lemmas/Base.lean")
+        })
+            if (ModuleSourcePath(module) != path)
+                throw new InvalidOperationException($"{module} names {ModuleSourcePath(module)} instead of {path}.");
+        var proof = Source("Proof.lean",
+            "import Shared.Helper\nimport Alias\nimport Shared.Helper\nimport Shared.«My Lemmas»\n");
         var first = Source("A/Shared/Helper.lean", "import Extracted.First\nimport Alias\n");
         var second = Source("B/Shared/Helper.lean", "import ExtractedSymbols.Second\nimport Shared.Helper\n");
         var alias = Source("Alias.lean", "import ExtractedSymbols\n");
+        var quoted = Source("Shared/My Lemmas.lean", "import Extracted.Quoted\n");
         Source("NotShared/Helper.lean", "import Extracted.Unrelated\n");
         var graph = new ConsumerImports(snapshot, root);
         if (!graph.Generated(proof).SequenceEqual([("Extracted.First", first),
-            ("ExtractedSymbols.Second", second), ("ExtractedSymbols", alias)]))
+            ("ExtractedSymbols.Second", second), ("ExtractedSymbols", alias), ("Extracted.Quoted", quoted)]))
             throw new InvalidOperationException("Ambiguous consumer imports lost a source or changed order.");
         File.AppendAllText(second, "import Extracted.Changed\n");
         try { _ = new ConsumerImports(snapshot, root).Generated(proof).ToArray(); }
         catch (InvalidOperationException error) when (error.Message == "Inputs changed during consumer verification")
         {
-            Console.WriteLine("PASS generated imports bind both roots, cycles and source contents");
+            Console.WriteLine("PASS generated imports bind both roots, cycles, quoted names and source contents");
             return;
         }
         throw new InvalidOperationException("Import selection accepted source bytes outside the snapshot.");

@@ -385,6 +385,16 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     [GeneratedRegex("«(?<name>[^»]*)»")]
     private static partial Regex QuotedComponent { get; }
 
+    /// <summary>
+    /// The source path of a module as <see cref="SourceImports"/> names it. A quoted component is one path part and can
+    /// hold a space or a dot.
+    /// </summary>
+    static string ModuleSourcePath(string module) =>
+        string.Join('/', ModulePart.Matches(module).Select(part => part.Value.Trim('«', '»'))) + ".lean";
+
+    [GeneratedRegex(ModuleComponent)]
+    private static partial Regex ModulePart { get; }
+
     // The characters of Lean's `isIdFirst` and those `isIdRest` adds, but for the letters beyond 16 bits.
     const string NameStart = @"A-Za-z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u017F\u0391-\u039F\u03A1\u03A2\u03A4-\u03A9" +
         @"\u03B1-\u03BA\u03BC-\u03FB\u1F00-\u1FFE\u2100-\u214F";
