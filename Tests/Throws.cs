@@ -33,6 +33,7 @@ var throwMethods = exampleModule.GetType("Examples.Throws").Methods;
 RequireLeanFixtures("CIL.Extraction.Translation", "CIL.Safety.Execution");
 
 CheckInterpolation();
+CheckArgumentMessages();
 CheckNamedThrows();
 
 void CheckNamedThrows()
@@ -165,6 +166,44 @@ void CheckNamedThrows()
     }
 }
 
+// ArgumentException(string) reads no resource, so a null message binds as well as a literal one.
+void CheckArgumentMessages()
+{
+    foreach (var (name, literal) in new[] { ("ArgumentMessage", true), ("ArgumentNullMessage", false) })
+    {
+        using var image = ModuleDefinition.ReadModule(assembly);
+        var method = image.GetType("Examples.Throws").Methods.Single(candidate => candidate.Name == "Message");
+        method.Name = name;
+        var il = method.Body.GetILProcessor();
+        var site = method.Body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Newobj);
+        if (site.Previous.OpCode.Code != Code.Ldstr)
+            throw new InvalidOperationException("Unexpected compiled message: " + site.Previous);
+        var original = (MethodReference)site.Operand;
+        var owner = new TypeReference("System", nameof(ArgumentException), image, original.DeclaringType.Scope);
+        site.Operand = new MethodReference(original.Name, original.ReturnType, owner)
+        {
+            HasThis = true, Parameters = { new ParameterDefinition(image.TypeSystem.String) }
+        };
+        if (!literal) il.Replace(site.Previous, il.Create(OpCodes.Ldnull));
+        var output = Path.Combine(root, name);
+        Directory.CreateDirectory(output);
+        var dll = Path.Combine(output, "Examples.dll");
+        image.Write(dll);
+        var compiled = Assembly.Load(File.ReadAllBytes(dll)).GetType("Examples.Throws")!.GetMethod(name)!;
+        if (!Equals(compiled.Invoke(null, [0u]), 0u))
+            throw new InvalidOperationException("Unexpected result of " + name);
+        try
+        {
+            compiled.Invoke(null, [1u]);
+            throw new InvalidOperationException("Expected an exception from " + name);
+        }
+        catch (TargetInvocationException error) when (error.InnerException?.GetType() == typeof(ArgumentException)) { }
+        queue.Add(new($"Throws::{name}(uint)", At("Tests/ExceptionConstructor/Proof.lean"),
+            Path.Combine(output, "Verified"), Theorem: "ExceptionConstructorProof.correctness", Assembly: dll),
+            () => Console.WriteLine($"PASS {name}: every input runs the bound ArgumentException constructor"));
+    }
+}
+
 void CheckInterpolation()
 {
     const int StringLimit = 0x3FFFFFDF;
@@ -190,41 +229,46 @@ void CheckInterpolation()
     var raisePc = instructions.IndexOf(instructions.Single(site => site.OpCode.Code == Code.Throw));
     var messagePc = instructions.IndexOf(instructions.Single(site =>
         site.Operand is MethodReference { Name: "ToStringAndClear" }));
-    foreach (var profile in new[] { "scalar", "x64-v3", "arm64-advsimd" })
-    {
-        var output = Path.Combine(root, throwCharacter.Name, profile);
-        Directory.CreateDirectory(output);
-        var proof = Path.Combine(output, "Proof.lean");
-        File.WriteAllText(proof, $$"""
-            import Extracted
-            import CIL.Safety.Execution
+    // Scalar and x64 run the CoreLib constructor on the allocated message.
+    const string BoundTheorem = "InterpolatedMessageProof.correctness";
+    foreach (var profile in new[] { "scalar", "x64-v3" })
+        queue.Add(new(CharacterSelector, At("Tests/ExceptionConstructor/Interpolated.lean"),
+            Path.Combine(root, throwCharacter.Name, profile, "Verified"), Theorem: BoundTheorem, Profile: profile),
+            () => Console.WriteLine($"PASS constructed ArgumentException with its message for every char ({profile})"));
 
-            /-! The direct interpolated throw retains both the message allocation and the fault site. -/
+    // ARM64 has no runtime binding, so its throw names the type and keeps only the message allocation.
+    var foldedOutput = Path.Combine(root, throwCharacter.Name, "arm64-advsimd");
+    Directory.CreateDirectory(foldedOutput);
+    var foldedProof = Path.Combine(foldedOutput, "Proof.lean");
+    File.WriteAllText(foldedProof, $$"""
+        import Extracted
+        import CIL.Safety.Execution
 
-            namespace ExampleProof
-            open CIL.Safety
+        /-! The direct interpolated throw retains both the message allocation and the fault site. -/
 
-            /-- Every UTF-16 code unit raises ArgumentException at the original throw. -/
-            theorem correctness (character : BitVec 16) :
-                invoke Extracted.program 32 0 [.scalar (.i32 (character.zeroExtend 32))] Memory.empty =
-                  .error ⟨0, {{raisePc}}, .thrown .argument⟩ := by
-              rfl
-            #print axioms correctness
+        namespace ExampleProof
+        open CIL.Safety
 
-            /-- An explicit heap budget requires the unknown message size before the throw. -/
-            theorem messageBudget (character : BitVec 16) (budget : Nat) :
-                invoke Extracted.program 32 0 [.scalar (.i32 (character.zeroExtend 32))]
-                  { Memory.empty with heapBudget := some budget } =
-                    .error ⟨0, {{messagePc}}, .unsupported "Unmodelled string size under a heap budget"⟩ := by
-              rfl
-            #print axioms messageBudget
+        /-- Every UTF-16 code unit raises ArgumentException at the original throw. -/
+        theorem correctness (character : BitVec 16) :
+            invoke Extracted.program 32 0 [.scalar (.i32 (character.zeroExtend 32))] Memory.empty =
+              .error ⟨0, {{raisePc}}, .thrown .argument⟩ := by
+          rfl
+        #print axioms correctness
 
-            end ExampleProof
+        /-- An explicit heap budget requires the unknown message size before the throw. -/
+        theorem messageBudget (character : BitVec 16) (budget : Nat) :
+            invoke Extracted.program 32 0 [.scalar (.i32 (character.zeroExtend 32))]
+              { Memory.empty with heapBudget := some budget } =
+                .error ⟨0, {{messagePc}}, .unsupported "Unmodelled string size under a heap budget"⟩ := by
+          rfl
+        #print axioms messageBudget
 
-            """);
-        queue.Add(new(CharacterSelector, proof, Path.Combine(output, "Verified"), Profile: profile),
-            () => Console.WriteLine($"PASS direct interpolated ArgumentException for every char ({profile})"));
-    }
+        end ExampleProof
+
+        """);
+    queue.Add(new(CharacterSelector, foldedProof, Path.Combine(foldedOutput, "Verified"), Profile: "arm64-advsimd"),
+        () => Console.WriteLine("PASS direct interpolated ArgumentException for every char on ARM64"));
 
     foreach (var (mutation, marker) in new[]
     {
