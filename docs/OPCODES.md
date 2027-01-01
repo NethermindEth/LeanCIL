@@ -75,8 +75,8 @@ external enum dependencies are not supported.
 | `add` | Partial | Wrapping arithmetic on two `i32` values or two `i64` values, plus the mixed native/int32 cases described above. Also accepts a checked reference and an int32 or native integer byte offset in either operand order, preserving allocation identity and its readonly restriction and checking lifetime and bounds when forming the result. Supplied immutable native handler tables also admit checked byte-offset addition. No floating-point operands or arbitrary numeric address fabrication. |
 | `sub` | Partial | Wrapping scalar subtraction; also subtract an int32/native byte offset from a checked reference, preserving its readonly restriction, or compute the native byte difference of two live references within one allocation. Null, cross-allocation differences and invalid resulting positions fail. |
 | `mul` | Partial | Wrapping arithmetic on two `i32` values or two `i64` values, plus the mixed native/int32 cases described above. No floating-point or reference/pointer operands. |
-| `div`, `div.un`, `rem`, `rem.un` | Partial | Same-width `i32`/`i64` quotient or remainder. Signed quotient truncates toward zero; signed remainder follows the dividend sign. Zero divisors fault. Signed minimum with divisor -1 faults for both signed operations under the admitted runtime assumption. Also the mixed native/int32 cases described above. No floating-point operands or other mixed widths. The faults carry no exception object, so a typed catch they reach makes the outcome unsupported. |
-| `add.ovf`, `sub.ovf`, `mul.ovf`, `add.ovf.un`, `sub.ovf.un`, `mul.ovf.un` | Partial | Checked signed/unsigned arithmetic on same-width `i32`/`i64`, plus the mixed native/int32 cases described above. Compute the mathematical integer result, then reject values outside the destination range with a located overflow fault, which carries no exception object for a typed catch. No floating-point or reference arithmetic. |
+| `div`, `div.un`, `rem`, `rem.un` | Partial | Same-width `i32`/`i64` quotient or remainder. Signed quotient truncates toward zero; signed remainder follows the dividend sign. Zero divisors fault. Signed minimum with divisor -1 faults for both signed operations under the admitted runtime assumption. Also the mixed native/int32 cases described above. No floating-point operands or other mixed widths. A typed catch can take either fault; see [Throws](#throws). |
+| `add.ovf`, `sub.ovf`, `mul.ovf`, `add.ovf.un`, `sub.ovf.un`, `mul.ovf.un` | Partial | Checked signed/unsigned arithmetic on same-width `i32`/`i64`, plus the mixed native/int32 cases described above. Compute the mathematical integer result, then reject values outside the destination range with a located overflow fault, which a typed catch can take; see [Throws](#throws). No floating-point or reference arithmetic. |
 | `and`, `or`, `xor`, `not` | Partial | Bitwise operations on `i32`/`i64`. `and`, `or` and `xor` also take the mixed native/int32 cases described above, sign-extending the int32 operand; `not` has one operand. No other mixed widths. |
 | `shl`, `shr`, `shr.un` | Partial | Shift an `i32`, `i64` or native integer by an `i32` or native integer count, masked modulo the value width under the admitted runtime. `shr` is arithmetic; `shr.un` is logical. Native counts normalize to their low 32 bits; ordinary `int64` counts and reference operands are rejected by extraction and its certificate. |
 | `conv.ovf.i1`, `conv.ovf.u1`, `conv.ovf.i2`, `conv.ovf.u2`, `conv.ovf.i4`, `conv.ovf.u4`, `conv.ovf.i8`, `conv.ovf.u8`, `conv.ovf.i`, `conv.ovf.u`, and each corresponding `.un` form | Partial | Checked conversion from `i32`/`i64`, preserving the mathematical value or producing a located overflow fault. `.un` interprets the input as unsigned; the destination controls the accepted range. Narrow results occupy `i32`; native destinations use the validated 64-bit profile. No floating-point or reference conversions. |
@@ -348,11 +348,34 @@ a thrown object whose class or a base in its lineage is the catch class, and its
 with that object on the stack. A catch of `System.Exception` accepts either the System.Runtime
 reference or the CoreLib definition of that base. A matching name in another assembly alone
 leaves the outcome inconclusive. A finally handler starts with an empty stack and raises the
-fault again at its `endfinally`. A fault without an object, such as an arithmetic fault, passes
-through finally handlers, and reaching a typed catch makes the outcome unsupported. Clauses must
-be disjoint or nested with the inner clause listed first. Control enters a protected range only
-at its first instruction with an empty stack, leaves a region only by `leave`, and never falls
-out of a protected range or handler.
+fault again at its `endfinally`. Clauses must be disjoint or nested with the inner clause listed
+first. Control enters a protected range only at its first instruction with an empty stack, leaves
+a region only by `leave`, and never falls out of a protected range or handler.
+
+The runtime makes the exception of three kinds of fault, and a typed catch takes each by the
+class and CoreLib bases listed here. The fault can come from a callee.
+
+| Fault | Exception class | Bases |
+| --- | --- | --- |
+| Arithmetic overflow | `System.OverflowException` | `ArithmeticException`, `SystemException`, `Exception` |
+| Zero divisor | `System.DivideByZeroException` | `ArithmeticException`, `SystemException`, `Exception` |
+| Null managed pointer given to `ldind`, `stind`, `ldobj`, `stobj`, `cpobj`, `initobj`, `ldfld`, `stfld` or `ldflda` | `System.NullReferenceException` | `SystemException`, `Exception` |
+
+The catch receives a fresh object of that class, charged to the heap budget. The object can be
+tested, compared and thrown again. The model does not know its message or its other fields, so
+reading or writing one faults. A heap budget too small for the object makes the outcome
+unsupported. A finally handler, or a fault that leaves the method, allocates nothing.
+
+An uncaught fault keeps its kind and location: `.arithmetic .overflow`,
+`.arithmetic .divideByZero` or `.memory .nullDereference`. The `raised` field of the state that
+`invokeWithFaultState` returns names the exception as `some (.runtime .nullReference)`, for
+example. `RaisesCLR` names the two arithmetic exceptions and no memory fault.
+
+Two other kinds of fault are unsupported in a protected range. The first is a fault whose class is
+known but which has no object, such as a folded `throw new E(...)`, a call on a null object or an
+invalid cast. It runs the finally handlers it crosses and is unsupported at a typed catch. The
+second is any other memory fault, including a null dereference in a block operation or a runtime
+model. It is unsupported at the instruction that faults.
 
 In hand-written Lean, `.throw` reads the stack. The constructor fold emits
 `.throw (some raised)` for its checked exception type. Both forms produce `.thrown raised`
@@ -852,9 +875,9 @@ require recognized storage for `T` and exclude byref storage. `NullRef` pushes t
 byref local or argument can hold like any other reference. `IsNullRef` returns
 1 for it and 0 for every other reference, live or not, without accessing memory.
 Every load, store, copy, initialization or field access of one or more
-bytes through null faults with `nullDereference`, the model's
-`NullReferenceException`, and no address is formed from it; zero-length block
-operations access nothing. The model table binds the open declaration and external target of each call.
+bytes through null faults with `nullDereference`, and no address is formed from it; zero-length
+block operations access nothing. [Throws](#throws) lists the instructions whose null dereference
+a catch of `NullReferenceException` takes. The model table binds the open declaration and external target of each call.
 
 Reference `add` admits either operand order, matching the
 [.NET 11 importer](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/importer.cpp#L5387-L5402);
@@ -996,8 +1019,8 @@ the scalar intrinsic the runtime model table gives its method reference.
 `System.Math.Min`, `Max` and `Clamp` support signed and unsigned 8-, 16-, 32-, 64-bit and native
 integers. `Abs` and `Sign` support the signed types; `Sign` returns an `int`. `Abs` of the
 signed minimum produces an arithmetic overflow fault. `Clamp` with a lower bound greater than
-its upper bound produces an invalid-bounds fault. These faults carry no exception object, so a
-typed catch they reach makes the outcome unsupported.
+its upper bound produces an invalid-bounds fault. A typed catch can take the overflow, as
+[Throws](#throws) describes, and reaching one with invalid bounds makes the outcome unsupported.
 
 The corresponding static `Min`, `Max` and `Clamp` methods on `sbyte`, `byte`, `short`,
 `ushort`, `int`, `uint`, `long`, `ulong`, `nint` and `nuint` use the same operations.

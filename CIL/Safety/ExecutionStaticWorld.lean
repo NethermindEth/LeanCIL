@@ -25,6 +25,39 @@ theorem program_static_sites_valid (program : CIL.Program) (method : Nat) (body 
   refine ⟨body, List.mem_of_getElem? found, ?_⟩
   exact List.mem_map.mpr ⟨site, member, rfl⟩
 
+/-- Creating an object leaves every immutable static as it was. -/
+theorem ObjectAllocationEffect.staticWorld {descriptors : List CIL.StaticDescriptor}
+    {memory result : Memory} {type : RuntimeType} {object : Reference}
+    (effect : ObjectAllocationEffect memory type object result) (formed : memory.WellFormed)
+    (world : StaticWorldValid descriptors memory) : StaticWorldValid descriptors result := by
+  apply PreservesImmutable.world (m := memory) (result := result) ?_ descriptors world
+    effect.registry
+  intro identity allocation present _
+  have old := (formed.allocations identity allocation present).1
+  exact ⟨(effect.memoryBelow.allocations identity old).trans present,
+    effect.memoryBelow.cells identity old,
+    fun offset => effect.memoryBelow.permissions identity old offset false⟩
+#print axioms ObjectAllocationEffect.staticWorld
+
+/-- Entering a handler keeps the static world valid. -/
+theorem HandlerEffect.staticWorld {descriptors : List CIL.StaticDescriptor}
+    {memory after : Memory} (effect : HandlerEffect memory after) (formed : memory.WellFormed)
+    (world : StaticWorldValid descriptors memory) : StaticWorldValid descriptors after := by
+  cases effect with
+  | unchanged => exact world
+  | object created => exact created.staticWorld formed world
+#print axioms HandlerEffect.staticWorld
+
+/-- Entering a handler keeps the allocations its frame owns. -/
+theorem HandlerEffect.frameAllocations {memory after : Memory} {activation : Nat}
+    {owned : List AllocationId} (effect : HandlerEffect memory after)
+    (formed : memory.WellFormed) (owns : FrameAllocations memory activation owned) :
+    FrameAllocations after activation owned :=
+  owns.preserve effect.allocations fun id member => by
+    obtain ⟨_, present, _, _⟩ := owns id member
+    exact (formed.allocations _ _ present).1
+#print axioms HandlerEffect.frameAllocations
+
 theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat) (args : List Value)
     (frame : Frame) (stack : List Value) (m : Memory) (action : FrameAction)
@@ -49,13 +82,7 @@ theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     have old := (hm.allocations identity allocation present).1
     exact ⟨(effect.below.allocations identity old).trans present, effect.below.cells identity old,
       fun offset => effect.below.permissions identity old offset false⟩
-  | objectAllocation effect =>
-    apply PreservesImmutable.world (m := m) (result := result) ?_ descriptors world effect.registry
-    intro identity allocation present _
-    have old := (hm.allocations identity allocation present).1
-    exact ⟨(effect.memoryBelow.allocations identity old).trans present,
-      effect.memoryBelow.cells identity old,
-      fun offset => effect.memoryBelow.permissions identity old offset false⟩
+  | objectAllocation effect => exact effect.staticWorld hm world
   | stackAllocation effect =>
     cases effect with
     | empty => exact world
@@ -78,16 +105,9 @@ theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
   | resume => exact world
   | collection _ =>
     exact PreservesImmutable.world (setCollection_immutable _ _ _) descriptors world rfl
-  | @collectionAllocation _ _ allocated _ effect _ =>
-    have created : StaticWorldValid descriptors allocated := by
-      apply PreservesImmutable.world (m := m) (result := allocated) ?_ descriptors world
-        effect.registry
-      intro identity allocation present _
-      have old := (hm.allocations identity allocation present).1
-      exact ⟨(effect.memoryBelow.allocations identity old).trans present,
-        effect.memoryBelow.cells identity old, fun offset => effect.memoryBelow.permissions identity old offset
-        false⟩
-    exact PreservesImmutable.world (setCollection_immutable _ _ _) descriptors created rfl
+  | collectionAllocation effect _ =>
+    exact PreservesImmutable.world (setCollection_immutable _ _ _) descriptors
+      (effect.staticWorld hm world) rfl
 
 theorem programStep_preserves_static_world {program : CIL.Program} {method pc : Nat}
     {args : List Value} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
@@ -127,8 +147,11 @@ theorem OutcomeTrace.staticWorld {program : CIL.Program} {fuel method pc : Nat}
     · exact ⟨same ▸ world, unwound ▸ left⟩
   | caught _ _ _ recovered _ ih =>
     have kept := recover_ok_frame recovered
-    exact ih formed (by rw [kept.1, kept.2.2.1]; exact owns) world
-      (by rw [kept.1]; exact issued)
+    have entered := recover_ok_effect recovered
+    exact ih (entered.wellFormed formed)
+      (by rw [kept.1, kept.2.2.1]; exact entered.frameAllocations formed owns)
+      (entered.staticWorld formed world)
+      (by rw [kept.1]; exact Nat.le_trans issued entered.allocations.next)
   | next found fetched stepped _ ih =>
     exact ih (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed
         ⟨_, _, found, fetched, stepped⟩ issued)
@@ -144,13 +167,19 @@ theorem OutcomeTrace.staticWorld {program : CIL.Program} {fuel method pc : Nat}
     · exact ⟨same ▸ updated, unwound ▸ left⟩
   | raiseCaught found fetched stepped recovered _ ih =>
     have kept := recover_ok_frame recovered
-    exact ih (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed
-        ⟨_, _, found, fetched, stepped⟩ issued)
+    have entered := recover_ok_effect recovered
+    have stepFormed := programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed
+      ⟨_, _, found, fetched, stepped⟩ issued
+    exact ih (entered.wellFormed stepFormed)
       (by
         rw [kept.1, kept.2.2.1]
-        exact programStep_preserves_frame_allocations ⟨_, _, found, fetched, stepped⟩ formed owns)
-      (programStep_preserves_static_world ⟨_, _, found, fetched, stepped⟩ formed world)
-      (by rw [kept.1]; exact step_activation_issued stepped issued)
+        exact entered.frameAllocations stepFormed
+          (programStep_preserves_frame_allocations ⟨_, _, found, fetched, stepped⟩ formed owns))
+      (entered.staticWorld stepFormed
+        (programStep_preserves_static_world ⟨_, _, found, fetched, stepped⟩ formed world))
+      (by
+        rw [kept.1]
+        exact Nat.le_trans (step_activation_issued stepped issued) entered.allocations.next)
   | callMissing found fetched stepped | callUnentered found fetched stepped
   | tailMissing found fetched stepped | tailMismatched found fetched stepped
   | constructMissing found fetched stepped | constructUnentered found fetched stepped =>
@@ -218,16 +247,18 @@ theorem OutcomeTrace.staticWorld {program : CIL.Program} {fuel method pc : Nat}
     have parent := childTrace.parentFrame stepFormed
       (programStep_preserves_frame_allocations ⟨_, _, found, fetched, stepped⟩ formed owns) enter
     have kept := recover_ok_frame recovered
-    exact ih (childTrace.wellFormed childFormed (enterFrame_issued enter)).2
-      (by rw [kept.1, kept.2.2.1]; exact parent.2)
-      (childIH childFormed (enterFrame_owned _ _ _ _ _ enter)
+    have entered := recover_ok_effect recovered
+    have unwoundFormed := (childTrace.wellFormed childFormed (enterFrame_issued enter)).2
+    exact ih (entered.wellFormed unwoundFormed)
+      (by rw [kept.1, kept.2.2.1]; exact entered.frameAllocations unwoundFormed parent.2)
+      (entered.staticWorld unwoundFormed (childIH childFormed (enterFrame_owned _ _ _ _ _ enter)
         (enterFrame_preserves_static_world _ _ _ _ _ _ stepFormed updated enter)
-        (enterFrame_issued enter)).2
+        (enterFrame_issued enter)).2)
       (by
         rw [kept.1]
         exact Nat.le_trans (step_activation_issued stepped issued)
           (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next
-            childTrace.nextIdentity_le.2))
+            (Nat.le_trans childTrace.nextIdentity_le.2 entered.allocations.next)))
   | constructValued found fetched stepped _ enter childTrace _ childIH
   | constructUnloaded found fetched stepped _ enter childTrace _ childIH =>
     have stepFormed := programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed

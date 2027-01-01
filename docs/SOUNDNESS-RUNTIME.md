@@ -566,8 +566,9 @@ A caller states the premise once, for its entry memory, and execution keeps it (
 Only `newobj` and `newarr` of a class create instances: `newobj` of its constructor's class with the bases its `.object` link states, `newarr` an array of its element type.
 Frame homes, statics, value arrays and expiry create none.
 The [string constructor](#created-strings) creates an instance of CoreLib's `System.String`.
-`ObjectSitesConsistent catalog program` checks the catalog's entry for that class and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
-Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call and frame exit.
+A typed catch creates an instance of a [fault exception](#fault-exceptions) class.
+`ObjectSitesConsistent catalog program` checks the catalog's entries for those classes and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
+Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call, handler entry and frame exit.
 Formed calls and constructions hand their continuation the same fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`).
 Nothing is assumed about memory the program cannot produce: the entry premise stays the caller's.
 
@@ -933,6 +934,28 @@ The singleton's type must be that class and the target method itself must have n
 The constructor and the call must agree on the closed state type, including the layout of a generic struct used as state.
 The decoder checks every use of each such field token before folding it.
 No storage is shared between instantiations and no ordinary access to a generic static is admitted by this rule.
+
+## Fault exceptions
+
+CoreCLR makes the exception itself when an instruction overflows, divides by zero or accesses
+memory through a null managed pointer. [`FaultException`](../CIL/Safety/HeapObjects.lean) names
+these three exceptions with the CoreLib classes they derive from. The
+[checked interpreter](../CIL/Safety/Execution.lean) assumes that CoreCLR raises
+`System.OverflowException` for `.arithmetic .overflow`, `System.DivideByZeroException` for
+`.arithmetic .divideByZero` and `System.NullReferenceException` for the
+[listed instructions](OPCODES.md#throws) when their address is null.
+
+A `nullDereference` fault alone does not show that CoreCLR raises an exception.
+`Unsafe.ByteOffset` of two null references, for example, returns zero in .NET and faults in the
+model. `accessesNull` therefore tests the instruction and its address operand. Every other null
+dereference is unsupported in a protected range.
+
+A catch tests the class by name. `System.Runtime` and CoreLib name the same exception classes, and
+a class of the same name in another assembly makes the outcome unsupported. The catch then
+receives a fresh object (`allocateFaultException`) with one slot for each of the fourteen instance
+fields of `System.Exception`, charged to the heap budget. The runtime chooses the contents of
+those fields, so the model records none and grants no access to them. A proof cannot read the
+message, the `HResult` or the stack trace.
 
 ## Argument guards
 

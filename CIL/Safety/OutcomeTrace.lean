@@ -1,30 +1,95 @@
 import CIL.Safety.HandlerSteps
+import CIL.Safety.ObjectAllocationLemmas
 
 /-!
 # Executions through exception handlers
 
 `OutcomeTrace` views every execution of `runFaulting` over a program, ending in a result or in
 the state a fault leaves, with one case for each way the interpreter continues or stops. A fault
-caught by a handler resumes with the memory the fault left, so a property proved by induction on
-the trace holds for runs through catch and finally handlers. `runFaulting_trace` gives the trace
+caught by a handler resumes with the memory the fault left, or with the object of an exception the
+runtime makes added to it (`HandlerEffect`). A property proved by induction on the trace
+therefore holds for runs through catch and finally handlers. `runFaulting_trace` gives the trace
 of every run, without a premise on the program's exception clauses.
 -/
 
 namespace CIL.Safety
 
-/-- A handler resumes with the memory `recover` is given. -/
-theorem recover_ok_memory {method pc target : Nat} {body : CIL.Method} {frame resumed : Frame}
+/-- What entering a handler does to memory: nothing, or the allocation of the object a catch
+    receives for an exception the runtime makes. -/
+inductive HandlerEffect (memory : Memory) : Memory → Prop where
+  | unchanged : HandlerEffect memory memory
+  | object {raised : FaultException} {object : Reference} {after : Memory}
+      (created : ObjectAllocationEffect memory raised.type object after) :
+      HandlerEffect memory after
+
+/-- Allocating a fault exception adds one object whose bytes nothing may access. -/
+theorem allocateFaultException_effect {memory after : Memory} {raised : FaultException}
+    {object : Reference} (success : allocateFaultException memory raised = .ok (object, after)) :
+    ObjectAllocationEffect memory raised.type object after := by
+  unfold allocateFaultException at success
+  cases allocated : allocateObject memory raised.type faultExceptionSize with
+  | error => simp [allocated, Bind.bind, Except.bind] at success
+  | ok pair =>
+    obtain ⟨created, middle⟩ := pair
+    simp only [allocated, Bind.bind, Except.bind, Pure.pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at success
+    obtain ⟨rfl, rfl⟩ := success
+    have effect := allocateObject_effect allocated
+    have valid := effect.object_valid
+    refine .limited effect ?_
+    cases present : middle.allocations created.allocation with
+    | none =>
+      simp [formObject, liveAllocation, present, checkedAt, Except.mapError, Bind.bind,
+        Except.bind] at valid
+    | some allocation => exact ⟨allocation, rfl, Nat.zero_le _⟩
+#print axioms allocateFaultException_effect
+
+/-- Receiving a raised exception keeps memory or allocates the object the runtime makes. -/
+theorem RaisedException.receive_effect {raised : RaisedException} {memory after : Memory}
+    {object : Reference} (received : raised.receive memory = .ok (object, after)) :
+    HandlerEffect memory after := by
+  cases raised with
+  | object => cases received; exact .unchanged
+  | runtime => exact .object (allocateFaultException_effect received)
+#print axioms RaisedException.receive_effect
+
+/-- A handler resumes with the memory `recover` is given, or with the object of an exception the
+    runtime makes added to it. -/
+theorem recover_ok_effect {method pc target : Nat} {body : CIL.Method} {frame resumed : Frame}
     {memory after : Memory} {state : FaultState} {values : List Value}
     (recovered : recover method body pc frame memory state = .ok (target, values, resumed, after)) :
-    after = memory := by
+    HandlerEffect memory after := by
   unfold recover at recovered
   split at recovered
   · cases recovered
   · split at recovered
     all_goals first
       | (cases recovered; done)
-      | (split at recovered <;> first | (cases recovered; done) | (cases recovered; rfl))
-#print axioms recover_ok_memory
+      | (split at recovered <;> first
+          | (cases recovered; done)
+          | (cases recovered; exact .unchanged)
+          | (split at recovered
+             · cases recovered
+             · rename_i received
+               cases recovered
+               exact RaisedException.receive_effect received))
+#print axioms recover_ok_effect
+
+/-- Entering a handler keeps every older allocation. -/
+theorem HandlerEffect.allocations {memory after : Memory} (effect : HandlerEffect memory after) :
+    AllocationExtension memory after := by
+  cases effect with
+  | unchanged => exact .refl _
+  | object created => exact created.allocations
+#print axioms HandlerEffect.allocations
+
+/-- Entering a handler keeps memory well formed. -/
+theorem HandlerEffect.wellFormed {memory after : Memory} (effect : HandlerEffect memory after)
+    (formed : memory.WellFormed) : after.WellFormed := by
+  cases effect with
+  | unchanged => exact formed
+  | object created => exact created.wellFormed formed
+#print axioms HandlerEffect.wellFormed
 
 /-- A handler resumes in the activation's own frame: only its pending resumptions change. -/
 theorem recover_ok_frame {method pc target : Nat} {body : CIL.Method} {frame resumed : Frame}
@@ -40,7 +105,8 @@ theorem recover_ok_frame {method pc target : Nat} {body : CIL.Method} {frame res
       | (cases recovered; done)
       | (split at recovered <;> first
           | (cases recovered; done)
-          | (cases recovered; exact ⟨rfl, rfl, rfl, rfl⟩))
+          | (cases recovered; exact ⟨rfl, rfl, rfl, rfl⟩)
+          | (split at recovered <;> cases recovered; exact ⟨rfl, rfl, rfl, rfl⟩))
 #print axioms recover_ok_frame
 
 /-- A stopped state `recover` leaves is the state it was given, or a fault at `pc` in `memory`
@@ -61,7 +127,8 @@ theorem recover_error_state {method pc : Nat} {body : CIL.Method} {frame : Frame
       | (split at recovered <;> first
           | (cases recovered; done)
           | (cases recovered; exact .inl rfl)
-          | (cases recovered; exact .inr ⟨rfl, rfl⟩))
+          | (cases recovered; exact .inr ⟨rfl, rfl⟩)
+          | (split at recovered <;> cases recovered; exact .inr ⟨rfl, rfl⟩))
 #print axioms recover_error_state
 
 /-- `property` holds of the memory a run ends in: the result memory, or both memories of the
@@ -95,16 +162,18 @@ inductive OutcomeTrace (program : CIL.Program) :
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
       (failed : step body op pc args frame stack memory = .error fault)
       (recovered : recover method body pc frame memory
-        ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, thrownReference memory op stack⟩ =
-          .error state) :
+        ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
+          raisedException op stack fault (thrownReference memory op stack)⟩ = .error state) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory (.error state)
-  | caught {fuel method pc args frame stack memory body op fault target values resumed outcome}
+  | caught {fuel method pc args frame stack memory body op fault target values resumed
+        handled outcome}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
       (failed : step body op pc args frame stack memory = .error fault)
       (recovered : recover method body pc frame memory
-        ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, thrownReference memory op stack⟩ =
-          .ok (target, values, resumed, memory))
-      (later : OutcomeTrace program fuel method target args resumed values memory outcome) :
+        ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
+          raisedException op stack fault (thrownReference memory op stack)⟩ =
+            .ok (target, values, resumed, handled))
+      (later : OutcomeTrace program fuel method target args resumed values handled outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
   | next {fuel method pc args frame stack memory body op target values nextFrame updated outcome}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
@@ -118,17 +187,18 @@ inductive OutcomeTrace (program : CIL.Program) :
       (stepped : step body op pc args frame stack memory =
         .ok (.raise location object raisedFrame updated))
       (recovered : recover method body pc raisedFrame updated
-        ⟨location, updated, leaveFrame raisedFrame updated, object⟩ = .error state) :
+        ⟨location, updated, leaveFrame raisedFrame updated,
+          raisedException op stack location.fault object⟩ = .error state) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory (.error state)
   | raiseCaught {fuel method pc args frame stack memory body op location object raisedFrame
-        updated target values resumed outcome}
+        updated target values resumed handled outcome}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
       (stepped : step body op pc args frame stack memory =
         .ok (.raise location object raisedFrame updated))
       (recovered : recover method body pc raisedFrame updated
-        ⟨location, updated, leaveFrame raisedFrame updated, object⟩ =
-          .ok (target, values, resumed, updated))
-      (later : OutcomeTrace program fuel method target args resumed values updated outcome) :
+        ⟨location, updated, leaveFrame raisedFrame updated,
+          raisedException op stack location.fault object⟩ = .ok (target, values, resumed, handled))
+      (later : OutcomeTrace program fuel method target args resumed values handled outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
   | callMissing {fuel method pc args frame stack memory body op callee arguments rest updated}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
@@ -171,7 +241,7 @@ inductive OutcomeTrace (program : CIL.Program) :
         (childState.unwind frame) = .error state) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory (.error state)
   | callCaught {fuel method pc args frame stack memory body op callee arguments rest updated
-        child childFrame childMemory childState target values resumed outcome}
+        child childFrame childMemory childState target values resumed handled outcome}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
       (stepped : step body op pc args frame stack memory =
         .ok (.call callee arguments rest updated))
@@ -180,9 +250,8 @@ inductive OutcomeTrace (program : CIL.Program) :
       (childTrace : OutcomeTrace program fuel callee 0 arguments childFrame [] childMemory
         (.error childState))
       (recovered : recover method body pc frame childState.unwoundMemory
-        (childState.unwind frame) = .ok (target, values, resumed, childState.unwoundMemory))
-      (later : OutcomeTrace program fuel method target args resumed values
-        childState.unwoundMemory outcome) :
+        (childState.unwind frame) = .ok (target, values, resumed, handled))
+      (later : OutcomeTrace program fuel method target args resumed values handled outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
   | tailMissing {fuel method pc args frame stack memory body op callee arguments updated}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
@@ -257,7 +326,7 @@ inductive OutcomeTrace (program : CIL.Program) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory (.error state)
   | constructCaught {fuel method pc args frame stack memory body op callee arguments rest
         nextFrame temporary kind updated child childFrame childMemory childState target values
-        resumed outcome}
+        resumed handled outcome}
       (found : program[method]? = some body) (fetched : body.code[pc]? = some op)
       (stepped : step body op pc args frame stack memory =
         .ok (.construct callee arguments rest nextFrame temporary kind updated))
@@ -266,9 +335,8 @@ inductive OutcomeTrace (program : CIL.Program) :
       (childTrace : OutcomeTrace program fuel callee 0 arguments childFrame [] childMemory
         (.error childState))
       (recovered : recover method body pc nextFrame childState.unwoundMemory
-        (childState.unwind nextFrame) = .ok (target, values, resumed, childState.unwoundMemory))
-      (later : OutcomeTrace program fuel method target args resumed values
-        childState.unwoundMemory outcome) :
+        (childState.unwind nextFrame) = .ok (target, values, resumed, handled))
+      (later : OutcomeTrace program fuel method target args resumed values handled outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
   | constructValued {fuel method pc args frame stack memory body op callee arguments rest
         nextFrame temporary kind updated child childFrame childMemory returned result}
@@ -350,7 +418,6 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
             exact .faulted found fetched stepped recovered
           · rename_i resumed recovered
             obtain ⟨target, values, resumedFrame, after⟩ := resumed
-            cases recover_ok_memory recovered
             exact .caught found fetched stepped recovered (ih ..)
         | ok action =>
           cases action with
@@ -365,7 +432,6 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
               exact .raised found fetched stepped recovered
             · rename_i resumed recovered
               obtain ⟨target, values, resumedFrame, after⟩ := resumed
-              cases recover_ok_memory recovered
               exact .raiseCaught found fetched stepped recovered (ih ..)
           | call callee arguments rest updated =>
             cases lookup : program[callee]? with
@@ -401,7 +467,6 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
                     exact .callFaulted found fetched stepped lookup enter childTrace recovered
                   · rename_i resumed recovered
                     obtain ⟨target, values, resumedFrame, after⟩ := resumed
-                    cases recover_ok_memory recovered
                     exact .callCaught found fetched stepped lookup enter childTrace recovered
                       (ih ..)
           | tailCall callee arguments updated =>
@@ -464,7 +529,6 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
                     exact .constructFaulted found fetched stepped lookup enter childTrace recovered
                   · rename_i resumed recovered
                     obtain ⟨target, values, resumedFrame, after⟩ := resumed
-                    cases recover_ok_memory recovered
                     exact .constructCaught found fetched stepped lookup enter childTrace recovered
                       (ih ..)
                 | ok result =>

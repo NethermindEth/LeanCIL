@@ -181,7 +181,11 @@ theorem run_preserves_stackLimit (program : CIL.Program) (fuel method pc : Nat)
   have kept := (run_ok_trace h).preserves (property := fun memory => memory.stackLimit = m.stackLimit)
     (fun _ _ stepped same => (step_preserves_stackLimit _ _ _ _ _ _ _ _ stepped).trans same)
     (fun frame memory same => (leaveFrame_stackLimit frame memory).trans same)
-    (fun enter same => (enterFrame_stackLimit enter).trans same) rfl
+    (fun enter same => (enterFrame_stackLimit enter).trans same)
+    (fun handled same => by
+      cases handled with
+      | unchanged => exact same
+      | object created => exact created.stackLimit.trans same) rfl
   exact kept
 
 /-- A successful invocation ends with the stack limit it started with. -/

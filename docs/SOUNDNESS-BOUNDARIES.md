@@ -39,6 +39,7 @@ within its coverage.
 | [`ExternalEffects`](../Extractor/ExternalEffects.cs) | Checks the assembly and signature of each reached effect and replays its selection and slot binding. [Integer field selection](../Extractor/AtomicEffects.cs) also requires a direct call and the caller's own mutable `Int32` FieldDef. | The handler supplies the behavior of a method whose implementation the caller does not extract | [Selecting external effects](CONTRACT-INTERFACES.md#selecting-external-effects) |
 | [`Resumable.invoke`](../CIL/Safety/ResumableImports.lean) | Checks primitive widths, interface receivers, [Monitor objects and readable, writable Enter flags](CONTRACT-INTERFACES.md#checking-a-c-lock) and [selected field operands](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands). `retryAt` rechecks retained arguments and permissions in the supplied memory. | The handler supplies the responses and scheduling policy. Responses carry no exception object. | [Resuming an imported call](CONTRACT-INTERFACES.md#resuming-an-imported-call) |
 | [`Resumable.Ensures`](../CIL/Safety/ResumableContracts.lean) | Requires a finite normal return under the selected handler and retry bound | The consumer supplies the initial world and proves any invariant across returns, raises and blocks. Imported contracts remain separate obligations. | [Postconditions and world invariants](CONTRACT-INTERFACES.md#postconditions-and-world-invariants) |
+| [`recover`](../CIL/Safety/Execution.lean) | Chooses the catch or finally handler a stopped activation enters and gives a typed catch the thrown object, or a fresh [fault exception](../CIL/Safety/HeapObjects.lean) for an overflow, a zero divisor or an access through a null managed pointer | The CLR must raise the listed exception class for each of those faults. Other faults without an object are unsupported at a typed catch. | [Fault exceptions](SOUNDNESS-RUNTIME.md#fault-exceptions) |
 | [`access`](../CIL/Safety/Memory.lean) | Checks formation, byte bounds, reference slots, alignment and authority | The operation specifies width, alignment and read or write intent | [Storage model](SOUNDNESS-EXECUTION.md#allocation-and-access) |
 | [`runModel`](../CIL/Safety/Execution.lean) | Checks a modeled external call | The runtime implementation must satisfy the selected model | [Runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions) |
 | [`FeatureProfile.Valid`](../CIL/Features.lean) | Checks consistency conditions on the feature flags | Deployment must match the chosen target and available features | [Target selection](RUNTIME-PROFILES.md) |
@@ -82,6 +83,10 @@ each step in a static array initializer to the instruction checked by the
 [initializer decoder](../CIL/Extraction/StaticValues.lean). For a folded interpolation,
 [`newString`](../CIL/Safety/Strings.lean) allocates an opaque string. A finite heap budget
 prevents this allocation because its size is unknown.
+
+The [fault exceptions](SOUNDNESS-RUNTIME.md#fault-exceptions) `overflow`, `divideByZero` and
+`nullReference` are **Runtime** cases. The CLR chooses the exception class and builds the object.
+[`allocateFaultException`](../CIL/Safety/HeapObjects.lean) models that object without its fields.
 
 For [selected integer fields](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands),
 `ldflda`, `Request.readField` and `Request.writeField` have **Checked** operand and access

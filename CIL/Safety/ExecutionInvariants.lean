@@ -1439,8 +1439,8 @@ theorem programStep_preserves_wellFormed_of_frame (program : CIL.Program) (metho
 
 
 /-- Every run, through caught faults and calls, keeps a memory property that each fetched step,
-    frame exit and frame entry keeps, in the memory it ends in and in both memories a fault
-    leaves. -/
+    frame exit, frame entry and handler entry keeps, in the memory it ends in and in both memories
+    a fault leaves. -/
 theorem OutcomeTrace.preserves {program : CIL.Program} {property : Memory → Prop}
     (stepKeeps : ∀ {method pc : Nat} {body : CIL.Method} {op : CIL.Instruction}
       {args : List Value} {frame : Frame} {stack : List Value} {memory : Memory}
@@ -1451,6 +1451,8 @@ theorem OutcomeTrace.preserves {program : CIL.Program} {property : Memory → Pr
     (leaveKeeps : ∀ frame memory, property memory → property (leaveFrame frame memory))
     (enterKeeps : ∀ {body args memory frame entered},
       enterFrame body args memory = .ok (frame, entered) → property memory → property entered)
+    (handleKeeps : ∀ {memory handled}, HandlerEffect memory handled → property memory →
+      property handled)
     {fuel method pc : Nat} {args : List Value} {frame : Frame} {stack : List Value}
     {memory : Memory} {outcome : Except FaultState (Memory × List Value)}
     (trace : OutcomeTrace program fuel method pc args frame stack memory outcome)
@@ -1461,15 +1463,15 @@ theorem OutcomeTrace.preserves {program : CIL.Program} {property : Memory → Pr
     rcases recover_error_state recovered with rfl | ⟨same, unwound⟩
     · exact ⟨holds, leaveKeeps _ _ holds⟩
     · exact ⟨same ▸ holds, unwound ▸ leaveKeeps _ _ holds⟩
-  | caught _ _ _ _ _ ih => exact ih holds
+  | caught _ _ _ recovered _ ih => exact ih (handleKeeps (recover_ok_effect recovered) holds)
   | next found fetched stepped _ ih => exact ih (stepKeeps found fetched stepped holds)
   | raised found fetched stepped recovered =>
     have updated := stepKeeps found fetched stepped holds
     rcases recover_error_state recovered with rfl | ⟨same, unwound⟩
     · exact ⟨updated, leaveKeeps _ _ updated⟩
     · exact ⟨same ▸ updated, unwound ▸ leaveKeeps _ _ updated⟩
-  | raiseCaught found fetched stepped _ _ ih =>
-    exact ih (stepKeeps found fetched stepped holds)
+  | raiseCaught found fetched stepped recovered _ ih =>
+    exact ih (handleKeeps (recover_ok_effect recovered) (stepKeeps found fetched stepped holds))
   | callMissing found fetched stepped | callUnentered found fetched stepped
   | tailMissing found fetched stepped | tailMismatched found fetched stepped
   | constructMissing found fetched stepped | constructUnentered found fetched stepped =>
@@ -1490,9 +1492,10 @@ theorem OutcomeTrace.preserves {program : CIL.Program} {property : Memory → Pr
     rcases recover_error_state recovered with rfl | ⟨same, unwound⟩
     · exact ⟨child.1, leaveKeeps _ _ child.2⟩
     · exact ⟨same ▸ child.2, unwound ▸ leaveKeeps _ _ child.2⟩
-  | callCaught found fetched stepped _ enter _ _ _ childIH ih
-  | constructCaught found fetched stepped _ enter _ _ _ childIH ih =>
-    exact ih (childIH (enterKeeps enter (stepKeeps found fetched stepped holds))).2
+  | callCaught found fetched stepped _ enter _ recovered _ childIH ih
+  | constructCaught found fetched stepped _ enter _ recovered _ childIH ih =>
+    exact ih (handleKeeps (recover_ok_effect recovered)
+      (childIH (enterKeeps enter (stepKeeps found fetched stepped holds))).2)
   | constructValued found fetched stepped _ enter _ _ childIH
   | constructUnloaded found fetched stepped _ enter _ _ childIH =>
     have child := childIH (enterKeeps enter (stepKeeps found fetched stepped holds))
@@ -1514,6 +1517,7 @@ theorem OutcomeTrace.nextIdentity_le {program : CIL.Program} {fuel method pc : N
       Nat.le_trans grown (step_effect _ _ _ _ _ _ _ _ stepped).allocations.next)
     (fun frame after grown => (leaveFrame_nextIdentity frame after).symm ▸ grown)
     (fun entered grown => Nat.le_trans grown (enterFrame_setup _ _ _ _ _ entered).fresh.1.next)
+    (fun entered grown => Nat.le_trans grown entered.allocations.next)
     (Nat.le_refl _)
 #print axioms OutcomeTrace.nextIdentity_le
 
@@ -1532,7 +1536,9 @@ theorem OutcomeTrace.wellFormed {program : CIL.Program} {fuel method pc : Nat}
     · exact ⟨formed, leaveFrame_preserves_wellFormed _ _ formed⟩
     · exact ⟨same ▸ formed, unwound ▸ leaveFrame_preserves_wellFormed _ _ formed⟩
   | caught _ _ _ recovered _ ih =>
-    exact ih formed (by rw [(recover_ok_frame recovered).1]; exact issued)
+    have entered := recover_ok_effect recovered
+    exact ih (entered.wellFormed formed)
+      (by rw [(recover_ok_frame recovered).1]; exact Nat.le_trans issued entered.allocations.next)
   | next _ _ stepped _ ih =>
     exact ih (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued)
       (step_activation_issued stepped issued)
@@ -1542,8 +1548,11 @@ theorem OutcomeTrace.wellFormed {program : CIL.Program} {fuel method pc : Nat}
     · exact ⟨updated, leaveFrame_preserves_wellFormed _ _ updated⟩
     · exact ⟨same ▸ updated, unwound ▸ leaveFrame_preserves_wellFormed _ _ updated⟩
   | raiseCaught _ _ stepped recovered _ ih =>
-    exact ih (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued)
-      (by rw [(recover_ok_frame recovered).1]; exact step_activation_issued stepped issued)
+    have entered := recover_ok_effect recovered
+    exact ih (entered.wellFormed (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued))
+      (by
+        rw [(recover_ok_frame recovered).1]
+        exact Nat.le_trans (step_activation_issued stepped issued) entered.allocations.next)
   | callMissing _ _ stepped | callUnentered _ _ stepped
   | tailMissing _ _ stepped | tailMismatched _ _ stepped
   | constructMissing _ _ stepped | constructUnentered _ _ stepped =>
@@ -1577,11 +1586,12 @@ theorem OutcomeTrace.wellFormed {program : CIL.Program} {fuel method pc : Nat}
     have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
     have child := childIH (enterFrame_preserves_wellFormed _ _ _ _ _ updated enter)
       (enterFrame_issued enter)
-    refine ih child.2 ?_
+    have entered := recover_ok_effect recovered
+    refine ih (entered.wellFormed child.2) ?_
     rw [(recover_ok_frame recovered).1]
     exact Nat.le_trans (step_activation_issued stepped issued)
       (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next
-        childTrace.nextIdentity_le.2)
+        (Nat.le_trans childTrace.nextIdentity_le.2 entered.allocations.next))
   | constructValued _ _ stepped _ enter _ _ childIH
   | constructUnloaded _ _ stepped _ enter _ _ childIH =>
     have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued

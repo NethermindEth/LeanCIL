@@ -9,11 +9,12 @@ Every object's lineage must agree with the class chains the extraction declares.
 That agreement is `Memory.ClassesConsistent catalog memory`.
 The caller establishes it once, at entry.
 The program keeps it when each of its `newobj` and class `newarr` sites creates an agreeing type.
-`System.String`, which string constructors create, must agree as well (`ObjectSitesConsistent`).
+`System.String`, which string constructors create, and the exceptions the runtime makes for faulting
+instructions must agree as well (`ObjectSitesConsistent`).
 That property of the catalog, the program text and link tables alone is checked by `decide`.
 Under that premise, `step_preserves_classes` up to `invoke_preserves_classes` keep the agreement.
-It holds through every step, nested call and frame exit, following `StepEffect`.
-No other instruction creates an instance.
+It holds through every step, nested call, handler entry and frame exit, following `StepEffect` and
+`HandlerEffect`. No other instruction creates an instance.
 -/
 
 namespace CIL.Safety
@@ -46,17 +47,26 @@ instance (catalog : List RuntimeType) (body : CIL.Method) (pc : Nat)
   unfold SiteConsistent
   split <;> infer_instance
 
-/-- Strings agree with the catalog, and each allocating site of `program` creates an agreeing type.
--/
+/-- The exceptions the runtime makes for faulting instructions agree with the catalog. -/
+def FaultExceptionsConsistent (catalog : List RuntimeType) : Prop :=
+  FaultException.overflow.type.ConsistentWith catalog ∧
+  FaultException.divideByZero.type.ConsistentWith catalog ∧
+  FaultException.nullReference.type.ConsistentWith catalog
+
+instance (catalog : List RuntimeType) : Decidable (FaultExceptionsConsistent catalog) :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+/-- Strings and fault exceptions agree with the catalog, and each allocating site of `program`
+    creates an agreeing type. -/
 def ObjectSitesConsistent (catalog : List RuntimeType) (program : CIL.Program) : Prop :=
-  stringType.ConsistentWith catalog ∧
+  stringType.ConsistentWith catalog ∧ FaultExceptionsConsistent catalog ∧
   ∀ body ∈ program, ∀ pc (inside : pc < body.code.length),
     SiteConsistent catalog body pc body.code[pc]
 
 instance (catalog : List RuntimeType) (program : CIL.Program) :
     Decidable (ObjectSitesConsistent catalog program) :=
   inferInstanceAs
-    (Decidable (_ ∧ ∀ body ∈ program, ∀ pc (_ : pc < body.code.length), _))
+    (Decidable (_ ∧ _ ∧ ∀ body ∈ program, ∀ pc (_ : pc < body.code.length), _))
 
 /-- A step that creates no instance keeps the catalog's agreement. -/
 theorem Memory.ClassesConsistent.kept {catalog : List RuntimeType} {before after : Memory}
@@ -208,13 +218,28 @@ theorem programStep_preserves_classes {catalog : List RuntimeType} {program : CI
   obtain ⟨body, operation, found, fetched, stepped⟩ := hs
   obtain ⟨inside, rfl⟩ := List.getElem?_eq_some_iff.mp fetched
   exact step_preserves_classes _ _ _ _ _ _ _ _ sites.1
-    (sites.2 body (List.mem_of_getElem? found) pc inside) consistent stepped
+    (sites.2.2 body (List.mem_of_getElem? found) pc inside) consistent stepped
 
 /-- A frame exit only expires storage, so it keeps the catalog's agreement. -/
 theorem leaveFrame_preserves_classes {catalog : List RuntimeType} (frame : Frame) {m : Memory}
     (consistent : m.ClassesConsistent catalog) :
     (leaveFrame frame m).ClassesConsistent catalog :=
   consistent.kept (expireAll_objectsKept frame.owned m)
+
+/-- Entering a handler keeps the catalog's agreement when the fault exceptions agree with it. -/
+theorem HandlerEffect.classesConsistent {catalog : List RuntimeType} {memory after : Memory}
+    (effect : HandlerEffect memory after) (agree : FaultExceptionsConsistent catalog)
+    (consistent : memory.ClassesConsistent catalog) : after.ClassesConsistent catalog := by
+  cases effect with
+  | unchanged => exact consistent
+  | @object raised _ _ created =>
+    refine created.classesConsistent ?_ consistent
+    cases raised
+    · exact agree.1
+    · exact agree.2.1
+    · exact agree.2.2
+
+#print axioms HandlerEffect.classesConsistent
 
 /-- Every run of a program whose object sites agree with the catalog, through caught faults,
     nested calls and frame exits, keeps agreement in the memory it ends in and in both memories
@@ -229,7 +254,8 @@ theorem OutcomeTrace.classes {catalog : List RuntimeType} {program : CIL.Program
   trace.preserves (fun found fetched stepped consistent =>
     programStep_preserves_classes sites consistent ⟨_, _, found, fetched, stepped⟩)
     (fun frame _ consistent => leaveFrame_preserves_classes frame consistent)
-    (fun enter consistent => consistent.kept (enterFrame_objectsKept enter)) consistent
+    (fun enter consistent => consistent.kept (enterFrame_objectsKept enter))
+    (fun handled consistent => handled.classesConsistent sites.2.1 consistent) consistent
 
 #print axioms OutcomeTrace.classes
 

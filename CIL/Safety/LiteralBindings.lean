@@ -142,7 +142,11 @@ theorem OutcomeTrace.literals {program : CIL.Program} {fuel method pc : Nat}
   trace.preserves
     (fun _ _ stepped same => (step_effect _ _ _ _ _ _ _ _ stepped).literals.trans same)
     (fun frame memory same => (leaveFrame_literals frame memory).trans same)
-    (fun entered same => (enterFrame_setup _ _ _ _ _ entered).literals.trans same) rfl
+    (fun entered same => (enterFrame_setup _ _ _ _ _ entered).literals.trans same)
+    (fun handled same => by
+      cases handled with
+      | unchanged => exact same
+      | object created => exact created.literals.trans same) rfl
 #print axioms OutcomeTrace.literals
 
 /-- Every successful run, including nested calls and caught faults, ends with the literal

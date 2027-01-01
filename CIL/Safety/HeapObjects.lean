@@ -10,7 +10,8 @@ position, so code can neither observe nor forge one, and since allocation identi
 reused, reference equality compares identities alone. `CIL/Safety/Execution.lean` uses these
 observations for `ceq`, `beq`, `bne.un`, `brtrue`, `brfalse` and `cgt.un` against null, and
 `allocateObject` for `newobj`, which charges each instance to `Memory.heapBudget`. A struct-typed
-field gets its own allocation (`allocateStructFields`), which its slot holds.
+field gets its own allocation (`allocateStructFields`), which its slot holds. The exceptions the
+runtime makes for faulting instructions get an opaque object (`allocateFaultException`).
 -/
 
 namespace CIL.Safety
@@ -169,13 +170,12 @@ def objectTest (memory : Memory) (type : CIL.Extraction.TypeExpr) (throwing : Bo
     else if throwing then .error (.thrown .invalidCast)
     else pure .null
 
-/-- Whether a catch of class `type` takes the live object `reference`: its runtime class or a base
-    its lineage lists is `type`, or `type` is `System.Object`. The lineage must include
-    `System.Exception`, since the runtime wraps any other thrown object before a handler sees it,
-    and a class identity metadata cannot settle (`sameClass`) is inconclusive. -/
-def catchesObject (memory : Memory) (type : CIL.Extraction.TypeExpr) (reference : Reference) :
-    ExecutionResult Bool := do
-  let runtime ← runtimeTypeOf memory reference
+/-- Whether a catch of class `type` takes an exception of class `runtime`: `type` is that class, a
+    base its lineage lists, or `System.Object`. The lineage must include `System.Exception`, since
+    the runtime wraps any other thrown object before a handler sees it, and a class identity
+    metadata cannot settle (`sameClass`) is inconclusive. -/
+def catchesClass (type : CIL.Extraction.TypeExpr) (runtime : RuntimeType) :
+    ExecutionResult Bool :=
   let isException := runtime.lineage.any fun base =>
     exceptionClasses.any (sameClass base · == some true)
   if !isException then .error (.unsupported "Raised object outside System.Exception") else
@@ -185,6 +185,11 @@ def catchesObject (memory : Memory) (type : CIL.Extraction.TypeExpr) (reference 
   if verdicts.contains (some true) then .ok true
   else if verdicts.all (· == some false) then .ok false
   else .error (.unsupported "Catch type identity is not settled by metadata")
+
+/-- Whether a catch of class `type` takes the live object `reference`, by its runtime class. -/
+def catchesObject (memory : Memory) (type : CIL.Extraction.TypeExpr) (reference : Reference) :
+    ExecutionResult Bool := do
+  catchesClass type (← runtimeTypeOf memory reference)
 
 /-- Object storage is aligned to the 8-byte field slots of the admitted 64-bit targets. -/
 def objectAlignment : Nat := 8
@@ -256,6 +261,60 @@ theorem limitAuthority_permitted (memory : Memory) (identity : AllocationId)
     simp [viewContains, same, Ne.symm same]
 
 #print axioms limitAuthority_permitted
+
+/-- An exception the runtime makes itself when an ordinary instruction faults. -/
+inductive FaultException where
+  /-- `System.OverflowException`, from checked integer arithmetic. -/
+  | overflow
+  /-- `System.DivideByZeroException`, from an integer division or remainder. -/
+  | divideByZero
+  /-- `System.NullReferenceException`, from an access through a null managed pointer. -/
+  | nullReference
+  deriving DecidableEq, Repr
+
+/-- The modelled exception type a fault exception is an instance of. -/
+def FaultException.exception : FaultException → CIL.ExceptionType
+  | .overflow => .overflow
+  | .divideByZero => .divideByZero
+  | .nullReference => .nullReference
+
+/-- The CoreLib classes a fault exception derives from, nearest first, up to `System.Exception`. -/
+def FaultException.bases : FaultException → List CIL.ExceptionType
+  | .overflow | .divideByZero => [.arithmetic, .systemException, .baseException]
+  | .nullReference => [.systemException, .baseException]
+
+/-- The runtime type of a fault exception, with every class as CoreLib defines it. -/
+def FaultException.type (raised : FaultException) : RuntimeType :=
+  let coreClass := fun exception : CIL.ExceptionType =>
+    CIL.Extraction.TypeExpr.object CIL.Extraction.coreLibraryScope exception.ownerName
+  ⟨coreClass raised.exception, raised.bases.map coreClass⟩
+
+/-- The runtime type of a fault exception names the exception it stands for. -/
+theorem FaultException.runtimeException?_type (raised : FaultException) :
+    CIL.Extraction.runtimeException? raised.type.identity = some raised.exception :=
+  CIL.Extraction.runtimeException?_definingClass raised.exception
+
+#print axioms FaultException.runtimeException?_type
+
+/-- Whether a catch of class `type` takes a fault exception. The name of a modelled exception settles
+    it under either platform scope, since its CoreLib bases are known. Any other class is tested as
+    `catchesClass` tests it. -/
+def FaultException.caughtBy (type : CIL.Extraction.TypeExpr) (raised : FaultException) :
+    ExecutionResult Bool :=
+  match CIL.Extraction.runtimeException? type with
+  | some named => .ok (decide (named ∈ raised.exception :: raised.bases))
+  | none => catchesClass type raised.type
+
+/-- The model size of a fault exception: one slot for each of the fourteen instance fields of
+    `System.Exception`. The derived classes declare none. -/
+def faultExceptionSize : Nat := 14 * objectFieldSlot
+
+/-- A fresh object for a fault exception, charged to the heap budget. The runtime fills its fields,
+    so the model grants no access to them: a field read or write faults. -/
+def allocateFaultException (memory : Memory) (raised : FaultException) :
+    ExecutionResult (Reference × Memory) := do
+  let (object, allocated) ← allocateObject memory raised.type faultExceptionSize
+  return (object, limitAuthority allocated object.allocation 0 0)
 
 /-- A fresh `size`-byte heap allocation for a struct-typed class field: live, zeroed, fully
     readable and writable, and charged to the heap budget like the instance that holds it. -/

@@ -204,7 +204,11 @@ theorem OutcomeTrace.staticBindingsBounded {program : CIL.Program} {fuel method 
   trace.preserves
     (fun _ _ stepped bounded => (step_effect _ _ _ _ _ _ _ _ stepped).staticBindingsBounded bounded)
     (fun frame _ bounded => leaveFrame_staticBindingsBounded frame bounded)
-    (fun entered bounded => enterFrame_staticBindingsBounded bounded entered) bounded
+    (fun entered bounded => enterFrame_staticBindingsBounded bounded entered)
+    (fun handled bounded => by
+      cases handled with
+      | unchanged => exact bounded
+      | object created => exact bounded.preserve created.registry created.allocations.next) bounded
 #print axioms OutcomeTrace.staticBindingsBounded
 
 /-- Every successful run, including nested calls and caught faults, keeps cached static
