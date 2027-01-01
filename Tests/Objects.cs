@@ -26,6 +26,22 @@ var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/Objects");
 Directory.CreateDirectory(root);
 
+// The leaf overrides only the two slots introduced by the abstract middle class.
+var leaf = new SlotLeaf();
+if (SlotRoot.CallRead(leaf) != 1 || SlotRoot.CallCount(leaf) != 1)
+    throw new InvalidOperationException("The CLR did not dispatch both calls to the original slots.");
+foreach (var method in new[] { nameof(SlotRoot.Read), nameof(SlotRoot.Count) })
+{
+    var output = Path.Combine(root, "RejectHidden" + method);
+    var result = Execute(["dotnet", ExtractorPath, "extract", typeof(SlotRoot).Assembly.Location,
+        $"SlotRoot::Call{method}(SlotRoot)", output]);
+    var expected = $"SlotMiddle::{method}() hides the slot with a new virtual method";
+    if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+        !result.Output.Contains(expected, StringComparison.Ordinal))
+        throw new InvalidOperationException($"Incorrect rejection of hidden {method} slot\n{result.Output}");
+    Console.WriteLine($"PASS abstract base hides {method} before the leaf override");
+}
+
 VerifyClassIdentity(verification, assembly, root);
 
 // One batch elaborates, replays and audits every proof; a pass is reported only after the whole batch is certified.
@@ -647,6 +663,26 @@ static void VerifyClassIdentity(Program verification, string assembly, string ro
     verification.Verify(dll, "Examples", "Arithmetic::ClassifyFresh()",
         At("Tests/Objects/AllocatedClassIdentity.lean"), Path.Combine(output, "Fresh"));
     Console.WriteLine("PASS CLR and certified newobj and isinst for both Rows.Widget declarations");
+}
+
+class SlotRoot
+{
+    public virtual int Read() => 1;
+    public virtual int Count() => 1;
+    public static int CallRead(SlotRoot receiver) => receiver.Read();
+    public static int CallCount(SlotRoot receiver) => receiver.Count();
+}
+
+abstract class SlotMiddle : SlotRoot
+{
+    public new virtual int Read() => 2;
+    public new abstract int Count();
+}
+
+sealed class SlotLeaf : SlotMiddle
+{
+    public override int Read() => 3;
+    public override int Count() => 3;
 }
 
 static partial class DispatchPatterns

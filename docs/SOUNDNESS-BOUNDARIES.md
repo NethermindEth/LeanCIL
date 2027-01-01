@@ -29,6 +29,11 @@ inputs to the image, the runtime models and the behavior of the deployed CLR as 
 obligations. [Deep verification](CLI.md#deep-verification) checks additional image bindings
 within its coverage.
 
+For [virtual dispatch](SOUNDNESS-EXECUTION.md#virtual-dispatch),
+[`virtualTableValid`](../CIL/Extraction/Dispatch.lean) checks each receiver's body against the
+class hierarchy and method declarations supplied by the [extractor](../Extractor/VirtualDispatch.cs).
+It rejects a matching new slot below the requested slot's owner, including on an abstract class.
+
 ## Checked execution
 
 | Owner | Guarantee | Required input or limit | Evidence |

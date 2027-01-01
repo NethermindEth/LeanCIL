@@ -72,12 +72,16 @@ It reuses that result for subclasses and rejects a base chain that cycles before
 emits: it walks the class chain through each class's admitted base, requires the slot to be
 introduced by the called method (`NewSlot`), and requires the listed body's token, owner,
 attributes and signature to match. It also requires every non-abstract catalog class that derives
-from the slot's class to appear. The catalog is decoded metadata, trusted like the rest of
+from the slot's class to appear. Both the extractor and Lean reject a matching `newslot` anywhere
+between the receiver and the slot owner, including on the receiver itself. If an abstract class
+hides the slot with `new virtual` or `new abstract`, a subclass override implements that new slot.
+
+The catalog is decoded metadata, trusted like the rest of
 [extraction evidence](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence); an omitted
 class can only make its instances fault, never run another class's body. The extractor rejects by
 name a slot declared outside those assemblies, a derived class that is not admitted, an override
-in another assembly, a method that hides the slot with `newslot`, a concrete class that inherits
-an abstract slot, an explicit `MethodImpl`, and generic virtual methods.
+in another assembly, a concrete class that inherits an abstract slot, an explicit `MethodImpl`,
+and generic virtual methods.
 
 The closed world is a checked premise; it is not an assumption: a run that
 reaches the call with an instance of an outside class ends in `outsideDispatchTable`, an

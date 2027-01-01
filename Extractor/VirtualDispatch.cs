@@ -103,8 +103,7 @@ internal static class VirtualDispatch
         }
     }
 
-    // The body the runtime selects for `concrete`: the nearest class from `concrete` up to the slot's declarer with
-    // a same-name, same-signature virtual method. Hiding, re-abstraction and explicit overrides are rejected by name.
+    // A matching method overrides the requested slot only while no intervening class hides it.
     static MethodDefinition Implementation(MethodReference reference, MethodDefinition slot, TypeDefinition declaring,
         TypeDefinition concrete)
     {
@@ -116,24 +115,25 @@ internal static class VirtualDispatch
                 if (method.Overrides.Any(target => chain.Any(other => other.FullName == target.DeclaringType.FullName)))
                     throw Rejected(reference, method.FullName + " overrides by an explicit MethodImpl, which the " +
                         "model does not resolve.");
-        foreach (var owner in chain)
+        var implementation = slot;
+        for (int index = chain.Count - 2; index >= 0; index--)
         {
-            if (owner == declaring)
-                return !slot.IsAbstract && slot.HasBody ? slot
-                    : throw Rejected(reference, concrete.FullName + " inherits the abstract slot without a body.");
-            var matches = owner.Methods.Where(method => method.IsVirtual && method.Name == slot.Name &&
-                SameSignature(method, slot)).ToArray();
-            if (matches.Length == 0) continue;
-            if (matches.Length > 1) throw Rejected(reference, owner.FullName + " declares the slot twice.");
-            var body = matches[0];
-            if (body.IsNewSlot)
-                throw Rejected(reference, body.FullName + " hides the slot with a new virtual method, which the " +
-                    "model does not resolve.");
-            if (body.IsAbstract || !body.HasBody)
-                throw Rejected(reference, body.FullName + " re-abstracts the slot for " + concrete.FullName + ".");
-            return body;
+            var owner = chain[index];
+            foreach (var method in owner.Methods)
+            {
+                if (!method.IsVirtual || method.Name != slot.Name || !SameSignature(method, slot)) continue;
+                if (implementation.DeclaringType == owner)
+                    throw Rejected(reference, owner.FullName + " declares the slot twice.");
+                if (method.IsNewSlot)
+                    throw Rejected(reference, method.FullName + " hides the slot with a new virtual method, which " +
+                        "the model does not resolve.");
+                implementation = method;
+            }
         }
-        throw Rejected(reference, concrete.FullName + " does not reach the slot's class.");
+        if (!implementation.IsAbstract && implementation.HasBody) return implementation;
+        if (implementation == slot)
+            throw Rejected(reference, concrete.FullName + " inherits the abstract slot without a body.");
+        throw Rejected(reference, implementation.FullName + " re-abstracts the slot for " + concrete.FullName + ".");
     }
 
     static bool SameSignature(MethodDefinition method, MethodDefinition slot) =>

@@ -120,6 +120,28 @@ theorem overrideExclusion :
 
 #print axioms overrideExclusion
 
+/-- The leaf claims to override the root slot through an abstract intermediate class. -/
+private def leafTable (middle : DispatchMethod) : Bool :=
+  let leaf := { slot with token := 7, attributes := 0x40 }
+  let catalog := [entry 0, { entry 1 with abstractType := true, methods := [middle] },
+    { entry 2 with methods := [leaf] }]
+  let body := { callee with closed := { callee.closed with
+    token := leaf.token, attributes := leaf.attributes,
+    owner := (managedOwner (classId 2)).get!.1, receiverClass := some (classId 2) } }
+  virtualTableValid catalog (findDispatchType catalog) (fun index => [callee, body][index]?)
+    site [(classId 0, 0), (classId 2, 1)] 1
+
+/-- A leaf may override an inherited slot, but a new virtual or abstract slot breaks that chain. -/
+theorem hiddenSlots :
+    let middle := { slot with token := 6 }
+    let hidden := { middle with attributes := 0x540, isAbstract := true, hasBody := false }
+    leafTable { middle with attributes := 0x40 } = true ∧
+      leafTable { hidden with attributes := 0x440 } = true ∧
+      leafTable middle = false ∧ leafTable hidden = false := by
+  decide +kernel
+
+#print axioms hiddenSlots
+
 /-- Classes with self-cycles outside the selected hierarchy cannot contribute a target. -/
 private def unrelatedCycles (count : Nat) : Bool :=
   let others := (List.range count).map fun index =>

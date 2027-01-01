@@ -292,21 +292,22 @@ private def virtualSlot (find : TypeExpr → Option DispatchType) (site : CallSi
   if !slot.isVirtual || !slot.isNewSlot || slot.name != site.name ||
       !signatureMatches slot site then none else some slot
 
-/-- A class with a matching declaration hides all more distant declarations, even on ambiguity. -/
-private def virtualChoice (site : CallSite) (slot : DispatchMethod) (entry : DispatchType) :
-    Option (TypeExpr × Option DispatchMethod) :=
-  if entry.identity == site.declaringType then some (entry.identity, some slot) else
+/-- A matching override belongs to the requested slot only if its parent still carries that slot.
+    Hiding and ambiguous declarations disqualify the chain even through an abstract class. -/
+private def virtualChoice (site : CallSite) (slot : DispatchMethod) (entry : DispatchType)
+    (parent : Option (TypeExpr × DispatchMethod)) : Option (TypeExpr × DispatchMethod) := do
+  if entry.identity == site.declaringType then return (entry.identity, slot)
+  let inherited ← parent
   match entry.methods.filter fun method =>
       method.isVirtual && method.name == slot.name && signatureMatches method site with
-  | [] => none
-  | [method] => some (entry.identity, if method.isNewSlot then none else some method)
-  | _ => some (entry.identity, none)
+  | [] => some inherited
+  | [method] => if method.isNewSlot then none else some (entry.identity, method)
+  | _ => none
 
 /-- A selected virtual declaration must have a concrete body. -/
-private def virtualBody : TypeExpr × Option DispatchMethod → Option (TypeExpr × DispatchMethod)
-  | (owner, some method) =>
-    if method.isAbstract || !method.hasBody then none else some (owner, method)
-  | _ => none
+private def virtualBody (choice : TypeExpr × DispatchMethod) :
+    Option (TypeExpr × DispatchMethod) :=
+  if choice.2.isAbstract || !choice.2.hasBody then none else some choice
 
 /-- The type identities named by the class's explicit overrides. -/
 private def overrideOwners (entry : DispatchType) : List TypeExpr :=
@@ -326,15 +327,15 @@ private def virtualChainValid (chain : List DispatchType) : Bool :=
     with the class declaring it: the nearest class from `runtime` up to the slot's class with a
     virtual method of the slot's name and signature (ECMA-335 II.10.3.2). The slot must
     introduce itself (`NewSlot`) in a non-generic class; every class on the chain is a pinned
-    class in its own assembly, and none has a `MethodImpl` naming a class of the chain. A
-    nearer match that starts its own slot (hiding), is abstract or is ambiguous fails rather
-    than select a less specific body. -/
+    class in its own assembly, and none has a `MethodImpl` naming a class of the chain.
+    Every matching declaration below the slot must be an unambiguous override, and the
+    nearest one must have a concrete body. -/
 def resolveVirtualWith (find : TypeExpr → Option DispatchType) (fuel : Nat) (runtime : TypeExpr)
     (site : CallSite) : Option (TypeExpr × DispatchMethod) := do
   let slot ← virtualSlot find site
   let chain ← classChain find fuel runtime site.declaringType
   if !virtualChainValid chain then none else
-    (chain.findSome? (virtualChoice site slot)).bind virtualBody
+    (chain.foldr (virtualChoice site slot) none).bind virtualBody
 
 /-- Exactly one catalog entry with this identity, as dispatch reads it. -/
 def findDispatchType (types : List DispatchType) (identity : TypeExpr) : Option DispatchType :=
@@ -389,7 +390,7 @@ private structure ClassSummary where
   classes : ClassSet := ∅
   overrides : ClassSet := ∅
   valid : Bool := true
-  selected : Option (TypeExpr × Option DispatchMethod) := none
+  selected : Option (TypeExpr × DispatchMethod) := none
 
 /-- Extending a parent chain checks both directions of the class/override exclusion. -/
 private def ClassSummary.extend (site : CallSite) (slot : DispatchMethod) (entry : DispatchType)
@@ -399,7 +400,7 @@ private def ClassSummary.extend (site : CallSite) (slot : DispatchMethod) (entry
   { classes, overrides := owners.foldl ClassSet.add parent.overrides
     valid := parent.valid && virtualClass entry && !parent.overrides.has entry.identity &&
       owners.all fun owner => !classes.has owner
-    selected := (virtualChoice site slot entry).or parent.selected }
+    selected := virtualChoice site slot entry parent.selected }
 
 /-- The summary for a materialized chain is its fold from the declaring class outwards. -/
 private def summarize (site : CallSite) (slot : DispatchMethod) (chain : List DispatchType) :=
@@ -450,15 +451,15 @@ private theorem summaryValid (site : CallSite) (slot : DispatchMethod) (chain : 
 
 #print axioms summaryValid
 
-/-- The nearest declaration, including an ambiguity or hiding declaration, takes precedence. -/
+/-- The summary preserves the slot through the same overrides as the complete chain. -/
 private theorem summarySelected (site : CallSite) (slot : DispatchMethod)
     (chain : List DispatchType) :
-    (summarize site slot chain).selected = chain.findSome? (virtualChoice site slot) := by
+    (summarize site slot chain).selected = chain.foldr (virtualChoice site slot) none := by
   induction chain with
   | nil => rfl
   | cons entry rest ih =>
-    change (virtualChoice site slot entry).or (summarize site slot rest).selected = _
-    cases choice : virtualChoice site slot entry <;> simp [choice, ih]
+    change virtualChoice site slot entry (summarize site slot rest).selected = _
+    rw [ih, List.foldr_cons]
 
 #print axioms summarySelected
 
