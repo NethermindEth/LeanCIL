@@ -9,11 +9,11 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ContractVariants.cs
 
+using System.Buffers.Binary;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
-// Strings as opaque object references: proofs that they are passed, returned, stored and loaded as literals, and the
-// named rejection of every operation that would read through one, address its root or load an unencodable literal.
+// Strings as opaque references, loaded literals and the results of string construction.
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/Strings");
@@ -33,6 +33,86 @@ foreach (var (source, entry) in new[]
     var proof = Path.GetFileNameWithoutExtension(source);
     verification.Verify(assembly, "Examples", entry, At(source), Path.Combine(root, proof));
     Console.WriteLine($"PASS {proof}: {entry}");
+}
+
+var runtime = System.Reflection.Assembly.Load(File.ReadAllBytes(assembly)).GetType("Examples.Strings")!;
+CheckRuntime("Empty", "Strings::Empty()", [[]]);
+CheckRuntime("Stars", "Strings::Stars(System.Int32)", [[-1], [0], [3]]);
+CheckRuntime("Repeat", "Strings::Repeat(System.Int32,System.Char)",
+    [[-1, 'x'], [0, 'x'], [2, '\u6f22'], [1, '\0'], [2, '\ud800']]);
+
+void CheckRuntime(string name, string entry, object[][] cases)
+{
+    var method = runtime.GetMethod(name)!;
+    var output = Path.Combine(root, "Runtime" + name);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    var claims = cases.Select(arguments =>
+    {
+        var inputs = arguments.Select(argument =>
+            FormattableString.Invariant($".scalar (.i32 ({Convert.ToInt32(argument)}))"));
+        return $"    observe [{string.Join(", ", inputs)}] =\n      {HostResult(method, arguments)}";
+    });
+    File.WriteAllText(proof, $$"""
+        import Extracted
+        import CIL.Safety.LiteralImage
+        import CIL.Safety.Execution
+
+        /-! Compare the extracted entry with the same calls on .NET. -/
+        open CIL.Safety
+        namespace ExampleProof
+
+        /-- A string result distinguishes the interned empty object from newly allocated bytes. -/
+        inductive Observation where
+          | empty | created (bytes : List (BitVec 8)) | outOfRange | unexpected
+
+        /-- Read the full initialized allocation of each fresh string returned by the entry. -/
+        def observe (args : List Value) : Observation := Id.run do
+          let .ok (empty, initial) := LiteralImage.intern Memory.empty "" | return .unexpected
+          match invoke Extracted.program 64 0 args initial with
+          | .error ⟨_, _, .thrown .argumentOutOfRange⟩ => return .outOfRange
+          | .ok (memory, [.object (.address text)]) =>
+            if text == empty then return .empty
+            let some object := memory.allocations text.allocation | return .unexpected
+            if text.offset != 0 || !object.live || object.kind != .object stringType then
+              return .unexpected
+            let cells := (List.range object.layout.size).map (memory.cells text.allocation)
+            if !cells.all (·.initialized) then return .unexpected
+            return .created (cells.map (·.bits))
+          | _ => return .unexpected
+
+        /-- The entry returns the host's string or throws its exception. -/
+        theorem correctness :
+        {{string.Join(" ∧\n", claims)}} := by and_intros <;> cil_kernel_rfl
+        #print axioms correctness
+        end ExampleProof
+        """);
+    verification.Verify(assembly, "Examples", entry, proof, output);
+    Console.WriteLine($"PASS checked string model against .NET: {entry}");
+}
+
+static string HostResult(System.Reflection.MethodInfo method, object[] arguments)
+{
+    string text;
+    try
+    {
+        text = (string)method.Invoke(null, arguments)!;
+    }
+    catch (System.Reflection.TargetInvocationException exception)
+        when (exception.InnerException?.GetType() == typeof(ArgumentOutOfRangeException))
+    {
+        return ".outOfRange";
+    }
+    if (ReferenceEquals(text, string.Empty))
+        return ".empty";
+
+    // Serialize the host's raw code units in the model's layout. Encoding would replace lone surrogates.
+    const int header = sizeof(int), terminator = sizeof(char), padding = 4;
+    var bytes = new byte[header + text.Length * sizeof(char) + terminator + padding];
+    BinaryPrimitives.WriteInt32LittleEndian(bytes, text.Length);
+    for (var index = 0; index < text.Length; index++)
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(header + index * sizeof(char)), text[index]);
+    return $".created [{string.Join(", ", bytes)}]";
 }
 
 // String.Empty is the interned literal and new string(char, int) runs its model only as System.Runtime's members.
