@@ -1,10 +1,11 @@
 # Verify a consumer in GitHub Actions
 
 Use the [reusable workflow](../.github/workflows/consumer.yml) on GitHub.com with a
-[proof package](CONSUMERS.md#consumer-proof-packages) and a
-[gate manifest](CONSUMERS.md#run-a-proof-catalog). Commit the package's `lean-toolchain`
+[proof package](CONSUMERS.md#consumer-proof-packages) and either a
+[C# project declaring proofs](CONSUMERS.md#project-proof-items) or a
+[gate manifest](CONSUMERS.md#run-a-manifest). Commit the package's `lean-toolchain`
 and `lake-manifest.json`. Pin the workflow and the package's `leancil` dependency to the
-same commit. A project still needs a manifest. C# project discovery is not available.
+same commit.
 
 ## Caller workflow
 
@@ -36,6 +37,19 @@ jobs:
       group-timeout: 90
       proof-root: Proofs
 ```
+
+For a project with [`LeanCILProof` items](CONSUMERS.md#project-proof-items), use the project
+path as `manifest`. For example, if `src/Library.csproj` declares `Include="Proofs/Add.lean"`
+and the Lake package is in `src/Proofs`, use these inputs in the same caller workflow.
+
+```yaml
+    with:
+      manifest: src/Library.csproj
+      proof-root: src/Proofs
+```
+
+The workflow plans, verifies and collects the project's scalar production rows directly.
+Each group builds the project in Release. Use `only` to select items by their `Name` attribute.
 
 Require **Require verified contracts** in branch protection. The workflow cancels superseded
 runs of this workflow and manifest on the same ref. Rerun **all jobs** to start a new attempt.

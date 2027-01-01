@@ -4,6 +4,7 @@ on:
   workflow_call:
     inputs:
       manifest:
+        description: Gate manifest or C# project with LeanCILProof items, relative to the checkout.
         type: string
         default: leancil.gates.json
       regressions:

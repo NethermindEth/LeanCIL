@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using LeanCIL;
 using Mono.Cecil;
 using Nethermind.LeanCIL;
@@ -188,7 +190,8 @@ partial class Program
         "       leancil gates manifest.json --plan-group plan.json group [verification options]\n" +
         "       leancil gates manifest.json --require-results directory --plan plan.json [--format text|json]\n" +
         "       leancil gates project.csproj [--framework net11.0] --method signature --proof file.lean " +
-        "--theorem name [verification options] [--format text|json]";
+        "--theorem name [verification options] [--format text|json]\n" +
+        "       A project.csproj with LeanCILProof items can replace manifest.json in every catalog command.";
 
     // Build settings the tool owns, so a manifest cannot point two builds at one output.
     static readonly HashSet<string> ReservedBuildProperties = new(StringComparer.OrdinalIgnoreCase)
@@ -212,11 +215,13 @@ partial class Program
         if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
             throw new ArgumentException(GatesUsage);
         var options = ParseGateOptions(args);
-        if (Path.GetExtension(args[0]).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
-            return RunProjectGate(Path.GetFullPath(args[0]), options);
-        if (options.Proof is not null || options.Theorem is not null || options.Framework is not null)
+        var path = Path.GetFullPath(args[0]);
+        var project = Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase);
+        var direct = options.Proof is not null || options.Theorem is not null || options.Framework is not null;
+        if (project && direct) return RunProjectGate(path, options);
+        if (direct)
             throw new ArgumentException("--proof, --theorem and --framework require a C# project path (.csproj).");
-        var gates = LoadGates(Path.GetFullPath(args[0]), materialize: options.RequireResults is null);
+        var gates = project ? LoadProjectProofs(path) : LoadGates(path, materialize: options.RequireResults is null);
         if (options.RequireResults is not null) return RequireGateResults(gates, options);
         var selected = options.PlanGroup is { } group ? PlannedRows(gates, group.Plan, group.Group)
             : SelectGates(gates, options);
@@ -293,6 +298,11 @@ partial class Program
         return options;
     }
 
+    /// <summary>Build the SDK project's Release target once for its scalar production rows.</summary>
+    static GateBuildPlan ProjectBuild(string project, string output, string? framework = null) =>
+        new(project, null, new(StringComparer.OrdinalIgnoreCase) { ["Configuration"] = "Release" },
+            Path.Combine(output, "build"), framework);
+
     /// <summary>One scalar production row verified in the package containing the selected proof.</summary>
     static int RunProjectGate(string project, GateOptions options)
     {
@@ -317,8 +327,7 @@ partial class Program
             throw new ArgumentException("--proof requires a .lean source file.");
         var package = FindProofPackage(proof) ??
             throw new ArgumentException("Select a proof in a Lake package with lakefile.toml or lakefile.lean.");
-        var build = new GateBuildPlan(project, null, new(StringComparer.OrdinalIgnoreCase)
-            { ["Configuration"] = "Release" }, Path.Combine(output, "build"), options.Framework);
+        var build = ProjectBuild(project, output, options.Framework);
         const string profile = "scalar";
         var row = new GateRow
         {
@@ -333,6 +342,72 @@ partial class Program
             { project, row.Method, row.Proof, row.Theorem, profile, options.Framework }));
         var gates = new LoadedGates(project, directory, package, output, [row], digest, [], []);
         return RunGateRows(gates, gates.Rows, options.Batch);
+    }
+
+    /// <summary>A single handwritten proof declared directly in an unconditional project item group.</summary>
+    static ProofGateEntry ProjectProof(XElement item, XElement root, string directory)
+    {
+        if (item.Name != "LeanCILProof" || item.Parent is not { } group || group.Name != "ItemGroup" ||
+            group.Parent != root || group.Attributes().Any(attribute => attribute.Name != "Label") ||
+            item.HasElements || !string.IsNullOrWhiteSpace(item.Value) ||
+            item.Attributes().Any(attribute => attribute.Name.Namespace != XNamespace.None ||
+                attribute.Name.LocalName is not ("Include" or "Name" or "Method" or "Theorem")))
+            throw new InvalidDataException("Expected an unconditional LeanCILProof item with only Include, " +
+                "Name, Method and Theorem attributes in a top-level unconditional ItemGroup.");
+
+        string Literal(string name)
+        {
+            var value = item.Attribute(name)?.Value;
+            if (string.IsNullOrWhiteSpace(value) || value != value.Trim() || value.Contains("$(") ||
+                value.Contains("@(") || value.IndexOfAny(['%', ';', '*', '?']) >= 0 || value.Any(char.IsControl))
+                throw new InvalidDataException("Expected one literal LeanCILProof " + name + " value.");
+            return value;
+        }
+
+        var include = Literal("Include");
+        CheckRelativeDirectory("LeanCILProof Include", include);
+        if (Path.GetExtension(include) != ".lean" || include.Split('/').Any(part =>
+            part != part.Trim() || part.EndsWith('.') || ExcludedConsumerDirectory(part)))
+            throw new InvalidDataException("LeanCILProof Include must name a .lean source in the project.");
+        var proof = Within(directory, include);
+        if (!File.Exists(proof) || Path.GetRelativePath(directory, proof).Replace('\\', '/') != include)
+            throw new InvalidDataException("Missing or linked LeanCILProof source: " + include);
+        return new(Literal("Name"), Literal("Method"), ["scalar"], proof, Literal("Theorem"));
+    }
+
+    /// <summary>Read the selected project's literal proof items without evaluating MSBuild.</summary>
+    static LoadedGates LoadProjectProofs(string project)
+    {
+        var directory = Path.GetDirectoryName(project)!;
+        var text = File.ReadAllText(project);
+        using var reader = XmlReader.Create(new StringReader(text));
+        var root = XDocument.Load(reader).Root;
+        if (root?.Name != "Project" || root.Attribute("Condition") is not null)
+            throw new InvalidDataException("Expected an SDK project with a Project root.");
+        string? package = null;
+        List<ProofGateEntry> entries = [];
+        // Inspect all occurrences so a conditional or nested declaration cannot silently drop a proof.
+        foreach (var item in root.Descendants().Where(element =>
+            element.Name.LocalName.Equals("LeanCILProof", StringComparison.OrdinalIgnoreCase)))
+        {
+            var entry = ProjectProof(item, root, directory);
+            var owner = FindProofPackage(entry.proof);
+            if (owner is null || !Under(owner, directory) || (package is not null && owner != package))
+                throw new InvalidDataException("All LeanCILProof items must share one Lake package in the project.");
+            package = owner;
+            entries.Add(entry);
+        }
+        if (package is null)
+            throw new InvalidDataException("Declare LeanCILProof items or pass --method, --proof and --theorem.");
+        var output = Path.Combine(directory, ".work", "leancil", Path.GetFileName(project));
+        var gates = Path.Combine(output, "gates");
+        var manifest = new GateManifest(1, package, gates, [.. entries]);
+        var rows = GateRows(manifest, directory, package, gates, [], ProjectBuild(project, output));
+        // Bind the project in the consumer checkout, independent of the worker's absolute checkout path.
+        var relative = GitRevParse(directory, "--show-prefix") + Path.GetFileName(project);
+        var digest = ContentKey(relative + "\0" + Path.GetRelativePath(directory, package).Replace('\\', '/') +
+            "\0" + text.ReplaceLineEndings("\n"));
+        return new(project, directory, package, gates, rows, digest, [], []);
     }
 
     /// <summary>
@@ -703,12 +778,14 @@ partial class Program
     }
 
     /// <summary>The commit `git rev-parse HEAD` names in `directory`, or null when there is none.</summary>
-    static string? GitRevision(string directory)
+    static string? GitRevision(string directory) => GitRevParse(directory, "HEAD");
+
+    static string? GitRevParse(string directory, string argument)
     {
         try
         {
-            var result = Execute(["git", "rev-parse", "HEAD"], directory);
-            return result.Code == 0 ? result.Stdout.Trim() : null;
+            var result = Execute(["git", "rev-parse", argument], directory);
+            return result.Code == 0 ? result.Stdout.TrimEnd('\r', '\n') : null;
         }
         catch (InvalidOperationException) { return null; }
     }
@@ -928,7 +1005,7 @@ partial class Program
     /// extracted.
     /// </summary>
     static List<GateRow> GateRows(GateManifest manifest, string directory, string proofRoot, string outputRoot,
-        BindingCatalog[] catalogs)
+        BindingCatalog[] catalogs, GateBuildPlan? projectBuild = null)
     {
         var plainDirectories = new HashSet<string>(StringComparer.Ordinal);
         var projects = new Dictionary<string, GateProject>(StringComparer.Ordinal);
@@ -1060,8 +1137,9 @@ partial class Program
                 importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256,
                 assumptions = gate.assumptions ?? defaults.assumptions
             };
+            var hasBuild = gate.build is not null || projectBuild is not null;
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
-                (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
+                (gate.assembly is not null) == hasBuild || string.IsNullOrWhiteSpace(gate.method) ||
                 string.IsNullOrWhiteSpace(gate.proof) || string.IsNullOrWhiteSpace(gate.theorem) ||
                 gate.profiles is not { Length: > 0 } || gate.profiles.Any(string.IsNullOrWhiteSpace) ||
                 gate.profiles.Distinct(StringComparer.Ordinal).Count() != gate.profiles.Length)
@@ -1073,7 +1151,7 @@ partial class Program
                     gate.assumptions is not null))
                 throw new InvalidDataException(
                     $"Gate {gate.name} cannot witness execution under imported or assumed contracts.");
-            var gatePlan = Plan(gate.name, gate.build);
+            var gatePlan = projectBuild ?? Plan(gate.name, gate.build);
             var (imports, interfaces) = GateImports(gate, directory);
             if (gate.references?.Any(string.IsNullOrWhiteSpace) == true)
                 throw new InvalidDataException("Gate " + gate.name + " lists an empty reference.");
