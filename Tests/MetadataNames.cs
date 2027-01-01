@@ -395,6 +395,20 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
             entry.Body.Instructions.Add(instruction);
         return entry;
     }),
+    ("StoredAfterStore", module =>
+    {
+        // The account that takes the getter's result is pushed after the first store, and the call does not take it.
+        var store = Method(module, "Objects", "Bump").Body.Instructions
+            .Single(instruction => instruction.OpCode == OpCodes.Stfld);
+        var entry = Method(module, "Objects", "DepositBoth");
+        entry.Body.Instructions.Clear();
+        foreach (var instruction in new[] { Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldarg_2),
+            store, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_1),
+            Instruction.Create(OpCodes.Call, Method(module, "Account", "get_Headroom")),
+            Instruction.Create(OpCodes.Stfld, (FieldReference)store.Operand), Instruction.Create(OpCodes.Ret) })
+            entry.Body.Instructions.Add(instruction);
+        return entry;
+    }),
     ("PrimedMemory", module =>
     {
         // The outline replaces the memory `initial`, which this name ends in.

@@ -168,6 +168,7 @@ internal static partial class ProofOutline
         bool IContractCall.OnlyWords => Passed.Length == 0;
         internal string? Input { get; init; }
         internal string? Where { get; init; }
+        public Reached[] Waiting { get; init; } = [];
     }
 
     /// <summary>The object `Target` that `Holder`'s reference `Field` holds at a call and the fact `Held` that
@@ -185,6 +186,7 @@ internal static partial class ProofOutline
     sealed record StubCall(Stub Stub, string Input, int Stores, int Number, string Where, int Executed)
         : IContractCall
     {
+        public Reached[] Waiting { get; init; } = [];
         string IContractCall.Contract => Stub.Name;
         string IContractCall.Result => WordType(Stub.Result);
         bool IContractCall.OnlyWords => true;
@@ -201,6 +203,8 @@ internal static partial class ProofOutline
         int Number { get; }
         /// <summary>How many instructions of the path have run once the call returns.</summary>
         int Executed { get; }
+        /// <summary>The objects on the stack below the call's arguments.</summary>
+        Reached[] Waiting { get; }
     }
 
     /// <summary>The end of a callee's path that throws at `Where`; its contract's `pre` must exclude the path.
@@ -402,6 +406,7 @@ internal static partial class ProofOutline
                     Stopped = StopAt(spec.Method, pc, reason, showInstruction);
                     return false;
                 }
+                Reached[] Waiting() => [.. stack.OfType<Instance>().Select(instance => instance.Object).Distinct()];
                 // Walks each side of a test from where it continues, with what the path holds so far.
                 bool Branch(string condition, bool takenWhenTrue, int target)
                 {
@@ -744,7 +749,8 @@ internal static partial class ProofOutline
                             terms[position] = term;
                         }
                         var input = terms.Length == 1 ? Operand(terms[0]) : $"({string.Join(", ", terms)})";
-                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc), executed));
+                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc), executed)
+                            { Waiting = Waiting() });
                         stack.Add(new Word($"output{calls}", stub.Result));
                         continue;
                     }
@@ -762,6 +768,7 @@ internal static partial class ProofOutline
                     if (arguments.Any(argument => argument is Word { Term: null }) && !linear)
                         return Stop($"a call to `{callee.Spec.Method.Name}` with a value the outline does not name");
                     if (Call(callee, arguments) is { } reason) return Stop(reason);
+                    Steps[^1] = (CallStep)Steps[^1] with { Waiting = Waiting() };
                     var width = callee.Spec.Result is { Width: 8 } ? 8 : 4;
                     if (callee.Open)
                     {
@@ -2236,6 +2243,8 @@ internal static partial class ProofOutline
         {
             var (memory, output, result) =
                 ($"stored{call.Stores + 1}", $"output{call.Number}", $"call{call.Number}");
+            // The steps may push these in the memory the call starts in, which they read from the context to form.
+            foreach (var waiting in call.Waiting) _ = Live(waiting, call.Stores);
             if (counted)
             {
                 WriteFacts($"{indent}cil_contract_steps {call.Executed - composed}", facts, "");
