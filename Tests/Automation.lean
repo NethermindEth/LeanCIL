@@ -1487,6 +1487,18 @@ theorem opaque_numeric_call (body : CIL.Method) (frame : Frame) (argument : CIL.
 #print axioms opaque_numeric_call
 
 open CIL.Safety in
+/-- A supplied fact may have the link of the call as its premise, which the goal after the direct
+    call equation no longer names. -/
+theorem link_premise_call (body : CIL.Method) (frame : Frame) (argument : CIL.Value)
+    (memory : Memory) (numeric : body.linkAt 0 = some (.direct 1) → numericValue argument = true)
+    (known : argument.hasUnspecified = false) (linked : body.linkAt 0 = some (.direct 1)) :
+    step body (.call (Tests.callee 1)) 0 [] frame [.scalar argument] memory =
+      .ok (.call 1 [.scalar argument] [] memory) := by
+  cil_checked_step [numeric, known]
+
+#print axioms link_premise_call
+
+open CIL.Safety in
 /-- A read introduced by `have name := term` states its type through an assigned
     metavariable; its load is derived like that of a hypothesis with a written type. -/
 theorem inferred_read_load (memory : Memory) (limb : Reference) (word : CIL.W64)

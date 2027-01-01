@@ -60,17 +60,22 @@ elab "cil_literal_nat" : conv => do
   changeLhs (mkNatLit value)
 
 open Lean Elab Tactic in
-/-- Runs `tactic` so that a failed candidate proof fails and can backtrack, rather than be
+/-- Runs `candidate` so that a failed candidate proof fails and can backtrack, rather than be
     recovered as an admitted term. Only the candidate's own errors count, so an earlier failed
     tactic cannot reject it. -/
-elab "cil_strict " tactic:tactic : tactic =>
+def strictCandidate {α : Type} (candidate : TacticM α) : TacticM α :=
   Meta.withAssignableSyntheticOpaque <| Term.withoutErrToSorry <| withoutRecover do
     let errors := fun (log : MessageLog) =>
       log.reportedPlusUnreported.foldl
         (fun count m => if m.severity matches .error then count + 1 else count) 0
     let earlier := errors (← Core.getMessageLog)
-    evalTactic tactic
+    let result ← candidate
     if errors (← Core.getMessageLog) > earlier then throwError "Checked step candidate failed"
+    return result
+
+open Lean Elab Tactic in
+/-- Runs `tactic` as a `strictCandidate`, so that it fails where it would log an error. -/
+elab "cil_strict " tactic:tactic : tactic => strictCandidate (evalTactic tactic)
 
 open Lean Elab Tactic in
 /-- `term` with each `by` block replaced by a named hole, and the blocks in order of
@@ -1680,6 +1685,43 @@ def linkedOpcodes : List Lean.Name :=
   [``CIL.Instruction.call, ``CIL.Instruction.callvirt,
     ``CIL.Instruction.newobj, ``CIL.Instruction.calli]
 
+open Lean Meta in
+/-- The method a call's link fact names and the one the call's stated `result` enters, when both
+    are numerals and differ. No such step exists, because a call enters the method it links. -/
+private def calleeMismatch? (linked result : Expr) : MetaM (Option (Nat × Nat)) := do
+  let some #[_, _, action] := argumentsOf? result ``Except.ok 3 | return none
+  let some #[entered, _, _, _] := argumentsOf? action ``FrameAction.call 4 | return none
+  let some entered ← getNatValue? entered | return none
+  let some (_, _, stated) := (← inferType linked).consumeMData.eq? | return none
+  let some #[_, link] := argumentsOf? stated ``Option.some 2 | return none
+  let some #[callee] := argumentsOf? link ``CIL.Link.direct 1 | return none
+  let some callee ← getNatValue? callee | return none
+  return if callee == entered then none else some (callee, entered)
+
+open Lean Elab Tactic in
+/-- The targets of the open goals. -/
+private def openTargets : TacticM (Array Expr) := do
+  (← getGoals).toArray.mapM fun goal => do instantiateMVars (← goal.getType)
+
+/-- Whether `target` reads the link of a pc, which a link fact can then rewrite. -/
+private def readsLink (target : Lean.Expr) : Bool :=
+  (target.find? (·.isConstOf ``CIL.Method.linkAt)).isSome
+
+open Lean Elab Tactic Meta in
+/-- Whether the statement of `fact` reads a link, so that a link fact can discharge a premise of
+    it. A fact that states the link itself does not count, and one that does not elaborate on its
+    own does. -/
+private def factReadsLink (fact : Term) : TacticM Bool := do
+  let saved ← saveState
+  try
+    let proof ← Term.withoutErrToSorry (Term.elabTerm fact none)
+    let type := (← instantiateMVars (← inferType proof)).consumeMData
+    if let some (_, link, value) := type.eq? then
+      if link.isAppOf ``CIL.Method.linkAt then return readsLink value
+    return readsLink type
+  catch _ => return true
+  finally saved.restore
+
 open Lean Elab Tactic Meta in
 /-- Apply a supplied step fact at the current instruction, unfolding named bodies as needed. -/
 private def applyCheckedStepFact (facts : Array Term) : TacticM Bool := do
@@ -2634,6 +2676,8 @@ elab_rules : tactic
     if let (true, some proof) := (operation == ``CIL.Instruction.call &&
         instructionFacts.isEmpty, linkProof) then
       unless ← statesNone proof do
+        if let some (callee, entered) ← calleeMismatch? proof rhs then
+          throwError "The call enters method {callee} by its link, not method {entered}"
         -- Prefer the compositional direct-call rule when an argument carries a conditional or
         -- width extension (such as `clt.un` + `conv.i8`), so the kernel never unfolds `callStep`
         -- or `List.mapM` over complex argument expressions.
@@ -2703,16 +2747,36 @@ elab_rules : tactic
         -- The direct equation consumes the site proof. Reuse the caller's simplification
         -- context unless an operand also needs this site's link rewritten.
         let saved ← saveState
-        try
-          let link ← Term.exprToSyntax proof
-          evalTactic (← `(tactic| cil_strict (
-            refine Eq.trans (CIL.Safety.step_call_direct _ _ _ _ _ $link _) ?_
-            first
-            | cil_checked_linked_step_by_equations [] [$facts,*]
-            | (have atSite := $link
-               cil_checked_linked_step_by_equations [] [$[$facts:term],*, atSite]))))
-          return
-        catch _ => saved.restore
+        -- The passes of `cil_checked_linked_step_by_equations`, and the goals each one leaves.
+        let reached? ← try
+            some <$> strictCandidate do
+              let link ← Term.exprToSyntax proof
+              evalTactic (← `(tactic|
+                refine Eq.trans (CIL.Safety.step_call_direct _ _ _ _ _ $link _) ?_))
+              evalTactic (← `(tactic| cil_simp_only [cil_instruction_step, cil_step, cil_guard,
+                CIL.Safety.instructionStep]))
+              let stepped ← openTargets
+              evalTactic (← `(tactic|
+                cil_try_simp_only [cil_guard, cil_checked, cil_side, $[$facts:term],*]))
+              return stepped ++ (← openTargets)
+          catch _ => saved.restore; pure none
+        if let some reached := reached? then
+          try
+            evalTactic (← `(tactic| cil_strict all_goals ((repeat constructor) <;> rfl)))
+            return
+          catch error =>
+            saved.restore
+            -- The attempts below add only this pc's link. They would stop at the same goal if
+            -- neither the goals nor the premises of the facts read a link.
+            unless reached.any readsLink || (← facts.getElems.anyM factReadsLink) do throw error
+          try
+            let link ← Term.exprToSyntax proof
+            evalTactic (← `(tactic| cil_strict (
+              refine Eq.trans (CIL.Safety.step_call_direct _ _ _ _ _ $link _) ?_
+              have atSite := $link
+              cil_checked_linked_step_by_equations [] [$[$facts:term],*, atSite])))
+            return
+          catch _ => saved.restore
     -- A link or model used as a simp rule belongs to this pc's local context.
     let linkFacts : Array Term ←
         match linkProof with
@@ -3174,6 +3238,14 @@ macro "cil_checked_fault_at " methodFound:term:max instructionFound:term:max
   `(tactic| cil_strict cil_refine_by CIL.Safety.run_fault $methodFound $instructionFound
     (by cil_checked_step_normalized [$[$facts:term],*]))
 
+open Lean Elab Tactic Meta in
+/-- The hypotheses `facts` name. A tactic that tries its supplied facts and then the local
+    context leaves these out of the second pass, so it tries each hypothesis once. -/
+def suppliedHypotheses (facts : Array Term) : TacticM (Array FVarId) := do
+  let context ← getLCtx
+  return facts.filterMap fun fact =>
+    if fact.raw.isIdent then (context.findFromUserName? fact.raw.getId).map (·.fvarId) else none
+
 /-- Close a child invocation with supplied exact-run or invocation-certificate evidence. -/
 syntax "cil_checked_child" "[" term,* "]" : tactic
 
@@ -3181,21 +3253,18 @@ open Lean Elab Tactic Meta in
 elab_rules : tactic
   | `(tactic| cil_checked_child [$facts:term,*]) => withMainContext do
     let mut candidates := facts.getElems
+    let supplied ← suppliedHypotheses facts
     for declaration in ← getLCtx do
-      unless declaration.isImplementationDetail do
+      unless declaration.isImplementationDetail || supplied.contains declaration.fvarId do
         let type := declaration.type.consumeMData
         if type.isAppOf `CIL.Safety.InvocationCertificate ||
             (type.eq?.any fun (_, left, _) => left.isAppOf ``CIL.Safety.invoke) then
           candidates := candidates.push (← Term.exprToSyntax declaration.toExpr)
-    let mut attempted : Array Expr := #[]
     let target ← instantiateMVars (← getMainTarget)
     for candidate in candidates do
       let saved ← saveState
       try
         let proof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm candidate none
-        if attempted.contains proof then
-          throwError "Already considered this invocation fact"
-        attempted := attempted.push proof
         let type := (← instantiateMVars (← inferType proof)).consumeMData
         let invocationType ← if type.isAppOf `CIL.Safety.InvocationCertificate then
           inferType (← mkAppM ``And.left #[proof])
