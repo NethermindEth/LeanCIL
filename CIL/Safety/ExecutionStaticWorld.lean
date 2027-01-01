@@ -355,6 +355,48 @@ theorem runVisits_preserves_static_world {program : CIL.Program} {fuel method pc
       (Nat.le_trans (programStep_activation_issued step issued)
         (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next
           (run_ok_trace finish).nextIdentity_le))
+  | caught _ _ _ recovered _ ih =>
+    have kept := recover_ok_frame recovered
+    have entered := recover_ok_effect recovered
+    exact ih (entered.wellFormed hm)
+      (by rw [kept.1, kept.2.2.1]; exact entered.frameAllocations hm owns)
+      (entered.staticWorld hm world)
+      (by rw [kept.1]; exact Nat.le_trans issued entered.allocations.next)
+  | raiseCaught found fetched stepped recovered _ ih =>
+    have kept := recover_ok_frame recovered
+    have entered := recover_ok_effect recovered
+    have stepFormed := step_preserves_wellFormed _ _ _ _ _ _ _ _ hm stepped issued
+    exact ih (entered.wellFormed stepFormed)
+      (by
+        rw [kept.1, kept.2.2.1]
+        exact entered.frameAllocations stepFormed
+          (programStep_preserves_frame_allocations ⟨_, _, found, fetched, stepped⟩ hm owns))
+      (entered.staticWorld stepFormed
+        (programStep_preserves_static_world ⟨_, _, found, fetched, stepped⟩ hm world))
+      (by
+        rw [kept.1]
+        exact Nat.le_trans (step_activation_issued stepped issued) entered.allocations.next)
+  | callCaught found fetched stepped _ enter childTrace recovered _ ih
+  | constructCaught found fetched stepped _ enter childTrace recovered _ ih =>
+    have stepFormed := step_preserves_wellFormed _ _ _ _ _ _ _ _ hm stepped issued
+    have updated := programStep_preserves_static_world ⟨_, _, found, fetched, stepped⟩ hm world
+    have childFormed := enterFrame_preserves_wellFormed _ _ _ _ _ stepFormed enter
+    have parent := childTrace.parentFrame stepFormed
+      (programStep_preserves_frame_allocations ⟨_, _, found, fetched, stepped⟩ hm owns) enter
+    have kept := recover_ok_frame recovered
+    have entered := recover_ok_effect recovered
+    have unwoundFormed := (childTrace.wellFormed childFormed (enterFrame_issued enter)).2
+    have childWorld := childTrace.staticWorld childFormed (enterFrame_owned _ _ _ _ _ enter)
+      (enterFrame_preserves_static_world _ _ _ _ _ _ stepFormed updated enter)
+      (enterFrame_issued enter)
+    exact ih (entered.wellFormed unwoundFormed)
+      (by rw [kept.1, kept.2.2.1]; exact entered.frameAllocations unwoundFormed parent.2)
+      (entered.staticWorld unwoundFormed childWorld.2)
+      (by
+        rw [kept.1]
+        exact Nat.le_trans (step_activation_issued stepped issued)
+          (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next
+            (Nat.le_trans childTrace.nextIdentity_le.2 entered.allocations.next)))
   | expired step =>
     exact leaveFrame_preserves_static_world _ _ _
       (programStep_preserves_frame_allocations step hm owns)

@@ -571,6 +571,84 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
               exact .returned found fetched stepped checked
 #print axioms runFaulting_trace
 
+/-- The instructions, handler selections and nested calls of an outcome trace determine the
+    result of the checked executor, including the memory unwound on a fault. -/
+theorem OutcomeTrace.runFaulting_eq {program : CIL.Program} {fuel method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {memory : Memory}
+    {outcome : Except FaultState (Memory × List Value)}
+    (trace : OutcomeTrace program fuel method pc args frame stack memory outcome) :
+    runFaulting (program[·]?) fuel method pc args frame stack memory = outcome := by
+  induction trace with
+  | exhausted => exact runFaulting_zero ..
+  | @missing fuel method pc _ _ _ _ absent =>
+    cases found : program[method]? with
+    | none => simp only [runFaulting_succ, found]
+    | some body => simp only [runFaulting_succ, found, absent body found]
+  | next found fetched stepped _ ih =>
+    simp only [runFaulting_succ, found, fetched, stepped, ih]
+  | faulted found fetched stepped recovered | raised found fetched stepped recovered =>
+    simp only [runFaulting_succ, found, fetched, stepped, recovered, Bind.bind, Except.bind]
+  | caught found fetched stepped recovered _ ih
+  | raiseCaught found fetched stepped recovered _ ih =>
+    simp only [runFaulting_succ, found, fetched, stepped, recovered, Bind.bind, Except.bind, ih]
+  | callMissing found fetched stepped absent | constructMissing found fetched stepped absent
+  | tailMissing found fetched stepped absent =>
+    simp only [runFaulting_succ, found, fetched, stepped, absent]
+  | callUnentered found fetched stepped lookup refused
+  | constructUnentered found fetched stepped lookup refused =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, refused, Except.mapError,
+      Bind.bind, Except.bind]
+  | called found fetched stepped lookup enter _ _ child ih =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, enter, Except.mapError,
+      Bind.bind, Except.bind, child, ih]
+  | callFaulted found fetched stepped lookup enter _ recovered child
+  | constructFaulted found fetched stepped lookup enter _ recovered child =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, enter, Except.mapError,
+      Bind.bind, Except.bind, child, recovered]
+  | callCaught found fetched stepped lookup enter _ recovered _ child ih
+  | constructCaught found fetched stepped lookup enter _ recovered _ child ih =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, enter, Except.mapError,
+      Bind.bind, Except.bind, child, recovered, ih]
+  | tailMismatched found fetched stepped lookup mismatch =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, mismatch, ite_true]
+  | tailUnchecked found fetched stepped lookup returns refused =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, returns, Bool.false_eq_true,
+      ite_false, refused, Except.mapError, Bind.bind, Except.bind]
+  | tailUnentered found fetched stepped lookup returns check refused =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, returns, Bool.false_eq_true,
+      ite_false, check, refused, Except.mapError, Bind.bind, Except.bind]
+  | tailed found fetched stepped lookup returns check enter _ ih =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, returns, Bool.false_eq_true,
+      ite_false, check, enter, Except.mapError, Bind.bind, Except.bind, ih]
+  | constructValued found fetched stepped lookup enter _ nonempty child =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, enter, Except.mapError,
+      Bind.bind, Except.bind, child, nonempty, ite_true]
+  | constructUnloaded found fetched stepped lookup enter _ refused child =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, enter, Except.mapError,
+      Bind.bind, Except.bind, child, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true,
+      ite_false, refused]
+  | constructed found fetched stepped lookup enter _ load _ child ih =>
+    simp only [runFaulting_succ, found, fetched, stepped, lookup, enter, Except.mapError,
+      Bind.bind, Except.bind, child, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true,
+      ite_false, load, ih]
+  | returnUnchecked found fetched stepped refused =>
+    simp only [runFaulting_succ, found, fetched, stepped, refused, Except.mapError,
+      Bind.bind, Except.bind]
+  | returned found fetched stepped checked =>
+    simp only [runFaulting_succ, found, fetched, stepped, checked, Except.mapError,
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
+#print axioms OutcomeTrace.runFaulting_eq
+
+/-- A successful trace supplies the executable equality used to resume a suspended caller. -/
+theorem OutcomeTrace.run_eq {program : CIL.Program} {fuel method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {memory final : Memory}
+    {values : List Value}
+    (trace : OutcomeTrace program fuel method pc args frame stack memory (.ok (final, values))) :
+    run program fuel method pc args frame stack memory = .ok (final, values) := by
+  rw [run, runWith, trace.runFaulting_eq]
+  rfl
+#print axioms OutcomeTrace.run_eq
+
 /-- A run ends normally only through an actual fetched `ret`, after which its frame is retired and
     the returned values pass the result check against the memory it ends in. -/
 theorem OutcomeTrace.returnedBy {program : CIL.Program} {fuel method pc : Nat}

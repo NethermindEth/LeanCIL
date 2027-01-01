@@ -1668,6 +1668,7 @@ traversal proof. Names in this table are in `CIL.Safety`, except the base relabe
 | API | Reusable information | Source |
 | --- | --- | --- |
 | `OutcomeTrace` | Every execution, through catch and finally handlers, ending in a result or a fault state | [OutcomeTrace](../CIL/Safety/OutcomeTrace.lean) |
+| `RunVisits` | Memory at a prefix of a run, including the start of a catch or finally handler | [ExecutionPrefixes](../CIL/Safety/ExecutionPrefixes.lean) |
 | `RunTrace` | Successful execution of a `HandlerFree` program through next, return, call and construction cases | [ExecutionTrace](../CIL/Safety/ExecutionTrace.lean) |
 | `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings, an unchanged `stackLimit`, and well-formedness and validity when the activation is issued | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
 | `InstructionContract` | Memory effects and conditional output-value validity from one instruction analysis | [InstructionMemoryLemmas](../CIL/Safety/InstructionMemoryLemmas.lean) |
@@ -1682,3 +1683,14 @@ arose and of the memory after the faulting frame is left. A handler resumes with
 which a typed catch may add the object of a
 [fault exception](SOUNDNESS-RUNTIME.md#fault-exceptions). The `handleKeeps` premise covers that
 allocation. `RunTrace` needs a `HandlerFree` program and describes successful execution only.
+
+Use `run_success_visits` to turn a successful `run` equality into a `RunVisits` proof for the
+final memory, including when the method has exception clauses. Given an `OutcomeTrace` instead,
+apply `OutcomeTrace.success_visits` with the equality identifying its successful result.
+`OutcomeTrace.runFaulting_eq` recovers the full execution equality for either outcome.
+
+For a prefix inside a handler, `RunVisits.caught` and `RunVisits.raiseCaught` follow a failed
+instruction and an explicit raise, respectively. The latter includes a pending exception raised
+again by `endfinally`. `RunVisits.callCaught` and `RunVisits.constructCaught` require the child's
+fault trace. In all four cases, `recover` determines the handler's first instruction, stack,
+frame and memory. Use `RunVisits.initial` there to observe handler entry.
