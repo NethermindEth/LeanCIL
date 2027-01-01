@@ -10,6 +10,8 @@ LeanCIL extracts .NET CIL into Lean and proves properties of the compiled code. 
   `lake build $(sed -n 's/^name = "\(.*\)"/\1/p' lakefile.toml | tail -n +2)`.
 - Run one suite with `dotnet run --file scripts/Test.cs -- --suite <name>`; names are in VALIDATION.
   Run concurrent suites in separate checkouts, since they build and mutate `artifacts/`.
+- No project builds the C# programs that run with `dotnet run --file`. Run `dotnet build <file>` on
+  each one you change and on those that include a file you change.
 - Stepping, return and contract tactics are shared by `Tests/Automation`, `Tests/StoreFacts`,
   `Tests/MethodContract`, `Tests/CodeAt`, the examples and the `loops`, `outlines-control`,
   `outlines-objects`, `outlines-buffers`, `structoutlines`, `receiveroutlines`, `wordreader` and
@@ -56,6 +58,55 @@ Write for the next reader. [Semantics.lean](./CIL/Semantics.lean) evaluates inst
 - End each new theorem with `#print axioms`; `sorryAx` in any build output is a failure, even
   when the build succeeds. Wrap it in `#guard_msgs` where the axiom set is part of the contract.
 - Pin an intermediate simp form in a test only when that form is what the test checks.
+
+## Performance
+
+[Performance](./docs/performance/README.md) lists the measurement commands by kind of change. For a
+command it does not list, such as `verify` or `gates`, time interleaved runs of the old and new
+build.
+
+- Profile first. Make one optimization per commit and put its figures in the message. Run the old
+  build twice and drop a change whose gain, in the measure it is meant to improve, is smaller than
+  the difference between the two old runs.
+- Prefer heartbeats and allocated bytes, which repeat between runs. CPU and elapsed time follow the
+  machine's load, so compare them only between interleaved runs in one session. Judge a change that
+  runs work on more cores by elapsed time and report its CPU time too.
+- Look for repeated work before tuning a loop: share it across the batch, compute it once, or stream
+  it instead of building an array. Keep a value between requests only if no request can change it,
+  and check that a batch in random order gives each request the result it gets alone.
+- Never save time by leaving a file out of a hash comparison, by comparing it before the last code
+  that could change it has run, by running a module the user wrote at the same time as a check, or
+  by comparing length and write time where the code compares a content hash.
+- An extractor optimization must not change the generated Lean, which methods are rejected, or their
+  messages, unless the PR states the change and why it is correct. Compare all three over every
+  method of `Examples.dll`.
+- In `Extractor/` and `scripts/`, prefer .NET's vectorized span methods to hand-written SIMD, and
+  avoid `unsafe` blocks and the `Unsafe` class. `Examples/` and `Tests/` use them on purpose.
+- On a shared machine, limit how many Lean processes run at once. `scripts/ProofCost.cs measure`
+  starts one for every two processors unless `--jobs` sets another number.
+
+For Lean proofs, tactics and checkers:
+
+- In a module that `import CIL` loads, import the specific `Lean` and `Std` modules the file uses,
+  because every generated file and proof pays for loading them.
+- In a theorem about every instruction, use `CIL.Safety.OperandSteps` or `step_origin` instead of
+  splitting `step` or calling `simp only [step]`; see [proof work](./docs/performance/ProofWork.md).
+- A module or test that rewrites with the equations of `CIL.Safety.step` imports
+  `CIL.Safety.StepComposition`, which brings in the one stored copy. Without it the module stores up
+  to 23 MB of its own.
+- In a `first` alternative that can fail, write a constructor's full name, such as
+  `FrameActionEquivalent.next`, instead of `.next`. Lean searches every constant for a suggestion
+  each time the short form fails. Heartbeats barely count that search or the generation of equation
+  lemmas, so check the CPU time of a proof or tactic change too.
+- Prove a faster kernel evaluator equal to the definition it replaces. Run an evaluator over a list
+  on 16,384 items at the default recursion limit. Where one recursor step leads straight to the
+  next, put a definition such as `resume` in `CIL/Extraction/KernelLists.lean` between them, or the
+  kernel recurses once per item.
+- Before opening a PR that changes `CIL/`, compare the heartbeats and olean bytes of the test
+  modules as [validation](./docs/VALIDATION.md#proof-cost) describes. The library build and the
+  `Build and verify` check both pass when a test module grows, so do not merge while
+  `Proof cost report` fails. A justified increase needs an entry with its reason in
+  `scripts/ProofCost/proof-cost-accepted.json`.
 
 ## Pull requests
 
