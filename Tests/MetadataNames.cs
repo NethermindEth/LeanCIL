@@ -381,6 +381,18 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         RenameFields(module, ("Account::Limit", "balance"));
         return Method(module, "Account", "get_Headroom");
     }),
+    ("StoredResult", module =>
+    {
+        // The field's new value is a sum of fields, which the getter reads in the memory of its own activation.
+        var entry = Method(module, "Objects", "Bump");
+        var store = entry.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Stfld);
+        entry.Body.Instructions.Clear();
+        foreach (var instruction in new[] { Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call, Method(module, "Account", "get_Headroom")), store,
+            Instruction.Create(OpCodes.Ret) })
+            entry.Body.Instructions.Add(instruction);
+        return entry;
+    }),
     ("PrimedMemory", module =>
     {
         // The outline replaces the memory `initial`, which this name ends in.

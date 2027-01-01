@@ -2360,8 +2360,14 @@ internal static partial class ProofOutline
                 // The store checks the stored reference is formed in the memory it writes.
                 if (target is null && formed != "rfl") Add(formed!);
             }
-            else lean.Wrapped($"{indent}obtain ⟨stored{stores}, written{stores}, framed{stores}, held{stores}⟩ :=",
-                [$"{fact}.store {access.Value}"], "");
+            else
+            {
+                lean.Wrapped($"{indent}obtain ⟨stored{stores}, written{stores}, framed{stores}, held{stores}⟩ :=",
+                    [$"{fact}.store {access.Value}"], "");
+                // The stack can hold a field read after a call, which these equate with the value `written` names.
+                foreach (var (equality, read) in fieldEqualities)
+                    if (access.Value!.Contains(read.Lean + ".of ", StringComparison.Ordinal)) Add(equality);
+            }
             // The object's fact is carried to this memory, where the steps read that it forms.
             _ = Live(access.Object, access.Stores);
             Add($"written{stores}");
