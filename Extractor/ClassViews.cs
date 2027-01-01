@@ -20,7 +20,13 @@ internal static partial class ClassViews
 
     /// <summary>One field access: the method and pc whose emitted operation loads or stores the field.</summary>
     internal sealed record Access(FieldDefinition Field, TypeReference Owner, int Method, int Pc,
-        FieldOperation Operation, string Operand);
+        FieldOperation Operation, string Operand)
+    {
+        internal string MethodName => $"method{Method}";
+        internal string InstructionFact => $"{MethodName}_instruction{Pc}";
+        internal string Environment => $"{MethodName}_environment";
+        internal string ShapeFact => $"{Operand}_shape";
+    }
 
     /// <summary>A named field of a class: where it lives, what it holds, and which methods load and store it.
     /// </summary>
@@ -74,7 +80,10 @@ internal static partial class ClassViews
             // `A.B.C` and `A.B/C` have one path. The first keeps it, and the other gets a number no class has.
             if (!given.Add(path))
                 for (var suffix = 1; !paths.Add(path); suffix++) path = PathOf(type, suffix.ToString());
-            var used = new HashSet<string>(["type"], StringComparer.Ordinal);
+            // In the namespace of the class, Lean would read a field of one of these names where `Emit` writes it.
+            string[] written = ["type", "_root_", "rfl", "true", "false", .. owner.SelectMany(access =>
+                new[] { access.MethodName, access.InstructionFact, access.Environment, access.ShapeFact })];
+            var used = written.Select(IdentityText.Identifier).ToHashSet(StringComparer.Ordinal);
             var fields = owner.GroupBy(access => access.Field)
                 .OrderBy(group => layouts.ClassFieldIndex(type, group.Key))
                 .Select(group =>
@@ -126,14 +135,13 @@ internal static partial class ClassViews
                     $"at model offset {field.Offset}.";
                 lean.AppendLine($"/-- {IdentityText.Comment(described)} -/");
                 lean.AppendLine($"@[reducible] def {field.Lean} : {descriptor} := ⟨type, {field.Offset}⟩");
-                var method = $"method{access.Method}";
                 var store = access.Operation.Store ? "true" : "false";
                 var proof = instructionFacts ?
-                    $"{field.Lean}.accessedBy_of_shape {store} {method}_instruction{access.Pc} rfl " +
-                    $"({access.Operand}_shape {method}_environment)" : LeanEmitter.Decide;
+                    $"{field.Lean}.accessedBy_of_shape {store} {access.InstructionFact} rfl " +
+                    $"({access.ShapeFact} {access.Environment})" : LeanEmitter.Decide;
                 lean.AppendLine($"theorem {IdentityText.Identifier(field.Name + "_accessed")} : " +
-                    $"({method}.code[{access.Pc}]?).any " +
-                    $"({field.Lean}.accessedBy {method}) = true := {proof}");
+                    $"({access.MethodName}.code[{access.Pc}]?).any " +
+                    $"({field.Lean}.accessedBy {access.MethodName}) = true := {proof}");
             }
             lean.AppendLine($"end {view.Path}");
         }

@@ -165,6 +165,7 @@ import Tests.StoreFacts
 import Tests.StreamingValidationScaling
 import Tests.StrictBinding
 import Tests.StructuralLabels
+import Tests.SuppliedEvaluations
 import Tests.Support
 import Tests.ThrowEvidence
 import Tests.ExceptionLineage

@@ -5010,7 +5010,8 @@ elab "cil_carry_construct" : tactic => carryFactsAcrossConstruct none
 /-- Apply a constructor contract at `newobj` in snapshot mode: discharges `wellFormed` and
     standard storage preconditions (`storage.formed`, `storage.writable`, `storage.zeroed`),
     introduces the constructed continuation state, and carries `LocalSnapshots` and all walk
-    invariants to the post-construction memory. -/
+    invariants to the post-construction memory. Leaves each `wellFormed`, `issued` or
+    `precondition` goal it cannot prove beside the continuation. -/
 syntax "cil_contract_construct" "(" &"snapshots" ":=" term ")"
   term:max term:max term:max "[" term,* "]" : tactic
 
@@ -5023,9 +5024,8 @@ elab_rules : tactic
     let mut remaining : List MVarId := []
     let mut continuation? : Option MVarId := none
     for g in goals do
-      let tag ← g.getTag
-      if tag == `wellFormed || tag.getRoot == `wellFormed ||
-          tag == `precondition || tag.getRoot == `precondition then
+      -- An obligation taken for the continuation is overwritten by it and never shown.
+      if [`wellFormed, `issued, `precondition].contains (← g.getTag).getRoot then
         remaining := remaining ++ [g]
       else
         continuation? := some g

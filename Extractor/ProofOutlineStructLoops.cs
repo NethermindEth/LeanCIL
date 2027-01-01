@@ -19,12 +19,12 @@ internal static partial class ProofOutline
 
     /// <summary>A receiver loop with no frame-owned locals: its state records caller field contents and
     /// authority, and every generated path is checked against the extracted instructions.</summary>
-    sealed class ReceiverLoop(Specification spec, Body body, Writer lean)
+    sealed class ReceiverLoop(Specification spec, Body body, Naming naming, Writer lean)
     {
         readonly bool plainReturn = LeanEmitter.Narrow(spec.Method.ReturnType) is null;
         string receiver => spec.Parameters[0].Name;
         readonly List<ReceiverField> fields = [];
-        readonly Names identifiers = new();
+        readonly Names identifiers = new(naming);
         int header;
         int names;
 

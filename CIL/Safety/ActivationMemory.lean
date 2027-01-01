@@ -18,9 +18,10 @@ namespace CIL.Safety
     formValue memory.enterActivation reference = formValue memory reference := rfl
 #print axioms formValue_enterActivation
 
-/-- Issuing a frame identity preserves object identity and liveness. -/
+/-- Issuing a frame identity preserves object identity and liveness. Proved by `id rfl`, which
+    simp puts in the proof, so the kernel checks the calls one at a time by a shared proof. -/
 @[simp] theorem formObject_enterActivation (memory : Memory) (reference : ManagedReference) :
-    formObject memory.enterActivation reference = formObject memory reference := rfl
+    formObject memory.enterActivation reference = formObject memory reference := id rfl
 #print axioms formObject_enterActivation
 
 /-- Issuing a frame identity leaves every access check unchanged. -/

@@ -10,6 +10,7 @@ Use these commands to measure LeanCIL's proofs, library modules, extractor and C
 | `cil_instruction_equations`, or the code list of emitted methods | Heartbeats per instruction as methods grow | [Instruction lookups](InstructionLookups.md) |
 | A slow proof inside a `CIL/` module | Elaboration time of that module | [Proof work](ProofWork.md) |
 | The extractor | CPU time, allocated bytes and gen2 collections per workload | [Extraction](Extraction.md) |
+| How `leancil verify` runs `lean` on an edited proof, or whether it loads Lean's snapshots | Elaboration time with and without a snapshot, and what a snapshot costs | [Incremental snapshots](IncrementalSnapshots.md) |
 | `leancil watch`, or what it reuses between edits | Time from a save to its certificates, per edit | [Watch](Watch.md) |
 | Packing or restoring the certified library | Archive bytes, pack and restore time | [Library distribution](LibraryDistribution.md) |
 | Packing or restoring the Lean toolchain in CI | Archive bytes, compression and restore time | [Toolchain distribution](ToolchainDistribution.md) |
@@ -36,9 +37,35 @@ These suites check how verification cost grows with the size of the input. Run o
 | --- | --- |
 | `core` | Frontend or kernel heartbeats per byte for a checked initialized aggregate store and load grow more than 1.25 times from 16 to 64 or from 64 to 256 bytes. Compiled reads of a 4,096-byte store exceed twice the time per cell of a 16-byte store in at least two of three paired samples. |
 | `lookups` | Heartbeats per instruction grow more than 1.15 times from about 500 to about 2,000 instructions, kernel heartbeats per array element address grow more than 1.15 times from 128 to 512 addresses, kernel heartbeats per instruction of the scalar certificate or closed argument storage of bodies of 128 to 512 loaded, addressed or `calli` pointer locals grow more than 1.25 times, kernel heartbeats per instruction of the feature certificate of local loads, stores and addresses grow more than 1.25 times from 256 to 4,096 instructions or from 16 to 256 locals at a fixed length, the feature certificate's cost grows more than 4.5 times as much from 16 to 64 known local facts as from 4 to 16, the kernel heartbeats of one native method table step or one load of its first entry at 64 or 256 entries exceed 1.15 times those at 16 entries, the kernel heartbeats per index of a load of its last entry grow more than 1.15 times from 16 to 256 entries, the kernel heartbeats per byte of the call check's method name clause or of a metadata name's encoding grow more than 1.15 times from 20 to 80 or from 80 to 320 bytes, the kernel heartbeats per call of an embedding grow more than 1.15 times at four times the calls, or the heartbeats per call site of the managed-call check grow more than 1.35 times at four times the call sites; see [instruction lookups](InstructionLookups.md) |
-| `stepping` | Checked stepping exceeds its per-instruction growth budgets; see [validation](../VALIDATION.md#proof-cost) |
+| `stepping` | Checked stepping exceeds its per-instruction growth budgets, or a scalar or memory body costs more than 1.10 times its [reference per instruction](#stepping-cost-per-instruction); see [validation](../VALIDATION.md#stepping-scaling) |
 | `scaling` | The certificate of a six-method call graph exceeds the default heartbeat limit, kernel heartbeats per layout of the header struct layout check over nested or over generic structs, or of a method's layout check over nested structs, grow more than 1.5 times from 64 to 512 structs, 512 structs of either kind do not check within 8 GiB, or a fourfold increase in virtual or indirect target entries (8, 32, 128) costs more than six times the kernel heartbeats |
 | `excluded` | Certificates with hundreds of excluded and live sites exceed the default heartbeat limit |
+
+### Stepping cost per instruction
+
+The `stepping` suite limits what `cil_checked_steps` spends on one instruction of a body that adds
+two words and of a body that stores and loads a word through a reference. The figures are for Lean
+4.37.1, and each limit is 1.10 times its figure:
+
+| Body | Instructions | Frontend heartbeats | Kernel heartbeats | Proof bytes |
+| --- | ---: | ---: | ---: | ---: |
+| scalar | 14 | 89,489 | 3,913 | 5,857 |
+| scalar | 62 | 59,364 | 1,860 | 2,777 |
+| scalar | 254 | 52,458 | 1,408 | 2,099 |
+| memory | 15 | 106,889 | 4,498 | 7,064 |
+| memory | 63 | 62,252 | 2,074 | 3,179 |
+| memory | 255 | 51,616 | 1,503 | 2,268 |
+
+The cost of stating the theorem and entering the method is shared by all instructions, so a short
+body costs more per instruction. Heartbeats and bytes repeat between runs to well under 1%. Measure
+against a compiled checkout:
+
+```sh
+dotnet run --file Tests/SteppingScaling.cs -- --package . --workloads scalar,memory
+```
+
+The figures are in `InstructionReference` of `Tests/SteppingScaling.cs`. The run also records
+milliseconds per instruction, which depend on the machine and have no limit.
 
 ### Struct fields in classes
 
