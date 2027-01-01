@@ -339,7 +339,7 @@ void CheckFailedBinding(string extraction)
     Console.WriteLine("PASS another exception's constructor fails at Rent's binding and ends the check");
 }
 
-// A binding needs more heartbeats the longer its caller is: 400 instructions with one throw exceed Lean's default limit.
+// A binding needs more heartbeats the longer its caller is: 509 instructions with one throw exceed the default limit.
 // A tenth of that limit on the rest of the file stands for a longer caller, so each binding must carry its own.
 void CheckLongCallerBindings()
 {
