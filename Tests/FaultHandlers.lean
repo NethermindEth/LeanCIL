@@ -5,11 +5,11 @@ import CIL.Safety.ExecutionClasses
 # Typed handlers of faulting instructions
 
 Hand-written methods whose protected range divides, adds with an overflow check or accesses memory
-through a null managed pointer. The exception the CLR throws there enters a catch of its class or
-of a base of its class, passes any other catch, and runs the finally handlers it crosses before an
-outer catch receives it or it leaves the method. A catch receives a fresh object of the exception's
-class whose fields cannot be read, and a null dereference fault the CLR does not raise stays
-inconclusive in a protected range.
+through a null managed pointer, by an instruction or a library call. The exception the CLR throws
+there enters a catch of its class or of a base of its class, passes any other catch, and runs the
+finally handlers it crosses before an outer catch receives it or it leaves the method. A catch
+receives a fresh object of the exception's class whose fields cannot be read. A null dereference
+fault the CLR does not raise stays inconclusive in a protected range.
 -/
 
 set_option maxRecDepth 4096
@@ -102,87 +102,260 @@ theorem no_fault : outcome [guarded .div divideByZero] [number 6, number 2] = .o
 /-- The null managed pointer. -/
 private def null : Safety.Value := .reference .null
 
-/-- `try { pointer; operation; } catch (caught) { return 7; } return 0;` for an access through the
-    argument, storing 5 when `stores`. -/
-private def access (operation : Instruction) (caught : TypeExpr) (stores := false) (results := 1) :
-    Method :=
-  { guarded operation caught with
-    code := (if stores then [.ldarg 0, .ldc_i4 5, operation] else [.nop, .ldarg 0, operation]) ++
-      List.replicate results .pop ++ List.replicate (2 - results) .nop ++
-      [.leave 8, .pop, .leave 10, .ldc_i4 0, .ret, .ldc_i4 7, .ret] }
+/-- Two writable 8-byte allocations of the caller at 8-byte alignment, so an aligned block copy has
+    operands that do not overlap. -/
+private def memory : Safety.Memory where
+  allocations := fun id => if id ≤ 1 then some ⟨.callerStack, ⟨8, 8, []⟩, true, [8]⟩ else none
+  cells := fun _ _ => ⟨0, true⟩
+  views := [⟨0, 0, 8, true, true⟩, ⟨1, 0, 8, true, true⟩]
+  nextIdentity := 2
 
-/-- Each load, store and initialization through the null managed pointer enters a catch of
-    `NullReferenceException` or of a base, and passes an arithmetic one. -/
+private def first : Safety.Value := .reference (.address ⟨0, 0⟩)
+private def second : Safety.Value := .reference (.address ⟨1, 0⟩)
+
+/-- A writable or read-only view of `length` bytes of the second allocation. -/
+private def bytes (length : Nat) (writable : Bool) : Safety.Value :=
+  .bufferSpan ⟨.address ⟨1, 0⟩, length, 1, writable⟩
+
+/-- An operation, the operands it takes from the bottom of the stack up, which of them are
+    addresses, and how many values it leaves. -/
+private structure Access where
+  operation : Instruction
+  operands : List Safety.Value
+  addresses : List Nat
+  results : Nat
+
+/-- A call of a library method. -/
+private def library (owner : TypeExpr) (name : MetadataName) (parameters : List TypeExpr)
+    (result : TypeExpr) (arguments : List TypeExpr := []) (hasThis := false) : Instruction :=
+  .call {
+    owner, name, hasThis, genericArity := arguments.length, methodArguments := arguments,
+    parameters, returnType := result }
+
+private def byte : TypeExpr := .primitive .byte
+private def int : TypeExpr := .primitive .int32
+private def uint : TypeExpr := .primitive .uint32
+private def ulong : TypeExpr := .primitive .uint64
+private def boolean : TypeExpr := .primitive .boolean
+private def math : TypeExpr := .atom runtimeScope "System.Math" .classType
+private def marshal : TypeExpr :=
+  .atom runtimeScope "System.Runtime.InteropServices.MemoryMarshal" .classType
+private def binary : TypeExpr :=
+  .atom spanMemoryScope "System.Buffers.Binary.BinaryPrimitives" .classType
+private def vector64 : TypeExpr :=
+  .atom intrinsicsScope "System.Runtime.Intrinsics.Vector64" .classType
+private def words : TypeExpr :=
+  .apply (.constructor intrinsicsScope "System.Runtime.Intrinsics.Vector64`1") ulong
+private def nullable : TypeExpr := .apply (.constructor runtimeScope "System.Nullable`1") uint
+private def spanOf (name : String) : TypeExpr := .apply (.constructor runtimeScope name) byte
+private def readOnlyBytes : TypeExpr := spanOf "System.ReadOnlySpan`1"
+private def writableBytes : TypeExpr := spanOf "System.Span`1"
+
+/-- `Unsafe.CopyBlock` or `Unsafe.CopyBlockUnaligned` of `count` bytes. -/
+private def copyBlock (name : MetadataName) (count : W32) : Access :=
+  ⟨library unsafeOwner name [.byref byte, .byref byte, uint] .void, [first, second, number count],
+    [0, 1], 0⟩
+
+/-- `Unsafe.InitBlock` or `Unsafe.InitBlockUnaligned` of `count` bytes. -/
+private def initBlock (name : MetadataName) (count : W32) : Access :=
+  ⟨library unsafeOwner name [.byref byte, byte, uint] .void, [first, number 5, number count],
+    [0], 0⟩
+
+/-- `MemoryMarshal.Write` or `TryWrite` of an integer into `length` bytes. -/
+private def writeValue (name : MetadataName) (trying : Bool) (length : Nat) : Access :=
+  ⟨library marshal name [writableBytes, .byref uint] (if trying then boolean else .void)
+    [uint], [bytes length true, first], [1], if trying then 1 else 0⟩
+
+/-- `Vector64.StoreUnsafe` at an element offset. -/
+private def storeAt (offset : W64) : Access :=
+  ⟨library vector64 name!"StoreUnsafe" [words, .byref ulong, .primitive .uintPtr] .void [ulong],
+    [.scalar (.i64 5), first, .scalar (.i64 offset)], [1], 0⟩
+
+/-- An access of each family for which the CLR throws `NullReferenceException` when an address is
+    null. -/
+private def accesses : List Access := [
+  -- Typed instructions
+  ⟨.ldind .i4, [first], [0], 1⟩, ⟨.ldobj int, [first], [0], 1⟩, ⟨.initobj int, [first], [0], 0⟩,
+  ⟨.stind .i4, [first, number 5], [0], 0⟩, ⟨.stobj int, [first, number 5], [0], 0⟩,
+  ⟨.cpobj int, [first, second], [0, 1], 0⟩,
+  -- Blocks
+  ⟨.cpblk 1, [first, second, number 4], [0, 1], 0⟩,
+  ⟨.initblk 1, [first, number 5, number 4], [0], 0⟩,
+  copyBlock name!"CopyBlock" 8, copyBlock name!"CopyBlockUnaligned" 3,
+  initBlock name!"InitBlock" 8, initBlock name!"InitBlockUnaligned" 3,
+  -- `Unsafe` transfers
+  ⟨library unsafeOwner name!"ReadUnaligned" [.byref byte] uint [uint], [first], [0], 1⟩,
+  ⟨library unsafeOwner name!"WriteUnaligned" [.byref byte, uint] .void [uint],
+    [first, number 5], [0], 0⟩,
+  ⟨library unsafeOwner name!"Read" [.pointer .void] uint [uint], [first], [0], 1⟩,
+  ⟨library unsafeOwner name!"Write" [.pointer .void, uint] .void [uint],
+    [first, number 5], [0], 0⟩,
+  -- Vectors
+  ⟨library vector64 name!"LoadUnsafe" [.byref ulong] words [ulong], [first], [0], 1⟩,
+  ⟨library vector64 name!"StoreUnsafe" [words, .byref ulong] .void [ulong],
+    [.scalar (.i64 5), first], [1], 0⟩,
+  storeAt 0,
+  -- Out parameters
+  ⟨library math name!"DivRem" [int, int, .byref int] int, [number 7, number 2, first], [2], 1⟩,
+  ⟨library math name!"BigMul" [ulong, ulong, .byref ulong] ulong,
+    [.scalar (.i64 3), .scalar (.i64 5), first], [2], 1⟩,
+  ⟨library binary name!"TryReadUInt32LittleEndian" [readOnlyBytes, .byref uint] boolean,
+    [bytes 4 false, first], [1], 1⟩,
+  ⟨library marshal name!"TryRead" [readOnlyBytes, .byref uint] boolean [uint],
+    [bytes 2 false, first], [1], 1⟩,
+  -- Parameters and receivers read through a reference
+  writeValue name!"Write" false 4, writeValue name!"TryWrite" true 8,
+  ⟨library uint name!"CompareTo" [uint] int (hasThis := true), [first, number 5], [0], 1⟩,
+  ⟨library nullable name!"get_HasValue" [] boolean (hasThis := true), [first], [0], 1⟩,
+  ⟨library nullable name!"GetValueOrDefault" [] uint (hasThis := true), [first], [0], 1⟩,
+  ⟨library nullable name!"GetValueOrDefault" [uint] uint (hasThis := true),
+    [first, number 5], [0], 1⟩,
+  ⟨library nullable name!".ctor" [uint] .void (hasThis := true), [first, number 5], [0], 0⟩]
+
+/-- `try { access } catch (caught) { return 7; } return 0;` -/
+private def protectedAccess (caught : TypeExpr) (access : Access) : Method :=
+  let code := (List.range access.operands.length).map .ldarg ++
+    access.operation :: List.replicate access.results .pop
+  let handler := code.length + 1
+  { code := code ++ [.leave (handler + 2), .pop, .leave (handler + 4), .ldc_i4 0, .ret,
+      .ldc_i4 7, .ret]
+    locals := [], returnsValue := true
+    handlers := [⟨0, handler, handler, handler + 2, .catch caught⟩] }
+
+/-- `local = 0; try { try { access } finally { local = 1; } } catch (caught) { } return local;` -/
+private def cleanedAccess (caught : TypeExpr) (access : Access) : Method :=
+  let code := (List.range access.operands.length).map .ldarg ++
+    access.operation :: List.replicate access.results .pop
+  let cleanup := code.length + 1
+  { code := code ++ [.leave (cleanup + 6), .ldc_i4 1, .stloc 0, .endfinally, .nop, .pop,
+      .leave (cleanup + 6), .ldloc 0, .ret]
+    locals := [.i32 0], localKinds := [.word32], returnsValue := true
+    handlers := [⟨0, cleanup, cleanup, cleanup + 3, .finally⟩,
+      ⟨0, cleanup + 4, cleanup + 4, cleanup + 6, .catch caught⟩] }
+
+/-- What `method` returns for the operands of `access`, or the fault, location and exception it
+    stops with. -/
+private def run (method : Access → Method) (access : Access) :
+    Except (LocatedFault × Option RaisedException) (List Safety.Value) :=
+  match invokeWithFaultState [method access] 64 0 access.operands memory with
+  | .ok result => .ok result.2
+  | .error state => .error (state.location, state.raised)
+
+/-- `access` with each of its addresses null in turn. -/
+private def Access.atNull (access : Access) : List Access :=
+  access.addresses.map fun address =>
+    { access with operands := access.operands.set address null }
+
+/-- Whether a run returned `value`. -/
+private def returns (value : W32)
+    (result : Except (LocatedFault × Option RaisedException) (List Safety.Value)) : Bool :=
+  match result with
+  | .ok values => values == [number value]
+  | .error _ => false
+
+/-- Whether a run stopped at the operation of `access` with the null dereference fault and the
+    exception the CLR throws for it. -/
+private def leavesAsNullReference (access : Access)
+    (result : Except (LocatedFault × Option RaisedException) (List Safety.Value)) : Bool :=
+  match result with
+  | .error (⟨0, pc, .memory .nullDereference .null _⟩, some (.runtime .nullReference)) =>
+    pc == access.operands.length
+  | _ => false
+
+/-- Whether a run stopped at a fault for which the model names no exception. -/
+private def inconclusive
+    (result : Except (LocatedFault × Option RaisedException) (List Safety.Value)) : Bool :=
+  result matches .error (⟨0, _, .unsupported _⟩, _)
+
+/-- No access faults on its own operands, and each enters a catch of `NullReferenceException` or
+    of a base when an address is null. -/
 theorem null_access_caught :
-    let int : TypeExpr := .primitive .int32
-    let run := fun operation caught stores results =>
-      outcome [access operation caught stores results] [null]
-    run (.ldind .i4) nullReference false 1 = .ok [number 7] ∧
-    run (.ldobj int) systemException false 1 = .ok [number 7] ∧
-    run (.stind .i4) nullReference true 0 = .ok [number 7] ∧
-    run (.stobj int) exception true 0 = .ok [number 7] ∧
-    run (.initobj int) nullReference false 0 = .ok [number 7] ∧
-    outcome [access (.ldind .i4) nullReference] [.readOnlyReference .null] = .ok [number 7] ∧
-    (run (.ldind .i4) arithmetic false 1 matches
-      .error ⟨0, 2, .memory .nullDereference .null _⟩) = true := by
-  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl,
-    by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+    (accesses.all fun access => returns 0 (run (protectedAccess nullReference) access)) = true ∧
+    ((accesses.flatMap Access.atNull).all fun access =>
+      [nullReference, systemException, exception].all fun caught =>
+        returns 7 (run (protectedAccess caught) access)) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms null_access_caught
 
-/-- `try { *destination = *source; } catch (NullReferenceException) { return 7; } return 0;` -/
-private def copied : Method :=
-  { guarded (.cpobj (.primitive .int32)) nullReference 0 with
-    code := [.ldarg 0, .ldarg 1, .cpobj (.primitive .int32), .nop, .nop, .leave 8, .pop, .leave 10,
-      .ldc_i4 0, .ret, .ldc_i4 7, .ret] }
+/-- A catch of an arithmetic exception lets the null access leave the method at the instruction
+    that made it. -/
+theorem null_access_uncaught :
+    ((accesses.flatMap Access.atNull).all fun access =>
+      leavesAsNullReference access (run (protectedAccess arithmetic) access)) = true := by
+  cil_kernel_rfl
+#print axioms null_access_uncaught
 
-/-- A typed copy faults on a null source or destination. -/
-theorem null_copy_caught :
-    outcome [copied] [Tests.reference, null] = .ok [number 7] ∧
-    outcome [copied] [null, Tests.reference] = .ok [number 7] ∧
-    outcome [copied] [Tests.reference, Tests.reference] = .ok [number 0] := by
-  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
-#print axioms null_copy_caught
+/-- The finally handler around a null access runs before an outer catch receives the exception, and
+    before the exception leaves the method. -/
+theorem null_access_finally :
+    ((accesses.flatMap Access.atNull).all fun access =>
+      returns 1 (run (cleanedAccess nullReference) access) &&
+      leavesAsNullReference access (run (cleanedAccess invalidOperation) access)) = true := by
+  cil_kernel_rfl
+#print axioms null_access_finally
+
+/-- A load through a null read-only reference enters the catch, and so does `Nullable<T>.Value`,
+    which reads the presence flag before it can report a missing value. -/
+theorem null_read_caught :
+    run (protectedAccess nullReference) ⟨.ldind .i4, [.readOnlyReference .null], [0], 1⟩ =
+      .ok [number 7] ∧
+    run (protectedAccess nullReference)
+      ⟨library nullable name!"get_Value" [] uint (hasThis := true), [null], [0], 1⟩ =
+      .ok [number 7] := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms null_read_caught
+
+/-- A block of no bytes and a `TryWrite` into too short a span access nothing. A `Write` into such
+    a span throws another exception before it reads its source, which the model does not catch. -/
+theorem nothing_accessed :
+    (([copyBlock name!"CopyBlock" 0, initBlock name!"InitBlock" 0,
+        ⟨.cpblk 1, [first, second, number 0], [0, 1], 0⟩,
+        ⟨.initblk 1, [first, number 5, number 0], [0], 0⟩,
+        writeValue name!"TryWrite" true 3].flatMap Access.atNull).all fun access =>
+      returns 0 (run (protectedAccess nullReference) access)) = true ∧
+    ((writeValue name!"Write" false 3).atNull.all fun access =>
+      inconclusive (run (protectedAccess nullReference) access)) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms nothing_accessed
 
 /-- `Unsafe.ByteOffset` on bytes. -/
-private def byteOffset : MethodRef :=
-  { owner := unsafeOwner, name := name!"ByteOffset", hasThis := false, genericArity := 1,
-    returnType := .primitive .intPtr, methodArguments := [.primitive .byte],
-    parameters := [.byref (.primitive .byte), .byref (.primitive .byte)] }
+private def byteOffset : Instruction :=
+  library unsafeOwner name!"ByteOffset" [.byref byte, .byref byte] (.primitive .intPtr) [byte]
 
 /-- The distance between two byte references, outside any protected range. -/
 private def distance : Method :=
-  { code := [.ldarg 0, .ldarg 1, .call byteOffset, .ret], locals := [], returnsValue := true }
+  { code := [.ldarg 0, .ldarg 1, byteOffset, .ret], locals := [], returnsValue := true }
 
-/-- The CLR subtracts two null pointers without an exception, where the model has a null
-    dereference fault, so a protected range is inconclusive, as it is for an access outside an
-    allocation. -/
+/-- The CLR subtracts two null pointers, adds to one and makes a span over one without an
+    exception, where the model has a null dereference fault. A protected range is then
+    inconclusive, as it is for a vector store at a nonzero offset from null, a store through a null
+    read-only reference and an access outside an allocation. -/
 theorem other_memory_faults_inconclusive :
     outcome [distance] [null, null] = .error ⟨0, 2, .memory .nullDereference .null 0⟩ ∧
-    (outcome [guarded (.call byteOffset) nullReference] [null, null] matches
-      .error ⟨0, 2, .unsupported _⟩) = true ∧
-    (outcome [access (.ldind .i4) exception] [.reference (.address ⟨0, 8⟩)] matches
-      .error ⟨0, 2, .unsupported _⟩) = true := by
-  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+    ([⟨byteOffset, [null, null], [], 1⟩, ⟨.sub, [null, null], [], 1⟩,
+      ⟨library unsafeOwner name!"Add" [.byref byte, int] (.byref byte) [byte],
+        [null, number 4], [], 1⟩,
+      ⟨library marshal name!"CreateSpan" [.byref byte, int] writableBytes [byte],
+        [null, number 4], [], 1⟩,
+      { storeAt 1 with operands := (storeAt 1).operands.set 1 null },
+      ⟨.stind .i4, [.readOnlyReference .null, number 5], [0], 0⟩,
+      ⟨.ldind .i4, [.reference (.address ⟨0, 8⟩)], [0], 1⟩].all fun access =>
+      inconclusive (run (protectedAccess exception) access)) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms other_memory_faults_inconclusive
 
 /-- `try { try { operation; } finally { local = 1; } } catch (caught) { } return local;` -/
 private def cleaned (operation : Instruction) (caught : TypeExpr) : Method :=
-  { code := [.ldarg 0, .ldarg 1, operation, .pop, .leave 11, .ldc_i4 1, .stloc 0, .endfinally, .nop,
-      .pop, .leave 11, .ldloc 0, .ret]
+  { code := [.ldarg 0, .ldarg 1, operation, .pop, .leave 11, .ldc_i4 1, .stloc 0, .endfinally,
+      .nop, .pop, .leave 11, .ldloc 0, .ret]
     locals := [.i32 0], localKinds := [.word32], returnsValue := true
     handlers := [⟨0, 5, 5, 8, .finally⟩, ⟨0, 9, 9, 11, .catch caught⟩] }
-
-/-- `cleaned` with one operand, the address `operation` reads through. -/
-private def cleanedAccess (operation : Instruction) (caught : TypeExpr) : Method :=
-  { cleaned operation caught with
-    code := .nop :: .ldarg 0 :: (cleaned operation caught).code.drop 2 }
 
 /-- The finally handler runs before the outer catch receives the fault it raised again. -/
 theorem finally_then_caught :
     outcome [cleaned .div divideByZero] [number 5, number 0] = .ok [number 1] ∧
-    outcome [cleaned .add_ovf arithmetic] [minimum, number 0xffffffff] = .ok [number 1] ∧
-    outcome [cleanedAccess (.ldind .i4) nullReference] [null] = .ok [number 1] := by
-  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+    outcome [cleaned .add_ovf arithmetic] [minimum, number 0xffffffff] = .ok [number 1] := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms finally_then_caught
 
 /-- The exception an uncaught fault raised, with its location. -/
@@ -198,10 +371,8 @@ theorem finally_then_uncaught :
     uncaught [cleaned .div invalidOperation] [number 5, number 0] =
       some (⟨0, 2, .arithmetic .divideByZero⟩, some (.runtime .divideByZero)) ∧
     uncaught [cleaned .add_ovf invalidOperation] [minimum, number 0xffffffff] =
-      some (⟨0, 2, .arithmetic .overflow⟩, some (.runtime .overflow)) ∧
-    uncaught [cleanedAccess (.ldind .i4) invalidOperation] [null] =
-      some (⟨0, 2, .memory .nullDereference .null 4⟩, some (.runtime .nullReference)) := by
-  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+      some (⟨0, 2, .arithmetic .overflow⟩, some (.runtime .overflow)) := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms finally_then_uncaught
 
 /-- A caller that passes its arguments to method one in a protected range. -/
