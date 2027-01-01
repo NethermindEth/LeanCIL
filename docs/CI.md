@@ -327,17 +327,11 @@ dotnet run --file scripts/SummarizeVerification.cs -- --root collected \
 
 ### Shared build savings
 
-Each `shared` decision names a program that the `tools` job built once for every suite job. In the
-`main` run 53048271672, eleven builds in `tools` replaced 41 builds in eight suite jobs. At the
-build times of that run, the 41 builds take 211.5 seconds of runner time. The fixture step took 20
-seconds, and the upload, download and authentication of the whole tools artifact took 64 seconds
-summed over all jobs.
-
-The saving in runner time does not shorten the run by the same amount. Suite jobs wait for `tools`,
-which finished after `prepare` in that run, so the fixture step delayed every suite job by 20
-seconds. The last suite job to finish avoided six builds with 29.9 seconds of build time.
-[Shared fixture builds](performance/FixtureBuilds.md) lists the programs, the limits of these
-figures and the commands that reproduce them.
+Each `shared` decision names a program that the `tools` job built once for all suite jobs. The suite
+jobs then skip their own builds of it, which saves runner time. The run does not end earlier by the
+same amount, because suite jobs wait for `tools`: when `tools` finishes after `prepare`, its fixture
+step delays every suite job. [Shared fixture builds](performance/FixtureBuilds.md) gives the builds
+avoided, the cost of producing and sharing them, and the commands that reproduce the figures.
 
 ## Proof cost
 
