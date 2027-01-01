@@ -5,6 +5,7 @@ import CIL.Extraction.ManagedPackage
 import CIL.Interface.Closure
 import CIL.KernelReduction
 import CIL.Runtime.Net11WinX64.BoundCaller
+import CIL.Safety.ResolutionFacts
 import CIL.SymbolicExecution
 
 /-!
@@ -132,8 +133,6 @@ local instance : ToExpr String where
 deriving instance ToExpr for ComparisonGuard
 deriving instance ToExpr for NullableOperation
 deriving instance ToExpr for ZeroGuard
-deriving instance ToExpr for EnumStorage
-deriving instance ToExpr for ArrayElement
 deriving instance ToExpr for ArraySpanRange
 deriving instance ToExpr for SnapshotShape
 deriving instance ToExpr for TransferKind
@@ -194,7 +193,6 @@ deriving instance ToExpr for Feature
 deriving instance ToExpr for ConvTarget
 deriving instance ToExpr for TokenOperand
 deriving instance ToExpr for Instruction
-deriving instance ToExpr for SpanField
 deriving instance ToExpr for LocalKind
 deriving instance ToExpr for StaticArrayStep
 deriving instance ToExpr for StaticArrayInitializer

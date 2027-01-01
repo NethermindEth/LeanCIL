@@ -47,6 +47,9 @@ default, the checks of the 4,006-instruction body run out.
 dotnet run --file scripts/Test.cs -- --suite lookups
 ```
 
+The figures in this section come from one run on Windows x64 with Lean 4.37.1. Costs given for
+methods the code does not use, such as a table scan at each pc, were measured with Lean 4.35.0.
+
 The suite runs the model table, closure and opcode decoding checks, which time Lean, alone first,
 then every other check at once, as [running suites](../VALIDATION.md#running-suites) describes.
 
@@ -64,9 +67,9 @@ The suite fails when the cost per instruction at 2,002 sites exceeds 1.15 times 
 
 | Fixture | Heartbeats per instruction at 502 sites | At 2,002 sites | Ratio |
 | --- | ---: | ---: | ---: |
-| Extracted method | 193,540 | 188,376 | 0.97 |
-| Hand-written body | 12,802 | 13,033 | 1.02 |
-| Decoded template | 41,094 | 40,231 | 0.98 |
+| Extracted method | 164,985 | 162,048 | 0.98 |
+| Hand-written body | 9,321 | 9,587 | 1.03 |
+| Decoded template | 40,618 | 40,051 | 0.99 |
 
 For a method with at least 128 instructions, the extractor emits `List.replicate n true` when
 all `n` sites are reachable. For a shorter method or one with unreachable sites, it emits one
@@ -89,14 +92,14 @@ The same method at 125, 250 and 500 statements also reports, from its extraction
 of `Extracted.method0_calls_validated` and of `Extracted.method0_evidence_validated` alone. The
 suite fails when the call check costs more than 1.15 times as much per statement as at the length
 before, or when the evidence theorem costs more than 1.15 times as much in total. The evidence
-theorem only assembles the conjuncts' theorems, so it costs about 260,000 heartbeats at every
-length; a conjunct stated through another term than `CIL.Extraction.MethodEvidenceValid` states
+theorem only assembles the conjuncts' theorems, so it costs 228,000 to 262,000 heartbeats at these
+lengths; a conjunct stated through another term than `CIL.Extraction.MethodEvidenceValid` states
 makes the elaborator reduce the whole decoded body, about 390,000 heartbeats per instruction.
 
 The suite also measures the body obligation of one method that passes 125, 500 and 1,000 distinct
 string literals to another method, less the same file with the proof left open, per instruction of
 the method's 2n + 2. A body over 256 bytes is one `CIL.Extraction.fixedBytes` literal whose code
-joins numerals of at most 256 bytes, and the check costs about 88,900, 92,700 and 99,800
+joins numerals of at most 256 bytes, and the check costs about 72,600, 77,400 and 83,800
 heartbeats per instruction. The suite fails when the cost per instruction is more than 1.1 times
 the cost at the size before. The kernel's caches hash a numeral by its low 64 bits, so numerals
 with equal last bytes collide there: the same bodies written as separate numerals joined by `++`
@@ -117,15 +120,15 @@ The suite also measures `decide +kernel` on one `add` of an int32 offset to a na
 table of 16, 64 and 256 entries, less the same statement closed with `sorry`. Each table and its
 static storage are definitions outside the decision, so the proof of `MethodTable.counted` is
 checked once there and not in the measured statement. The step reads `MethodTable.entryCount`,
-not the entries, and costs about 24,700 heartbeats at each size; geometry checks that read
+not the entries, and costs about 25,400 heartbeats at each size; geometry checks that read
 `targets.size` cost 29,500, 41,800 and 90,900. The suite fails when the cost at 64 or 256 entries
 exceeds 1.15 times the cost at 16.
 
 The same files measure `loadNativeTable` of the table's first and of its last entry. The load
-bounds the entry index by `MethodTable.entryCount`, so the first entry costs about 27,400
+bounds the entry index by `MethodTable.entryCount`, so the first entry costs about 28,100
 heartbeats at each size; a bound read from `targets[index]?`, which walks the array to its size,
 costs 30,100, 42,700 and 92,800. Reading entry i still walks i cells of the literal array, which
-the kernel holds as a list, so the last entry costs 36,000, 63,700 and 174,300, about 576
+the kernel holds as a list, so the last entry costs 36,900, 65,300 and 178,900, about 590
 heartbeats per index at each size. The suite fails when the first entry's cost at 64 or 256
 entries exceeds 1.15 times the cost at 16, or when the last entry's cost beyond the first's,
 divided by its index, does. Run these rows alone with
@@ -134,7 +137,7 @@ divided by its index, does. Run these rows alone with
 The suite also measures `decide +kernel` on the name clause of the call and field operand checks,
 `MetadataName.spells`, for names of 20, 80 and 320 bytes that share all but their last byte, less
 the same statements closed with `sorry`. The clause reads the name's code back into bytes: about
-41,300, 151,400 and 589,600 heartbeats, or 2,070, 1,890 and 1,840 per byte. The suite fails when
+42,500, 156,000 and 608,000 heartbeats, or 2,120, 1,950 and 1,900 per byte. The suite fails when
 the cost per byte grows more than 1.15 times from one length to the next. Run this row alone with
 `dotnet run --file Tests/LookupScaling.cs -- --metadata-name-only`.
 
@@ -143,16 +146,16 @@ entry of a table of 16 and of 256 entries, less the same statements closed with 
 `model_table%` writes a balanced tree keyed by method name code. Constructor keys also use the
 owner head, so a lookup skips unrelated tuple constructors. The larger table needs at most four
 more levels and compares one method reference at the leaf.
-66,364 and 68,298 heartbeats for the first entry, 64,693 and 64,700 for the middle entry (the
-root), and 66,319 and 68,478 for the last. The suite fails when any position costs more than
+At 16 and 256 entries, a lookup costs 53,721 and 55,718 heartbeats for the first entry, 51,963 and
+51,992 for the middle entry (the root), and 53,637 and 55,879 for the last. The suite fails when any position costs more than
 1.05 times as much at 256 entries as at 16.
 
 The same file measures 8, 32 and 128 live sites, each calling a distinct modelled method.
-Checking rejection at every site costs 169,266, 521,797 and 1,938,694 heartbeats.
+Checking rejection at every site costs 243,763, 860,361 and 3,334,003 heartbeats.
 The suite permits up to 1.15 times the previous rejection cost per site.
-Checking the complete body with `ModelsAgree` costs 253,782, 840,794 and 3,195,521 heartbeats
+Checking the complete body with `ModelsAgree` costs 275,578, 977,944 and 3,794,580 heartbeats
 when every site retains its call. The cost per retained call must stay flat or decrease.
-It falls from 31,723 to 26,275 to 24,965 heartbeats.
+It falls from 34,447 to 30,561 to 29,645 heartbeats.
 
 The three compiled rows count runtime allocation heartbeats with `IO.getNumHeartbeats` after
 preparing the inputs. The sizes are 512, 1,024 and 2,048. The check rejects zero measurements.
@@ -178,7 +181,7 @@ classifying a base. Each table contains the six definitions these checks use and
 1,024 filler definitions. Separate rows look up an absent type and a simple name that occurs
 in several namespaces. A further row looks up identical name parts in distinct assembly scopes.
 It checks two entries with different kinds and a third, absent scope. The three lookups together
-cost about 61,000, 65,000 and 68,000 heartbeats at the three sizes.
+cost about 53,600, 56,100 and 58,800 heartbeats at the three sizes.
 
 When names repeat across scopes, the literal index includes the assembly's name bytes in the key,
 and a lookup compares the whole typed `AssemblyName` of each candidate. The suite
@@ -189,7 +192,7 @@ The same growth limit applies to elaboration heartbeats per definition. Run thes
 The suite also measures `cil_kernel_rfl` on `CIL.Safety.indirectTarget`, the selection of a
 `calli` body, for a pointer whose owner is 64, 256 or 1,024 bytes long and a catalog whose second
 entry holds the same owner, less the same statement closed with `sorry`. The kernel compares
-the owners byte by byte, at 8,300 to 8,900 heartbeats per byte: 572,000, 2,165,000 and 8,533,000
+the owners byte by byte, at 1,400 to 1,900 heartbeats per byte: 122,900, 385,200 and 1,434,000
 heartbeats. The suite fails when the cost grows more than 1.1 times as fast as the length from one
 size to the next. Run this row alone with
 `dotnet run --file Tests/LookupScaling.cs -- --indirect-target-only`.
@@ -201,7 +204,7 @@ of the local bodies whose `ScalarFlowValid` is checked below, carries the byte o
 writes for it. It fails when the cost per address
 at 256 or 512 exceeds 1.15 times the cost at 128. The check reads the raw instructions next to a
 site from a `FlowIndex` built once per body, only at the sites that need them, and measures
-1.01 for plain and 1.02 for prefixed addresses.
+1.05 at 512 addresses for both.
 
 The prefix measurements use bodies of 500, 2,000 and 8,000 instructions. Each segment
 contains `readonly.`, `ldelema`, `pop` and a branch to a segment's prefix.
@@ -229,8 +232,8 @@ address and are consumed by `calli`, which makes each a pointer local. For the p
 also checks `closedArguments`. The suite fails when the cost per instruction at 256 or 512 locals
 exceeds 1.25 times the cost at 128. The scalar check and fold discovery read local types from a
 `FlowIndex` and pointer locals from a `Std.TreeSet`, built once per body, as does the closed
-argument storage. They measure 1.01 for loaded, 1.01 for addressed and 1.07 for pointer locals,
-and 1.17 for the closed argument storage, whose set lookups cost the logarithm of the locals.
+argument storage. They measure 1.03 for loaded, 1.03 for addressed and 1.09 for pointer locals,
+and 1.23 for the closed argument storage, whose set lookups cost the logarithm of the locals.
 Checks that walk the locals list or the pointer local list at each site measure 1.33, 1.54, 1.62
 and 2.33.
 
@@ -238,14 +241,14 @@ The suite also checks the kernel heartbeats of `FeatureFlowValid` on generated b
 and 4,096 instructions that cycle `ldloc.s`, `stloc.s`, `ldloca.s` and `pop` over four `int32`
 locals, less the heartbeats of stating the same certificate. It fails when the cost per instruction
 at 1,024 or 4,096 exceeds 1.25 times the cost at 256. A local load, store or address is checked by
-its opcode and index, and the cost per instruction measures 1.00 at 1,024 and 1.05 at 4,096.
+its opcode and index, and the cost per instruction measures 1.00 at 1,024 and 1.07 at 4,096.
 
 It checks `FeatureFlowValid` on bodies of 2,049 instructions over 16, 64 and 256 `int32` locals as
 well. Each segment loads, stores and addresses a local, then addresses the argument and stores a
 constant into it. A feature state lists only the locals that hold a known word, as (local index,
 word) pairs in increasing index order, so none of these states holds a local fact. The suite fails
 when the cost per instruction at 64 or 256 locals exceeds 1.25 times the cost at 16; it measures
-1.01 at 64 and 1.02 at 256.
+1.00 at both.
 
 A last body over 64 `int32` locals stores zero into the first 4, 16 or 64 of them. Then, in each
 of 128 rounds, it stores a new word into one of those locals in turn and loads it back, so each of
@@ -256,51 +259,51 @@ times the increment from 4 to 16. Linear growth in the facts gives four; at the 
 fact, a quadratic term of one heartbeat per pair of facts in each state exceeds 4.5, and a check
 that also compares every pair of facts in each state measures 10.6. Reads, stores and weakening
 walk the known facts, and each fact's eligibility is a lookup in a balanced index built once per
-body. The ratio measures 4.05, about 400 kernel heartbeats per fact per state, or about 13 million
+body. The ratio measures 3.99, about 410 kernel heartbeats per fact per state, or about 13 million
 for 64 facts over 512 states.
 
 The suite embeds a hand-written body built with `Method.withCode` and its own link table, one call per segment, into an
 extraction with a dead block after each return, at 512 and 2,048 calls, and reads the kernel
 heartbeats to recheck the lemma `cil_embed` states. It fails when the heartbeats per call grow
-more than 1.15 times. The recheck costs about 56,800 heartbeats per call at both sizes, 1.00
+more than 1.15 times. The recheck costs about 38,200 heartbeats per call at both sizes, 1.00
 times; link reads whose cost grows with the square of the calls measure 1.29. The suite also
 embeds a body whose head branches over its first block to its second into an extraction that
 places the second block first, at 256 and 1,024 calls, under the same limit. Its pc map descends
 once, and the link reads and code lookups start again from the head of the table and the code
-there; it costs about 53,800 heartbeats per call at both sizes.
+there; it costs about 38,900 heartbeats per call at both sizes.
 
 The suite declares `cil_resolution_facts` for methods of 8, 32 and 128 `int32` parameters, once
 with no parameter homes and once with every other argument homed, and reads every argument's
 `Method.argumentAccess` through the facts with `simp only [cil_code]`. The facts walk the parameter
 types and homes once, from named 16-entry suffixes built as the code suffixes are. The suite fails
 when the heartbeats per argument of the facts, or of the reads, grow more than 1.35 times from
-one size to the next. The facts cost about 7,400, 8,400 and 8,400 heartbeats per argument without
-homes and 8,300, 10,500 and 10,800 with homes; a size below one block walks fewer entries, which
-accounts for the lower cost at 8. The reads cost 11,200 to 12,500 heartbeats per argument at every
-size.
+one size to the next. The facts cost about 6,700, 8,100 and 8,200 heartbeats per argument without
+homes and 7,600, 10,200 and 10,600 with homes; a size below one block walks fewer entries, which
+accounts for the lower cost at 8. The reads cost 7,200 heartbeats per argument at 8 and 4,700 at
+128.
 
 The suite also declares `cil_resolution_facts` for methods of 8, 32 and 128 static sites at even
 pcs and reads every site's `Method.staticAt` through the facts, under the same 1.35 limit per
-site. The facts cost about 5,500, 7,000 and 7,000 heartbeats per site, lower at 8 for the same
-reason, and the reads 22,400 to 23,800 heartbeats per site at every size.
+site. The facts cost about 5,300, 7,000 and 7,100 heartbeats per site, lower at 8 for the same
+reason, and the reads 14,700, 13,700 and 12,400 heartbeats per site.
 
 The suite also decides `StaticIdentitiesValid` for one method of 8, 32 and 128 static sites, each
 of its own field and identity, under the same 1.35 limit per site. The check walks the recorded
 accesses beside the sites once and sorts the pairs of identity and field both ways, and costs
-about 22,900, 21,000 and 22,700 heartbeats per site.
+about 27,500, 22,500 and 23,500 heartbeats per site.
 
 The suite also declares `cil_resolution_facts` for a method whose raw method names one struct
 element type per layout, at 8, 32 and 128 layouts, and reads every element's
 `Method.elementShape` through the facts with `simp only [cil_code]`. Each struct fact reads its
 raw and computed layout entries from named 16-entry suffixes of the layout lists, declared once
 for the environment constant. The suite fails when the heartbeats per element type of the facts,
-or of the reads, grow more than 1.35 times from one size to the next. The facts cost about 8,700,
-11,300 and 11,400 heartbeats per element type, and the reads 14,200, 13,100 and 14,000; a size
+or of the reads, grow more than 1.35 times from one size to the next. The facts cost about 8,400,
+11,300 and 11,500 heartbeats per element type, and the reads 8,600, 7,900 and 6,300; a size
 below one block walks fewer entries, which accounts for the lower cost of the facts at 8.
 The suite also names 8 element types from 8, 32 and 128 sites, so that most sites repeat a type,
 and fails when the total heartbeats of the facts, or of the reads, grow more than 1.35 times from
-one site count to the next. The facts cost about 69,700, 71,200 and 77,200 heartbeats and the
-reads 113,700 at every site count, since the facts state one shape per element type.
+one site count to the next. The facts cost about 67,400, 68,700 and 73,800 heartbeats and the
+reads 68,900 at every site count, since the facts state one shape per element type.
 Run this row alone with `dotnet run --file Tests/LookupScaling.cs -- --element-shape-only`.
 
 The suite declares `cil_field_shape` for 8, 32 and 128 `int32` fields of one struct and for 8,
@@ -312,32 +315,31 @@ first fact of an environment names 16-entry suffixes of its layout lists, about 
 heartbeats at 512 layouts, and each fact reads its struct's entries from the suffix that starts
 the entry's block, so an entry further into its block costs about 750 heartbeats more. The
 compiled resolver that proposes each shape evaluates the environment once. The field facts cost
-about 269,000, 280,000 and 326,000 heartbeats per field in one struct, where each fact walks the
-struct's field list to its index, and 269,000, 271,000, 272,000 and 272,000 with a struct per
-field; most of a field fact is the kernel deciding the storage of the field's `int32` type. The
-value facts cost about 13,300, 15,900, 16,000 and 16,100 heartbeats per type. The reads cost
-11,100 to 14,700 heartbeats per operand at every size.
+about 16,400, 18,400 and 18,400 heartbeats per field in one struct, where each fact walks the
+struct's field list to its index, and 25,000, 28,100, 28,600 and 28,900 with a struct per field.
+The value facts cost about 13,200, 16,100, 16,300 and 16,400 heartbeats per type. The reads cost
+4,700 to 8,900 heartbeats per operand, less at larger sizes.
 
 The suite locates a field of the furthest base on a fresh instance whose class has 2, 8 and 32
 bases, and rejects a field whose owner is outside that lineage, deciding membership in the
 lineage with `decide`. It fails when the heartbeats per base of either grow more than 1.35 times
-from one size to the next. Rejecting costs about 146,400, 65,900 and 45,000 heartbeats per base
-and locating 135,800, 69,300 and 51,100, so the total grows linearly with the bases. Run this row alone with
+from one size to the next. Rejecting costs about 178,300, 87,700 and 64,900 heartbeats per base
+and locating 141,200, 78,300 and 62,600, so the total grows linearly with the bases. Run this row alone with
 `dotnet run --file Tests/LookupScaling.cs -- --lineage-only`.
 
 The suite decides `ManagedCallsValid` on bodies of 64, 256 and 1,024 call sites, each followed by a
 `nop`, with the literal link table the extractor writes, and reads the heartbeats of that one
 command. It fails when the heartbeats per call site grow more than 1.35 times from one size to the
-next. The check reads each pc's link by one walk beside the code and costs about 10,900, 9,500 and
-9,100 heartbeats per call site; a scan of the table at each pc costs 41,500 and 133,900 at 64 and
+next. The check reads each pc's link by one walk beside the code and costs about 20,500, 16,300 and
+15,200 heartbeats per call site; a scan of the table at each pc costs 41,500 and 133,900 at 64 and
 256 sites and exhausts a 16 GB memory limit at 1,024. Run this row alone with
 `dotnet run --file Tests/LookupScaling.cs -- --call-check-only`.
 
 The suite states and proves with `decodedProgram?_eq_some` that 8, 32 and 128 evidence records
 decode to their methods, given a proof for the program's masks and one decoding fact per record.
 It reads the heartbeats for that command and fails when the cost per record grows more than 1.25
-times from one size to the next. With body facts alone, the measured costs were about 14,300,
-13,000 and 14,200 heartbeats per record. Run this row alone with
+times from one size to the next. With body facts alone, the measured costs are about 11,900,
+10,700 and 7,900 heartbeats per record. Run this row alone with
 `dotnet run --file Tests/LookupScaling.cs -- --decoded-program-only`.
 
 The suite decides with `decide +kernel` the closure of method 0 in four shapes of program: a chain
@@ -356,17 +358,17 @@ in a growing whole-program closure. For the three shapes measured through the li
 
 | Shape | Sizes | Through the index | Through the list |
 | --- | --- | --- | --- |
-| chain | 8 / 32 / 128 | 87,300 / 335,424 / 1,423,146 | 90,411 / 437,548 / 3,533,801 |
-| long chain | 128 / 256 / 512 | 1,423,146 / 3,013,631 / 6,569,794 | not measured |
-| fan | 32 / 128 / 512 | 140,789 / 367,239 / 1,272,991 | 144,007 / 370,505 / 1,276,294 |
-| tail | 128 / 512 / 2,048 | 55,798 / 58,520 / 61,171 | 81,738 / 179,808 / 571,770 |
+| chain | 8 / 32 / 128 | 89,762 / 345,099 / 1,461,891 | 93,016 / 448,852 / 3,614,268 |
+| long chain | 128 / 256 / 512 | 1,461,891 / 3,091,588 / 6,728,284 | not measured |
+| fan | 32 / 128 / 512 | 149,717 / 398,784 / 1,394,672 | 152,939 / 401,674 / 1,396,413 |
+| tail | 128 / 512 / 2,048 | 57,310 / 60,063 / 62,820 | 84,598 / 187,194 / 597,442 |
 
 The chain through the list grows with the square of its methods, since its closure is the whole
 program; through the index each added unit costs 0.84 times as much at the larger sizes, and the
-long chain 1.02 times. The suite fails unless the tail, a closure of four methods, costs less
+long chain 1.01 times. The suite fails unless the tail, a closure of four methods, costs less
 through the index than through the list at every size. Building each tail program's literal index
-and proving its length and lookup equations costs 323,143, 934,058 and 3,383,553 heartbeats.
-Each additional method costs about 1,591 heartbeats from 128 to 512 and 1,595 from 512 to 2,048.
+and proving its length and lookup equations costs 311,895, 938,734 and 3,445,617 heartbeats.
+Each additional method costs about 1,632 heartbeats in both intervals.
 The suite limits the ratio to 1.15 and audits all three certificate theorems after timing them.
 
 The native elaboration check times the same literal index at 2,048 and 32,768 cells. It takes the
@@ -382,23 +384,23 @@ invocation with `invoke_eq_invokeWith` and evaluate the index. The symbolic proo
 
 | Proof route | 16 methods | 64 methods | 256 methods |
 | --- | --- | --- | --- |
-| List, `rfl` | 269,536 / 277,919 / 287,544 | 269,390 / 301,940 / 335,187 | 270,547 / 398,335 / 526,622 |
-| Indexed, `rfl` | 297,495 / 298,328 / 298,798 | 304,040 / 305,652 / 306,059 | 310,995 / 312,991 / 313,378 |
-| List, `cil_kernel_rfl` | 87,144 / 89,896 / 93,132 | 87,416 / 98,959 / 110,968 | 88,286 / 134,968 / 182,133 |
-| Indexed, `cil_kernel_rfl` | 106,285 / 106,520 / 106,657 | 107,905 / 108,369 / 108,531 | 110,145 / 110,840 / 110,978 |
-| Symbolic, `cil_checked_steps` | 1,452,716 / 1,406,526 / 1,406,648 | 1,404,382 / 1,406,963 / 1,406,683 | 1,404,730 / 1,407,064 / 1,406,423 |
+| List, `rfl` | 267,190 / 275,471 / 284,588 | 267,494 / 299,341 / 331,727 | 268,757 / 393,948 / 520,473 |
+| Indexed, `rfl` | 289,073 / 289,739 / 290,490 | 294,965 / 296,479 / 296,960 | 301,973 / 303,471 / 304,420 |
+| List, `cil_kernel_rfl` | 83,479 / 86,362 / 89,659 | 83,760 / 95,684 / 108,094 | 84,641 / 132,915 / 181,697 |
+| Indexed, `cil_kernel_rfl` | 96,657 / 96,952 / 97,097 | 98,331 / 98,827 / 98,979 | 100,595 / 101,339 / 101,470 |
+| Symbolic, `cil_checked_steps` | 826,485 / 801,623 / 801,138 | 800,080 / 801,306 / 801,411 | 799,889 / 801,421 / 801,194 |
 
 These are raw heartbeats for the statement and proof. Divide by four for the cost per executed
 instruction. For each indexed proof route and for symbolic stepping, the most expensive of
 the nine calls must cost at most 1.15 times the cheapest. The list measurements include the
-walk to the callee on each fetch. Constructing all method equations costs 648,941, 2,649,459 and
-10,822,764 heartbeats at the three sizes. The suite bounds growth per added unit of P * log2(P)
-at 1.15 times. Printing their shared axiom report costs 29,166, 99,872 and 383,823 heartbeats,
+walk to the callee on each fetch. Constructing all method equations costs 467,349, 1,924,211 and
+7,931,073 heartbeats at the three sizes. The suite bounds growth per added unit of P * log2(P)
+at 1.15 times. Printing their shared axiom report costs 27,931, 95,970 and 368,579 heartbeats,
 with the same growth limit per additional method. The suite checks that the report names each
 method equation and all three index certificates exactly once. A separate interval measures one
 `cil_lookup [program]` proof at every method position and bounds marginal cost per added method
-at 1.15 times its value in the smaller interval. The proofs cost 561,305, 2,249,666 and
-9,137,207 heartbeats, with a marginal cost ratio of 1.020. Run the comparison with
+at 1.15 times its value in the smaller interval. The proofs cost 374,950, 1,507,993 and
+6,171,197 heartbeats, with a marginal cost ratio of 1.029. Run the comparison with
 `dotnet run --file Tests/LookupScaling.cs -- --run-only`.
 
 ## Reference figures

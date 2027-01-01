@@ -134,13 +134,13 @@ runner, start the process with `taskset -c 0-3` on Linux or `start /affinity F` 
 command prompt.
 
 On a busy Windows x64 development machine with .NET 11 and four logical processors, a library of
-4,458 files totalling 1,560,334,452 bytes packed into 395,293,483 bytes. The table gives medians of
-five packing and ten restoring processes.
+4,476 files totalling 1,181,882,232 bytes packed into 295,882,420 bytes. The table gives medians of
+five packing and five restoring processes.
 
 | Operation | Elapsed | Peak working set |
 | --- | ---: | ---: |
-| Pack | 3.5 s | 133.1 MiB |
-| Restore | 4.6 s | 55.6 MiB |
+| Pack | 2.0 s | 131.8 MiB |
+| Restore | 4.2 s | 55.7 MiB |
 
 Compare the SHA256 of every restored file with its source and check permissions on Unix.
 
