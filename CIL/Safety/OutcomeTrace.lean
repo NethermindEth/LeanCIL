@@ -163,7 +163,8 @@ inductive OutcomeTrace (program : CIL.Program) :
       (failed : step body op pc args frame stack memory = .error fault)
       (recovered : recover method body pc frame memory
         ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-          raisedException op stack fault (thrownReference memory op stack)⟩ = .error state) :
+          raisedException body pc op stack fault (thrownReference memory op stack)⟩ =
+            .error state) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory (.error state)
   | caught {fuel method pc args frame stack memory body op fault target values resumed
         handled outcome}
@@ -171,7 +172,7 @@ inductive OutcomeTrace (program : CIL.Program) :
       (failed : step body op pc args frame stack memory = .error fault)
       (recovered : recover method body pc frame memory
         ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-          raisedException op stack fault (thrownReference memory op stack)⟩ =
+          raisedException body pc op stack fault (thrownReference memory op stack)⟩ =
             .ok (target, values, resumed, handled))
       (later : OutcomeTrace program fuel method target args resumed values handled outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
@@ -188,7 +189,7 @@ inductive OutcomeTrace (program : CIL.Program) :
         .ok (.raise location object raisedFrame updated))
       (recovered : recover method body pc raisedFrame updated
         ⟨location, updated, leaveFrame raisedFrame updated,
-          raisedException op stack location.fault object⟩ = .error state) :
+          raisedException body pc op stack location.fault object⟩ = .error state) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory (.error state)
   | raiseCaught {fuel method pc args frame stack memory body op location object raisedFrame
         updated target values resumed handled outcome}
@@ -197,7 +198,8 @@ inductive OutcomeTrace (program : CIL.Program) :
         .ok (.raise location object raisedFrame updated))
       (recovered : recover method body pc raisedFrame updated
         ⟨location, updated, leaveFrame raisedFrame updated,
-          raisedException op stack location.fault object⟩ = .ok (target, values, resumed, handled))
+          raisedException body pc op stack location.fault object⟩ =
+            .ok (target, values, resumed, handled))
       (later : OutcomeTrace program fuel method target args resumed values handled outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
   | callMissing {fuel method pc args frame stack memory body op callee arguments rest updated}

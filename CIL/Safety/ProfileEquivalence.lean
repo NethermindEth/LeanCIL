@@ -118,6 +118,16 @@ theorem recover_profile (method : Nat) (body : CIL.Method) (profile : CIL.Featur
 
 #print axioms recover_profile
 
+/-- The exception an operation raises depends on the links and layouts of a body, never on its
+    profile. -/
+theorem raisedException_profile (body : CIL.Method) (profile : CIL.FeatureProfile) (pc : Nat)
+    (operation : CIL.Instruction) (stack : List Value) (fault : ExecutionFault)
+    (object : Option Reference) :
+    raisedException { body with profile } pc operation stack fault object =
+      raisedException body pc operation stack fault object := rfl
+
+#print axioms raisedException_profile
+
 /-- Running a reprofiled program stops in the same state or succeeds alike under any two
     profiles the program agrees on. -/
 theorem runFaulting_reprofile_eq (program : CIL.Program) (p q : CIL.FeatureProfile)
@@ -145,7 +155,7 @@ theorem runFaulting_reprofile_eq (program : CIL.Program) (p q : CIL.FeatureProfi
           (agreement body (List.mem_of_getElem? hb) op (List.mem_of_getElem? ho))
           pc args frame stack memory
         simp only [runFaulting_zero, runFaulting_succ,
-          lookup p hb, lookup q hb, ho, same, recover_profile]
+          lookup p hb, lookup q hb, ho, same, recover_profile, raisedException_profile]
         cases haction : step { body with profile := q } op pc args frame stack memory with
         | error fault => simp only [ih]
         | ok action =>

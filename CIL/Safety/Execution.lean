@@ -9,6 +9,7 @@ import CIL.Safety.ArrayPool
 import CIL.Safety.Collections
 import CIL.Safety.ArrayResults
 import CIL.Safety.NativeMethodTables
+import CIL.Safety.NullAccess
 import CIL.Resolution
 import CIL.RuntimeModel
 import CIL.Extraction.RuntimeModels
@@ -1293,41 +1294,29 @@ def thrownReference (memory : Memory) : CIL.Instruction → List Value → Optio
     | .error _ => none
   | _, _ => none
 
-/-- Whether `operation` takes an address from a null managed pointer on `stack`, for which the CLR
-    throws `NullReferenceException`. Block operations and runtime models are left out: some of their
-    null dereference faults, such as those of pointer arithmetic, stop a run the CLR continues. -/
-def accessesNull : CIL.Instruction → List Value → Bool
-  | .ldind _, address :: _ | .ldobj _, address :: _ | .initobj _, address :: _
-  | .ldfld _, address :: _ | .ldflda _, address :: _
-  | .stind _, _ :: address :: _ | .stobj _, _ :: address :: _ | .stfld _, _ :: address :: _ =>
-    isNull address
-  | .cpobj _, source :: destination :: _ => isNull source || isNull destination
-  | _, _ => false
-where
-  /-- A null managed pointer, writable or read-only. -/
-  isNull (address : Value) : Bool :=
-    address == .reference .null || address == .readOnlyReference .null
-
-/-- The exception that `operation` raises on `stack` with `fault`: the thrown `object`, or the one
-    the runtime makes for a checked arithmetic fault or an access through null. An `endfinally`
-    raises again only what entered its handler, so its null dereference was such an access. -/
-def raisedException (operation : CIL.Instruction) (stack : List Value) (fault : ExecutionFault)
-    (object : Option Reference) : Option RaisedException :=
+/-- The exception that `operation` at `pc` of `body` raises on `stack` with `fault`: the thrown
+    `object`, or the one the runtime makes for a checked arithmetic fault or an access through a
+    null address. An `endfinally` raises again only what entered its handler, so its null
+    dereference was such an access. -/
+def raisedException (body : CIL.Method) (pc : Nat) (operation : CIL.Instruction)
+    (stack : List Value) (fault : ExecutionFault) (object : Option Reference) :
+    Option RaisedException :=
   match object, fault with
   | some reference, _ => some (.object reference)
   | none, .arithmetic .overflow => some (.runtime .overflow)
   | none, .arithmetic .divideByZero => some (.runtime .divideByZero)
   | none, .memory .nullDereference _ _ =>
-    if (operation matches .endfinally) || accessesNull operation stack then
+    if (operation matches .endfinally) || accessesNull body pc operation stack then
       some (.runtime .nullReference)
     else none
   | none, _ => none
 
 /-- A raised exception keeps the object its throw supplied, and adds none. -/
-@[simp] theorem exceptionObject_raisedException (operation : CIL.Instruction) (stack : List Value)
-    (location : LocatedFault) (memory unwound : Memory) (object : Option Reference) :
+@[simp] theorem exceptionObject_raisedException (body : CIL.Method) (pc : Nat)
+    (operation : CIL.Instruction) (stack : List Value) (location : LocatedFault)
+    (memory unwound : Memory) (object : Option Reference) :
     FaultState.exceptionObject
-      ⟨location, memory, unwound, raisedException operation stack location.fault object⟩ =
+      ⟨location, memory, unwound, raisedException body pc operation stack location.fault object⟩ =
         object := by
   cases object with
   | some => rfl
@@ -1337,7 +1326,8 @@ def raisedException (operation : CIL.Instruction) (stack : List Value) (fault : 
     · contradiction
     · rfl
     · rfl
-    · generalize ((operation matches .endfinally) || accessesNull operation stack) = accessed
+    · generalize ((operation matches .endfinally) || accessesNull body pc operation stack) =
+        accessed
       cases accessed <;> rfl
     · rfl
 
@@ -1451,14 +1441,15 @@ def runExecution [Monad Computation] (backend : ExecutionBackend Computation)
       let (target, values, nextFrame, updated) ← liftM
         (recover method body pc frame memory
           ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-            raisedException operation stack fault (thrownReference memory operation stack)⟩)
+            raisedException body pc operation stack fault
+              (thrownReference memory operation stack)⟩)
       runExecution backend lookup fuel method target args nextFrame values updated
     | .ok (.next target stack frame memory) =>
       runExecution backend lookup fuel method target args frame stack memory
     | .ok (.raise location object frame memory) =>
       let (target, values, nextFrame, updated) ← liftM
         (recover method body pc frame memory ⟨location, memory, leaveFrame frame memory,
-          raisedException operation stack location.fault object⟩)
+          raisedException body pc operation stack location.fault object⟩)
       runExecution backend lookup fuel method target args nextFrame values updated
     | .ok (.call callee arguments rest memory) =>
       let some child := lookup callee |
@@ -1545,14 +1536,15 @@ theorem runFaulting_succ (lookup : Nat → Option CIL.Method) (fuel method pc : 
         | .error fault =>
           let (target, values, nextFrame, updated) ← recover method body pc frame memory
             ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-              raisedException operation stack fault (thrownReference memory operation stack)⟩
+              raisedException body pc operation stack fault
+                (thrownReference memory operation stack)⟩
           runFaulting lookup fuel method target args nextFrame values updated
         | .ok (.next target values nextFrame updated) =>
           runFaulting lookup fuel method target args nextFrame values updated
         | .ok (.raise location object nextFrame updated) =>
           let (target, values, recovered, final) ← recover method body pc nextFrame updated
             ⟨location, updated, leaveFrame nextFrame updated,
-              raisedException operation stack location.fault object⟩
+              raisedException body pc operation stack location.fault object⟩
           runFaulting lookup fuel method target args recovered values final
         | .ok (.call callee arguments rest updated) =>
           let some child := lookup callee |

@@ -245,7 +245,7 @@ theorem loop_unwinds_fault {program : CIL.Program} {method pc : Nat} {body : CIL
     (unprotected : body.unprotectedAt pc = true := by unprotected_at) :
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ :=
   ⟨1, ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-      raisedException op stack fault (thrownReference memory op stack)⟩,
+      raisedException body pc op stack fault (thrownReference memory op stack)⟩,
     by simp only [runFaulting_zero, runFaulting_succ, found, instruction, failed,
       recover_of_unprotected unprotected,
       Bind.bind, Except.bind], named, satisfied⟩
@@ -270,8 +270,8 @@ theorem loop_unwinds_fault_finally {program : CIL.Program} {method pc index star
   refine ⟨fuel + 1, stopped, ?_, thrown, satisfied⟩
   simp only [runFaulting_zero, runFaulting_succ, found, instruction, failed,
     recover_finallyAt (state := ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-      raisedException op stack fault (thrownReference memory op stack)⟩) entered named,
-    exceptionObject_raisedException op stack ⟨method, pc, fault⟩, Bind.bind, Except.bind]
+      raisedException body pc op stack fault (thrownReference memory op stack)⟩) entered named,
+    exceptionObject_raisedException body pc op stack ⟨method, pc, fault⟩, Bind.bind, Except.bind]
   exact ran
 #print axioms loop_unwinds_fault_finally
 
@@ -289,7 +289,7 @@ theorem loop_unwinds_raise {program : CIL.Program} {method pc : Nat} {body : CIL
     (unprotected : body.unprotectedAt pc = true := by unprotected_at) :
     LoopUnwinds program method args exception after ⟨pc, frame, stack, memory⟩ :=
   ⟨1, ⟨location, updated, leaveFrame raisedFrame updated,
-      raisedException op stack location.fault object⟩,
+      raisedException body pc op stack location.fault object⟩,
     by simp only [runFaulting_zero, runFaulting_succ, found, instruction, stepped,
       recover_of_unprotected unprotected,
       Bind.bind, Except.bind], named, satisfied⟩
@@ -316,7 +316,7 @@ theorem loop_unwinds_raise_finally {program : CIL.Program} {method pc index star
   refine ⟨fuel + 1, stopped, ?_, thrown, satisfied⟩
   simp only [runFaulting_zero, runFaulting_succ, found, instruction, stepped,
     recover_finallyAt (state := ⟨location, updated, leaveFrame raisedFrame updated,
-      raisedException op stack location.fault object⟩) entered named,
+      raisedException body pc op stack location.fault object⟩) entered named,
     exceptionObject_raisedException, Bind.bind, Except.bind]
   exact ran
 #print axioms loop_unwinds_raise_finally
