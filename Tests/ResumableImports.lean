@@ -206,9 +206,9 @@ private def raisedOutcome (fault : ExecutionFault) (caught : String) :
   | .done (.error stopped) => return .error stopped.location
   | .request .. => none
 
-/-- An arithmetic fault an import raises enters a catch of its class or of a base and passes another
-    class, like the fault of a managed callee. A null dereference names no access of the caller, so
-    it stays inconclusive. -/
+/-- An arithmetic fault an import raises enters a catch of its class or of a base, and passes a
+    catch of another class, like the fault of a managed callee. A null dereference names no access
+    of the caller, so it stays inconclusive. -/
 theorem raised_arithmetic :
     raisedOutcome (.arithmetic .overflow) "System.OverflowException" =
         some (.ok [.scalar (.i32 7)]) ∧
