@@ -3174,6 +3174,14 @@ macro "cil_checked_fault_at " methodFound:term:max instructionFound:term:max
   `(tactic| cil_strict cil_refine_by CIL.Safety.run_fault $methodFound $instructionFound
     (by cil_checked_step_normalized [$[$facts:term],*]))
 
+open Lean Elab Tactic Meta in
+/-- The hypotheses `facts` name. A tactic that tries its supplied facts and then the local
+    context leaves these out of the second pass, so it tries each hypothesis once. -/
+def suppliedHypotheses (facts : Array Term) : TacticM (Array FVarId) := do
+  let context ← getLCtx
+  return facts.filterMap fun fact =>
+    if fact.raw.isIdent then (context.findFromUserName? fact.raw.getId).map (·.fvarId) else none
+
 /-- Close a child invocation with supplied exact-run or invocation-certificate evidence. -/
 syntax "cil_checked_child" "[" term,* "]" : tactic
 
@@ -3181,21 +3189,18 @@ open Lean Elab Tactic Meta in
 elab_rules : tactic
   | `(tactic| cil_checked_child [$facts:term,*]) => withMainContext do
     let mut candidates := facts.getElems
+    let supplied ← suppliedHypotheses facts
     for declaration in ← getLCtx do
-      unless declaration.isImplementationDetail do
+      unless declaration.isImplementationDetail || supplied.contains declaration.fvarId do
         let type := declaration.type.consumeMData
         if type.isAppOf `CIL.Safety.InvocationCertificate ||
             (type.eq?.any fun (_, left, _) => left.isAppOf ``CIL.Safety.invoke) then
           candidates := candidates.push (← Term.exprToSyntax declaration.toExpr)
-    let mut attempted : Array Expr := #[]
     let target ← instantiateMVars (← getMainTarget)
     for candidate in candidates do
       let saved ← saveState
       try
         let proof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm candidate none
-        if attempted.contains proof then
-          throwError "Already considered this invocation fact"
-        attempted := attempted.push proof
         let type := (← instantiateMVars (← inferType proof)).consumeMData
         let invocationType ← if type.isAppOf `CIL.Safety.InvocationCertificate then
           inferType (← mkAppM ``And.left #[proof])
