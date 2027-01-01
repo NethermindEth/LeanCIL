@@ -39,6 +39,18 @@ internal static class SpanConstructors
     public static unsafe ReadOnlySpan<Vector128<ulong>> VectorPointer(Vector128<ulong>* value, int length) =>
         new(value, length);
 
+    public static unsafe int LocalAddress(int length)
+    {
+        int first = 7;
+        return new Span<int>(&first, length).Length;
+    }
+
+    public static unsafe int LocalRead(int length, int index)
+    {
+        int first = 7;
+        return new Span<int>(&first, length)[index];
+    }
+
     public static int Local(ref int value)
     {
         var span = new Span<int>(ref value);

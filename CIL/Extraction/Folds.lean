@@ -2,6 +2,7 @@ import CIL.ExceptionType
 import CIL.StringLimits
 import CIL.Extraction.ValueDecoding
 import CIL.Extraction.SpanCalls
+import CIL.Extraction.SpanConstructorModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.StringModels
 
@@ -12,6 +13,7 @@ A closed `typeof(A) == typeof(B)` comparison yields its decided Boolean.
 An allowlisted exception construction binds the raised type to the `throw`.
 Its `ldnull` operands push the same null object reference as in ordinary code.
 A lazily cached delegate passed straight to `String.Create` pushes its target's address.
+A local address passed to a span pointer constructor keeps its frame-relative reference.
 `foldRoles` finds these sequences from the raw body alone and gives each instruction its role.
 The feature and scalar checks then enforce those roles.
 -/
@@ -485,14 +487,28 @@ def delegateCacheRoles : List (Option FoldRole) :=
   [some .head, some .interior, some .interior, some .interior, some .interior, some .argument,
     some .interior, some .interior, some .interior]
 
+/-- A span constructor accepting a pointer and a length, with its exact external binding. -/
+def spanPointerConstructor (site : CallSite) : Bool :=
+  site.name == ".ctor" && site.parameterTypes.head? == some (.pointer .void) &&
+    spanConstructorEntries.any (·.bindsSite site)
+
+/-- Only a local address followed by `conv.u`, one length push and the bound span constructor
+    can keep the reference in place of an integer conversion. -/
+private def localSpanPointer (address : RawInstruction) : List RawInstruction → Bool
+  | ⟨_, 224, .none⟩ :: length :: ⟨_, 115, .call site⟩ :: _ =>
+    (encodedAddressedLocal address).isSome &&
+      ((int32Constant? length).isSome || (argumentOperation length matches some (.load _)) ||
+        length.opcode ∈ [6, 7, 8, 9, 17, 65036]) && spanPointerConstructor site
+  | _ => false
+
 /-- The raw head determines which bounded instruction window can form a fold. -/
 private inductive FoldHead where
-  | exception | nameArgument | tailPrefix | typeHandle | handler | delegateCache
+  | exception | nameArgument | tailPrefix | typeHandle | localAddress | delegateCache
 
 /-- Only these instructions can start a folded sequence. -/
 private def foldHead? : Nat → Option FoldHead
   | 20 | 114 | 115 => some .exception
-  | 18 | 65037 => some .handler
+  | 18 | 65037 => some .localAddress
   | 65044 => some .tailPrefix
   | 208 => some .typeHandle
   | 126 => some .delegateCache
@@ -538,7 +554,9 @@ private def foldAt (pc : Nat) (a : RawInstruction) (tail : List RawInstruction) 
       [some .typeHead, some .typeOperand, some .typeOperand, some .typeOperand,
         some (if e.opcode == 40 || e.opcode == 65025 then .result value else .typeBranch value)]
     | _ => none
-  | some .handler => (interpolationFold (a :: tail)).map (·.map some)
+  | some .localAddress =>
+    if localSpanPointer a tail then some [none, some .interior]
+    else (interpolationFold (a :: tail)).map (·.map some)
   | some .delegateCache =>
     if delegateCacheFold pc (a :: tail) then some delegateCacheRoles else none
   | _ => none
@@ -572,7 +590,8 @@ def foldRoles (code : List RawInstruction) : List (Option FoldRole) :=
 private def plainHead (pc : Nat) (first : RawInstruction) (rest : List RawInstruction) : Bool :=
   match foldHead? first.opcode with
   | none => true
-  | some .handler | some .nameArgument | some .delegateCache => (foldAt pc first rest).isNone
+  | some .localAddress | some .nameArgument | some .delegateCache =>
+    (foldAt pc first rest).isNone
   | some _ => false
 
 /-- A plain head starts no fold. -/

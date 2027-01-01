@@ -347,6 +347,14 @@ internal static class Spans
         Code.Ldarg_3 or Code.Ldc_I4 or Code.Ldc_I4_S or Code.Ldc_I4_M1 or Code.Ldnull ||
         i.OpCode.Code is >= Code.Ldc_I4_0 and <= Code.Ldc_I4_8;
 
+    /// <summary>A local address kept as a reference through conv.u for a span pointer constructor.</summary>
+    internal static bool LocalPointer(Instruction conversion, InstructionIndex instructions, string architecture) =>
+        conversion.Previous?.OpCode.Code is Code.Ldloca or Code.Ldloca_S && !instructions.IsTarget(conversion) &&
+        conversion.Next is { Next: { OpCode.Code: Code.Newobj, Operand: MethodReference constructor } } length &&
+        Push(length) && length.OpCode.Code != Code.Ldnull &&
+        constructor.Parameters is [{ ParameterType: PointerType }, _] &&
+        ConstructorOperation(constructor, architecture);
+
     /// <summary>The declared type of the local or parameter whose home <paramref name="address"/> pushes.</summary>
     internal static TypeReference? AddressedType(Instruction? address) => address switch
     {

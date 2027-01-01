@@ -1006,6 +1006,9 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     if !numeric left || right ∉ [.word32, .native] then none else return left :: tail
   if opcode == 101 || opcode == 102 || conversion opcode then
     let value :: tail := stack | none
+    -- The span pointer fold keeps the local's reference, never a numeric address.
+    if opcode == 224 && role == some .interior then
+      if value == .reference then return stack else none
     if !numeric value then none else
       return (if conversion opcode then resultKind opcode else value) :: tail
   -- Stores to locals and arguments must fit the slot.
@@ -1047,9 +1050,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
           site.method.owner == nullGuardEntry.owner && nullGuardEntry.bindsSite site
         then [.object, .object] else
       if opcode == 40 && pointerDisplacementSite site then [.word32, .reference] else
-      if (opcode == 115 || opcode == 40) && site.name == ".ctor" &&
-          site.parameterTypes.head? == some (.pointer .void) &&
-          spanConstructorEntries.any (·.bindsSite site)
+      if (opcode == 115 || opcode == 40) && spanPointerConstructor site
       then [.word32, .reference] ++
         (if opcode == 40 then [scalarType (.byref site.declaringType)] else []) else
       site.parameterTypes.reverse.map scalarType ++

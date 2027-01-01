@@ -1,6 +1,5 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
-#:property AllowUnsafeBlocks=true
 #:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
@@ -17,8 +16,8 @@ using Mono.Cecil.Cil;
 using System.Text.RegularExpressions;
 
 using var verification = new Program();
-CheckNegativePointerLength();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
+CheckLocalAddress(assembly);
 var root = At("artifacts/SpanConstructors");
 Directory.CreateDirectory(root);
 using var metadata = ModuleDefinition.ReadModule(assembly);
@@ -51,10 +50,13 @@ foreach (var profile in method.Name == "LayoutLocal" ? new[] { "x64-sse42", "arm
     Directory.CreateDirectory(output);
     var proof = Path.Combine(output, "Proof.lean");
     var empty = name.EndsWith("Empty", StringComparison.Ordinal) || name.EndsWith("Reset", StringComparison.Ordinal);
-    var arguments = name.EndsWith("Empty", StringComparison.Ordinal) ? "" :
+    var arguments = name == "LocalAddress" ? $".scalar (.i32 {length})" :
+        name == "LocalRead" ? $".scalar (.i32 {length}), .scalar (.i32 0)" :
+        name.EndsWith("Empty", StringComparison.Ordinal) ? "" :
         ".reference (.address ⟨0, 0⟩)" + (counted ? $", .scalar (.i32 {length})" : "");
     var expected = empty ? $".bufferSpan ⟨.null, 0, {width}, {writable.ToString().ToLowerInvariant()}⟩" :
-        name.EndsWith("Local", StringComparison.Ordinal) || name == "Local"
+        name == "LocalRead" ? ".scalar (.i32 7)" :
+        name.EndsWith("Local", StringComparison.Ordinal) || name == "LocalAddress"
         ? $".scalar (.i32 {length})"
         : $".bufferSpan ⟨.address ⟨0, 0⟩, {length}, {width}, {writable.ToString().ToLowerInvariant()}⟩";
     File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" + """
@@ -101,6 +103,43 @@ foreach (var profile in method.Name == "LayoutLocal" ? new[] { "x64-sse42", "arm
               .error (.thrown .argumentOutOfRange) := by rfl
         #print axioms negative
         """ : "") + "\nend ExampleProof\n");
+    if (name == "LocalAddress")
+    {
+        var code = method.Body.Instructions;
+        var pc = code.IndexOf(code.Single(instruction => instruction.OpCode.Code == Code.Conv_U));
+        File.AppendAllText(proof, $$"""
+
+            /-- A local pointer retains the length check of a pointer parameter. -/
+            theorem negativeLocal :
+                (CIL.Safety.invoke Extracted.program 64 0 [.scalar (.i32 (-1))]
+                  CIL.Safety.Memory.empty).mapError (·.fault) =
+                  .error (.thrown .argumentOutOfRange) := by cil_kernel_rfl
+            #print axioms negativeLocal
+            /-- Branching to the conversion blocks the fold. An ordinary conversion cannot
+                turn a reference into a native integer. -/
+            theorem pointerRestrictions :
+                let raw := Extracted.method0Closed
+                let entered := raw.code ++ [⟨0, 56, .target {{pc}}⟩]
+                (CIL.Extraction.foldRoles entered)[{{pc}}]? = some (some .blocked) ∧
+                  CIL.Extraction.scalarTransfer raw ⟨0, 224, .none⟩ [.reference] = none ∧
+                  CIL.Extraction.scalarTransfer raw ⟨0, 224, .none⟩ [.native]
+                    (some .interior) = none := by
+              decide +kernel
+            #print axioms pointerRestrictions
+
+            """);
+    }
+    if (name == "LocalRead") File.AppendAllText(proof, """
+
+        /-- The second element lies outside the local even when the supplied length is two. -/
+        theorem localExtent :
+            (match CIL.Safety.invoke Extracted.program 64 0
+              [.scalar (.i32 2), .scalar (.i32 1)] CIL.Safety.Memory.empty with
+            | .error ⟨_, _, .memory .outsideAllocation _ 8⟩ => true
+            | _ => false) = true := by cil_kernel_rfl
+        #print axioms localExtent
+
+        """);
     if (modelSites.TryGetValue(name, out var modelPc))
     {
         var capability = writable ? "true" : "false";
@@ -109,6 +148,47 @@ foreach (var profile in method.Name == "LayoutLocal" ? new[] { "x64-sse42", "arm
     }
     queue.Add(new(method.FullName, proof, output, Profile: profile),
         () => Console.WriteLine("PASS span constructor: " + name + " (" + profile + ")"));
+}
+// Extract but never run the invalid accesses on .NET.
+foreach (var (mutation, fault) in new[] { ("narrow-local", "outsideAllocation"), ("escape", "expiredLifetime") })
+{
+    using var altered = ModuleDefinition.ReadModule(assembly);
+    var method = altered.GetType("Examples.SpanConstructors").Methods.Single(method => method.Name == "LocalRead");
+    var code = method.Body.Instructions;
+    if (mutation == "narrow-local")
+    {
+        var local = (VariableDefinition)code.Single(instruction => instruction.OpCode.Code == Code.Conv_U)
+            .Previous.Operand;
+        local.VariableType = altered.TypeSystem.Byte;
+    }
+    else
+    {
+        var constructor = code.Single(instruction => instruction.OpCode.Code == Code.Newobj);
+        method.ReturnType = ((MethodReference)constructor.Operand).DeclaringType;
+        var processor = method.Body.GetILProcessor();
+        while (constructor.Next != null) processor.Remove(constructor.Next);
+        processor.Emit(OpCodes.Ret);
+    }
+    var path = Path.Combine(root, mutation + ".dll");
+    altered.Write(path);
+    var output = Path.Combine(root, mutation);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, $$"""
+        import Extracted
+        namespace ExampleProof
+        /-- A local span cannot exceed its storage or outlive its frame. -/
+        theorem correctness :
+            (match CIL.Safety.invoke Extracted.program 64 0
+              [.scalar (.i32 1), .scalar (.i32 0)] CIL.Safety.Memory.empty with
+            | .error ⟨_, _, .memory .{{fault}} _ _⟩ => true
+            | _ => false) = true := by cil_kernel_rfl
+        #print axioms correctness
+        end ExampleProof
+
+        """);
+    queue.Add(new(method.FullName, proof, output, Assembly: path),
+        () => Console.WriteLine("PASS local pointer fault: " + mutation));
 }
 queue.Flush();
 var rejected = new RejectedEvidence(Path.Combine(root, "RejectedEvidence"));
@@ -180,6 +260,32 @@ foreach (var (name, model) in new[]
 }
 rejected.Check(parallel: true);
 
+foreach (var mutation in new[] { "pointer-entry", "pointer-number" })
+{
+    using var altered = ModuleDefinition.ReadModule(assembly);
+    var method = altered.GetType("Examples.SpanConstructors").Methods.Single(method => method.Name == "LocalAddress");
+    var conversion = method.Body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Conv_U);
+    var processor = method.Body.GetILProcessor();
+    if (mutation == "pointer-entry")
+    {
+        var address = processor.Create(OpCodes.Ldloca_S, (VariableDefinition)conversion.Previous.Operand);
+        processor.InsertBefore(method.Body.Instructions[0], address);
+        processor.InsertAfter(address, processor.Create(OpCodes.Br, conversion));
+    }
+    else
+    {
+        while (conversion.Next != null) processor.Remove(conversion.Next);
+        method.ReturnType = altered.TypeSystem.UIntPtr;
+        processor.Emit(OpCodes.Ret);
+    }
+    var path = Path.Combine(root, mutation + ".dll");
+    altered.Write(path);
+    var result = Execute(Extract("extract", path, null, method.FullName, Path.Combine(root, mutation)));
+    if (result.Code == 0 || !result.Output.Contains("Unsupported conv.u of a reference", StringComparison.Ordinal))
+        throw new InvalidOperationException("Wrong pointer conversion rejection: " + result.Output);
+    Console.WriteLine("PASS pointer conversion rejection: " + mutation);
+}
+
 foreach (var mutation in new[] { "reset-scope", "reset-unscoped", "reset-interior" })
 {
     using var altered = ModuleDefinition.ReadModule(assembly);
@@ -224,12 +330,16 @@ foreach (var mutation in new[] { "reset-scope", "reset-unscoped", "reset-interio
 
 partial class Program
 {
-    static unsafe void CheckNegativePointerLength()
+    static void CheckLocalAddress(string assembly)
     {
-        int first = 7;
+        var runtime = System.Reflection.Assembly.LoadFrom(assembly).GetType("Examples.SpanConstructors")!;
+        var length = runtime.GetMethod("LocalAddress")!.CreateDelegate<Func<int, int>>();
+        var read = runtime.GetMethod("LocalRead")!.CreateDelegate<Func<int, int, int>>();
+        if (read(1, 0) != 7) throw new InvalidOperationException("Wrong value read through local span");
+        if (length(1) != 1) throw new InvalidOperationException("Wrong local span length");
         try
         {
-            _ = new Span<int>(&first, -1);
+            _ = length(-1);
             throw new InvalidOperationException("The pointer constructor accepted a negative length");
         }
         catch (ArgumentOutOfRangeException) { }
