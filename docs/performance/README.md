@@ -99,6 +99,34 @@ dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs
 A job's summary and each suite's transcript report the suite's verification time; see
 [CI operation](../CI.md).
 
+## Integer math fixtures
+
+The `math` suite proves 40 wrappers of `Math` against a table of 21,804 runtime results. It splits
+them into one shard per processor, up to eight, and then replays all shards together. To repeat the
+figures below with four shards, set `DOTNET_PROCESSOR_COUNT=4`, `LEAN_NUM_THREADS=1` and a directory
+in `LEANCIL_TRACE_DIRECTORY`, whose `.jsonl` files record the time of each shard:
+
+```sh
+dotnet run --file scripts/Test.cs -- --suite math
+dotnet run --file scripts/ProofCost.cs -- measure --tree . --artifacts artifacts/IntegerMath \
+  --output artifacts/math-cost.json
+```
+
+With Lean 4.37.1 on a shared Windows machine with an AMD Ryzen 9 9950X, the four shards took 19 to
+24 seconds each in three runs and differed by at most 1.4 seconds within a run. The joint replay
+took 46 to 56 seconds on one thread.
+
+The fixtures cost 779 million heartbeats, of which the kernel uses 319 million. The largest shares are:
+
+| Part | Share of all heartbeats | Share of kernel heartbeats |
+| --- | ---: | ---: |
+| Elaborating the boundary tables | 25% | under 1% |
+| Evaluating every boundary row in the kernel | 21% | 51% |
+| The shared prefix of each wrapper proof | 12% | 4% |
+| Checking method bodies against their metadata | 6% | 15% |
+
+Each other part is at most 4% of all heartbeats.
+
 ## Gate and dispatch costs
 
 Gate validation indexes comparison targets by profile and variant and follows each comparison
