@@ -1,15 +1,16 @@
 import CIL.Extraction.ManagedPackage
 import CIL.Runtime.Net11WinX64.ActualValueCtor
+import CIL.Runtime.Net11WinX64.ArgumentMessageCtor
 import CIL.Runtime.Net11WinX64.BoundCaller
 import CIL.Runtime.Net11WinX64.InnerMethods
 import CIL.Runtime.Net11WinX64.MessageCtor
 
 /-! Managed execution of the bound exception constructors in the .NET 11.0.0 Windows x64 runtime:
-the two range constructors, the ArgumentException constructors with a parameter name and with an
-inner exception, the InvalidOperationException constructors with a message and with an inner
-exception, and the System.Exception constructor with a message called as the base constructor of
-a pinned class. A resource getter reached only by a null message is declared in the slot after the
-executable methods. -/
+the two range constructors, the ArgumentException constructors with a message, with a parameter
+name and with an inner exception, the InvalidOperationException constructors with a message and with
+an inner exception, and the System.Exception constructor with a message called as the base
+constructor of a pinned class. A resource getter reached only by a null message is declared in the
+slot after the executable methods. -/
 
 namespace CIL.Runtime.Net11WinX64
 open CIL.Extraction Core
@@ -241,6 +242,70 @@ private def argumentNameDependencies : List MetadataSlice := [{
     corlib := 0,
     links := [⟨1, 100666596, 2, 33554673⟩] }]
 
+/-- Forwarders, MethodDef and interpolated string handler rows for the ArgumentException constructor
+with only a message. The handler rows cover a caller that interpolates that message. -/
+private def argumentMessageDependencies : List MetadataSlice := [{
+    assembly := facadeAssembly,
+    rows := [(587202561, (fixedBytes 20 0x0B00000000000000000000000100050000000000)),
+      (654311460, (fixedBytes 14 0x0000200000000000010004000500)),
+      (654311851, (fixedBytes 14 0x0000200000000000030004000500)),
+      (654312018, (fixedBytes 14 0x0000200000000000020006000500))],
+    strings := [(0, (fixedBytes 1 0x00)),
+      (1, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+      (2, (fixedBytes 33 0x44656661756C74496E746572706F6C61746564537472696E6748616E646C657200)),
+      (3, (fixedBytes 7 0x4F626A65637400)),
+      (4, (fixedBytes 7 0x53797374656D00)),
+      (5, (fixedBytes 23 0x53797374656D2E507269766174652E436F72654C696200)),
+      (6, (fixedBytes 32 0x53797374656D2E52756E74696D652E436F6D70696C6572536572766963657300))],
+    blobs := [(1, (fixedBytes 9 0x087CEC85D7BEA7798E))],
+    userStrings := [],
+    corlib := 1,
+    links := [] }, {
+    assembly := CoreLib.assembly,
+    rows := [(33554594, (fixedBytes 18 0x0120100006000000070000000000FE021C07)),
+      (33554595, (fixedBytes 18 0x09011000FFFFFFFF070000003003FE022507)),
+      (33554636, (fixedBytes 18 0x812010000B0000000700000088029E03CC0B)),
+      (33554673, (fixedBytes 18 0x012010000400000007000000A407B603E00C)),
+      (33554674, (fixedBytes 18 0x01201000FFFFFFFF07000000C403B703EE0C)),
+      (33554921, (fixedBytes 18 0x01201000090000000700000040022F067826)),
+      (33556422, (fixedBytes 18 0x0901100005000000080000003003DC160984)),
+      (33556423, (fixedBytes 18 0x01011000FFFFFFFF08000000DC01E1162584)),
+      (100666593, (fixedBytes 20 0x000000000000861801000000020000000A190000)),
+      (100697097, (fixedBytes 20 0x00000000000086180100000003000000C2E20000)),
+      (100697102, (fixedBytes 20 0x00000000000086000A00000001000000CDE20000)),
+      (100697105, (fixedBytes 20 0x00000000000186000300000002000000CDE20000)),
+      (100697106, (fixedBytes 20 0x00000000000086000200000004000000CEE20000)),
+      (704643081, (fixedBytes 12 0x0000180016010000FFFFFFFF)),
+      (704643082, (fixedBytes 12 0x000004006A010000FFFFFFFF)),
+      (704643224, (fixedBytes 12 0x00002200D0010000FFFFFFFF)),
+      (704643225, (fixedBytes 12 0x00000000EE010000FFFFFFFF)),
+      (704643904, (fixedBytes 12 0x000000007C0F0000FFFFFFFF)),
+      (704643905, (fixedBytes 12 0x00000000B40F0000FFFFFFFF))],
+    strings := [(1, (fixedBytes 6 0x2E63746F7200)),
+      (2, (fixedBytes 16 0x417070656E64466F726D617474656400)),
+      (3, (fixedBytes 14 0x417070656E644C69746572616C00)),
+      (4, (fixedBytes 18 0x417267756D656E74457863657074696F6E00)),
+      (5, (fixedBytes 33 0x44656661756C74496E746572706F6C61746564537472696E6748616E646C657200)),
+      (6, (fixedBytes 7 0x4F626A65637400)),
+      (7, (fixedBytes 7 0x53797374656D00)),
+      (8, (fixedBytes 32 0x53797374656D2E52756E74696D652E436F6D70696C6572536572766963657300)),
+      (9, (fixedBytes 16 0x53797374656D457863657074696F6E00)),
+      (10, (fixedBytes 17 0x546F537472696E67416E64436C65617200)),
+      (11, (fixedBytes 10 0x56616C75655479706500))],
+    blobs := [(1, (fixedBytes 4 0x0320000E)),
+      (2, (fixedBytes 5 0x042001010E)),
+      (3, (fixedBytes 6 0x052002010808)),
+      (4, (fixedBytes 7 0x06300101011E00))],
+    userStrings := [],
+    corlib := 0,
+    links := [⟨1, 100666593, 2, 33554673⟩, ⟨1, 100697097, 2, 33556422⟩,
+      ⟨1, 100697102, 2, 33556422⟩, ⟨1, 100697105, 2, 33556422⟩, ⟨1, 100697106, 2, 33556422⟩] }]
+
+/-- The CoreLib MethodDefs of the interpolated string handler methods a fold admits. -/
+private def interpolationMembers : List (MetadataName × Nat) :=
+  [(name!".ctor", 100697097), (name!"AppendLiteral", 100697105),
+    (name!"AppendFormatted", 100697106), (name!"ToStringAndClear", 100697102)]
+
 /-- Forwarder and CoreLib rows for the System.Exception constructor with a message, called as
 the base constructor of a pinned class. The CoreLib rows carry System.Exception with all of its
 fields and System.Object, so the derived class's lineage and instance field count resolve. Their
@@ -280,6 +345,11 @@ message. -/
 private def invalidOperationMessageMethods : List (BodyEvidence × RawMethod) :=
   ({ InvalidOperationMessageCtor.body with names := InvalidOperationMessageCtor.names },
     InvalidOperationMessageCtor.definition) :: coreBytes.drop 2
+
+/-- Executable definitions reached by the ArgumentException overload with only a message. -/
+private def argumentMessageMethods : List (BodyEvidence × RawMethod) :=
+  ({ ArgumentMessageCtor.body with names := ArgumentMessageCtor.names },
+    ArgumentMessageCtor.definition) :: coreBytes.drop 2
 
 /-- Admit a managed call or allocation only if the raw site selects its unique physical target. -/
 def linked (table : List SpecializedMethod) (raw : RawInstruction) : Option Link := do
@@ -431,6 +501,7 @@ private def boundOverloads : List (ExceptionType × List TypeExpr × BoundOverlo
     (.argumentOutOfRange, [message, actualParameter, message],
       ⟨actualDependencies, ({ ActualValueCtor.body with names := ActualValueCtor.names },
         ActualValueCtor.definition) :: coreBytes.tail, some rangeResource, [loadString]⟩),
+    (.argument, [message], ⟨argumentMessageDependencies, argumentMessageMethods, none, []⟩),
     (.argument, [message, message], ⟨argumentNameDependencies, coreBytes.tail, none, []⟩),
     (.argument, [message, message, innerParameter],
       ⟨argumentInnerDependencies, argumentInnerMethods, none, []⟩),
@@ -495,7 +566,8 @@ private def ConstructorImage.dependenciesFor (image : ConstructorImage)
 /-- Bind the live exception constructions at `pcs` in a caller whose program places the image's
 methods from slot `base`. Each site selects an overload of the image, and every entry to its
 `newobj` runs that overload's literal loads, so a declared getter is never reached. A `call` site
-is a base-constructor call, linked directly to the overload's head definition. -/
+is a base-constructor call, linked directly to the overload's head definition. An interpolated
+string handler local and its calls name the CoreLib definitions that the facade forwards to. -/
 def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body : BodyEvidence)
     (source : RawMethod) (pcs : List Nat) : Option BoundCaller := do
   let sites ← pcs.mapM fun pc => do
@@ -508,9 +580,11 @@ def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body :
     let (_, callee) ← overload.methods.head?
     let ordinal ← image.methods.findIdx? (·.2.token == callee.token)
     return (pc, site.opcode, overload.loads, callee, base + ordinal)
+  let source := { source with locals := source.locals.map fun type =>
+    if type == interpolationHandler then coreInterpolationHandler else type }
   let bound ← body.bindConstructors? source
     (sites.map fun (pc, _, _, callee, _) => (pc, ⟨[], callee, ⟨coreLibraryAssembly⟩⟩))
-    (image.dependenciesFor body.metadata)
+    (image.dependenciesFor body.metadata) interpolationMembers
   let code ← (checkBody bound source []).toOption
   let raw := { source with
     code := code.code, initLocals := code.initLocals, handlers := code.handlers }
