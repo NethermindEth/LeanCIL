@@ -108,8 +108,9 @@ theorem copyBlockBytes_null {alignment : Nat} (pointer : HoldsPointer hold)
     (works : copyBlockBytes alignment stack memory = .ok result) :
     FaultsAtNull (copyBlockBytes alignment · memory) stack position hold := by
   unfold copyBlockBytes at works
-  split at works
-  · rename_i count source destination rest
+  split at works <;> try contradiction
+  all_goals
+    rename_i count source destination rest
     have nonzero : count ≠ 0 := by
       intro zero
       simp [memoryAddresses, memoryAddresses.zeroCount, zero] at listed
@@ -118,9 +119,10 @@ theorem copyBlockBytes_null {alignment : Nat} (pointer : HoldsPointer hold)
       Bool.false_eq_true, ite_false, List.mem_cons, List.not_mem_nil, or_false] at listed
     refine ⟨0, ?_⟩
     rcases pointer with rfl | rfl <;> rcases listed with rfl | rfl <;> cases held
-    · simp [copyBlockBytes, referenceAt, width, Bind.bind, Except.bind]
-    · cases source <;> simp_all [copyBlockBytes, referenceAt, Bind.bind, Except.bind]
-  · cases works
+    all_goals
+      first
+      | solve | simp [copyBlockBytes, referenceAt, width, Bind.bind, Except.bind]
+      | cases source <;> simp_all [copyBlockBytes, referenceAt, Bind.bind, Except.bind]
 
 #print axioms copyBlockBytes_null
 
