@@ -1708,6 +1708,17 @@ private def readsLink (target : Lean.Expr) : Bool :=
   (target.find? (·.isConstOf ``CIL.Method.linkAt)).isSome
 
 open Lean Elab Tactic Meta in
+/-- Whether the statement of `fact` reads a link, so that a link fact can discharge a premise of
+    it. A fact that does not elaborate on its own counts as one that does. -/
+private def factReadsLink (fact : Term) : TacticM Bool := do
+  let saved ← saveState
+  try
+    let proof ← Term.withoutErrToSorry (Term.elabTerm fact none)
+    return readsLink (← instantiateMVars (← inferType proof))
+  catch _ => return true
+  finally saved.restore
+
+open Lean Elab Tactic Meta in
 /-- Apply a supplied step fact at the current instruction, unfolding named bodies as needed. -/
 private def applyCheckedStepFact (facts : Array Term) : TacticM Bool := do
   -- A lookup can expose either a named body or its literal. A fact about the named body
@@ -2751,9 +2762,9 @@ elab_rules : tactic
             return
           catch error =>
             saved.restore
-            -- The attempts below add only this pc's link, which rewrites nothing in goals that
-            -- read no link, so they would stop at the same goal.
-            unless reached.any readsLink do throw error
+            -- The attempts below add only this pc's link. They would stop at the same goal if
+            -- neither the goals nor the premises of the facts read a link.
+            unless reached.any readsLink || (← facts.getElems.anyM factReadsLink) do throw error
           try
             let link ← Term.exprToSyntax proof
             evalTactic (← `(tactic| cil_strict (
