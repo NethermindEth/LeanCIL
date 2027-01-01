@@ -297,6 +297,54 @@ def loadValue (memory : Memory) (reference : ManagedReference) (width : Nat)
   | 64 => return .v512 (BitVec.ofNat 512 number)
   | _ => .error (.unsupported "Memory value width")
 
+/-- What an unsigned `loadValue` of `width` bytes returns for the decoded `number`; meaningful
+    only at a `ScalarWidth`. -/
+def numericOfWidth (width number : Nat) : CIL.Value :=
+  match width with
+  | 1 | 2 | 4 => .i32 (BitVec.ofNat 32 number)
+  | 8 => .i64 (BitVec.ofNat 64 number)
+  | 16 => .v128 (BitVec.ofNat 128 number)
+  | 32 => .v256 (BitVec.ofNat 256 number)
+  | _ => .v512 (BitVec.ofNat 512 number)
+
+/-- The widths `loadValue` decodes as one scalar or vector. -/
+abbrev ScalarWidth (width : Nat) : Prop :=
+  width = 1 ∨ width = 2 ∨ width = 4 ∨ width = 8 ∨ width = 16 ∨ width = 32 ∨ width = 64
+
+/-- An initialized read at any scalar width decodes its bytes; the vector widths never fall
+    back to snapshots. -/
+theorem loadValue_of_read {memory : Memory} {reference : Reference} {width : Nat}
+    {bytes : List (BitVec 8)}
+    (scalar : ScalarWidth width) (loaded : read memory reference width 1 = .ok bytes) :
+    loadValue memory (.address reference) width =
+      .ok (numericOfWidth width (byteNumber bytes)) := by
+  rcases scalar with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [loadValue, dereference, loaded, checkedAt, Except.mapError, numericOfWidth,
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+#print axioms loadValue_of_read
+
+/-- What a signed `loadValue` of `width` bytes returns for the decoded `number`: a 1- or 2-byte
+    load sign extends to i32, and a wider one loads as unsigned. -/
+def signedOfWidth (width number : Nat) : CIL.Value :=
+  match width with
+  | 1 => .i32 ((BitVec.ofNat 8 number).signExtend 32)
+  | 2 => .i32 ((BitVec.ofNat 16 number).signExtend 32)
+  | _ => numericOfWidth width number
+
+/-- An initialized signed read at any scalar width decodes its bytes, sign extending at 1 and 2
+    bytes. -/
+theorem loadValue_signed_of_read {memory : Memory} {reference : Reference} {width : Nat}
+    {bytes : List (BitVec 8)}
+    (scalar : ScalarWidth width) (loaded : read memory reference width 1 = .ok bytes) :
+    loadValue memory (.address reference) width true =
+      .ok (signedOfWidth width (byteNumber bytes)) := by
+  rcases scalar with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [loadValue, dereference, loaded, checkedAt, Except.mapError, signedOfWidth,
+      numericOfWidth, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+#print axioms loadValue_signed_of_read
+
 /-- Stores an i64 or vector value through `reference`; a vector snapshot of its full width
     keeps its initialization flags. Unspecified bits are unsupported; any other value is
     `invalidState`. -/
@@ -319,6 +367,42 @@ def storeValue (memory : Memory) (reference : ManagedReference) (value : CIL.Val
   let address ← referenceAt reference
   checkedAt reference width
     (write memory address (numberBytes number width) ordinaryAccessAlignment)
+
+/-- A successful byte write is the checked store of its encoded 64-bit word. -/
+theorem storeValue_word64_of_write {memory after : Memory} {reference : Reference}
+    {word : CIL.W64} (written :
+      write memory reference (numberBytes word.toNat 8) 1 = .ok after) :
+    storeValue memory (.address reference) (.i64 word) = .ok after := by
+  simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false, referenceAt,
+    checkedAt, written, Except.mapError, Bind.bind, Except.bind]
+#print axioms storeValue_word64_of_write
+
+/-- A successful byte write initializes the complete 128-bit vector value. -/
+theorem storeValue_vector128_of_write {memory after : Memory} {reference : Reference}
+    {bits : BitVec 128} (written :
+      write memory reference (numberBytes bits.toNat 16) 1 = .ok after) :
+    storeValue memory (.address reference) (.v128 bits) = .ok after := by
+  simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false, referenceAt,
+    checkedAt, written, Except.mapError, Bind.bind, Except.bind]
+#print axioms storeValue_vector128_of_write
+
+/-- A successful byte write initializes the complete 256-bit vector value. -/
+theorem storeValue_vector256_of_write {memory after : Memory} {reference : Reference}
+    {bits : BitVec 256} (written :
+      write memory reference (numberBytes bits.toNat 32) 1 = .ok after) :
+    storeValue memory (.address reference) (.v256 bits) = .ok after := by
+  simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false, referenceAt,
+    checkedAt, written, Except.mapError, Bind.bind, Except.bind]
+#print axioms storeValue_vector256_of_write
+
+/-- A successful byte write initializes the complete 512-bit vector value. -/
+theorem storeValue_vector512_of_write {memory after : Memory} {reference : Reference}
+    {bits : BitVec 512} (written :
+      write memory reference (numberBytes bits.toNat 64) 1 = .ok after) :
+    storeValue memory (.address reference) (.v512 bits) = .ok after := by
+  simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false, referenceAt,
+    checkedAt, written, Except.mapError, Bind.bind, Except.bind]
+#print axioms storeValue_vector512_of_write
 
 /-- Read a reference-free value while retaining the initialization mask of snapshots. -/
 def loadTransfer (memory : Memory) (reference : ManagedReference) (kind : CIL.TransferKind) :

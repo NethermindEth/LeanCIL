@@ -387,6 +387,11 @@ body up to 256 instructions, and one compilation for every other body.
   the bodies with three compilations, compiled
   proof bytes per instruction may also grow by at most 1.35 times. Frontend milliseconds are
   recorded for comparison between runs.
+- For the scalar and memory bodies, the frontend heartbeats, kernel heartbeats and compiled proof
+  bytes per instruction may each be at most 1.10 times the
+  [reference figure](performance/README.md#stepping-cost-per-instruction) of the same size. The
+  growth limits compare sizes within one run, so they accept a change that raises the cost of every
+  size alike. Milliseconds have no limit.
 - For the hypotheses bodies the sizes are the numbers of hypotheses: in the accumulate, contract
   and loop bodies half of them are equations headed by an operator and half by a local variable,
   in the lookup body each is an instruction lookup like those stepping makes,

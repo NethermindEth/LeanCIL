@@ -241,7 +241,7 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
     "SpanFill", "TypedReadUInt32", "ArrayLengthOnly", "SpanReadOnly", "WidenedConstant", "ArraySum", "SampleCount",
     "TileRelane", "PairLength", "HelperCalledTwice", "HelpersAlternate", "ClearedStructs", "BaseConstructor",
-    "StructIncrement"
+    "StructIncrement", "SecondValue", "LinkedValue", "Detach"
 };
 var outlined = catalog.Where(entry =>
     (group is null || (group == "core" ? coreCases.Contains(entry.Name) : entry.Group == group)) &&
@@ -381,6 +381,19 @@ foreach (var name in sizeCases.Where(Selected))
 }
 if (sizeCases.Any(Selected))
     Console.WriteLine("PASS an outline steps SizeOf as a constant, tested by an argument or decided on literals");
+
+string[] linkedObjectCases = ["SecondValue", "LinkedValue", "Detach"];
+foreach (var name in linkedObjectCases.Where(Selected))
+{
+    // Stepping reads that an object a field holds forms from the hypothesis that it is live.
+    var linkedOutline = File.ReadAllText(Path.Combine(outlineRoot, name, "Proof.lean"));
+    if (!linkedOutline.Contains("cil_contract_steps", StringComparison.Ordinal) ||
+        linkedOutline.Contains("TargetLive.formed", StringComparison.Ordinal))
+        throw new InvalidOperationException(
+            $"The {name} outline states that a held object forms, or does not step the body:\n{linkedOutline}");
+}
+if (linkedObjectCases.Any(Selected))
+    Console.WriteLine("PASS an outline steps past an object a field holds without stating that it forms");
 
 if (Selected("DepositFrom"))
 {

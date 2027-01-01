@@ -1474,7 +1474,9 @@ internal static partial class ProofOutline
             or ElementAccess { Kind: not ElementKind.Store });
         if (!walk.NumericHomes && readsOnly)
         {
-            foreach (var live in walk.Objects.Select(reached => reached.Name + "Live"))
+            // Entry checks that the arguments form, never an object that a field holds.
+            foreach (var live in walk.Objects.Where(reached => reached.Holder is null)
+                .Select(reached => reached.Name + "Live"))
             {
                 lean.Line($"  have {live}Caller := {live}.formed");
                 entryEqualities.Add(live + "Caller");
@@ -1492,8 +1494,11 @@ internal static partial class ProofOutline
             foreach (var reached in walk.Objects)
             {
                 var live = reached.Name + "Live";
-                lean.Line($"  have {live}Caller := {live}.formed");
-                entryEqualities.Add(live + "Caller");
+                if (reached.Holder is null)
+                {
+                    lean.Line($"  have {live}Caller := {live}.formed");
+                    entryEqualities.Add(live + "Caller");
+                }
                 lean.Wrapped($"  have {live} :=", [$"{live}.after_confined", framed], "");
                 foreach (var field in reached.Fields)
                 {

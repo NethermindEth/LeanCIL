@@ -868,7 +868,8 @@ The outline suites check `new-proof` outlines:
     integer type declares, each stepped whole, and splits on unsigned and signed word tests;
   - straight-line methods over class instances, string fields and arrays of class references,
     including element facts carried across element and field stores and across helper calls that
-    store nothing, and an array the method allocates;
+    store nothing, and an array the method allocates; a method that reads through an object a field
+    holds, or returns it after clearing the field, lists no fact that the held object forms;
   - methods over value arrays of words, structs and vectors that class fields hold, including a
     struct element named across lines that equals the element its span constructor resolves;
   - struct instance methods storing fields.

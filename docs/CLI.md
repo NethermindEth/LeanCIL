@@ -780,11 +780,12 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   the premise that the field holds it. A method that writes a field promises
   `Confined footprint initial final`, with `footprint` listing the written fields. The body is
   stepped through its field loads, its stores, locals and null tests of objects, and leaves the
-  postcondition with `held1`, `held2`, ... the stored fields' `Holds` facts. A stepping call does
-  not list that an argument object or array of references forms, where its fields lie or what an
-  unsigned scalar field of it loads, which the tactic reads from the statement's hypotheses. A
-  stepping call does list them for an object a field holds, such as `nodeNextTarget`, which the
-  goal names only once the field's load has stepped. A test of words it names, such as a field
+  postcondition with `held1`, `held2`, ... the stored fields' `Holds` facts. A stepping call lists
+  that each argument object or array of references forms, which the method's entry checks in the
+  caller's memory. It does not list where an object's fields lie, what an unsigned scalar field
+  loads, or that an object a field holds forms, such as `nodeNextTarget`. The tactic reads those
+  from the statement's hypotheses. The call does list the load of the reference field itself, such
+  as `nodeNext.facts nodeNextHeld nodeNextTargetLive`. A test of words it names, such as a field
   value against an argument, splits the proof with `by_cases branch1 : ...`.
 - A field holding a class outside the model, such as `string`, loads as the reference it holds,
   `Tagged.Tag.of initial item`, never read through. The statement adds `Tagged.Tag.Forms initial
