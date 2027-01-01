@@ -846,7 +846,7 @@ elab "cil_construct_obligations_side" "[" facts:term,* "]" : tactic => do
 
 /-- Apply a constructor contract at the fetched `newobj`, discharging `wellFormed` and standard
     storage `precondition` goals when derivable from context and leaving any remaining
-    `wellFormed`, `precondition`, and continuation (with `stack.drop` normalized). -/
+    `wellFormed`, `issued`, `precondition`, and continuation (with `stack.drop` normalized). -/
 syntax "cil_contract_construct" term:max term:max term:max "[" term,* "]" : tactic
 
 macro_rules
