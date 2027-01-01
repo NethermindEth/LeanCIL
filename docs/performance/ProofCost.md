@@ -40,8 +40,10 @@ runner.
 ## Stepping budget
 
 Four walks of known length in the shared stepping tests run under a `maxHeartbeats` limit of
-their step count times a budget per step, so a slower step fails the build. The unit is that of
-`maxHeartbeats`, 1,000 of the heartbeats in a report.
+their step count times a budget per step, and the build fails when their steps become slower than
+the margin allows. The unit is that of `maxHeartbeats`, 1,000 of the heartbeats in a report. A
+report also counts work outside the limit, such as the kernel check, so a walk that passes can
+report more than its limit.
 
 | Walk | Steps | Budget per step | Limit | Limit it needs |
 | --- | ---: | ---: | ---: | ---: |
@@ -52,7 +54,9 @@ their step count times a budget per step, so a slower step fails the build. The 
 
 Each walk fails at the lower number of the last column and passes at the higher, so its limit
 leaves at least 9% above its need. The limit also covers the preparation of the walk's facts, which
-happens once at entry and, in the snapshot walk, once after each store.
+happens once at entry and, in the snapshot walk, once after each store. The checked, contract and
+call walks exceed their limits if they prepare their facts at every step. The snapshot walk passes
+an empty fact list, so its limit does not detect repeated preparation.
 
 Build the walks, which fails if one exceeds its limit:
 
