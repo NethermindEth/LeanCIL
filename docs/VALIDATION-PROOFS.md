@@ -182,7 +182,8 @@ using one `cil_contract_steps 3` invocation per case. Its arbitrary continuation
 widened stack and memory. The budgets detect elaboration regressions independently of
 machine speed. `ordered_widening_returns` composes that prefix with a concrete suffix which
 discards both operands and returns zero, proving that the continuation premise is satisfiable for
-every case; the prefix theorem checks the widened value.
+every case; the prefix theorem checks the widened value. Checked, contract, call and snapshot walks
+of known length run under a [budget per step](performance/ProofCost.md#stepping-budget).
 
 ### Contracts and composition
 

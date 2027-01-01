@@ -37,6 +37,36 @@ runner.
   modules and commands measured. Module measurements overlap when multiple workers run.
   Elapsed time depends on runner load and does not decide the comparison.
 
+## Stepping budget
+
+Four walks of known length in the shared stepping tests run under a `maxHeartbeats` limit of
+their step count times a budget per step, so a slower step fails the build. The unit is that of
+`maxHeartbeats`, 1,000 of the heartbeats in a report.
+
+| Walk | Steps | Budget per step | Limit | Limit it needs |
+| --- | ---: | ---: | ---: | ---: |
+| `cil_checked_steps` over stores and loads through one reference, `Tests.StoreFacts.checked_walk_budget` | 51 | 110 | 5,610 | 4,900 to 5,000 |
+| `cil_contract_steps` over the same body, `Tests.StoreFacts.contract_walk_budget` | 51 | 110 | 5,610 | 4,800 to 4,900 |
+| `cil_contract_steps` through eight calls, `Tests.MethodContract.call_walk_budget` | 10 | 175 | 1,750 | 1,580 to 1,600 |
+| `cil_contract_steps (snapshots := ..)` with twelve stores to four locals, `Tests.LocalSnapshotSteps.snapshot_walk_budget` | 42 | 270 | 11,340 | 10,200 to 10,300 |
+
+Each walk fails at the lower number of the last column and passes at the higher, so its limit
+leaves at least 9% above its need. The limit also covers the preparation of the walk's facts, which
+happens once at entry and, in the snapshot walk, once after each store. Preparation uses 2.4% of
+the heartbeats of the checked and contract walks, 2.2% of those of the call walk and 0.7% of those
+of the snapshot walk.
+
+Build the walks, which fails if one exceeds its limit:
+
+```sh
+lake build Tests.StoreFacts Tests.MethodContract Tests.LocalSnapshotSteps
+```
+
+To find the need again, lower the `maxHeartbeats` line above the walk until its module fails to
+build. Make a walk cheaper, or show what the extra work checks, before raising a budget. The
+[stepping suite](../VALIDATION.md#stepping-scaling) checks separately that the cost per step does
+not grow with the length of a walk.
+
 ## Measuring one module of another package
 
 The frontend runs without the C# driver, from any Lake package that depends on LeanCIL. From the

@@ -253,4 +253,42 @@ theorem contract_literal_stack (memory : Memory) (value : CIL.W64) :
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
 
+/-- Store `word` through `target` and load it back eight times, then return it. -/
+@[cil_code] def rereadWord : CIL.Method := {
+  locals := [], returnsValue := true,
+  code := [.ldarg 0, .ldarg 1, .stind .i8, .ldarg 0, .ldind .i8, .pop, .ldarg 0, .ldarg 1,
+    .stind .i8, .ldarg 0, .ldind .i8, .pop, .ldarg 0, .ldarg 1, .stind .i8, .ldarg 0,
+    .ldind .i8, .pop, .ldarg 0, .ldarg 1, .stind .i8, .ldarg 0, .ldind .i8, .pop, .ldarg 0,
+    .ldarg 1, .stind .i8, .ldarg 0, .ldind .i8, .pop, .ldarg 0, .ldarg 1, .stind .i8,
+    .ldarg 0, .ldind .i8, .pop, .ldarg 0, .ldarg 1, .stind .i8, .ldarg 0, .ldind .i8, .pop,
+    .ldarg 0, .ldarg 1, .stind .i8, .ldarg 0, .ldind .i8, .pop, .ldarg 0, .ldind .i8, .ret] }
+
+-- 51 steps at a budget of 110 each, which the performance documentation states.
+set_option maxHeartbeats 5610 in
+/-- A checked walk over stores and loads keeps within its budget per step. -/
+theorem checked_walk_budget (memory : Memory) (target : Reference) (word : CIL.W64)
+    (loaded : read memory target 8 1 = .ok (numberBytes word.toNat 8))
+    (written : write memory target (numberBytes word.toNat 8) 1 = .ok memory) (frame : Frame) :
+    run [rereadWord] 52 0 0 [.reference (.address target), .scalar (.i64 word)] frame [] memory =
+      .ok (leaveFrame frame memory, [.scalar (.i64 word)]) := by
+  have formed := access_reference_valid _ _ _ _ _ (read_access loaded)
+  cil_checked_steps [formed, loaded, written]
+
+#print axioms checked_walk_budget
+
+-- The same 51 steps and the same budget of 110 each.
+set_option maxHeartbeats 5610 in
+/-- A contract walk over the same body keeps within the budget of a checked walk. -/
+theorem contract_walk_budget (memory : Memory) (target : Reference) (word : CIL.W64)
+    (loaded : read memory target 8 1 = .ok (numberBytes word.toNat 8))
+    (written : write memory target (numberBytes word.toNat 8) 1 = .ok memory) (frame : Frame) :
+    WP (Execution (fun fuel => run [rereadWord] fuel 0 0
+      [.reference (.address target), .scalar (.i64 word)] frame [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := access_reference_valid _ _ _ _ _ (read_access loaded)
+  cil_contract_steps [formed, loaded, written]
+  exact rfl
+
+#print axioms contract_walk_budget
+
 end Tests.StoreFacts
