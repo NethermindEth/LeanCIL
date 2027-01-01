@@ -10,8 +10,8 @@ to run each focused fixture. Read it to find the fixture that covers a behavior 
 
 ### Prepared fixtures
 
-The workflow builds `scripts/Test.cs`, `Tests/ContractExport.cs` and
-`Tests/FullImportVerification.cs` once with Release analyzer checks.
+The workflow builds the programs listed in `scripts/PrepareFixtures.cs` once with Release analyzer
+checks, including the suite runner and the partitioned contract export checks.
 
 - Their shared artifact is bound to a separately supplied manifest digest, the SDK/runtime,
   included sources, repository build configuration and the complete output file set.
