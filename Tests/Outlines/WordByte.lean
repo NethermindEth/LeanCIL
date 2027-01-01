@@ -29,7 +29,8 @@ theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
   rintro word initial permitted
   dsimp only [get_BitsContract] at *
   obtain ⟨wordLive, wordBits⟩ := permitted
-  cil_contract_steps [leaveFrame]
+  have wordLiveCaller := wordLive.formed
+  cil_contract_steps [wordLiveCaller, leaveFrame]
   exact MethodContract.Holds.returns ((Confined.enterActivation _ initial)) ⟨rfl, rfl⟩
 
 #print axioms get_Bits_holds
@@ -61,6 +62,7 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
       Postcondition receiver index initial final result) := by
   rintro args initial ⟨rfl, wellFormed, receiverLive, receiverWord, receiverWordHeld,
       receiverWordTargetLive, receiverWordTargetBits, assumed⟩
+  have receiverLiveCaller := receiverLive.formed
   have receiverLive := receiverLive.after_confined (Confined.enterActivation [] initial)
   have receiverWordEntered := receiverWord.frame (Confined.enterActivation [] initial) (by simp)
   have receiverWord := receiverWordEntered.1
@@ -70,7 +72,7 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
   have receiverWordTargetBitsEntered := receiverWordTargetBits.frame
       (Confined.enterActivation [] initial) (by simp)
   have receiverWordTargetBits := receiverWordTargetBitsEntered.1
-  cil_contract_steps [receiverWordEntered.2, receiverWordTargetBitsEntered.2,
+  cil_contract_steps [receiverLiveCaller, receiverWordEntered.2, receiverWordTargetBitsEntered.2,
       receiverWord.facts receiverWordHeldEntered receiverWordTargetLive, receiverWordTargetLive,
       receiverWordTargetBits, get_Bits_holds, get_BitsContract, leaveFrame]
     with stored1 output1 call1

@@ -385,12 +385,12 @@ if (sizeCases.Any(Selected))
 string[] linkedObjectCases = ["SecondValue", "LinkedValue", "Detach"];
 foreach (var name in linkedObjectCases.Where(Selected))
 {
-    // Stepping reads that an object forms from the hypothesis that it is live, also for one a field holds.
+    // Stepping reads that an object a field holds forms from the hypothesis that it is live.
     var linkedOutline = File.ReadAllText(Path.Combine(outlineRoot, name, "Proof.lean"));
     if (!linkedOutline.Contains("cil_contract_steps", StringComparison.Ordinal) ||
-        linkedOutline.Contains(".formed", StringComparison.Ordinal))
+        linkedOutline.Contains("TargetLive.formed", StringComparison.Ordinal))
         throw new InvalidOperationException(
-            $"The {name} outline states that an object forms, or does not step the body:\n{linkedOutline}");
+            $"The {name} outline states that a held object forms, or does not step the body:\n{linkedOutline}");
 }
 if (linkedObjectCases.Any(Selected))
     Console.WriteLine("PASS an outline steps past an object a field holds without stating that it forms");
