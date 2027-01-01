@@ -154,6 +154,14 @@ failure and what each one establishes.
   A null pool throws `NullReferenceException`. Its object
   sites agree with the catalog, so the premise stated at entry holds after any invocation of the
   program.
+- `ItemPool.Return` takes back an item that its pool rented out. `PoolReturn.lean` proves that it
+  clears the rented flag and the payload, links the item to the old head of the free list, makes it
+  the new head and adds one to the idle count, writing no other field. The theorem assumes that the
+  pool and the item are different objects. A null item throws `ArgumentNullException` from
+  `ThrowIfNull`. An item of another pool runs the CoreLib `ArgumentException(string, string)`
+  constructor, and an idle item runs `InvalidOperationException(string)`. Each `throw` raises the
+  object that its constructor built. A bounded heap needs 120 bytes left for the first exception and
+  112 for the second. Startup loads the three literals, and a successful setup call preserves them.
 - `ItemPool.IsIdle` walks the free list through an object local. `PoolIdle.lean` takes the list
   as a `Segment` to null visiting `nodes`, whose length is the loop's measure, and proves that
   the method answers whether the item is one of `nodes`, for a null or any live item, and writes
