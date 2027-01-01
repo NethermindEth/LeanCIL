@@ -807,12 +807,14 @@ import CIL.Safety.Obligations
 open CIL.Safety
 
 example : obligationTags =
-    [`invariant, `measure, `precondition, `wellFormed, `staticWorld, `raises, `postcondition] :=
+    [`invariant, `measure, `precondition, `wellFormed, `issued, `staticWorld, `raises,
+      `postcondition] :=
   rfl
 #guard obligationOf? `postcondition.part2 == some `postcondition
 #guard numberedTags `postcondition 2 == #[`postcondition.part1, `postcondition.part2]
 #guard recurseConditionTags 3 == #[`invariant.part1, `invariant.part2, `measure]
 #guard obligationOf? `precondition.stamp == some `precondition
+#guard obligationOf? `issued == some `issued
 #guard obligationOf? `refine_2 == none
 ```
 

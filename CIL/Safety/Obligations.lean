@@ -17,10 +17,11 @@ open Lean Elab Tactic Meta
 /-- The tags of the obligations LeanCIL tactics leave, the first component of every such tag:
     the loop head's `invariant` and the `measure`'s decrease at a back edge, a callee's
     `precondition` (refined by the callee, as `precondition.stamp`), the caller memory's
-    `wellFormed` and `staticWorld` a call or construction needs, the callee's `raises` equation,
-    and the `postcondition` at a return (`postcondition.part2` for its second conjunct). -/
+    `wellFormed` and `staticWorld` a call or construction needs, the `issued` bound of a
+    construction on the frame's activation, the callee's `raises` equation, and the
+    `postcondition` at a return (`postcondition.part2` for its second conjunct). -/
 def obligationTags : List Name :=
-  [`invariant, `measure, `precondition, `wellFormed, `staticWorld, `raises, `postcondition]
+  [`invariant, `measure, `precondition, `wellFormed, `issued, `staticWorld, `raises, `postcondition]
 
 /-- The obligation `tag` names, as its first component, when it is one of `obligationTags`;
     a numbered part such as `postcondition.part2` is the `postcondition`. -/
