@@ -1,5 +1,13 @@
 [
   {
+    "group": "Tests.PublicProofSurface",
+    "name": "Tests.PublicProofSurface.aligned_zero_rewrite",
+    "measure": "heartbeats",
+    "from": 5441916,
+    "to": 5753201,
+    "reason": "The theorem before it no longer does setup that this proof reused; measured alone, the proof costs the same as before."
+  },
+  {
     "group": "Tests.OpaqueClassFields",
     "name": "Tests.OpaqueClassFields.opaque_fields_copied",
     "measure": "heartbeats",

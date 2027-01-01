@@ -297,10 +297,22 @@ that owns no allocation.
 Intrinsic steps expose `checkedIntrinsic` and apply proved `@[cil_eval]` lemmas before unfolding
 the intrinsic evaluator. Register consumer lemmas in the form
 `CIL.evalIntrinsic operation operands = some result` with `BitVec.ofNat` operands, because
-nonnegative `BitVec.ofInt` literals become `BitVec.ofNat` literals before matching. A supplied
-evaluation fact may instead use a numeral operand, such as `.i32 27`: a second pass then respells
-literal `BitVec.ofNat n k` operands as numerals and leaves symbolic `BitVec.ofNat n x` values
-unchanged. The tactic keeps the lemma's result form, then removes literal stack `take`, `drop`,
+nonnegative `BitVec.ofInt` literals become `BitVec.ofNat` literals before matching.
+
+An evaluation fact supplied to the tactic applies before every `@[cil_eval]` lemma, including the
+library's own, which `import CIL` loads. The step pushes the value the fact states. The fact states
+`CIL.evalIntrinsic operation operands = some result` or
+`CIL.Safety.checkedIntrinsic operation operands = .ok result`. It may be quantified over variables
+that the operands determine, and the other supplied facts must discharge its premises. It may spell
+a literal operand as a numeral, such as `.i32 27`, or as `BitVec.ofNat 32 27`, whichever of the two
+the operand on the stack has. Using the fact does not respell the other values in the state. A fact
+about `evalIntrinsic` does not apply to an operand with unspecified bits.
+
+When several supplied facts apply, the step uses the first in the list. When none applies, because
+no fact matches the operation and its operands or a premise stays open, the `@[cil_eval]` lemmas
+apply.
+
+The tactic keeps the fact's or lemma's result form, then removes literal stack `take`, `drop`,
 `reverse` and append expressions before the next step. These rewrites do not simplify consumer
 arithmetic or unfold consumer value definitions.
 
@@ -799,12 +811,14 @@ import CIL.Safety.Obligations
 open CIL.Safety
 
 example : obligationTags =
-    [`invariant, `measure, `precondition, `wellFormed, `staticWorld, `raises, `postcondition] :=
+    [`invariant, `measure, `precondition, `wellFormed, `issued, `staticWorld, `raises,
+      `postcondition] :=
   rfl
 #guard obligationOf? `postcondition.part2 == some `postcondition
 #guard numberedTags `postcondition 2 == #[`postcondition.part1, `postcondition.part2]
 #guard recurseConditionTags 3 == #[`invariant.part1, `invariant.part2, `measure]
 #guard obligationOf? `precondition.stamp == some `precondition
+#guard obligationOf? `issued == some `issued
 #guard obligationOf? `refine_2 == none
 ```
 

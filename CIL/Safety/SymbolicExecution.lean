@@ -1,5 +1,6 @@
 import Lean.Elab.Tactic.Conv.Basic
 import Lean.Elab.Tactic.RCases
+import Lean.Meta.Tactic.Rewrite
 import CIL.SymbolicExecution
 import CIL.StepEquations
 import CIL.Safety.Equations
@@ -1197,22 +1198,6 @@ macro "cil_checked_side " "[" facts:term,* "]" : tactic =>
        all_goals cil_checked_normalize [$[$facts:term],*]
        all_goals ((repeat constructor) <;> rfl)))
 
-open Lean Meta in
-/-- Spell a literal `BitVec.ofNat n k` as the numeral `k`, as an evaluation fact with a literal
-    operand states it; a symbolic `BitVec.ofNat n x` keeps its spelling so later facts on it
-    still match. -/
-dsimproc_decl bitVecOfNatLiteral (BitVec.ofNat _ _) := fun e => do
-  let_expr BitVec.ofNat width operand ← e | return .continue
-  let some value ← getNatValue? operand | return .continue
-  return .done (← mkNumeral (mkApp (mkConst ``BitVec) width) value)
-
-/-- Succeed only when the goal still mentions intrinsic evaluation. -/
-elab "cil_intrinsic_pending" : tactic => Lean.Elab.Tactic.withMainContext do
-  let target ← Lean.instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
-  unless (target.find? fun e =>
-      e.isConstOf ``CIL.evalIntrinsic || e.isConstOf ``CIL.Safety.checkedIntrinsic).isSome do
-    Lean.throwError "No pending intrinsic evaluation"
-
 /-- Closes a checked step through the opcode equations without recovering failed subproofs. -/
 macro "cil_checked_step_equations " "[" facts:term,* "]" : tactic =>
   `(tactic| cil_strict (cil_checked_step_by_equations [$[$facts:term],*]))
@@ -1245,34 +1230,87 @@ def suppliedFactSatisfies (fact : Term) (test : Expr → MetaM Bool) : TacticM B
     catch _ => return false
     finally saved.restore
 
-open Lean Meta in
-/-- Whether `e` contains a numeral whose type reduces to `BitVec n`, such as `(27 : W32)`. -/
-partial def hasBitVecNumeral (e : Expr) : MetaM Bool := do
-  if let some #[type, _, _] := argumentsOf? e ``OfNat.ofNat 3 then
-    if !type.hasLooseBVars then
-      if (← whnfR type).isAppOf ``BitVec then return true
-  e.foldlM (fun found child => if found then pure true else hasBitVecNumeral child) false
+open Lean Elab Tactic Meta in
+/-- Equations selected inside quantified conjunctions retain their original binders. -/
+private partial def equationConjuncts (select : Expr → Bool) (proof : Expr) :
+    MetaM (Array Expr) := do
+  -- A hypothesis from `have name := term` states its type through an assigned metavariable.
+  forallTelescope (← instantiateMVars (← inferType proof)) fun variables conclusion => do
+    if conclusion.isAppOfArity ``And 2 then
+      let applied := mkAppN proof variables
+      let left ← equationConjuncts select (← mkAppM ``And.left #[applied])
+      let right ← equationConjuncts select (← mkAppM ``And.right #[applied])
+      (left ++ right).mapM (mkLambdaFVars variables)
+    else
+      let some (_, lhs, _) := conclusion.consumeMData.eq? | return #[]
+      return if select lhs then #[proof] else #[]
 
-/-- Succeed only when a supplied fact concludes `evalIntrinsic ... = _` with a numeral `BitVec`
-    operand. -/
-syntax "cil_numeral_eval_fact" "[" term,* "]" : tactic
+/-- The value an evaluation gives is the checked result when every operand bit is specified. -/
+theorem checkedIntrinsic_of_eval {operation : CIL.Intrinsic} {operands : List CIL.Value}
+    {value : CIL.Value} (evaluated : CIL.evalIntrinsic operation operands = some value)
+    (specified : operands.any CIL.Value.hasUnspecified = false) :
+    checkedIntrinsic operation operands = .ok value := by
+  have converts {α ε φ : Type} {result : Except ε α} {value : α} (convert : ε → φ)
+      (found : result.toOption = some value) : result.mapError convert = .ok value := by
+    cases result with
+    | error => cases found
+    | ok => cases found; rfl
+  unfold checkedIntrinsic
+  rw [specified, ite_eq_right Bool.false_ne_true]
+  split
+  · exact converts _ evaluated
+  · exact converts _ evaluated
+  · exact converts _ evaluated
+  · rw [evaluated]
+
+#print axioms checkedIntrinsic_of_eval
+
+/-- Whether `term` evaluates an intrinsic, with or without the check of its operands. -/
+private def evaluatesIntrinsic (term : Lean.Expr) : Bool :=
+  term.isAppOfArity ``CIL.evalIntrinsic 2 || term.isAppOfArity ``CIL.Safety.checkedIntrinsic 2
 
 open Lean Elab Tactic Meta in
-elab_rules : tactic
-  | `(tactic| cil_numeral_eval_fact [$facts:term,*]) => withMainContext do
-    for fact in facts.getElems do
-      let found ← suppliedFactSatisfies fact fun type => forallTelescope type fun _ conclusion => do
-        let some (_, lhs, _) := conclusion.eq? | return false
-        unless lhs.isAppOf ``CIL.evalIntrinsic || lhs.isAppOf ``CIL.Safety.checkedIntrinsic do
-          return false
-        hasBitVecNumeral lhs
-      if found then return
-    throwError "No supplied evaluation fact with a numeral operand"
+/-- The equations `fact` states about an intrinsic's evaluation, each about the checked result. -/
+private def evaluationEquations (fact : Term) : TacticM (Array Expr) := do
+  let states (type : Expr) : MetaM Bool := return (type.find? evaluatesIntrinsic).isSome
+  unless ← suppliedFactSatisfies fact states do return #[]
+  let proof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm fact none
+  (← equationConjuncts evaluatesIntrinsic proof).filterMapM fun equation => do
+    forallTelescope (← inferType equation) fun variables conclusion => do
+      let some (_, evaluation, _) := conclusion.consumeMData.eq? | return none
+      if evaluation.isAppOf ``CIL.Safety.checkedIntrinsic then return equation
+      -- A conjunct that states a fault has no value, and must not discard the others.
+      observing? do
+        mkLambdaFVars variables (← mkAppM ``checkedIntrinsic_of_eval #[mkAppN equation variables])
 
-/-- Closes a checked intrinsic step: decides availability and the operand count, evaluates
-    with the `@[cil_eval]` lemmas and `facts`, then closes the residue by `rfl` or the step
-    equations. When a supplied evaluation fact has a numeral operand, the goal's literal
-    operands are respelled as numerals to match it. -/
+open Lean Elab Tactic Meta in
+/-- Rewrite the intrinsic evaluation the goal waits for with a supplied fact that states it, so
+    that no `cil_eval` rule evaluates it first. The fact and the goal may spell a literal operand
+    in different ways. A fact with an open premise does not apply. A goal that no fact rewrites is
+    left untouched. -/
+elab "cil_supplied_evaluation " "[" facts:term,* "]" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  for fact in facts.getElems do
+    for equation in ← (try evaluationEquations fact catch _ => pure #[]) do
+      let saved ← saveState
+      try
+        let goal ← getMainGoal
+        let rewritten ← goal.rewrite target equation (config := { transparency := .instances })
+        for premise in rewritten.mvarIds do
+          unless ← isProp (← premise.getType) do
+            throwError "The operands do not determine a variable of the evaluation fact"
+          let side ← `(tactic| cil_checked_side [$facts,*])
+          -- Error recovery would admit an open premise, and the fact would apply without it.
+          unless (← Tactic.run premise <| Term.withoutErrToSorry <| withoutRecover <|
+              evalTactic side).isEmpty do
+            throwError "A premise of the evaluation fact is open"
+        replaceMainGoal [← goal.replaceTargetEq rewritten.eNew rewritten.eqProof]
+        return
+      catch _ => saved.restore
+
+/-- Closes a checked intrinsic step: decides availability and the operand count, evaluates with
+    the supplied evaluation fact or else the `@[cil_eval]` lemmas and `facts`, then closes the
+    residue by `rfl` or the step equations. -/
 macro "cil_checked_intrinsic " "[" facts:term,* "]" : tactic =>
   `(tactic| (
     cil_simp_only [CIL.Safety.intrinsicCall, cil_step, cil_guard, CIL.Intrinsic.available, List.length_cons, List.length_nil,
@@ -1282,22 +1320,13 @@ macro "cil_checked_intrinsic " "[" facts:term,* "]" : tactic =>
       List.drop_succ_cons, List.drop_zero, List.drop_nil, CIL.Safety.scalars,
       CIL.Safety.numericValue, Bind.bind, Except.bind, Pure.pure, Except.pure,
       BitVec.ofInt_ofNat, cil_eval, $[$facts:term],*]
+    all_goals cil_supplied_evaluation [$[$facts:term],*]
     -- A fact that makes the intrinsic fault leaves no result for this pass to check.
     all_goals cil_try_simp_only [CIL.Safety.checkedIntrinsic, cil_guard, cil_eval,
       List.any_cons, List.any_nil, Bool.false_or, Bool.true_or, Bool.or_false,
       Bool.false_eq_true, ite_false, CIL.Safety.checkedValue, CIL.Safety.numericValue, ite_true,
       Bind.bind, Except.bind, Pure.pure, Except.pure, $[$facts:term],*]
     -- `rfl` would evaluate a residue definitionally and push a value no later fact matches.
-    -- Operands arrive as `BitVec.ofNat n k`, which only a supplied fact stated with a numeral
-    -- `k` needs respelled; facts are splice-last.
-    all_goals try (
-         cil_numeral_eval_fact [$[$facts:term],*]
-         cil_intrinsic_pending
-         cil_simp_only [bitVecOfNatLiteral, CIL.Safety.checkedIntrinsic, cil_guard, cil_eval,
-           List.any_cons, List.any_nil, Bool.false_or, Bool.true_or, Bool.or_false,
-           Bool.false_eq_true, ite_false, CIL.Safety.checkedValue, CIL.Safety.numericValue,
-           ite_true, Bind.bind, Except.bind, Pure.pure, Except.pure, $[$facts:term],*]
-         fail_if_success cil_intrinsic_pending)
     all_goals cil_checked_side [$[$facts:term],*]))
 
 open Lean Meta in
@@ -1314,21 +1343,6 @@ def cilReducedOp? (op : Expr) : MetaM (Option Expr) := do
     fetched op, as given or with its `@[cil_code]` bodies unfolded, or else a strategy chosen
     by opcode and the kind of its supplied operation facts. -/
 syntax "cil_checked_step_normalized" "[" term,* "]" : tactic
-
-open Lean Elab Tactic Meta in
-/-- Equations selected inside quantified conjunctions retain their original binders. -/
-private partial def equationConjuncts (select : Expr → Bool) (proof : Expr) :
-    MetaM (Array Expr) := do
-  -- A hypothesis from `have name := term` states its type through an assigned metavariable.
-  forallTelescope (← instantiateMVars (← inferType proof)) fun variables conclusion => do
-    if conclusion.isAppOfArity ``And 2 then
-      let applied := mkAppN proof variables
-      let left ← equationConjuncts select (← mkAppM ``And.left #[applied])
-      let right ← equationConjuncts select (← mkAppM ``And.right #[applied])
-      (left ++ right).mapM (mkLambdaFVars variables)
-    else
-      let some (_, lhs, _) := conclusion.consumeMData.eq? | return #[]
-      return if select lhs then #[proof] else #[]
 
 open Lean Elab Tactic Meta in
 /-- The supplied facts that state a `step` result for the goal's op, or for any op. -/

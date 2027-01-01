@@ -2669,6 +2669,32 @@ theorem snapshot_construct_after_hand_enter_carries_loopFrame_homes
 
 #print axioms snapshot_construct_after_hand_enter_carries_loopFrame_homes
 
+/-- Constructs a pair from its argument and returns the low word. -/
+@[cil_code] private def constructThenLoadMethod : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .newobj (.arity 1), .ldfld Tests.WordFields.low, .ret]
+  locals := [], returnsValue := true
+  links := [(1, .aggregate 1 16)] }
+
+/-- When the context does not bound the frame's activation, the snapshot form leaves the bound as
+    the `issued` goal beside the continuation. -/
+theorem snapshot_construct_leaves_issued (memory : Memory) (w : CIL.W64) (activation : Nat)
+    (formed : memory.WellFormed) (late : True → activation ≤ memory.nextIdentity)
+    (hCtor : ctorPairContract.Holds [constructThenLoadMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => run [constructThenLoadMethod, stubCallee] fuel 0 1
+      [.scalar (.i64 w)] ⟨activation, [], [], 0, []⟩ [.scalar (.i64 w)] memory))
+      (fun result => result.2 = [.scalar (.i64 w)]) := by
+  have hLen : (ctorPairBytes w).length = 16 := by simp [ctorPairBytes, numberBytes_length]
+  have hLow : (ctorPairBytes w).take 8 = numberBytes w.toNat 8 := by
+    simp [ctorPairBytes, numberBytes_length]
+  cil_contract_construct (snapshots := LocalSnapshots.empty _ _)
+    hCtor ctorPair_constructs (fun this => (this, w)) []
+  case issued => exact late trivial
+  cil_contract_steps (snapshots := localSnapshots) [hLen, hLow, decode_word64]
+  rfl
+
+#print axioms snapshot_construct_leaves_issued
+
 private def memoryMarshalReadUInt64Ref : CIL.Extraction.MethodRef := {
   owner := .atom CIL.Extraction.runtimeScope
     "System.Runtime.InteropServices.MemoryMarshal" .classType

@@ -1289,7 +1289,7 @@ theorem evaluated_then_stored (v : CIL.Vector.V256) (destination : Reference) (m
 
 #print axioms evaluated_then_stored
 
--- Literal operands are respelled for the evaluation fact; a symbolic slot below them keeps its form.
+-- The fact's numeral meets the operand's `BitVec.ofNat`; a symbolic slot below keeps its form.
 open CIL.Safety in
 theorem evaluated_keeps_symbolic_slot (v : CIL.Vector.V256) (destination : Reference) (memory : Memory) (x : Nat)
     (k : Except LocatedFault (Memory × List Value))
@@ -1304,7 +1304,7 @@ theorem evaluated_keeps_symbolic_slot (v : CIL.Vector.V256) (destination : Refer
 
 #print axioms evaluated_keeps_symbolic_slot
 
--- An applied hypothesis with a numeral operand also enables the respelling pass.
+-- An applied hypothesis with a numeral operand is matched in the same way.
 open CIL.Safety in
 theorem evaluated_by_applied_hypothesis (v : CIL.Vector.V256) (destination : Reference) (memory : Memory)
     (k : Except LocatedFault (Memory × List Value))
