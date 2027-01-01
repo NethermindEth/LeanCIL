@@ -978,9 +978,10 @@ first:
   ([`OperExceptions`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/gentree.cpp#L8828-L8860)).
   It can also move the division out of a protected range. The divide error is therefore an
   `unsupported` fault, `hardwareDivideError`, which no catch takes and no proof can name.
-- It can lose the null test of a read that is subtracted from a constant such as minus one or the
-  largest value of the type, as in `-1 - value` for a `ref long value`. The JIT turns the
-  subtraction into an exclusive or and processes the operand twice
+- It can lose the null test of a read when the value read, or an expression that contains the read,
+  is subtracted from a constant such as minus one or the largest value of the type, as in
+  `-1 - value` for a `ref long value`. The JIT turns the subtraction into an exclusive or and
+  processes the operand twice
   ([`fgOptimizeAddition`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L10640-L10668)),
   and the second time it takes the address as tested
   ([`optNonNullAssertionProp_Ind`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/assertionprop.cpp#L5352-L5372)).
