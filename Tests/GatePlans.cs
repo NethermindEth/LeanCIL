@@ -348,7 +348,9 @@ void CheckReport(string? problem = null, string[]? omitted = null, string status
         JsonNode.DeepEquals(merged["revision"], saved["revision"]) &&
         rows.Select(row => row!["id"]!.GetValue<string>()).SequenceEqual(all.Except(omitted ?? [])) &&
         rows.All(row => !row!.AsObject().ContainsKey("importAssurance")) &&
-        rows.All(row => row!["status"]!.GetValue<string>() == status), "Unexpected merged results: " + run.Output);
+        rows.All(row => row!["status"]!.GetValue<string>() == status &&
+            row["outcome"]!.GetValue<string>() == (status == "failed" ? "error" : status)),
+        "Unexpected merged results: " + run.Output);
 }
 var failing = Require();
 Expect(failing.Code == 1 && all.All(id => failing.Output.Contains($"FAILED {id} (status: failed, stage: extraction)")),
@@ -361,6 +363,8 @@ foreach (var file in Directory.GetFiles(results, "*.json", SearchOption.AllDirec
     foreach (var row in document["rows"]!.AsArray())
     {
         row!["status"] = "verified";
+        // The merged outcome is computed from the current verdict even if a shard supplied a stale field.
+        row["outcome"] = "unproved";
         if (row["id"]!.GetValue<string>() == all[0])
             row["importAssurance"] = new JsonObject { ["published"] = new JsonArray() };
         if (row["gate"]!.GetValue<string>() == "second") secondResult = file;

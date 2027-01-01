@@ -382,6 +382,19 @@ names the contract it proves of its entry. Both include the audited `closureDige
 The JSON document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
 and `requests` as `verify-batch --format json` prints them. The exit code is `0` only when every variant passed.
 
+Read `outcome` on each row in `variants`, `--results` or the merged `--require-results` report
+to find what the run established. Use `status` to decide whether the row met its expectation.
+For example, a mutation with a checked counterexample has `status` `rejected` and `outcome` `refuted`.
+
+| Outcome | Meaning |
+| --- | --- |
+| `verified`, `verified-assuming`, `verified-composed` | The proof passed with the contract dependencies described above. Merging groups recomputes local composition. |
+| `refuted` | A checked counterexample refutes the production contract for this variant. |
+| `unproved` | Proof checking left open goals or an elaboration error. This gives no counterexample. |
+| `unsupported` | Metadata or CIL validation refused the extraction, or Lean rejected its extraction certificate. Inspect `failure` for the diagnostic and rerun command. |
+| `checked`, `unchanged` | Only compilation or program comparison was required. Neither establishes a proof. |
+| `error` | The request, build, environment, audit or comparison failed, or a rejection expectation was not met. Inspect `stage`, `error`, `failure` and any `refutation`. |
+
 Each successful proof row in `variants` and `--results` records `importAssurance` from the
 caller's checked report. A `verified` caller can still depend on a published contract.
 

@@ -75,7 +75,22 @@ partial class Program
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        GateImportAssurance? importAssurance = null);
+        GateImportAssurance? importAssurance = null)
+    {
+        /// <summary>
+        /// What the run established about the method. A checked counterexample passes a rejection expectation,
+        /// while a failed proof alone establishes no counterexample. Recompute after composing plan groups.
+        /// </summary>
+        public string outcome => status switch
+        {
+            "verified" or VerifiedAssuming or VerifiedComposed or "checked" or "unchanged" => status,
+            "rejected" when refutation?.status == "verified" && statement?.status == "same" => "refuted",
+            "failed" when failure?.kind == FailureReports.UnsupportedExtraction => "unsupported",
+            "failed" when expect == "verified" && stage is "proof checking" or "open goals" &&
+                failure?.kind is FailureReports.UnsolvedGoal or FailureReports.ElaborationError => "unproved",
+            _ => "error"
+        };
+    }
 
     [JsonConverter(typeof(JsonStringEnumConverter<ContractKind>))]
     enum ContractKind
@@ -151,6 +166,7 @@ partial class Program
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
         internal string? BuildStatus, ExtractionStatus, ProgramStatus, Stage, Error;
+        internal string[]? UnsupportedRequest;
         internal bool Failed => Error is not null;
         internal string Name => $"{Gate}/{Profile}/{Variant}";
 
@@ -1549,7 +1565,7 @@ partial class Program
         static void Extract(GateRow[] batch)
         {
             if (batch.Length == 0) return;
-            string?[] errors;
+            ExtractionRejection?[] errors;
             try { errors = ExtractEach([.. batch.Select(row => row.Extraction!)]); }
             catch (InvalidOperationException error)
                 when (batch.Length > 1 && !ProcessInitFailures.IsFailureMessage(error.Message))
@@ -1559,12 +1575,14 @@ partial class Program
             }
             catch (InvalidOperationException error)
             {
-                errors = [.. Enumerable.Repeat(error.Message, batch.Length)];
+                errors = [.. Enumerable.Repeat(new ExtractionRejection(error.Message, null), batch.Length)];
             }
             foreach (var (row, error) in batch.Zip(errors))
             {
                 row.ExtractionStatus = error is null ? "extracted" : "failed";
-                if (error is not null) row.Fail("extraction", error);
+                if (error is null) continue;
+                row.UnsupportedRequest = error.unsupportedRequest;
+                row.Fail("extraction", error.message);
             }
         }
     }
@@ -1682,6 +1700,10 @@ partial class Program
             var failure = row.Failed && row.Error is not null && FailureReports.IsProcessInitFailure(row.Error)
                 ? FailureReports.Classify(row.Stage!, row.Error, null, row.Theorem, row.Proof, row.Output, proofRoot)
                 : null;
+            // A failed extraction may have left an earlier identity.json. Never attribute it to this request.
+            if (failure is null && row.UnsupportedRequest is { } rerun)
+                failure = new(1, FailureReports.UnsupportedExtraction, null, "extraction", row.Theorem, null,
+                    row.Proof, row.Output, null, null, null, null, [], row.Error!, rerun);
             return new(row.Name, row.Output, row.Proof, row.Theorem, checkOnly && !unchanged ? "checked" : row.Expect,
                 unchanged ? "unchanged" : "failed", unchanged ? "program comparison" : row.Stage!, row.Error, null,
                 null, failure, 0, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
