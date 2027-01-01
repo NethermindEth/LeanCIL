@@ -14,6 +14,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -22,6 +23,14 @@ using CompilerOptions = Mono.Cecil.MethodImplAttributes;
 // .NET decides which handler takes an overflow, a zero divisor or a null access, and the model must return the same
 // number or leave the method with the fault of the same instruction. Unoptimized and optimized code must agree.
 const string ExampleName = "Examples.FaultHandlers";
+const string InstructionSuffix = "Instructions";
+// An aligned block or pointer access needs the alignment .NET gives a 64-bit word, which Tests.caller does not state.
+const string AlignedCaller = """
+    /-- `Tests.caller` with its word at 8-byte alignment. -/
+    private def caller : CIL.Safety.Memory :=
+      { Tests.caller with allocations := fun id =>
+          if id = 0 then some ⟨.callerStack, ⟨8, 8, []⟩, true, [8]⟩ else none }
+    """;
 using var compiled = new CompiledMethods();
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
@@ -30,9 +39,11 @@ Directory.CreateDirectory(root);
 var queue = new GeneratedQueue(verification, assembly);
 using var metadata = ModuleDefinition.ReadModule(assembly);
 var methods = metadata.GetType(ExampleName).Methods;
-var copyAssembly = CopyThroughNull();
+var instructionAssembly = WithInstructions();
 var comparisons = 0;
 var loaded = new Dictionary<string, Type>();
+var rewrittenMethods = new HashSet<string>();
+var word = Marshal.AllocHGlobal(sizeof(ulong));
 
 (int, int)[] pairs = [(6, 2), (5, 0), (int.MinValue, -1), (int.MaxValue, 1), (0, 0)];
 object[][] signedPairs = [.. pairs.Select(pair => new object[] { pair.Item1, pair.Item2 })];
@@ -50,17 +61,36 @@ Compare("ReadParameter", [[true], [false]]);
 Compare("StoreThenRead", [[0UL]]);
 Compare("FirstFault", [[5, 0, true], [5, 0, false], [6, 2, true], [6, 2, false]]);
 Compare("CountedSteps", [[4, 2], [2, 4]]);
-Compare("Clear", [[]], copyAssembly);
+object[][] addresses = [[0UL, true], [0UL, false]];
+object[][] blocks = [[0UL, true, 8u], [0UL, false, 8u], [0UL, false, 1u], [0UL, false, 0u]];
+object[][] spans = [[0UL, true, 8], [0UL, true, 3], [0UL, false, 8], [0UL, false, 3]];
+foreach (var name in new[] { "CopyFromNull", "CopyToNull", "FillNull", "CopyUnalignedBlock", "FillUnalignedBlock" })
+    Compare(name, blocks);
+foreach (var name in new[]
+    { "ReadUnaligned", "WriteUnaligned", "LoadVector", "StoreVector", "StoreLowProduct", "WriteValue", "CompareNull" })
+    Compare(name, addresses);
+foreach (var name in new[] { "ReadPointer", "WritePointer" }) Compare(name, [[word], [(nint)0]]);
+foreach (var name in new[] { "TryReadNumber", "TryReadValue", "TryWriteValue" }) Compare(name, spans);
+Compare("StoreRemainder", [[0UL, true, 5], [0UL, false, 5], [0UL, true, 0], [0UL, false, 0]]);
+foreach (var name in new[]
+    { "LoadWideVector", "StoreVectorAtOffset", "NullableState", "NullableValue", "NullableDefault" })
+    Compare(name, [[]]);
+Compare("NullableFallback", [[7UL]]);
+Compare("CopyUnrelated", [[0UL]]);
+Compare("Clear", [[]], instructionAssembly);
+foreach (var name in new[] { "CopyFromNull", "CopyToNull", "FillNull" }) Compare(name, blocks, instructionAssembly);
 CheckKnownDepartures();
 CheckCompilation();
 queue.Flush();
+Marshal.FreeHGlobal(word);
 Console.WriteLine($"PASS fault handlers: {comparisons} runtime comparisons of catches, finally handlers and uncaught " +
     "faults, each in unoptimized and in optimized code");
 
-void Compare(string name, object[][] inputs, string? copy = null)
+void Compare(string name, object[][] inputs, string? rewritten = null)
 {
-    var image = copy ?? assembly;
-    var suffix = copy is null ? "" : "Copy";
+    var image = rewritten ?? assembly;
+    var suffix = rewritten is null ? "" : InstructionSuffix;
+    if (rewritten is not null) rewrittenMethods.Add(name);
     var unoptimized = Compiled(image, "Unoptimized" + suffix, CompilerOptions.NoOptimization).GetMethod(name)!;
     var optimized = Compiled(image, "Optimized" + suffix, CompilerOptions.AggressiveOptimization).GetMethod(name)!;
     var claims = inputs.Select(input =>
@@ -71,13 +101,14 @@ void Compare(string name, object[][] inputs, string? copy = null)
             $"{name}({string.Join(", ", input)}): unoptimized code gave {slow} and optimized code {fast}");
     }).ToList();
     if (name == "Classify") claims.AddRange(FaultClasses());
-    var output = Path.Combine(root, copy is null ? name : "Copy");
+    var output = Path.Combine(root, name + suffix);
     Directory.CreateDirectory(output);
     var proof = Path.Combine(output, "BoundaryProof.lean");
     File.WriteAllText(proof, $"""
         import Extracted
         import Tests.Support
         namespace ExampleProof
+        {AlignedCaller}
         /-- Every outcome is the one .NET gave. -/
         theorem correctness :
           {string.Join(" \u2227\n  ", claims)} := by
@@ -95,6 +126,7 @@ void Compare(string name, object[][] inputs, string? copy = null)
 
 string Claim(string name, MethodInfo method, object[] input)
 {
+    Marshal.WriteInt64(word, 0);
     var arguments = string.Join(", ", method.GetParameters().Zip(input, (parameter, value) =>
         parameter.ParameterType.IsByRef ? "Tests.reference" : Scalar(value)));
     string outcome;
@@ -105,18 +137,22 @@ string Claim(string name, MethodInfo method, object[] input)
     catch (TargetInvocationException error)
     {
         // The first instruction that can raise the fault did so: a checked sum precedes each division it guards.
+        var body = methods.Single(candidate => candidate.Name == name).Body.Instructions;
+        // The model states a width for a load and none for a block, whose first access is not one of the whole block.
+        var copiesBlock = body.Any(instruction => instruction.Operand is MethodReference { Name: "CopyBlock" });
         var (fault, sites) = error.InnerException switch
         {
             OverflowException => (".arithmetic .overflow", new[] { Code.Add_Ovf, Code.Div }),
             DivideByZeroException => (".arithmetic .divideByZero", [Code.Div]),
+            NullReferenceException when copiesBlock => (".memory .nullDereference .null 0", []),
             NullReferenceException => (".memory .nullDereference .null 8", [Code.Ldind_I8]),
             _ => throw new InvalidOperationException($"Unexpected exception from {name}", error)
         };
-        var body = methods.Single(candidate => candidate.Name == name).Body.Instructions;
-        var site = body.IndexOf(body.First(instruction => sites.Contains(instruction.OpCode.Code)));
+        var site = body.IndexOf(body.First(instruction => sites.Contains(instruction.OpCode.Code) ||
+            sites.Length == 0 && instruction.Operand is MethodReference { Name: "CopyBlock" }));
         outcome = $".error \u27e80, {site}, {fault}\u27e9";
     }
-    return $"(CIL.Safety.invoke Extracted.program 64 0 [{arguments}] Tests.caller).map Prod.snd = {outcome}";
+    return $"(CIL.Safety.invoke Extracted.program 64 0 [{arguments}] caller).map Prod.snd = {outcome}";
 }
 
 static string Scalar(object value) => value switch
@@ -125,6 +161,7 @@ static string Scalar(object value) => value switch
     int number => $".scalar (.i32 {(uint)number})",
     uint number => $".scalar (.i32 {number})",
     ulong number => $".scalar (.i64 {number})",
+    nint address => address == 0 ? ".reference .null" : "Tests.reference",
     _ => throw new InvalidOperationException($"Unsupported value {value}")
 };
 
@@ -152,18 +189,27 @@ static IEnumerable<string> FaultClasses()
     }
 }
 
-// C# has no typed copy between two null references, so the clearing example becomes one.
-string CopyThroughNull()
+// C# has no typed copy between two null references and no block instruction, so the clearing example becomes a typed
+// copy and each call of an aligned block method becomes the instruction it stands for.
+string WithInstructions()
 {
-    var folder = Path.Combine(root, "Copy");
+    var folder = Path.Combine(root, InstructionSuffix);
     Directory.CreateDirectory(folder);
     var path = Path.Combine(folder, "Examples.dll");
     using var module = ModuleDefinition.ReadModule(assembly);
-    var body = module.GetType("Examples.FaultHandlers").Methods.Single(method => method.Name == "Clear").Body;
+    var type = module.GetType(ExampleName);
+    var body = type.Methods.Single(method => method.Name == "Clear").Body;
     var clear = body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Initobj);
     var nullReference = (MethodReference)clear.Previous.Operand;
     body.GetILProcessor().InsertBefore(clear, Instruction.Create(OpCodes.Call, nullReference));
     clear.OpCode = OpCodes.Cpobj;
+    foreach (var instruction in type.Methods.SelectMany(method => method.Body.Instructions))
+    {
+        if (instruction.Operand is not MethodReference { DeclaringType.Name: "Unsafe" } called) continue;
+        if (called.Name is not ("CopyBlock" or "InitBlock")) continue;
+        instruction.OpCode = called.Name == "CopyBlock" ? OpCodes.Cpblk : OpCodes.Initblk;
+        instruction.Operand = null;
+    }
     module.Write(path);
     return path;
 }
@@ -293,7 +339,7 @@ void CheckCompilation()
     {
         var level = pair.Key.StartsWith("Optimized", StringComparison.Ordinal) ? "Optimized" : "MinOptJitted";
         return pair.Value.GetMethods(BindingFlags.Static | BindingFlags.Public)
-            .Where(method => pair.Key is "Unoptimized" or "Optimized" || method.Name == "Clear")
+            .Where(method => pair.Key is "Unoptimized" or "Optimized" || rewrittenMethods.Contains(method.Name))
             .Where(method => method.Name != "DroppedDivision" || X86Base.X64.IsSupported)
             .Select(method => (Method: pair.Value.FullName + "." + method.Name, Level: level));
     }).ToArray();

@@ -6,7 +6,7 @@ namespace Examples;
 
 // Typed catch and finally handlers around instructions whose faults make the runtime throw. Each method returns a
 // number that says which handler ran.
-public static class FaultHandlers
+public static partial class FaultHandlers
 {
     const uint Overflow = 1001, ZeroDivisor = 1002, NullAccess = 1003;
 
