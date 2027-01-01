@@ -10,9 +10,9 @@ simp visited and left unchanged (the entries of its cache whose result is the ke
 steps of the same run, and `cil_simp_only` and `cil_try_simp_only` return such a term without
 visiting it again. It also keeps what simp made of each term it changed, with the proof, so a step
 that states a check at an earlier memory again takes its result. `foundBelow` records the terms
-below which the detector of a cleanup pass finds nothing, which depends on the term alone. The record also keeps a
-discrimination tree of the equation hypotheses by their left sides, which the lookups of every
-step read.
+below which the detector of a cleanup pass finds nothing, which depends on the term alone. The
+record also keeps a discrimination tree of the equation hypotheses by their left sides, which the
+lookups of every step read.
 
 A run also keeps a `RunCache`: the simplification contexts it built and the method and instruction
 lookups it closed, which every step would otherwise repeat. A context is found by the text of its
@@ -518,7 +518,7 @@ partial def cleanWalk (flagged : Expr → Bool) (known : PersistentHashSet Expr)
   return found
 
 /-- Whether some term below `target` satisfies `flagged`. In a running step the record keeps,
-    under `name`, the terms below which none does, so a step reads only what it added to the goal. -/
+    under `name`, the terms below which none does, so a step reads only what it added. -/
 def foundBelow (name : String) (flagged : Expr → Bool) (target : Expr) : MetaM Bool := do
   if (← usableNormalNodes).isNone then return (target.find? flagged).isSome
   let (found, (_, clean)) := (cleanWalk flagged (← normalNodesFor name) target).run ({}, #[])
