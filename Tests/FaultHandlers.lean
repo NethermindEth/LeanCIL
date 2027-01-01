@@ -226,6 +226,40 @@ theorem callee_fault_caught :
   exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms callee_fault_caught
 
+/-- A null dereference fault that the CLR does not raise stays inconclusive when it comes from a
+    callee, in a typed catch and through a finally handler that would raise it again. -/
+theorem callee_unraised_inconclusive :
+    (outcome [caller nullReference, distance] [null, null] matches
+      .error ⟨0, 2, .unsupported _⟩) = true ∧
+    (outcome [{ cleaned (.call (Tests.callee 2)) nullReference with links := [(2, .direct 1)] },
+      distance] [null, null] matches .error ⟨0, 2, .unsupported _⟩) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms callee_unraised_inconclusive
+
+/-- `try { try { left / right; } handler } catch (outer) { return 7; } return 0;` for a handler of
+    five instructions that reads through the third argument. -/
+private def nested (kind : HandlerKind) (handler : List Instruction) (outer : TypeExpr) : Method :=
+  { code := [.ldarg 0, .ldarg 1, .div, .pop, .leave 10] ++ handler ++
+      [.leave 13, .pop, .leave 15, .ldc_i4 0, .ret, .ldc_i4 7, .ret]
+    locals := [], returnsValue := true
+    handlers := [⟨0, 5, 5, 10, kind⟩, ⟨0, 11, 11, 13, .catch outer⟩] }
+
+/-- A fault in a handler enters the clause around it and never the handler's own clause. In a
+    finally handler it replaces the fault being unwound, so a catch of the first fault's class does
+    not run. -/
+theorem handler_fault_enters_outer :
+    let readsInCatch := nested (.catch exception) [.pop, .ldarg 2, .ldind .i4, .pop, .leave 10]
+    let readsInFinally := nested .finally [.ldarg 2, .ldind .i4, .pop, .nop, .endfinally]
+    let run := fun method right => outcome [method] [number 5, number right, null]
+    run (readsInCatch nullReference) 0 = .ok [number 7] ∧
+    run (readsInCatch divideByZero) 0 = .error ⟨0, 7, .memory .nullDereference .null 4⟩ ∧
+    run (readsInFinally nullReference) 0 = .ok [number 7] ∧
+    run (readsInFinally nullReference) 1 = .ok [number 7] ∧
+    run (readsInFinally divideByZero) 0 = .error ⟨0, 6, .memory .nullDereference .null 4⟩ := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl,
+    by cil_kernel_rfl⟩
+#print axioms handler_fault_enters_outer
+
 /-- `try { return left / right; } catch (Exception error) { handler }`, where `handler` starts with
     the caught object on the stack. -/
 private def handled (handler : List Instruction) : Method :=
