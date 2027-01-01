@@ -1378,8 +1378,8 @@ from its loader-prepared memory. An unavailable runtime definition supplies no c
 [Percent](../Examples/Proofs/Percent.lean)
 
 The same entry model supports the three-argument range and argument constructors, the
-`ArgumentException` constructor with a parameter name and both `InvalidOperationException`
-constructors that take a message.
+`ArgumentException` constructors that take a message, with or without a parameter name, and both
+`InvalidOperationException` constructors that take a message.
 For `Throws.ActualValue(uint)`, zero returns unchanged and every nonzero value raises
 `ArgumentOutOfRangeException` at the stack throw. `Throws.ArgumentInner(uint)` and
 `Throws.NamedArgument(uint)` return zero for zero and raise `ArgumentException` for every nonzero

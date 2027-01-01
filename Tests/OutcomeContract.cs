@@ -8,11 +8,12 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
 // The outcome proofs verify against the compiled build; an off-by-one threshold or a different
-// exception type must fail them and provably violate the callee's contract.
+// exception type must fail them and provably violate the callee's contract. The throws are folded, which an
+// ArgumentException with a message is not.
 using var verification = new Program();
 var root = At("artifacts/OutcomeContract");
 const string Selector = "Calls::Root(ulong)";
-const string Callers = "public static ulong Strict(ulong value) => Percent(value) == 0 ? throw new ArgumentException(nameof(value)) : value; " +
+const string Callers = "public static ulong Strict(ulong value) => Percent(value) == 0 ? throw new ArgumentException() : value; " +
     "public static ulong Root(ulong value) => Strict(value) + 1;";
 
 string Build(string name, string percent)
@@ -34,7 +35,7 @@ var original = Build("Original",
 var threshold = Build("Threshold",
     "public static ulong Percent(ulong value) => value < 100 ? value : throw new ArgumentOutOfRangeException(nameof(value));");
 var exception = Build("Exception",
-    "public static ulong Percent(ulong value) => value <= 100 ? value : throw new ArgumentException(nameof(value));");
+    "public static ulong Percent(ulong value) => value <= 100 ? value : throw new ArgumentException();");
 
 // The synthetic extraction in the Lean test mirrors the original build, so its sections are shared.
 var test = File.ReadAllText(At("Tests/OutcomeContract.lean"));
@@ -77,7 +78,7 @@ const string RefuteException = Empty + """
 theorem correctness : percentContract.Refuted Extracted.program percent :=
   .of_fault (input := 101) (initial := empty) trivial (by decide)
     (rfl : invoke Extracted.program 16 percent (percentContract.args 101) empty =
-      .error ⟨percent, 6, .thrown .argument⟩)
+      .error ⟨percent, 5, .thrown .argument⟩)
     (by simp [OutcomeContract.Violates, percentContract])
 
 """;
