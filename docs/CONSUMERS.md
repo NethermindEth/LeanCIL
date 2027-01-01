@@ -395,6 +395,24 @@ For example, a mutation with a checked counterexample has `status` `rejected` an
 | `checked`, `unchanged` | Only compilation or program comparison was required. Neither establishes a proof. |
 | `error` | The request, build, environment, audit or comparison failed, or a rejection expectation was not met. Inspect `stage`, `error`, `failure` and any `refutation`. |
 
+### Compare compiled implementations
+
+List each candidate as a variant of the production gate. Set `expect` to `certifies` to prove
+the same contract, or to `rejected` with a refutation to check a counterexample. Include memory
+preservation and exception behavior in the contract when they matter. A method can return the
+right number and still write outside its footprint or throw on a boundary input.
+
+For a successful production proof and each variant checked against that statement, `candidate`
+records the extracted `entry`, `assemblySha256`, `identitySha256` and full `profile` from the
+checked extraction. The profile includes architecture, word width, byte order and each runtime
+capability flag. The row's `profile` string is the catalog label. Use `candidate.profile` to see
+the actual assumptions, including those of a custom profile.
+
+A refuted candidate identifies the implementation for which the counterexample was proved.
+Independent statements, compilation, program comparisons and failed rows supply no `candidate`.
+Compare `outcome`, `statement` and any contract dependencies before using timings to rank
+implementations. A proof for one profile makes no claim about another profile.
+
 Each successful proof row in `variants` and `--results` records `importAssurance` from the
 caller's checked report. A `verified` caller can still depend on a published contract.
 
