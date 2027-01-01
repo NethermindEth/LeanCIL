@@ -90,7 +90,6 @@ File.WriteAllText(Path.Combine(second, "Scale.cs"), """
     public static class Scale
     {
         public static ulong Twice(ulong value, ref ulong slot) => unchecked(value * 2);
-        public static ulong Add(ulong value, ref ulong slot) => unchecked(value + value);
         public static ulong Increment(ulong value, ref ulong slot) => unchecked(value + 1);
         public static ulong Overflow(ulong value, ref ulong slot) =>
             value > ulong.MaxValue / 2 ? throw new System.OverflowException() : unchecked(value + value);
@@ -500,18 +499,45 @@ string? StatementStatus(JsonElement row) =>
     row.GetProperty("statement") is { ValueKind: JsonValueKind.Object } statement
     ? statement.GetProperty("status").GetString() : null;
 
-void CheckCandidateContracts()
+string BuildAdditionVariant()
+{
+    var addition = Directory.CreateDirectory(Path.Combine(directory, "Variants", "Add")).FullName;
+    File.Copy(Path.Combine(second, "Second.csproj"), Path.Combine(addition, "Second.csproj"));
+    File.WriteAllText(Path.Combine(addition, "Scale.cs"), """
+        public static class Scale
+        {
+            public static ulong Twice(ulong value, ref ulong slot) => unchecked(value + value);
+        }
+        """);
+    Run(["dotnet", "build", addition, "-c", "Release", "-o", Path.Combine(addition, "output")]);
+    return Path.Combine(addition, "output", "Second.dll");
+}
+
+void WriteDoublingProofs()
 {
     File.WriteAllText(Path.Combine(package, "ScaleSupport.lean"), """
         import CIL.Safety.MethodContract
         /-! All implementations must double a word without changing caller memory or throwing. -/
         open CIL.Safety
+        /-- Doubling in the natural numbers, reduced to a 64-bit word. -/
+        def Scale.twice (value : CIL.W64) : CIL.W64 := BitVec.ofNat 64 (value.toNat * 2)
+
+        /-- Adding a word to itself implements wrapping doubling. -/
+        theorem Scale.add_twice (value : CIL.W64) : value + value = Scale.twice value := by
+          apply BitVec.eq_of_toNat_eq
+          rw [BitVec.toNat_add, Scale.twice, BitVec.toNat_ofNat, Nat.mul_two]
+        #print axioms Scale.add_twice
+
+        /-- Both proofs import this fact but neither needs it. -/
+        theorem Scale.twice_zero : Scale.twice 0 = 0 := by decide
+        #print axioms Scale.twice_zero
+
         /-- The caller has a writable word but grants this operation an empty footprint. -/
         def Scale.contract : MethodContract (CIL.W64 × Reference) where
           args input := [.scalar (.i64 input.1), .reference (.address input.2)]
           pre input memory := access memory input.2 8 1 true = .ok ()
           footprint _ := []
-          post input _ _ values := values = [.scalar (.i64 (input.1 + input.1))]
+          post input _ _ values := values = [.scalar (.i64 (Scale.twice input.1))]
         /-- An initialized caller word whose first byte records a stray store. -/
         def Scale.sample : Memory := {
           allocations := fun id => if id = 0 then some ⟨.callerStack, ⟨8, 8, []⟩, true, [8]⟩ else none
@@ -520,27 +546,36 @@ void CheckCandidateContracts()
           nextIdentity := 1 }
 
         """);
-    File.WriteAllText(Path.Combine(package, "Scale.lean"), """
+    static string Refinement(string name) => $$"""
         import Extracted
         import CIL.Safety.SymbolicExecution
         import ScaleSupport
         /-! Multiplication by two and a single addition implement wrapping doubling. -/
         open CIL.Safety
         /-- The operation returns the doubled word and preserves caller memory. -/
-        theorem Scale.correctness : Scale.contract.Holds Extracted.program 0 := by
+        theorem {{name}}.correctness : Scale.contract.Holds Extracted.program 0 := by
           rintro ⟨value, slot⟩ memory writable
           dsimp only [Scale.contract] at writable
           have formed := access_reference_valid _ _ _ _ _ writable
           refine MethodContract.Holds.intro (c := Scale.contract) (input := (value, slot))
             memory.enterActivation [.scalar (.i64 (value + value))] ?_
-            (Confined.enterActivation _ memory) rfl
+            (Confined.enterActivation _ memory)
+            (congrArg (fun word => ([.scalar (.i64 word)] : List Value)) (Scale.add_twice value))
           dsimp only [Scale.contract]
           cil_checked_steps [formed]
           all_goals simp only [BitVec.mul_two]
-        #print axioms Scale.correctness
+        #print axioms {{name}}.correctness
 
-        """);
+        """;
+    foreach (var name in new[] { "Scale", "ScaleAdd" })
+        File.WriteAllText(Path.Combine(package, name + ".lean"), Refinement(name));
+}
+
+void CheckCandidateContracts()
+{
+    WriteDoublingProofs();
     var baseline = Path.Combine(second, "output", "Second.dll");
+    var addition = BuildAdditionVariant();
     string Candidate(string name)
     {
         // Give each already compiled method the same entry name without editing its instructions.
@@ -570,7 +605,8 @@ void CheckCandidateContracts()
     }
     var variants = new object[]
     {
-        new { name = "add", assembly = Candidate("Add"), expect = "certifies", program = "different" },
+        new { name = "add", assembly = addition, expect = "certifies", program = "different",
+            proof = "ScaleAdd.lean", theorem = "ScaleAdd.correctness" },
         Rejected("Increment", "Incrementing two returns three instead of four.", """
             .of_return (input := (2, ⟨0, 0⟩)) (initial := Scale.sample) rfl
                 (rfl : invoke Extracted.program 16 0 (Scale.contract.args (2, ⟨0, 0⟩)) Scale.sample = .ok _)
@@ -605,9 +641,28 @@ void CheckCandidateContracts()
     var add = Row(rows, "add", gate: "double");
     Expect(Text(add, "status") == "verified" && Text(add, "program") == "passed" && StatementStatus(add) == "same",
         "Replacing multiplication by addition failed to certify", add);
+    CheckRefinement(Row(rows, "production", gate: "double"), baseline, "Scale.correctness");
+    CheckRefinement(add, addition, "ScaleAdd.correctness");
     foreach (var name in new[] { "increment", "clobber", "overflow" }) ExpectRefuted(rows, "double", "scalar", name);
     NoRejectedCertificates(rows);
     Console.WriteLine("PASS doubling comparison checks arithmetic, memory preservation and overflow");
+}
+
+void CheckRefinement(JsonElement row, string assembly, string theorem)
+{
+    var path = Path.Combine(Text(row, "output")!, "verified.json");
+    var report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+    Expect(Text(report, "theorem") == theorem && Text(report, "assemblySha256") == Sha(assembly) &&
+        Text(report, "identitySha256") == Text(row.GetProperty("candidate"), "identitySha256"),
+        "The certificate did not identify its implementation and refinement theorem", report);
+    var support = report.GetProperty("supportTheorems").EnumerateArray().ToArray();
+    Expect(support.Length == 1 && Text(support[0], "module") == "ScaleSupport" &&
+        Text(support[0], "theorem") == "Scale.add_twice",
+        "The certificate must name the shared theorem and omit the unused Scale.twice_zero", report);
+    var artifacts = support[0].GetProperty("artifacts");
+    Expect(artifacts.TryGetProperty(".olean", out _) &&
+        artifacts.EnumerateObject().All(part => Sha256Text(part.Value.GetString())),
+        "The shared theorem lacks the compiled support digests", support[0]);
 }
 
 void CheckCandidate(JsonElement row)

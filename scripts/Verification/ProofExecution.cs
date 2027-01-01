@@ -582,6 +582,9 @@ partial class Program
         return problem;
     }
 
+    /// <summary>A direct reference in a proof term and the compiled parts of its declaring module.</summary>
+    sealed record SupportTheorem(string module, string theorem, SortedDictionary<string, string> artifacts);
+
     sealed record Report(int schema, string assemblySha256, string identitySha256, string theorem, string[] axioms,
         string theoremAudit, SortedDictionary<string, string> inputs, BindingSection binding,
         string? libraryKey = null, string? libraryBuild = null,
@@ -603,7 +606,10 @@ partial class Program
         SortedDictionary<string, string>? localContractDigests = null,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        ExternalEffectReport? externalEffects = null);
+        ExternalEffectReport? externalEffects = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        SupportTheorem[]? supportTheorems = null);
 
     static JsonElement[] InitializationAssumptions(JsonElement extraction) =>
         extraction.TryGetProperty("initializationAssumptions", out var assumptions)

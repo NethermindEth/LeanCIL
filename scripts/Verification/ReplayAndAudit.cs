@@ -586,7 +586,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     sealed record AuditRequest(string name, object? type = null, string[]? axioms = null,
         bool statement = false, bool refutation = false, string[]? allowedModules = null, bool term = false,
-        object? expected = null, [property: JsonIgnore] ContractPin? pin = null);
+        object? expected = null, [property: JsonIgnore] ContractPin? pin = null, bool? references = null);
     /// <summary>
     /// The contract a refutation theorem refutes, the program constant and method index it names when the audit
     /// could read them, and the theorem's position.
@@ -654,11 +654,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         return new(refutes.contract, new(method.GetProperty("signature").GetString()!, assembly.GetString()!,
             digest.GetString()!), refutes.line, refutes.column);
     }
+    sealed record TheoremReference(string module, string theorem);
+
     sealed record AuditedTheorem(string name, string? error, string[]? axioms, string? statement,
         AuditRefutation? refutes,
         JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null,
         AuditClaim? holds = null, [property: JsonIgnore] ContractPin? pin = null,
-        [property: JsonIgnore] WitnessAudit? witness = null);
+        [property: JsonIgnore] WitnessAudit? witness = null, TheoremReference[]? references = null);
 
     /// <summary>
     /// What a gate asks of a verified theorem's statement: its <c>term</c>, to compare other statements with, or

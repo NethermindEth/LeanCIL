@@ -413,6 +413,24 @@ Independent statements, compilation, program comparisons and failed rows supply 
 Compare `outcome`, `statement` and any contract dependencies before using timings to rank
 implementations. A proof for one profile makes no claim about another profile.
 
+To share mathematics across builds, put the specification and its lemmas in a package
+module that imports neither `Extracted` nor an implementation proof. For example, a lemma
+in `ScaleSupport` can prove that adding a word to itself gives twice its natural value
+reduced to 64 bits. A multiplication implementation and an addition implementation can
+each import that lemma and prove the same method contract for their own `Extracted.program`.
+The contract can require a terminating normal return and an empty write footprint. A checked
+overflow or a store to caller memory outside that footprint violates it.
+
+In each consumer certificate, `theorem` names the implementation proof. `assemblySha256`
+and `identitySha256` identify its compiled inputs. When the proof term refers directly to
+theorems in extraction-independent support modules, `supportTheorems` lists each such
+`module` and `theorem` with the SHA-256 digests of its compiled `artifacts` (`.olean`
+and any `.olean.private` and `.olean.server` parts). An unused import adds no entry.
+The list omits indirect references and can be absent. It records references in the proof
+term. It does not establish that a lemma was necessary or that two programs are equivalent.
+Each implementation needs its own verification. The [local support cache](#local-support-cache)
+can reuse the mathematical module when only an implementation changes.
+
 Each successful proof row in `variants` and `--results` records `importAssurance` from the
 caller's checked report. A `verified` caller can still depend on a published contract.
 
