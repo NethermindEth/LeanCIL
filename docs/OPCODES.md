@@ -329,6 +329,8 @@ The handler may format plain `char` and integer values. Alignment, format string
 `ToStringAndClear()` must immediately precede `newobj ArgumentException(string)` and `throw`.
 It still allocates an opaque string, so an explicit heap budget stops execution there.
 The fault identifies the exception type and throw site. The message text is unavailable.
+On the scalar and x64 profiles the [CoreLib constructor is bound](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns): it stores the message and `throw` raises the object it builds.
+The bound definitions come from .NET 11.0.0 for Windows x64. An ARM64 profile, an extraction with contract imports and a package whose first bound construction uses another overload keep the fold.
 
 An operand-free `throw` reads the object reference on top of the evaluation stack. Null raises
 `.nullReference` at the throw's original position, including when a branch carries the reference
