@@ -73,6 +73,20 @@ public class Counter
         catch (System.DivideByZeroException) { return 0; }
     }
     public ulong StepProtected(ulong value) => Protected(value);
+    public ulong WithFinally(ulong value)
+    {
+        ulong result = 0;
+        try { result = 1UL / value; }
+        finally { result += 1; }
+        return result;
+    }
+    public ulong StepWithFinally(ulong value) => WithFinally(value);
+    public ulong CatchCallsPlain(ulong value)
+    {
+        try { return 1UL / value; }
+        catch (System.DivideByZeroException) { return Plain(value); }
+    }
+    public ulong StepCatchCallsPlain(ulong value) => CatchCallsPlain(value);
 }
 """);
 Run(["dotnet", "build", Path.Combine(project, "Fixture.csproj"), "-c", "Release"]);
@@ -145,7 +159,8 @@ if (initialized.Code != 0 || !initialized.Stdout.Contains("static initialization
 Console.WriteLine("PASS an assumed helper reports the skipped initialization check");
 
 Assume(Entry("LocalFixture.Ops::AddOne(ulong)"), Never("Next"), Never("Plain"), Never("ViaDependency"),
-    Never("Left"), Never("Right"), Never("StepPlain"), Never("Protected"));
+    Never("Left"), Never("Right"), Never("StepPlain"), Never("Protected"), Never("WithFinally"),
+    Never("CatchCallsPlain"));
 // Identical manifest bytes, different module content.
 File.Copy(assumptions, Path.Combine(contracts, "Other", "assumed.json"));
 var caller = Path.Combine(root, "CallerArtifact");
@@ -260,10 +275,16 @@ if (proves.GetProperty("identity").GetString() != addOne ||
     proves.GetProperty("libraryKey").GetString() != report.GetProperty("libraryKey").GetString() ||
     composed[0].GetProperty("assumes").EnumerateArray().Single().GetProperty("identity").GetString() != addOne)
     throw new InvalidOperationException("The rows did not record the composed contract: " + composed[1]);
-var plan = Path.Combine(root, "plan.json");
-var planned = Execute([.. cli, "gates", gates, "--plan", "2", "--format", "json"]);
-if (planned.Code != 0) throw new InvalidOperationException("The gate plan failed: " + planned.Output);
-File.WriteAllText(plan, planned.Stdout);
+string WritePlan(string name, int count)
+{
+    var path = Path.Combine(root, name + ".json");
+    var groups = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    var planned = Execute([.. cli, "gates", gates, "--plan", groups, "--format", "json"]);
+    if (planned.Code != 0) throw new InvalidOperationException("The gate plan failed: " + planned.Output);
+    File.WriteAllText(path, planned.Stdout);
+    return path;
+}
+var plan = WritePlan("plan", 2);
 var required = Execute([.. cli, "gates", gates, "--require-results", Path.GetDirectoryName(results)!,
     "--plan", plan]);
 if (required.Code != 0 || !required.Output.Contains("COMPOSED caller/scalar/production", StringComparison.Ordinal))
@@ -272,16 +293,21 @@ Console.WriteLine("PASS a gate proving the assumed contract turns its caller ver
     "results check");
 
 // With the caller and callee rows in separate results files, only the results check can compose them.
-var split = Path.Combine(root, "Split");
-foreach (var group in JsonDocument.Parse(planned.Stdout).RootElement.GetProperty("groups").EnumerateArray())
+void RunSeparateGroups(string path, string directory)
 {
-    var file = Path.Combine(split, group.GetProperty("id").GetString() + ".json");
-    var ran = Execute([.. cli, "gates", gates, "--plan-group", plan, group.GetProperty("id").GetString()!,
-        "--results", file]);
-    if (ran.Code != 0 ||
-        JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("rows").GetArrayLength() != 1)
-        throw new InvalidOperationException("A plan group did not hold exactly one row: " + ran.Output);
+    var groups = JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("groups");
+    foreach (var group in groups.EnumerateArray())
+    {
+        var id = group.GetProperty("id").GetString()!;
+        var file = Path.Combine(directory, id + ".json");
+        var ran = Execute([.. cli, "gates", gates, "--plan-group", path, id, "--results", file]);
+        if (ran.Code != 0 ||
+            JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("rows").GetArrayLength() != 1)
+            throw new InvalidOperationException("A plan group did not hold exactly one row: " + ran.Output);
+    }
 }
+var split = Path.Combine(root, "Split");
+RunSeparateGroups(plan, split);
 var across = Execute([.. cli, "gates", gates, "--require-results", split, "--plan", plan]);
 if (across.Code != 0 || !across.Output.Contains("COMPOSED caller/scalar/production", StringComparison.Ordinal))
     throw new InvalidOperationException("The results check did not compose rows across files: " + across.Output);
@@ -443,13 +469,69 @@ object Conditional(string method) => Gate(method, "LocalFixture.Counter::" + met
     "LocalTrivialCaller.correctness");
 Gates(Conditional("Left"), Conditional("Right"), Conditional("Outer"), stepPlain,
     Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.lean", "LocalNeverProof.correctness"),
-    Conditional("StepProtected"), Gate("protected", "LocalFixture.Counter::Protected", "LocalNeverProof.lean",
-        "LocalNeverProof.correctness"));
+    Conditional("CatchCallsPlain"), Conditional("StepCatchCallsPlain"));
 var graph = RunGates(Path.Combine(root, "Graph", "results.json"),
-    [VerifiedAssuming, VerifiedAssuming, VerifiedAssuming, VerifiedComposed, "verified", VerifiedAssuming, "verified"]);
-if (graph[6].TryGetProperty("proves", out _) || graph[3].TryGetProperty("proves", out _))
-    throw new InvalidOperationException("A callee with handlers or imports was credited as a closed proof.");
-Console.WriteLine("PASS cycles, calls through a composed row and calls to a method with handlers stay conditional");
+    [VerifiedAssuming, VerifiedAssuming, VerifiedAssuming, VerifiedComposed, "verified",
+        VerifiedComposed, VerifiedAssuming]);
+if (graph[3].TryGetProperty("proves", out _) || graph[5].TryGetProperty("proves", out _))
+    throw new InvalidOperationException("A callee with imports was credited as a closed proof.");
+if (!JsonElement.DeepEquals(graph[5].GetProperty("assumes").EnumerateArray().Single(), graph[4].GetProperty("proves")))
+    throw new InvalidOperationException("The call in CatchCallsPlain did not import Plain.");
+Console.WriteLine("PASS cycles and calls through a composed row stay conditional");
+
+// An unconditional proof cannot replace the generated import premise, even for a vacuous contract.
+Gates(Conditional("StepCatchCallsPlain"), Gate("direct-catch", "LocalFixture.Counter::CatchCallsPlain",
+    "LocalNeverProof.lean", "LocalNeverProof.correctness"));
+var openCallee = RunGates(Path.Combine(root, "DirectCatch", "results.json"), [VerifiedAssuming, "failed"]);
+if (openCallee[1].GetProperty("stage").GetString() != "theorem audit" ||
+    openCallee[1].TryGetProperty("proves", out _))
+    throw new InvalidOperationException("Unexpected audit of an unconditional open callee: " + openCallee[1]);
+Console.WriteLine("PASS an unconditional proof of a callee that imports Plain cannot discharge its caller");
+
+void CheckHandlerCaller(JsonElement caller, JsonElement collected, JsonElement proved, bool matches)
+{
+    var expected = matches ? VerifiedComposed : VerifiedAssuming;
+    var premise = caller.GetProperty("assumes").EnumerateArray().Single();
+    if (JsonElement.DeepEquals(premise, proved) != matches)
+        throw new InvalidOperationException("Wrong contract identity for " + caller);
+    foreach (var row in new[] { caller, collected })
+    {
+        var assurance = row.GetProperty("importAssurance");
+        if (row.GetProperty("status").GetString() != expected ||
+            row.GetProperty("outcome").GetString() != expected ||
+            assurance.GetProperty("locallyComposed").GetBoolean() != matches ||
+            !JsonElement.DeepEquals(premise, row.GetProperty("assumes").EnumerateArray().Single()) ||
+            !JsonElement.DeepEquals(premise.GetProperty("identity"), assurance.GetProperty("assumed")[0]))
+            throw new InvalidOperationException("Inconsistent local composition: " + row);
+    }
+}
+
+// Both methods use LocalVacuous.never. Only the caller of the proved method can use its proof.
+foreach (var (method, other) in new[] { ("Protected", "WithFinally"), ("WithFinally", "Protected") })
+{
+    Gates(Conditional("Step" + method), Conditional("Step" + other),
+        Gate(method, "LocalFixture.Counter::" + method, "LocalNeverProof.lean", "LocalNeverProof.correctness"));
+    var together = RunGates(Path.Combine(root, method, "results.json"),
+        [VerifiedComposed, VerifiedAssuming, "verified"]);
+    if (SelectedIdentity(method).GetProperty("assumedContractsFile").GetProperty("handlerFree").GetBoolean())
+        throw new InvalidOperationException("Missing exception clause on " + method);
+    var proved = together[2].GetProperty("proves");
+    var handlerPlan = WritePlan(method + "Plan", 3);
+    var directory = Path.Combine(root, method + "Groups");
+    RunSeparateGroups(handlerPlan, directory);
+    var collected = Execute([.. cli, "gates", gates, "--require-results", directory, "--plan", handlerPlan,
+        "--format", "json"]);
+    if (collected.Code != 0) throw new InvalidOperationException("Collection failed: " + collected.Output);
+    var merged = JsonDocument.Parse(collected.Stdout).RootElement.GetProperty("results").GetProperty("rows")
+        .EnumerateArray().ToDictionary(row => row.GetProperty("gate").GetString()!);
+    if (merged[method].GetProperty("status").GetString() != "verified" ||
+        merged[method].GetProperty("outcome").GetString() != "verified" ||
+        !JsonElement.DeepEquals(proved, merged[method].GetProperty("proves")))
+        throw new InvalidOperationException("Collection changed the proved method: " + method);
+    CheckHandlerCaller(together[0], merged["Step" + method], proved, matches: true);
+    CheckHandlerCaller(together[1], merged["Step" + other], proved, matches: false);
+}
+Console.WriteLine("PASS catch and finally callees discharge only matching callers together and across groups");
 
 // Two files share a free-text name. Only the second callee has the caller's actual capabilities.
 void Profile(string file, bool sha3)

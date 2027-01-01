@@ -868,6 +868,14 @@ checked library. On an exceptional exit the exception object and instruction sta
 same. Relocation maps the originating method to its linked index, including for faults
 pending in finally handlers.
 
+For [local method contracts](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods),
+the gate matches each slot to a separate verified entry proof. The gate relies on the
+extractor's import list to establish that all callees of a program with no slots belong to
+that program, as `CIL.Safety.Closed` requires. This includes calls inside typed catches and
+finally clauses. The extractor rejects filter and fault clauses. The comparison of method
+identities, contracts, profiles and pinned inputs is trusted. The caller's own certificate
+retains its assumptions, even when every slot matches and the gate reports `verified-composed`.
+
 An assumed interface contract binds a slot with no implementation, pin or certification: the
 slot is flagged `interfaceDispatch`, and only a `callvirt` of an instance member with the slot's
 exact identity, signature and receiver arity may use it, after the call's receiver null check
