@@ -1221,6 +1221,47 @@ theorem interpolation_roles :
   decide +kernel
 #print axioms interpolation_roles
 
+/-- Rewrite the handler calls of a sequence and keep its other instructions. -/
+private def withHandlerCalls (change : CallSite → CallSite) :
+    List RawInstruction → List RawInstruction :=
+  List.map fun raw => match raw.operand with
+    | .call site => { raw with operand := .call (change site) }
+    | _ => raw
+
+/-- Handler calls linked to their CoreLib definitions keep every role. A linked call that names
+    System.Runtime, an external call that names CoreLib and a linked call whose signature keeps the
+    caller's names are refused. -/
+theorem interpolation_bound_handler :
+    let code := interpolated (.integer 2) (.integer 1)
+    interpolationFold (withHandlerCalls (·.bindHandler 7) code) = some interpolatedRoles ∧
+      interpolationFold (withHandlerCalls ({ · with target := .managed 7 }) code) = none ∧
+      interpolationFold (withHandlerCalls
+        (fun site => { site.bindHandler 7 with target := site.target }) code) = none ∧
+      interpolationFold (withHandlerCalls (fun site =>
+        { site.bindHandler 7 with
+          method := { site.method with owner := coreInterpolationHandler } }) code) = none := by
+  decide +kernel
+#print axioms interpolation_bound_handler
+
+/-- A linked handler call needs no link when it emits the fold's instruction. Every other emission
+    and every other managed method is refused. -/
+theorem folded_handler_call :
+    let accepts := fun (change : CallSite → CallSite) raw emitted link =>
+      (withHandlerCalls change [raw]).all fun instruction =>
+        validateManagedCall [] [] instruction true link emitted
+    let bound := (·.bindHandler 7)
+    let append := instr 24 40 (handlerSite name!"AppendLiteral" [messageParameter] .void)
+    let result := instr 39 40 (handlerSite name!"ToStringAndClear" [] messageParameter)
+    accepts bound append .nop none = true ∧
+      accepts bound result .newString none = true ∧
+      accepts bound result .nop none = false ∧
+      accepts bound append .newString none = false ∧
+      accepts bound append .ldnull none = false ∧
+      accepts bound append .nop (some (.direct 0)) = false ∧
+      accepts ({ · with target := .managed 7 }) append .nop none = false := by
+  decide +kernel
+#print axioms folded_handler_call
+
 /-- Reusing a literal can exceed the runtime limit even when both counts are accurate. -/
 theorem interpolation_size_bound :
     interpolationFits (CIL.Safety.maxStringLength - 32) 1 = true ∧
@@ -1303,8 +1344,12 @@ theorem handler_receiver_type :
     let emitted := frame (List.replicate code.length .nop)
     objectSites source live emitted = some [] ∧
       objectSites { source with locals := [.primitive .int32] } live emitted = none ∧
-      objectSites { source with locals := [] } live emitted = none := by
-  exact ⟨rfl, rfl, rfl⟩
+      objectSites { source with locals := [] } live emitted = none ∧
+      objectSites { source with locals := [coreInterpolationHandler] } live emitted = none ∧
+      objectSites { source with
+        locals := [coreInterpolationHandler], code := withHandlerCalls (·.bindHandler 7) code }
+        live emitted = some [] := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 #print axioms handler_receiver_type
 
 end Tests.DecodedMethod

@@ -320,9 +320,22 @@ def fieldKind? (layouts : List RawLayout) (type : TypeExpr) : Option FieldType :
     FieldType.vector256 <$> element.fieldType?.bind VectorLane.ofField?
   | _, _ => none
 
+/-- The metadata name of the interpolated string handler. -/
+private def interpolationHandlerName : String :=
+  "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler"
+
 /-- The runtime handler type permitted as a local only in a folded interpolation. -/
-def interpolationHandler : TypeExpr :=
-  .atom runtimeScope "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" .valueType
+def interpolationHandler : TypeExpr := .atom runtimeScope interpolationHandlerName .valueType
+
+/-- The same handler in a caller that carries its CoreLib definition and the System.Runtime
+    forwarder to it. -/
+def coreInterpolationHandler : TypeExpr :=
+  .atom coreLibraryScope interpolationHandlerName .valueType
+
+/-- Whether a type is the interpolated string handler by its reference or its carried
+    definition. -/
+def isInterpolationHandler (type : TypeExpr) : Bool :=
+  type == interpolationHandler || type == coreInterpolationHandler
 
 /-- Storage accepted by Unsafe reference casts and element offsets. -/
 def StorageType.isFieldOrVector : StorageType → Bool
