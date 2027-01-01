@@ -375,6 +375,8 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
     ("ClassName", module => RenameParameter(module, "Objects", "Replace", 0, "Account")),
     ("LengthName", module => RenameParameter(module, "NodeArrays", "At", 1, "nodesLength")),
     ("TheoremName", module => RenameParameter(module, "Counter", "Add", 0, "add")),
+    // The outline is first written with a token like this for each C# name.
+    ("TokenName", module => RenameParameter(module, "Objects", "Replace", 1, "given99\u02B9")),
     ("InitialCase", module =>
     {
         // The facts of both fields add the name with a capital first letter to the name of their object.
