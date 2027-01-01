@@ -1,4 +1,6 @@
+using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Examples;
 
@@ -6,6 +8,18 @@ public static class Blocks
 {
     public static volatile int Signal;
     public static unsafe delegate*<in int, void> Callback;
+
+    public static int CopyStatic(int value)
+    {
+        Span<int> words = stackalloc int[] { value, 2, 3, 4 };
+        return words[0] + words[3];
+    }
+
+    public static int StaticBytes()
+    {
+        ReadOnlySpan<int> words = [1, 2, 3, 4];
+        return MemoryMarshal.AsBytes(words)[3 * sizeof(int)];
+    }
 
     public static unsafe void FillPointer(byte* destination, byte value, uint count) =>
         Unsafe.InitBlockUnaligned(destination, value, count);

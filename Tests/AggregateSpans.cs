@@ -14,8 +14,13 @@
 #:include MarshalModelEvidence.cs
 
 using Mono.Cecil;
+using System.Runtime.InteropServices;
 
 using var verification = new Program();
+int first = 7;
+if (MemoryMarshal.CreateSpan(ref first, -1).Length != -1 ||
+    MemoryMarshal.CreateReadOnlySpan(ref first, -1).Length != -1)
+    throw new InvalidOperationException("MemoryMarshal did not preserve a negative span length");
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/AggregateSpans");
 Directory.CreateDirectory(root);
@@ -96,6 +101,25 @@ foreach (var profile in method.Name.StartsWith("Layout", StringComparison.Ordina
         end ExampleProof
 
         """);
+    if (name is "Factory" or "ReadOnlyFactory") File.AppendAllText(proof, """
+        /-- .NET retains the negative length. A checked view cannot represent that extent. -/
+        theorem negativeLength :
+            (CIL.Safety.invoke Extracted.program 64 0
+              [.reference (.address ⟨0, 0⟩), .scalar (.i32 (-1))] ExampleProof.memory).mapError
+              (·.fault) = .error (.unsupported "Negative MemoryMarshal span length") := by
+          cil_kernel_rfl
+        #print axioms negativeLength
+
+        """);
+    if (name == "ReadOnlyFactory") File.AppendAllText(proof, """
+        /-- Readonly references carry the same unchecked length as writable references. -/
+        theorem negativeReadOnlyLength :
+            CIL.Safety.memoryInstruction (.spanFromReference .memoryMarshal 32 false)
+              [.scalar (.i32 (-1)), .readOnlyReference (.address ⟨0, 0⟩)] ExampleProof.memory =
+              .error (.unsupported "Negative MemoryMarshal span length") := by rfl
+        #print axioms negativeReadOnlyLength
+
+        """);
     if (name == "Copy") File.AppendAllText(proof, BulkCallEvidence(0, 2, ".spanCopy 32 true"));
     if (name == "Clear") File.AppendAllText(proof, BulkCallEvidence(0, 1, ".spanFill 32 true"));
     queue.Add(new(method.FullName, proof, output, Profile: profile),
@@ -104,8 +128,8 @@ foreach (var profile in method.Name.StartsWith("Layout", StringComparison.Ordina
 queue.Flush();
 CheckMarshalModels(root,
 [
-    ("ReadOnlyFactory", 2, ".spanFromReference 32 false", ".spanFromReference 2 false"),
-    ("Factory", 2, ".spanFromReference 32 true", ".spanFromReference 2 true"),
+    ("ReadOnlyFactory", 2, ".spanFromReference .memoryMarshal 32 false", ".spanFromReference .memoryMarshal 2 false"),
+    ("Factory", 2, ".spanFromReference .memoryMarshal 32 true", ".spanFromReference .memoryMarshal 2 true"),
     ("Bytes", 1, ".spanReinterpret 32 1 true", ".spanReinterpret 2 1 true"),
     ("WordsView", 1, ".spanReinterpret 1 32 false", ".spanReinterpret 2 32 false"),
     ("VectorBytes", 1, ".spanReinterpret 16 1 true", ".spanReinterpret 2 1 true")

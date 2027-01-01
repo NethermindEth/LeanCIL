@@ -175,7 +175,7 @@ private def constructors (writable : Bool) (element : TypeExpr) (name : String) 
   let forms : List ((TypeExpr → List TypeExpr) × String × MemoryOp) :=
     [(array, "!0[]", .arraySpan .signed32 writable .whole),
      (range, "!0[],System.Int32,System.Int32", .arraySpan .signed32 writable .counted),
-     (pointer, "System.Void*,System.Int32", .spanFromReference 4 writable),
+     (pointer, "System.Void*,System.Int32", .spanFromReference .pointer 4 writable),
      (reference, "!0&", .spanSingleReference 4 writable)]
   return forms.map fun (parameters, target, operation) =>
     let method : MethodRef := {
@@ -239,7 +239,8 @@ theorem constructor_array_storage :
 /-- The readonly byte pointer overload uses the checked reference-span construction. -/
 theorem byte_pointer_constructor :
     ((constructors false (.primitive .byte) "System.Byte")[2]?).any (fun (site, _) =>
-      runtimeModel {} .newobj site.method == some (.memory (.spanFromReference 1 false))) := by
+      runtimeModel {} .newobj site.method ==
+        some (.memory (.spanFromReference .pointer 1 false))) := by
   decide +kernel
 #print axioms byte_pointer_constructor
 

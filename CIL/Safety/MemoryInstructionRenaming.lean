@@ -1166,7 +1166,7 @@ private theorem Memory.Renamed.otherMemoryInstructionResult {mapping : Allocatio
         right.2 = left.2.map (indices.value mapping))
       (otherMemoryInstruction operation stack source)
       (otherMemoryInstruction operation (stack.map (indices.value mapping)) target) := by
-  unfold otherMemoryInstruction at observable ⊢
+  unfold otherMemoryInstruction reinterpretSpan at observable ⊢
   split at observable
   all_goals first
     | exact related.blockBytesResult true _ _ bounds observable
@@ -1176,6 +1176,8 @@ private theorem Memory.Renamed.otherMemoryInstructionResult {mapping : Allocatio
   all_goals try dsimp +instances only [AllocationRenaming.arrayView, AllocationRenaming.spanView]
   all_goals try solve | repeat first | contradiction | cases observable | split at observable
   all_goals clear observable
+  -- Both negative-length faults are independent of the allocation identity.
+  all_goals try cases ‹CIL.SpanSource›
   all_goals simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
   all_goals repeat' rcases bounds with ⟨_, bounds⟩
   all_goals have imageEquality : ∀ left right, left < mapping.sourceLimit →

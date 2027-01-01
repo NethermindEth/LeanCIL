@@ -285,7 +285,7 @@ theorem Memory.Equivalent.otherMemoryInstruction {m n : Memory} (same : m.Equiva
     ResultEquivalent MemoryFirstEquivalent (otherMemoryInstruction operation stack m)
       (otherMemoryInstruction operation stack n) := by
   unfold CIL.Safety.otherMemoryInstruction
-  simp only [copyBlockBytes, initBlockBytes]
+  simp only [copyBlockBytes, initBlockBytes, reinterpretSpan]
   split <;> try simp only [same.read, same.access, same.loadValue, same.formValue, same.add,
     same.referenceDifference, same.spanValidate, same.spanSlice, same.spanElement,
     same.loadTransfer]

@@ -1343,25 +1343,27 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
   memory_step_proof
 
 -- Spans.
-/-- Constructing a span from a pointer and non-negative length validates its view and pushes it. -/
-@[cil_step high] theorem step_memory_spanFromReference_eq (width : Nat) (writable : Bool)
+/-- A non-negative span length requires a valid view. Only the pointer constructor throws
+    for a negative length. -/
+@[cil_step high] theorem step_memory_spanFromReference_eq (source : CIL.SpanSource)
+    (width : Nat) (writable : Bool)
     (length : CIL.W32) (reference : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.spanFromReference width writable))) body pc frame
+    modelStep (some (.memory (.spanFromReference source width writable))) body pc frame
       (.scalar (.i32 length) :: .reference reference :: rest) memory =
-      if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+      if length.toInt < 0 then .error (negativeSpanLength source)
       else do
         let view : SpanView := ⟨reference, length.toNat, width, writable⟩
         let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
         return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
   memory_step_proof
 
-/-- Constructing a readonly span from a readonly pointer and non-negative length validates its
-    view and pushes it. -/
-@[cil_step high] theorem step_memory_spanFromReference_readOnly_eq (width : Nat)
+/-- A readonly reference retains the same length checks and permits only a readonly view. -/
+@[cil_step high] theorem step_memory_spanFromReference_readOnly_eq (source : CIL.SpanSource)
+    (width : Nat)
     (length : CIL.W32) (reference : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.spanFromReference width false))) body pc frame
+    modelStep (some (.memory (.spanFromReference source width false))) body pc frame
       (.scalar (.i32 length) :: .readOnlyReference reference :: rest) memory =
-      if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+      if length.toInt < 0 then .error (negativeSpanLength source)
       else do
         let view : SpanView := ⟨reference, length.toNat, width, false⟩
         let _ ← checkedAt reference (length.toNat * width) (view.validate memory)

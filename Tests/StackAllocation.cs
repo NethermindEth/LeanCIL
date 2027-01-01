@@ -77,11 +77,11 @@ foreach (var (name, signature, arguments, budget, predicate) in new[]
         var instructions = method.Body.Instructions;
         var constructorPc = instructions.IndexOf(instructions.Single(instruction =>
             instruction.OpCode.Code == Mono.Cecil.Cil.Code.Newobj));
-        // The generated model fact names the constructor's width and capability, and each forgery changes one.
+        // The generated model fact binds the constructor's length check, width and capability.
         foreach (var (operation, accepted) in new[]
         {
-            (".spanFromReference 4 true", true), (".spanFromReference 8 true", false),
-            (".spanFromReference 4 false", false)
+            (".spanFromReference .pointer 4 true", true), (".spanFromReference .pointer 8 true", false),
+            (".spanFromReference .pointer 4 false", false), (".spanFromReference .memoryMarshal 4 true", false)
         })
         {
             var stated = Path.Combine(root, "stated-span.lean");

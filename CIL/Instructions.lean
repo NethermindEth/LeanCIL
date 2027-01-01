@@ -119,7 +119,7 @@ inductive SpanConstructor where
 /-- The checked memory operation underlying a span constructor. -/
 def SpanConstructor.operation : SpanConstructor → MemoryOp
   | .array element writable range => .arraySpan element writable range
-  | .reference width writable => .spanFromReference width writable
+  | .reference width writable => .spanFromReference .pointer width writable
   | .singleReference width writable => .spanSingleReference width writable
   | .staticBytes => .spanCreate
 
