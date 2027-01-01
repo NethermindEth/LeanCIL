@@ -22,5 +22,6 @@ RunFixturesConcurrently(
     ("Tests/Throws.cs", "Throws"),
     ("Tests/Guards.cs", "Guards"),
     ("Tests/CallSiteAgreement.cs", "CallSiteAgreement"),
-    ("Tests/ExceptionClasses.cs", "ExceptionClasses")
+    ("Tests/ExceptionClasses.cs", "ExceptionClasses"),
+    ("Tests/FaultHandlers.cs", "FaultHandlers")
 ]);

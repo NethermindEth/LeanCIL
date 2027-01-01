@@ -26,8 +26,11 @@ properties with execution. Valid initial storage, references and authority are c
 `RaisesCLR` and `OutcomeContract.HoldsCLR` also name arithmetic overflow and divide-by-zero.
 Typed catch and finally clauses run in the checked model, which unwinds a fault through the
 enclosing clauses of each frame innermost first, as [Throws](OPCODES.md#throws) describes. Filter
-and fault clauses are refused at extraction. A folded `throw new E(...)` raises a named fault
-without an exception object; only an operand-free `throw` gives a catch an object identity. A
+and fault clauses are refused at extraction. A typed catch also takes an arithmetic overflow, a
+zero divisor and an access through a null managed pointer, for which the runtime makes the
+exception; see [fault exceptions](SOUNDNESS-RUNTIME.md#fault-exceptions). A folded
+`throw new E(...)` raises a named fault without an exception object, which a typed catch does not
+take; an operand-free `throw` gives the catch the object it throws. A
 construction bound to its CoreLib constructor is not folded, so its `throw` raises the object the
 constructor builds; see [bound constructors](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns).
 Outcome loop rules require preservation and decrease only for continuing iterations; exits must

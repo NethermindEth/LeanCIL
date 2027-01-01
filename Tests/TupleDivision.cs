@@ -128,7 +128,7 @@ foreach (var (name, result) in methods)
                 throw new InvalidOperationException("Runtime tuple bytes differ from Item1 at 0 and Item2 at 8");
         }
         var outcome = expected is { } value ? $".ok [{result(value.Quotient, value.Remainder)}]"
-            : $".error ⟨0, 3, .arithmetic .{(divisor == 0 ? "divideByZero" : "overflow")}⟩";
+            : ".error ⟨0, 3, CIL.Safety.hardwareDivideError⟩";
         claims.Add(($"(CIL.Safety.invoke Extracted.program 16 0 [.scalar (.i64 {lower}), .scalar (.i64 {upper}), " +
             $".scalar (.i64 {divisor})] CIL.Safety.Memory.empty).map Prod.snd", outcome));
     }
@@ -145,7 +145,7 @@ Console.WriteLine($"PASS {cases} DivRem tuple comparisons over five Item1/Item2 
 var contract = At("Examples/Proofs/DivRemQuotient.lean");
 verification.Verify(assembly, "Examples", Selector("Quotient"), contract, Path.Combine(root, "Universal"), profile);
 verification.Verify(assembly, "Examples", Selector("Quotient"), contract, Path.Combine(root, "Universal"), profile, check: true);
-Console.WriteLine("PASS universal DivRem quotient and divide-error fault contract");
+Console.WriteLine("PASS universal DivRem quotient and divide-error contract");
 var wrongOutput = Path.Combine(root, "WrongQuotient");
 var rejected = false;
 try

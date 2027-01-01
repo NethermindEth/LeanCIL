@@ -126,6 +126,8 @@ import CIL.Safety.MemorySteps
 import CIL.Safety.MethodContract
 import CIL.Safety.MissingFacts
 import CIL.Safety.ModelledCalls
+import CIL.Safety.NullAccess
+import CIL.Safety.NullAccessLemmas
 import CIL.Safety.NumericHomes
 import CIL.Safety.NumericLocalLoad
 import CIL.Safety.NumericLocalStore

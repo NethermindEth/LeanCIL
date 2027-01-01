@@ -72,7 +72,8 @@ See [virtual dispatch](SOUNDNESS-EXECUTION.md#virtual-dispatch).
 
 Extraction reads compiled CIL; it does not prove that the source compiler preserves a source-level
 specification. JIT correctness, hardware correctness, concurrent interference, GC internals and
-arbitrary runtime versions remain outside the guarantee.
+arbitrary runtime versions remain outside the guarantee. Two known JIT departures affect code that
+faults; see [faults in optimized code](SOUNDNESS-RUNTIME.md#faults-in-optimized-code).
 
 ## Detailed evidence
 

@@ -954,7 +954,7 @@ def instructionStep (op : CIL.Instruction) (pc : Nat) (frame : Frame) (stack : L
   return .next (pc + 1) values frame memory
 
 /-- The span shape resolves exactly the span loads that forward their operand. -/
-private theorem valueShape_span_test (type : Extraction.TypeExpr) :
+theorem valueShape_span_test (type : Extraction.TypeExpr) :
     Extraction.spanLocal type = (body.valueShape type matches .span) := by
   generalize resolved : body.valueShape type = shape
   unfold Method.valueShape LayoutEnvironment.valueShape valueShapeAt at resolved
@@ -966,7 +966,7 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
 
 /-- `ldobj` transfers the shape of its type, after a span load has read the view a home or a span
     field's address stands for. -/
-private theorem step_ldobj_arm (type : Extraction.TypeExpr) (stack : List Value) :
+theorem step_ldobj_arm (type : Extraction.TypeExpr) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory =
       if unspecifiedOperands (if Extraction.spanLocal type then 0 else 1) stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
@@ -980,7 +980,7 @@ private theorem step_ldobj_arm (type : Extraction.TypeExpr) (stack : List Value)
 #print axioms step_ldobj_arm
 
 /-- `stobj` transfers the shape of its type. -/
-private theorem step_stobj_arm (type : Extraction.TypeExpr) (stack : List Value) :
+theorem step_stobj_arm (type : Extraction.TypeExpr) (stack : List Value) :
     step body (.stobj type) pc args frame stack memory =
       if unspecifiedOperands 2 stack then
         .error (.unsupported "Instruction observes unspecified vector bits")

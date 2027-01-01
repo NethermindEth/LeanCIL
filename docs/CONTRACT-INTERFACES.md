@@ -478,8 +478,13 @@ The executor checks its lifetime, readable initialized bytes and any required wr
 permission again. Invalid arguments or a wrong-width return fault at the original call
 with the retry memory. A completed execution stays complete.
 
-A raised response carries no exception object. It can run a `finally` handler, but reaching
-a typed `catch` produces `unsupported` even when the exception class matches exactly.
+A raised response carries no exception object. The faults `.arithmetic .overflow` and
+`.arithmetic .divideByZero` act as they do when a managed callee raises them. They run `finally`
+handlers, and a typed `catch` of a matching class receives a
+[fresh object](SOUNDNESS-RUNTIME.md#fault-exceptions). A `.thrown` or `.thrownClass` response can
+run a `finally` handler, but reaching a typed `catch` produces `unsupported` even when the
+exception class matches exactly. A null dereference response is `unsupported` in every protected
+range, because it does not say which access raised the exception.
 
 ### Postconditions and world invariants
 

@@ -1675,5 +1675,7 @@ traversal proof. Names in this table are in `CIL.Safety`, except the base relabe
 These contracts retain their hypotheses: `InstructionContract.values` requires well-formed input
 memory and valid input values, while its memory-effect field does not. `OutcomeTrace.preserves`
 carries a memory property through every run: on a fault it holds of the memory where the fault
-arose and of the memory after the faulting frame is left, which is the memory a handler resumes
-with. `RunTrace` needs a `HandlerFree` program and describes successful execution only.
+arose and of the memory after the faulting frame is left. A handler resumes with that memory, to
+which a typed catch may add the object of a
+[fault exception](SOUNDNESS-RUNTIME.md#fault-exceptions). The `handleKeeps` premise covers that
+allocation. `RunTrace` needs a `HandlerFree` program and describes successful execution only.

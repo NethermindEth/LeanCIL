@@ -566,8 +566,9 @@ A caller states the premise once, for its entry memory, and execution keeps it (
 Only `newobj` and `newarr` of a class create instances: `newobj` of its constructor's class with the bases its `.object` link states, `newarr` an array of its element type.
 Frame homes, statics, value arrays and expiry create none.
 The [string constructor](#created-strings) creates an instance of CoreLib's `System.String`.
-`ObjectSitesConsistent catalog program` checks the catalog's entry for that class and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
-Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call and frame exit.
+A typed catch creates an instance of a [fault exception](#fault-exceptions) class.
+`ObjectSitesConsistent catalog program` checks the catalog's entries for those classes and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
+Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call, handler entry and frame exit.
 Formed calls and constructions hand their continuation the same fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`).
 Nothing is assumed about memory the program cannot produce: the entry premise stays the caller's.
 
@@ -933,6 +934,69 @@ The singleton's type must be that class and the target method itself must have n
 The constructor and the call must agree on the closed state type, including the layout of a generic struct used as state.
 The decoder checks every use of each such field token before folding it.
 No storage is shared between instantiations and no ordinary access to a generic static is admitted by this rule.
+
+## Fault exceptions
+
+CoreCLR makes the exception itself when an instruction overflows, divides by zero or accesses
+memory through a null managed pointer. [`FaultException`](../CIL/Safety/HeapObjects.lean) names
+these three exceptions with the CoreLib classes they derive from. The
+[checked interpreter](../CIL/Safety/Execution.lean) assumes that CoreCLR raises
+`System.OverflowException` for `.arithmetic .overflow`, `System.DivideByZeroException` for
+`.arithmetic .divideByZero` and `System.NullReferenceException` for the
+[listed accesses](OPCODES.md#accesses-through-a-null-reference) when their address is null.
+
+A `nullDereference` fault alone does not show that CoreCLR raises an exception, because the model
+also faults where CoreCLR only computes an address. [`accessesNull`](../CIL/Safety/NullAccess.lean)
+therefore decides by the operation and its address operands. `step_raises_null_iff` in
+[NullAccessLemmas](../CIL/Safety/NullAccessLemmas.lean) proves that a listed operation which
+completes with some pointer as an address reaches the exception with another address in its place
+exactly when that address is null. CoreCLR must raise the exception at each listed access, and the
+`FaultHandlers` comparison [runs accesses of each family](VALIDATION-COVERAGE.md#execution-and-extraction-regressions) in .NET.
+
+A catch tests the class by name. `System.Runtime` and CoreLib name the same exception classes, and
+a class of the same name in another assembly makes the outcome unsupported. The catch then
+receives a fresh object (`allocateFaultException`) with one slot for each of the fourteen instance
+fields of `System.Exception`, charged to the heap budget. The runtime chooses the contents of
+those fields, so the model records none and grants no access to them. A proof cannot read the
+message, the `HResult` or the stack trace.
+
+### Faults in optimized code
+
+Outside the cases below, the listed accesses raise the exception in unoptimized and in optimized
+.NET 11 code for any field offset, also when nothing uses the value or the address. The JIT tests
+the object address of a field access
+([`fgMorphExpandInstanceField`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3742)).
+It leaves the test to the access itself only when the field is near enough to address zero for the
+access to fault
+([`fgMarkAddrModeForFieldAddr`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3609)).
+
+Optimized .NET 11 code is known to depart from the CIL in three cases, and LeanCIL covers only the
+first:
+
+- It drops an `X86Base.X64.DivRem` whose result nothing uses, because the JIT records no exception
+  for a hardware intrinsic other than a memory access or a vector division
+  ([`OperExceptions`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/gentree.cpp#L8828-L8860)).
+  It can also move the division out of a protected range. The divide error is therefore an
+  `unsupported` fault, `hardwareDivideError`, which no catch takes and no proof can name.
+- It can lose the null test of a read when the value read, or an expression that contains the read,
+  is subtracted from a constant such as minus one or the largest value of the type, as in
+  `-1 - value` for a `ref long value`. The JIT turns the subtraction into an exclusive or and
+  processes the operand twice
+  ([`fgOptimizeAddition`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L10640-L10668)),
+  and the second time it takes the address as tested
+  ([`optNonNullAssertionProp_Ind`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/assertionprop.cpp#L5352-L5372)).
+  A read whose result nothing uses then disappears and the method continues. Otherwise the JIT can
+  remove the handler, so the exception leaves a protected range that catches it.
+- It can move a faulting operation with the same operands in every iteration to the front of its
+  loop, past assignments to local variables
+  ([`optimizer.cpp`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/optimizer.cpp#L4842-L4864)).
+  A handler then reads those locals as they were before the loop. The operation can also pass an
+  earlier one that faults, and the handler of the later fault runs. This happens in a loop whose
+  variables fill the registers, where the JIT moves a division but leaves a cheap read in place
+  ([`optIsProfitableToHoistTree`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/optimizer.cpp#L4055)).
+
+The model follows the CIL in the last two cases, so a theorem about such a method can be false of
+its optimized code. No check reports them.
 
 ## Argument guards
 

@@ -9,6 +9,7 @@ import CIL.Safety.ArrayPool
 import CIL.Safety.Collections
 import CIL.Safety.ArrayResults
 import CIL.Safety.NativeMethodTables
+import CIL.Safety.NullAccess
 import CIL.Resolution
 import CIL.RuntimeModel
 import CIL.Extraction.RuntimeModels
@@ -441,6 +442,11 @@ theorem callbackCall_arguments {method : CIL.Extraction.MethodRef}
 
 #print axioms callbackCall_arguments
 
+/-- The outcome of an `X86Base.X64.DivRem` that raises #DE. Optimized code drops that instruction
+    when nothing reads its result, so the CLR can continue where unoptimized code throws. -/
+def hardwareDivideError : ExecutionFault :=
+  .unsupported "Hardware divide error, which optimized code can skip"
+
 /-- Evaluates an intrinsic. Operands with unspecified bits are allowed only where the
     result does not observe them; arithmetic faults are reported, not swallowed. -/
 def checkedIntrinsic (operation : CIL.Intrinsic) (operands : List CIL.Value) : ExecutionResult CIL.Value :=
@@ -453,7 +459,7 @@ def checkedIntrinsic (operation : CIL.Intrinsic) (operands : List CIL.Value) : E
     (CIL.evalIntegerMath kind width signed operands).mapError ExecutionFault.arithmetic
   | .scalar (.divRem width signed) =>
     (CIL.evalDivRem width signed operands).mapError ExecutionFault.arithmetic
-  | .x86Base .divRem64 => (CIL.X86.divRemValue operands).mapError ExecutionFault.arithmetic
+  | .x86Base .divRem64 => (CIL.X86.divRemValue operands).mapError fun _ => hardwareDivideError
   | _ => match CIL.evalIntrinsic operation operands with
     | some value => .ok value
     | none => .error .invalidState
@@ -1250,14 +1256,30 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
       let (memory, values) ← instruction op stack m
       return .next (pc + 1) values frame memory
 
+/-- The exception that unwinds the stack, as a typed catch sees it. -/
+inductive RaisedException where
+  /-- The live object an explicit stack throw raised. -/
+  | object (reference : Reference)
+  /-- An exception the runtime makes for a faulting instruction. It gets storage only when a
+      catch receives it. -/
+  | runtime (exception : FaultException)
+  deriving DecidableEq, Repr
+
 /-- The state execution stopped in: where it stopped, the memory there, the memory after leaving
-    every activation the invocation entered, and the object an explicit stack throw raised. -/
+    every activation the invocation entered, and the exception raised, when the model knows its
+    object or that the runtime makes one. -/
 structure FaultState where
   location : LocatedFault
   memory : Memory
   /-- Storage after exiting all frames entered by this invocation. -/
   unwoundMemory : Memory
-  exceptionObject : Option Reference
+  raised : Option RaisedException
+
+/-- The object an explicit stack throw raised. -/
+def FaultState.exceptionObject (fault : FaultState) : Option Reference :=
+  match fault.raised with
+  | some (.object reference) => some reference
+  | _ => none
 
 /-- Expire the storage of the caller a fault has just left. -/
 def FaultState.unwind (frame : Frame) (fault : FaultState) : FaultState :=
@@ -1272,27 +1294,79 @@ def thrownReference (memory : Memory) : CIL.Instruction → List Value → Optio
     | .error _ => none
   | _, _ => none
 
+/-- The exception that `operation` at `pc` of `body` raises on `stack` with `fault`: the thrown
+    `object`, or the one the runtime makes for a checked arithmetic fault or an access through a
+    null address. An `endfinally` raises again only what entered its handler, so its null
+    dereference was such an access. -/
+def raisedException (body : CIL.Method) (pc : Nat) (operation : CIL.Instruction)
+    (stack : List Value) (fault : ExecutionFault) (object : Option Reference) :
+    Option RaisedException :=
+  match object, fault with
+  | some reference, _ => some (.object reference)
+  | none, .arithmetic .overflow => some (.runtime .overflow)
+  | none, .arithmetic .divideByZero => some (.runtime .divideByZero)
+  | none, .memory .nullDereference _ _ =>
+    if (operation matches .endfinally) || accessesNull body pc operation stack then
+      some (.runtime .nullReference)
+    else none
+  | none, _ => none
+
+/-- A raised exception keeps the object its throw supplied, and adds none. -/
+@[simp] theorem exceptionObject_raisedException (body : CIL.Method) (pc : Nat)
+    (operation : CIL.Instruction) (stack : List Value) (location : LocatedFault)
+    (memory unwound : Memory) (object : Option Reference) :
+    FaultState.exceptionObject
+      ⟨location, memory, unwound, raisedException body pc operation stack location.fault object⟩ =
+        object := by
+  cases object with
+  | some => rfl
+  | none =>
+    unfold raisedException
+    split
+    · contradiction
+    · rfl
+    · rfl
+    · generalize ((operation matches .endfinally) || accessesNull body pc operation stack) =
+        accessed
+      cases accessed <;> rfl
+    · rfl
+
+#print axioms exceptionObject_raisedException
+
+/-- Whether a catch of class `type` takes the raised exception. -/
+def RaisedException.caughtBy (memory : Memory) (type : CIL.Extraction.TypeExpr) :
+    RaisedException → ExecutionResult Bool
+  | .object reference => catchesObject memory type reference
+  | .runtime exception => exception.caughtBy type
+
+/-- The object a catch handler receives: the thrown one, or a fresh one for an exception the
+    runtime makes. -/
+def RaisedException.receive (memory : Memory) :
+    RaisedException → ExecutionResult (Reference × Memory)
+  | .object reference => .ok (reference, memory)
+  | .runtime exception => allocateFaultException memory exception
+
 /-- The handler of the activation that a raised exception enters. -/
 inductive HandlerEntry where
-  /-- The catch handler at `start`, which receives the raised `object`. -/
-  | catch (start : Nat) (object : Reference)
+  /-- The catch handler at `start`, which receives the `raised` exception. -/
+  | catch (start : Nat) (raised : RaisedException)
   /-- The handler at `start` of the finally clause numbered `index`. -/
   | finally (index start : Nat)
 
 /-- The handler of `clauses`, numbered from `index`, that an exception raised at `pc` enters:
     that of the first clause whose protected range holds `pc` and that is a finally, or a catch
-    of the class of the raised `object`. A catch cannot test an exception raised without one. -/
-def handlerFor (memory : Memory) (object : Option Reference) (pc : Nat) :
+    of the class of the `raised` exception. A catch cannot test an exception of unknown object. -/
+def handlerFor (memory : Memory) (raised : Option RaisedException) (pc : Nat) :
     Nat → List CIL.ExceptionClause → ExecutionResult (Option HandlerEntry)
   | _, [] => .ok none
   | index, clause :: rest =>
-    if !clause.protects pc then handlerFor memory object pc (index + 1) rest else
-    match clause.kind, object with
+    if !clause.protects pc then handlerFor memory raised pc (index + 1) rest else
+    match clause.kind, raised with
     | .finally, _ => .ok (some (.finally index clause.handlerStart))
-    | .catch type, some reference => do
-      if ← catchesObject memory type reference then
-        .ok (some (.catch clause.handlerStart reference))
-      else handlerFor memory object pc (index + 1) rest
+    | .catch type, some exception => do
+      if ← exception.caughtBy memory type then
+        .ok (some (.catch clause.handlerStart exception))
+      else handlerFor memory raised pc (index + 1) rest
     | .catch _, none => .error (.unsupported "Exception without an object at a typed catch")
 
 /-- `frame` without the pending resumptions of the finally handlers that hold `pc` but not
@@ -1310,21 +1384,27 @@ def unraisedAt (method pc : Nat) (frame : Frame) (memory : Memory) : FaultState 
     leaveFrame frame memory, none⟩
 
 /-- How the activation of `method`, running `body` at `pc` in `frame`, meets the stopped state
-    `state`: it resumes with `memory` in the handler that takes the raised exception, a finally
-    handler recording the exception to raise again, or `state` leaves it. Fuel exhaustion, an
-    invalid state and an unmodelled operation pass every handler; any other fault without an object
-    is inconclusive at a protected pc, since the runtime would raise an exception there. -/
+    `state`: it resumes in the handler that takes the raised exception, a finally handler recording
+    the exception to raise again, or `state` leaves it. The handler starts with `memory`, to which
+    a catch of an exception the runtime makes adds its object; without room for that object the
+    outcome is inconclusive. Fuel exhaustion, an invalid state and an unmodelled operation pass
+    every handler. Any other fault that raises no known exception is inconclusive at a protected
+    pc, since the runtime would raise one there. -/
 def recover (method : Nat) (body : CIL.Method) (pc : Nat) (frame : Frame) (memory : Memory)
     (state : FaultState) : Except FaultState (Nat × List Value × Frame × Memory) :=
   if body.unprotectedAt pc then .error state else
-  match state.location.fault, state.exceptionObject with
+  match state.location.fault, state.raised with
   | .fuelExhausted, _ | .invalidState, _ | .unsupported _, none => .error state
-  | .thrown _, _ | .thrownClass _, _ | .arithmetic _, _ | .unsupported _, some _ =>
-    match handlerFor memory state.exceptionObject pc 0 body.handlers with
+  | .thrown _, _ | .thrownClass _, _ | .arithmetic _, _ | .unsupported _, some _
+  | .memory .., some _ =>
+    match handlerFor memory state.raised pc 0 body.handlers with
     | .error fault => .error ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
     | .ok none => .error state
-    | .ok (some (.catch start object)) =>
-      .ok (start, [.object (.address object)], exitHandlers body pc start frame, memory)
+    | .ok (some (.catch start raised)) =>
+      match raised.receive memory with
+      | .error _ => .error (unraisedAt method pc frame memory)
+      | .ok (object, received) =>
+        .ok (start, [.object (.address object)], exitHandlers body pc start frame, received)
     | .ok (some (.finally index start)) =>
       let frame := exitHandlers body pc start frame
       .ok (start, [], { frame with resumptions :=
@@ -1361,13 +1441,15 @@ def runExecution [Monad Computation] (backend : ExecutionBackend Computation)
       let (target, values, nextFrame, updated) ← liftM
         (recover method body pc frame memory
           ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-            thrownReference memory operation stack⟩)
+            raisedException body pc operation stack fault
+              (thrownReference memory operation stack)⟩)
       runExecution backend lookup fuel method target args nextFrame values updated
     | .ok (.next target stack frame memory) =>
       runExecution backend lookup fuel method target args frame stack memory
     | .ok (.raise location object frame memory) =>
       let (target, values, nextFrame, updated) ← liftM
-        (recover method body pc frame memory ⟨location, memory, leaveFrame frame memory, object⟩)
+        (recover method body pc frame memory ⟨location, memory, leaveFrame frame memory,
+          raisedException body pc operation stack location.fault object⟩)
       runExecution backend lookup fuel method target args nextFrame values updated
     | .ok (.call callee arguments rest memory) =>
       let some child := lookup callee |
@@ -1454,13 +1536,15 @@ theorem runFaulting_succ (lookup : Nat → Option CIL.Method) (fuel method pc : 
         | .error fault =>
           let (target, values, nextFrame, updated) ← recover method body pc frame memory
             ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
-              thrownReference memory operation stack⟩
+              raisedException body pc operation stack fault
+                (thrownReference memory operation stack)⟩
           runFaulting lookup fuel method target args nextFrame values updated
         | .ok (.next target values nextFrame updated) =>
           runFaulting lookup fuel method target args nextFrame values updated
         | .ok (.raise location object nextFrame updated) =>
           let (target, values, recovered, final) ← recover method body pc nextFrame updated
-            ⟨location, updated, leaveFrame nextFrame updated, object⟩
+            ⟨location, updated, leaveFrame nextFrame updated,
+              raisedException body pc operation stack location.fault object⟩
           runFaulting lookup fuel method target args recovered values final
         | .ok (.call callee arguments rest updated) =>
           let some child := lookup callee |

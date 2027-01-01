@@ -81,7 +81,10 @@ theorem OutcomeTrace.callerAllocations {program : CIL.Program} {fuel method pc :
     · exact ⟨same ▸ here, unwound ▸ .leaveFrame owned⟩
   | caught _ _ _ recovered _ ih =>
     have kept := recover_ok_frame recovered
-    exact ih bound (by simpa [Frame.OwnedAbove, kept.2.2.1] using owned)
+    have entered := (recover_ok_effect recovered).allocations
+    exact OutcomeHolds.mono (fun _ below => (entered.below watermark bound).trans below)
+      (ih (Nat.le_trans bound entered.next)
+        (by simpa [Frame.OwnedAbove, kept.2.2.1] using owned))
   | next _ _ stepped _ ih =>
     have first := step_extends_allocations _ _ _ _ _ _ _ _ stepped
     have later := ih (Nat.le_trans bound first.next)
@@ -94,7 +97,8 @@ theorem OutcomeTrace.callerAllocations {program : CIL.Program} {fuel method pc :
     · exact ⟨first, first.trans (.leaveFrame raisedOwned)⟩
     · exact ⟨same ▸ first, unwound ▸ first.trans (.leaveFrame raisedOwned)⟩
   | raiseCaught _ _ stepped recovered _ ih =>
-    have first := step_extends_allocations _ _ _ _ _ _ _ _ stepped
+    have first := (step_extends_allocations _ _ _ _ _ _ _ _ stepped).trans
+      (recover_ok_effect recovered).allocations
     have raisedOwned := step_ownedAbove _ _ _ _ _ _ _ _ _ owned bound stepped
     have kept := recover_ok_frame recovered
     exact OutcomeHolds.mono (fun _ below => (first.below watermark bound).trans below)
@@ -173,7 +177,9 @@ theorem OutcomeTrace.callerAllocations {program : CIL.Program} {fuel method pc :
     have setup := first.trans fresh.1
     have child := childIH (Nat.le_trans bound setup.next)
       (fun id member => Nat.le_trans (Nat.le_trans bound first.next) (fresh.2 id member).1)
-    have prior := (setup.below watermark bound).trans child.2
+    have unwound := (setup.below watermark bound).trans child.2
+    have prior := unwound.trans ((recover_ok_effect recovered).allocations.below watermark
+      (Nat.le_trans bound unwound.next))
     have kept := recover_ok_frame recovered
     exact OutcomeHolds.mono (fun _ below => prior.trans below)
       (ih (Nat.le_trans bound prior.next)
@@ -184,7 +190,9 @@ theorem OutcomeTrace.callerAllocations {program : CIL.Program} {fuel method pc :
     have setup := first.trans fresh.1
     have child := childIH (Nat.le_trans bound setup.next)
       (fun id member => Nat.le_trans (Nat.le_trans bound first.next) (fresh.2 id member).1)
-    have prior := (setup.below watermark bound).trans child.2
+    have unwound := (setup.below watermark bound).trans child.2
+    have prior := unwound.trans ((recover_ok_effect recovered).allocations.below watermark
+      (Nat.le_trans bound unwound.next))
     have kept := recover_ok_frame recovered
     exact OutcomeHolds.mono (fun _ below => prior.trans below)
       (ih (Nat.le_trans bound prior.next)

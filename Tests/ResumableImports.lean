@@ -191,6 +191,35 @@ theorem raised_without_object :
        some (.done (.error ⟨⟨0, 1, .unsupported _⟩, _, _, _⟩))) = true := by decide +kernel
 #print axioms raised_without_object
 
+/-- How `try { Increment(1); } catch (caught) { return 7; } return 0;` ends when the import raises
+    `fault`. -/
+private def raisedOutcome (fault : ExecutionFault) (caught : String) :
+    Option (Except LocatedFault (List Safety.Value)) := do
+  let body : Method :=
+    { locals := [], returnsValue := true, links := [(1, .direct 1)],
+      code := [.ldc_i4 1, .call increment {}, .pop, .leave 6, .pop, .leave 8, .ldc_i4 0, .ret,
+        .ldc_i4 7, .ret],
+      handlers := [⟨0, 4, 4, 6, .catch (.atom Extraction.runtimeScope caught .classType)⟩] }
+  let run := Resumable.invoke [body] [slot] 12 0 [] .empty
+  match ← advance? run (fun call => some (.raised call.memory fault)) with
+  | .done (.ok (_, values)) => return .ok values
+  | .done (.error stopped) => return .error stopped.location
+  | .request .. => none
+
+/-- An arithmetic fault an import raises enters a catch of its class or of a base, and passes a
+    catch of another class, like the fault of a managed callee. A null dereference names no access
+    of the caller, so it stays inconclusive. -/
+theorem raised_arithmetic :
+    raisedOutcome (.arithmetic .overflow) "System.OverflowException" =
+        some (.ok [.scalar (.i32 7)]) ∧
+      raisedOutcome (.arithmetic .divideByZero) "System.ArithmeticException" =
+        some (.ok [.scalar (.i32 7)]) ∧
+      raisedOutcome (.arithmetic .overflow) "System.DivideByZeroException" =
+        some (.error ⟨0, 1, .arithmetic .overflow⟩) ∧
+      (raisedOutcome (.memory .nullDereference .null 4) "System.NullReferenceException" matches
+        some (.error ⟨0, 1, .unsupported _⟩)) = true := by decide +kernel
+#print axioms raised_arithmetic
+
 /-- `Acquire(7); try { return Read(7); } finally { Release(7); }` -/
 private def client : Execution :=
   let acquire := { increment with name := name!"Acquire", returnType := .void }
