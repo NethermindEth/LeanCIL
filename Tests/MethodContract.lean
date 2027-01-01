@@ -759,4 +759,34 @@ theorem abbrev_conjunct_precondition_closed_by_assumption (Q : CIL.W32 → Prop)
 
 #print axioms abbrev_conjunct_precondition_closed_by_assumption
 
+/-- Pass the argument through eight calls of method 1. -/
+@[cil_code] def relayBody : CIL.Method := {
+  locals := [], returnsValue := true,
+  links := [(1, .direct 1), (2, .direct 1), (3, .direct 1), (4, .direct 1), (5, .direct 1),
+    (6, .direct 1), (7, .direct 1), (8, .direct 1)],
+  code := [.ldarg 0, .call (Tests.callee 1) {}, .call (Tests.callee 1) {},
+    .call (Tests.callee 1) {}, .call (Tests.callee 1) {}, .call (Tests.callee 1) {},
+    .call (Tests.callee 1) {}, .call (Tests.callee 1) {}, .call (Tests.callee 1) {}, .ret] }
+
+/-- A helper that returns its argument and writes nothing. -/
+def relayedContract : MethodContract CIL.W64 CIL.W64 where
+  args word := [.scalar (.i64 word)]
+  results word := [.scalar (.i64 word)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ output := output = input
+
+-- Ten steps at a budget of 175 each, which the performance documentation states.
+set_option maxHeartbeats 1750 in
+/-- A contract walk through eight calls keeps within its budget per step. -/
+theorem call_walk_budget (program : CIL.Program) (found : program[0]? = some relayBody)
+    (relayed : relayedContract.Holds program 1) (memory : Memory) (frame : Frame)
+    (word : CIL.W64) :
+    WP (Execution (fun fuel => run program fuel 0 0 [.scalar (.i64 word)] frame [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  cil_contract_steps [found, relayed]
+  exact rfl
+
+#print axioms call_walk_budget
+
 end Tests.MethodContract
