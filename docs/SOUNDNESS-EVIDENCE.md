@@ -653,7 +653,7 @@ output can lose admission without invalidating a theorem over an already admitte
 | --- | --- | --- |
 | Closed `typeof` equality/inequality calls, reference `ceq` and comparison branches | Exact type handles, runtime helper identities, substituted types, result and selected target; all encoded targets validated and no branch into the interior | Forwarding/scoped identity ambiguities, decorated names and arbitrary runtime `System.Type` use remain unsupported. Reference comparison relies on [CoreCLR runtime type equality](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Type.cs) and [GetTypeFromHandle](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/System.Private.CoreLib/src/System/Type.CoreCLR.cs). |
 | `throw new E(...)` | An allowlisted constructor takes literal or null arguments. The [two-string argument exception patterns](OPCODES.md#throws) also admit a literal message and a live parameter name load. Scalar flow checks the declared string type and excludes the receiver. `ArgumentException(string)` also takes the immediate result of the compiled interpolation below. The constructor must immediately precede `throw`. No branch may enter after the first instruction of the combined sequence. | The fold preserves the exception type and throw site. It models no exception object, constructor effects or exhaustion from constructing the exception. An interpolated message still allocates its string. A protected throw is refused. A construction bound to its CoreLib constructor runs that constructor. |
-| Compiled interpolated string `$"...{v}..."` | The sequence starts with `ldloca h`, two `ldc.i4` instructions and a call to System.Runtime's `DefaultInterpolatedStringHandler..ctor(int, int)`. The counts must match the UTF-16 literal length and number of holes. Each `ldloca h` that follows begins a literal segment (`ldstr` and `AppendLiteral(string)`), a hole (`AppendFormatted<T>(T)` on a constant, argument or different local) or the final `ToStringAndClear()` call. `T` must be `char` or a signed or unsigned 8-, 16-, 32- or 64-bit integer. Scalar flow checks that each load supplies the stack width of `T`. The decoder requires at least one hole, binds every call token and rejects branches into the interior. | Handler instructions emit `nop`. Each formatted value is pushed as itself and popped at the next handler address, so argument and local checks still see its load. In a caller bound to `ArgumentException(string)`, each handler call names and links CoreLib's MethodDef and emits the same instructions. `ToStringAndClear` emits `newString`, a fresh `System.String` object without characters, which is refused under an explicit heap budget. The handler's code is not run, so the message text is not modelled. Formatting a negative signed value reads the current culture, which [the runtime premises](SOUNDNESS-RUNTIME.md) assume runs no user code. The handler local holds an object slot, and no live instruction outside a fold may load, store or address it. |
+| Compiled interpolated string `$"...{v}..."` | The sequence starts with `ldloca h`, two `ldc.i4` instructions and a call to System.Runtime's `DefaultInterpolatedStringHandler..ctor(int, int)`. The counts must match the UTF-16 literal length and number of holes. Each `ldloca h` that follows begins a literal segment (`ldstr` and `AppendLiteral(string)`), a hole (`AppendFormatted<T>(T)` on a constant, argument or different local) or the final `ToStringAndClear()` call. `T` must be `char` or a signed or unsigned 8-, 16-, 32- or 64-bit integer. Scalar flow checks that each load supplies the stack width of `T`. The decoder requires at least one hole, binds every call token and rejects branches into the interior. | Handler instructions emit `nop`. Each formatted value is pushed as itself and popped at the next handler address, so argument and local checks still see its load. In a bound caller that constructs `ArgumentException(string)`, each handler call names and links CoreLib's MethodDef and emits the same instructions. `ToStringAndClear` emits `newString`, a fresh `System.String` object without characters, which is refused under an explicit heap budget. The handler's code is not run, so the message text is not modelled. Formatting a negative signed value reads the current culture, which [the runtime premises](SOUNDNESS-RUNTIME.md) assume runs no user code. The handler local holds an object slot, and no live instruction outside a fold may load, store or address it. |
 | Cached lambda delegate before `string.Create` | The cache load, `dup`, `brtrue` to the call, `pop`, singleton load, `ldftn`, delegate constructor, `dup` and store to the same cache precede `string.Create` over that delegate type. Both fields belong to the lambda's class. The non-virtual instance target never reads its receiver. No branch or handler enters the interior. | Lean checks the window and the receiver rule. Lean trusts the extractor to check that every cache access in the module uses this window with the same lambda and singleton, and that only the class's unobservable static constructor stores the singleton ([cached delegates](SOUNDNESS-RUNTIME.md#cached-delegates)). Other delegate creation and invocation remain unsupported. |
 | `throw` | Operand-free opcode and the top object reference. Null raises `System.NullReferenceException`. A live object raises its named exception or, for another class whose lineage includes `System.Exception`, its exact runtime class. | A lineage outside `System.Exception` or an unresolved catch identity is inconclusive. [Typed catch and finally handlers](OPCODES.md#throws) run. The `rethrow` opcode is unsupported. |
 
@@ -705,21 +705,42 @@ binding produce `none` at this entry.
 
 An extraction with no imports of several methods, or of one method with other calls, binds each
 method's constructions of these overloads under the same literal-message rule, where a
-construction need not be the method's only call. The first such construction in program and code
-order selects the overload; constructions of another overload keep their fold, as do all
-constructions of a method whose metadata names a System.Runtime type other than the constructor's
-owner and parameter types, since the dependency slices define no other. The slices of
-`ArgumentException(string)` also define `DefaultInterpolatedStringHandler` and the constructor,
-`AppendLiteral`, `AppendFormatted<T>` and `ToStringAndClear` that the interpolation fold admits,
-so an interpolated message keeps its binding. Lean resolves each handler call through the facade
-to its CoreLib MethodDef and checks the signature. It does not run the handler's code. The fold
-allocates the message, and the constructor stores that reference in the exception it builds. An
-interpolation that does not match the fold, or one in a method bound to another overload, prevents
-the binding. Lean rebinds each caller with `ConstructorImage.bindCaller?`, which links its
-constructions to the CoreLib definitions placed once after the local methods, and adds the getter
+construction need not be the method's only call. Different methods, and different constructions in
+one method, may use different overloads. Lean rebinds each caller with
+`ConstructorImage.bindCaller?`, which links each construction to its own overload's constructor
+among the CoreLib definitions placed once after the local methods, and adds the getter
 declarations to `managedDeclarations`. Each appended row passes `ManagedPackage.rowValid` against
 the callable table, and a bound caller's body is checked against the source pins with CoreLib
 appended.
+
+Each overload has its own facade and CoreLib dependency slices, which Lean defines. A bound caller
+carries the slices of the overloads it constructs, merged into one slice for each assembly.
+[`mergeSlices?`](../CIL/Extraction/SliceMerge.lean) keeps one copy of an item both slices hold. It
+returns nothing when they give one metadata token, heap key or link source different contents, or
+when they name different assemblies, and the caller then has no binding. `merge?_mem` proves that a
+merged slice holds exactly the rows, heap entries and links of both, and `merge?_keyed` that each
+token, heap key and link source still names one item, so a token keeps the row it had in the slice
+it came from. The extractor names only the overloads and the program slots of their constructors.
+Lean rejects an extraction whose slot names another constructor.
+
+The dependency slices define the System.Runtime types that the constructors' owners and parameters
+name. All constructions of a method keep their fold when its metadata names another System.Runtime
+type, with the two exceptions below, or when it names a pinned class that derives from
+`System.Exception` and makes no bound base call.
+
+The slices of `ArgumentException(string)` also define `DefaultInterpolatedStringHandler` and the
+constructor, `AppendLiteral`, `AppendFormatted<T>` and `ToStringAndClear` that the interpolation
+fold admits, so an interpolated message keeps its binding. Lean resolves each handler call through
+the facade to its CoreLib MethodDef and checks the signature. It does not run the handler's code.
+The fold allocates the message, and the constructor stores that reference in the exception it
+builds. An interpolation that does not match the fold, or one in a method that does not construct
+`ArgumentException(string)`, prevents the binding.
+
+A bound caller may call `ArgumentNullException.ThrowIfNull(object, string)`. Its merged slices then
+hold the facade's forwarder and CoreLib's rows for that method. Lean resolves the call's MemberRef
+through them to the CoreLib MethodDef and checks the name and signature. The call keeps its
+System.Runtime operand and runs as the [argument guard](SOUNDNESS-RUNTIME.md#argument-guards), so
+CoreLib's body for it is not extracted.
 
 The same package binds the base call `call System.Exception::.ctor(string)` in a constructor of a
 pinned class that derives directly from `System.Exception`. Its message needs no literal, since
