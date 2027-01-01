@@ -191,7 +191,7 @@ partial class Program
         "       leancil gates manifest.json --require-results directory --plan plan.json [--format text|json]\n" +
         "       leancil gates project.csproj [--framework net11.0] --method signature --proof file.lean " +
         "--theorem name [verification options] [--format text|json]\n" +
-        "       A project.csproj with LeanCILProof items can replace manifest.json in every catalog command.";
+        "       leancil gates project.csproj [catalog options for declared LeanCILProof items]";
 
     // Build settings the tool owns, so a manifest cannot point two builds at one output.
     static readonly HashSet<string> ReservedBuildProperties = new(StringComparer.OrdinalIgnoreCase)
