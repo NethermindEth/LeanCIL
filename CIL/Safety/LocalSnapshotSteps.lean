@@ -5010,7 +5010,8 @@ elab "cil_carry_construct" : tactic => carryFactsAcrossConstruct none
 /-- Apply a constructor contract at `newobj` in snapshot mode: discharges `wellFormed` and
     standard storage preconditions (`storage.formed`, `storage.writable`, `storage.zeroed`),
     introduces the constructed continuation state, and carries `LocalSnapshots` and all walk
-    invariants to the post-construction memory. -/
+    invariants to the post-construction memory. Leaves each `wellFormed`, `issued` or
+    `precondition` goal it cannot prove beside the continuation. -/
 syntax "cil_contract_construct" "(" &"snapshots" ":=" term ")"
   term:max term:max term:max "[" term,* "]" : tactic
 
