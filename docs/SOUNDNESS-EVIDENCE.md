@@ -725,8 +725,13 @@ Lean rejects an extraction whose slot names another constructor.
 
 The dependency slices define the System.Runtime types that the constructors' owners and parameters
 name. All constructions of a method keep their fold when its metadata names another System.Runtime
-type, with the two exceptions below, or when it names a pinned class that derives from
-`System.Exception` and makes no bound base call.
+type, with the two exceptions below. Lean reads the storage kind of a pinned type from its immediate
+base, so they also keep it when the method names a pinned type whose immediate base is a
+System.Runtime class other than `System.Object`: an enum, a struct, or a class that derives directly
+from a class such as `System.Exception` or `System.Attribute`. The slices of a bound base call define
+`System.Exception`, so that base is allowed beside one. The slices forward no primitive type, so the
+constructions also keep their fold when an operand names one, as `newarr System.Int32` does, or calls
+a member of a primitive or of `System.Object`.
 
 The slices of `ArgumentException(string)` also define `DefaultInterpolatedStringHandler` and the
 constructor, `AppendLiteral`, `AppendFormatted<T>` and `ToStringAndClear` that the interpolation

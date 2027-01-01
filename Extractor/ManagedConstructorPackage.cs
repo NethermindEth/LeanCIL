@@ -313,29 +313,37 @@ internal static class ManagedConstructorPackage
     /// only the bound constructor operands, so any other System.Runtime TypeRef (such as a catch type or field type)
     /// would resolve to CoreLib and mismatch its unrewritten operand. Lean also rewrites the handler calls of an
     /// interpolation fold, which only the <see cref="ArgumentMessage"/> slices define, and resolves each
-    /// <c>ThrowIfNull</c> guard to the CoreLib definition that the facade forwards to. A method that names a pinned
-    /// exception class elsewhere keeps its folds, since only the slices of a bound base call define System.Exception for
-    /// that class.
+    /// <c>ThrowIfNull</c> guard to the CoreLib definition that the facade forwards to. The same two bases are the only
+    /// System.Runtime bases that a pinned type named elsewhere may have, and no operand may name a primitive.
     /// </summary>
     static bool RuntimeTypesCovered(MethodDefinition method, IReadOnlySet<Instruction> sites)
     {
         var systemObject = method.Module.TypeSystem.Object.Resolve();
         var baseCall = sites.Any(site => site.OpCode.Code == Code.Call);
-        if (BaseMetadataReferences(method).Any(type =>
-                !(baseCall && ObjectTypes.IsExceptionRoot(type)) && type.Resolve() != systemObject))
-            return false;
+        bool Defined(TypeReference type) =>
+            baseCall && ObjectTypes.IsExceptionRoot(type) || type.Resolve() == systemObject;
+
+        if (!BaseMetadataReferences(method).All(Defined)) return false;
         var interpolated = sites.Any(site => OverloadOf(method, site) == ArgumentMessage)
             ? Interpolations.Analyze(method).Folded : null;
-        var named = NonBoundMetadataReferences(method, sites, interpolated).SelectMany(Named).ToArray();
-        return !RuntimeNamed(named).Any() && (baseCall || !named.Any(DerivesFromException));
+        var unbound = UnboundInstructions(method, sites, interpolated).ToArray();
+        if (unbound.Any(NamesPrimitive)) return false;
+        var named = NonBoundMetadataReferences(method, unbound, interpolated).SelectMany(Named).ToArray();
+        return !RuntimeNamed(named).Any() && RuntimeNamed(PinnedBases(method.Module, named)).All(Defined);
     }
 
-    static bool DerivesFromException(TypeReference type)
-    {
-        for (var parent = type.Resolve()?.BaseType; parent is not null; parent = parent.Resolve()?.BaseType)
-            if (ObjectTypes.IsExceptionRoot(parent)) return true;
-        return false;
-    }
+    // Lean reads a pinned type's storage kind from its immediate base alone, so a base further up needs no definition.
+    static IEnumerable<TypeReference> PinnedBases(ModuleDefinition module, IEnumerable<TypeReference> types) =>
+        types.Where(type => PinnedAssemblies.Declares(type, module)).Select(type => type.Resolve()?.BaseType)
+            .OfType<TypeReference>();
+
+    // A signature encodes a primitive as an element type. An operand or a member's owner names it by a System.Runtime
+    // TypeRef, which the slices do not forward; they forward System.Object but define none of its members.
+    static bool NamesPrimitive(Instruction instruction) =>
+        (instruction.Operand as TypeReference ?? (instruction.Operand as MemberReference)?.DeclaringType) is { } type &&
+        type is not (TypeDefinition or TypeSpecification or GenericParameter) &&
+        type.MetadataType is not (MetadataType.Class or MetadataType.ValueType) &&
+        LayoutEvidence.Scope(type) == TypeTests.RuntimeScope;
 
     static IEnumerable<TypeReference> RuntimeNamed(IEnumerable<TypeReference> types) =>
         types.SelectMany(Named).Where(type => type is not TypeDefinition &&
@@ -354,12 +362,22 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The types named outside the bound constructor operands and the null guards, whose forwarder and definition
+    /// The instructions outside the bound constructor sites and the null guards, whose forwarder and definition
     /// every bound caller can carry. When the image carries the string handler, <paramref name="interpolated"/> holds
-    /// the folded instructions whose handler calls Lean rebinds, and admission confines every handler local to them.
+    /// the folded instructions whose handler calls Lean rebinds.
+    /// </summary>
+    static IEnumerable<Instruction> UnboundInstructions(MethodDefinition method, IReadOnlySet<Instruction> sites,
+        IReadOnlySet<Instruction>? interpolated) =>
+        method.Body.Instructions.Where(instruction =>
+            !sites.Contains(instruction) && interpolated?.Contains(instruction) != true &&
+            !(instruction.Operand is MethodReference guard && ArgumentGuards.IsNullGuard(guard)));
+
+    /// <summary>
+    /// The types that the signature, locals, catch clauses and <paramref name="unbound"/> instructions name. Admission
+    /// confines every handler local to the <paramref name="interpolated"/> instructions.
     /// </summary>
     static IEnumerable<TypeReference> NonBoundMetadataReferences(MethodDefinition method,
-        IReadOnlySet<Instruction> sites, IReadOnlySet<Instruction>? interpolated)
+        IEnumerable<Instruction> unbound, IReadOnlySet<Instruction>? interpolated)
     {
         List<TypeReference> types = [method.ReturnType,
             .. method.Parameters.Select(parameter => parameter.ParameterType),
@@ -367,10 +385,8 @@ internal static class ManagedConstructorPackage
                 .Where(type => interpolated is null || !Interpolations.IsHandler(type))];
         foreach (var handler in method.Body.ExceptionHandlers)
             if (handler.CatchType is { } catchType) types.Add(catchType);
-        foreach (var instruction in method.Body.Instructions)
+        foreach (var instruction in unbound)
         {
-            if (sites.Contains(instruction) || interpolated?.Contains(instruction) == true ||
-                instruction.Operand is MethodReference guard && ArgumentGuards.IsNullGuard(guard)) continue;
             switch (instruction.Operand)
             {
                 case MethodReference reference:
