@@ -445,6 +445,11 @@ constructors, receiver instructions, oversized prefixes and valid suffix folds.
 
 ### Transitive composition replay
 
+The shared leaf library has a typed catch and increments the return value in a finally
+handler. Full verification rechecks this method in both the chain and the diamond.
+The linking tests also trigger a divide by zero, unwind through a finally to a typed
+catch and refute the linked caller's contract when the finally stores a different value.
+
 The transitive import suite runs its staged-bundle mutation probe in a separate process of its
 compiled executable, which keeps process isolation and all mutation checks. The helper is a
 tracked suite input through its include directive. Full composition shares its final replay and

@@ -15,6 +15,7 @@ internal static class SoundnessInventory
         "MethodEvidenceValid.ofBody?", "decodedProgram?_eq_some", "TranslationValid.entry",
         "BodiesBound", "MetadataRowsBound",
         "ReplayCheckedModules", "AuditOleans", "CheckContractInterfaces", "RequireImplementationImports",
+        "VerifyFullImports",
         "runModel", "FeatureProfile.Valid", "AuthenticatedSuccess", "RequireCertifiedLibraryContents",
         "CopyCertifiedLibrary", "Schedule.step?", "recover",
         "accessedAddresses"

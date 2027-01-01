@@ -1605,8 +1605,6 @@ relocates it into a linked program:
 - `run_relocate` and `invoke_relocate` give the same memory and values on return. On a fault
   they preserve the pc and cause and rename the originating method to `f method`, including
   when a finally handler raises a callee's exception again.
-- `composed` requires `HandlerFree lib` for each library, which says no library method has an
-  exception clause. The `handler_free` tactic decides it.
 - Both `.thrown` and `.thrownClass` keep their identity, so `MethodContract.Holds.relocate` and
   `OutcomeContract.Holds.relocate` move a contract proved on the library alone to its relocated
   index.
@@ -1619,19 +1617,21 @@ caller's `HoldsGiven` for the concrete linked program from contracts proved on e
 ```lean extracted
 theorem root_composed : rootContract.Holds (link Extracted.program [addLib]) root :=
   composed (specs := [addContract.relocatable]) (root_given.mono fun _ met => met 0 (by decide)) rfl
-    closed free proved
+    closed proved
 ```
 
-Here `closed`, `free` and `proved` are each library's `Closed`, `HandlerFree` and `Holds` facts.
-`Imports app specs` names one `Relocatable` property per slot, so libraries may export contracts of different types. Each
-library exports only its index-0 method. Static identities are not renamed: two linked libraries
-that use the same identity for different bytes fault `invalidState` at the second static access, so
-a collision can make a proof fail and cannot prove a false statement.
+Here `closed` and `proved` are each library's `Closed` and `Holds` facts. The entry and its
+helpers may use typed catches and finally handlers. `Imports app specs` names one
+`Relocatable` property per slot, so libraries may export contracts of different types. Each
+library exports only its index-0 method. Static identities retain their original values.
+Two linked libraries that use the same identity for different bytes fault `invalidState` at
+the second static access, so a collision can make a proof fail and cannot prove a false statement.
 
 ## Carry a summary to other programs
 
 `CIL.Safety.ProgramClosure` takes out of a program the methods one method reaches, so that a
-summary proved there binds wherever those methods appear:
+summary proved there binds wherever those methods appear. The closure retains each method's
+exception clauses.
 
 - `Program.closure program root` is `some (lib, indices)`: the methods `root` reaches through link
   tables, renumbered from `root` at 0, and the index in `program` of each. It is `none` when a

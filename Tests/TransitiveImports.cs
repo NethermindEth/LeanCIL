@@ -54,7 +54,21 @@ string bRoot = Project("B");
 string aRoot = Project("A", "B");
 var cRoot = Project("C", "B");
 string appRoot = Project("App", "A", "B", "C");
-File.WriteAllText(Path.Combine(bRoot, "Library.cs"), "namespace ImportFixture; public static class LibraryB { public const ulong CertificateMarker = 17; public static ulong AddOne(ulong value) => value + 1; }\n");
+File.WriteAllText(Path.Combine(bRoot, "Library.cs"), """
+namespace ImportFixture;
+public static class LibraryB
+{
+    public const ulong CertificateMarker = 17;
+    public static ulong AddOne(ulong value)
+    {
+        ulong result = 0;
+        try { result = value; }
+        catch (System.InvalidOperationException) { result = 0; }
+        finally { result++; }
+        return result;
+    }
+}
+""");
 File.WriteAllText(Path.Combine(aRoot, "Library.cs"), "namespace ImportFixture; public static class LibraryA { public static ulong AddOne(ulong value) => LibraryB.AddOne(value); }\n");
 File.WriteAllText(Path.Combine(cRoot, "Library.cs"), "namespace ImportFixture; public static class LibraryC { public static ulong AddOne(ulong value) => LibraryB.AddOne(value); }\n");
 File.WriteAllText(Path.Combine(appRoot, "Application.cs"), "namespace ImportFixture; public static class Application { public static ulong Entry(ulong value) => LibraryA.AddOne(value); public static ulong Direct(ulong value) => LibraryB.AddOne(value); public static ulong Diamond(ulong value) => LibraryC.AddOne(LibraryA.AddOne(value)); }\n");
@@ -90,18 +104,43 @@ string bProof = Path.Combine(bPackage, "BProof.lean");
 File.WriteAllText(bProof, """
 import Extracted
 import PublishedArithmetic
-import CIL.Safety.SymbolicExecution
+import CIL.Safety.LoopScaffold
+
+/-! Library B returns the value stored by its finally handler. -/
 namespace BProof
 open CIL.Safety
+
+/-- The compiled entry retains both clauses through extraction. -/
+theorem handlers : Extracted.method0.handlers.map (·.kind) =
+    [.catch (.atom CIL.Extraction.runtimeScope "System.InvalidOperationException" .classType),
+      .finally] := rfl
+#print axioms handlers
+
+/-- The increment in the finally runs on every normal exit from the protected range. -/
 theorem correctness : CIL.Safety.MethodContract.Holds ImportFixture.addOne Extracted.program 0 := by
   rintro value memory formed
-  dsimp only [ImportFixture.addOne, MethodContract.Returns]
-  refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
-  case post => simp only [ImportFixture.addOne, CIL.importedPost]
-  case execution =>
-    cil_checked_steps
-    all_goals bv_omega
+  have start := EntryMemory.start (memory := memory) formed
+  obtain ⟨home, entered, made, stored, allocated⟩ :=
+    make_numeric_entry_local start memory.nextIdentity .word64 (.i64 0) 0 rfl start.grown
+  have context : LoopFrame [] memory entered [.word64] [.bytes .word64 home]
+      (knownLocals [some (.i64 0)]) :=
+    LoopFrame.ofEntry [] (start.trans allocated)
+      (WritableHomes.cons home .word64 stored.fresh stored.storage.writable (.nil _))
+      (LocalSnapshots.entry (stored := .i64 0) stored rfl rfl (.knownLocals_nil entered []))
+  let frame : Frame := {
+    activation := memory.nextIdentity, locals := [.bytes .word64 home], owned := [home.allocation] }
+  have setup : enterFrame Extracted.method0 [.scalar (.i64 value)] memory =
+      .ok (frame, entered) := by
+    simp only [enterFrame, cil_code, makeSelectedLocals_nil, makeLocals, made, Bind.bind,
+      Except.bind]
+    rfl
+  have walked : LoopTerminates Extracted.program 0 [.scalar (.i64 value)]
+      (fun final values => values = [.scalar (.i64 (value + 1))] ∧ Confined [] memory final)
+      ⟨0, frame, [], entered⟩ := by
+    dsimp only [frame]
+    cil_loop_finish
+  obtain ⟨fuel, ⟨final, values⟩, executed, rfl, framed⟩ := walked
+  exact ⟨fuel, (final, _), invoke_of_run rfl rfl setup executed, framed, value + 1, rfl, rfl⟩
 #print axioms correctness
 end BProof
 """);
@@ -389,7 +428,7 @@ void FullTransitive()
     string staging = Path.Combine(root, "rebundle-b");
     CopyTree(bBundle, staging);
     string bProofSource = Directory.EnumerateFiles(staging, "BProof.lean", SearchOption.AllDirectories).Single();
-    File.WriteAllText(bProofSource, File.ReadAllText(bProofSource).Replace("cil_checked_steps", "sorry"));
+    File.WriteAllText(bProofSource, File.ReadAllText(bProofSource).Replace("cil_loop_finish", "sorry"));
     JsonObject inventory = JsonNode.Parse(File.ReadAllText(Path.Combine(staging, "bundle.json")))!.AsObject();
     inventory["files"]![Path.GetRelativePath(staging, bProofSource).Replace('\\', '/')] = Sha(bProofSource);
     File.WriteAllText(Path.Combine(staging, "bundle.json"), inventory.ToJsonString());

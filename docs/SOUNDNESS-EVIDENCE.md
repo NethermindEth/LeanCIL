@@ -853,6 +853,14 @@ rechecks reachable proof bundles and composes them with the caller. Those source
 elaborator code with verifier privileges; untrusted bundles need isolated, read-only, network-free
 execution. See [full verification](FULL_VERIFICATION.md).
 
+For each imported library, full verification checks the entry contract after linking its
+dependencies and proves that every callee belongs to that closed program. The
+[`composed` theorem](../CIL/Safety/Linking.lean) transfers these contracts to the caller's
+import slots. The linked entry returns the same values and memory as the separately
+checked library. On an exceptional exit the exception object and instruction stay the
+same. Relocation maps the originating method to its linked index, including for faults
+pending in finally handlers.
+
 An assumed interface contract binds a slot with no implementation, pin or certification: the
 slot is flagged `interfaceDispatch`, and only a `callvirt` of an instance member with the slot's
 exact identity, signature and receiver arity may use it, after the call's receiver null check

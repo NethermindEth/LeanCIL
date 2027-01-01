@@ -681,8 +681,8 @@ is covered by a `verified` production row. Each covering proof must meet all of 
   digest. Identical source can elaborate to different terms in different builds. The
   `libraryKey` must also match because the closure refers to trusted library and toolchain
   declarations by name.
-- The proof has no initialization or static-value assumptions. Its extraction has no imports
-  or exception clauses, as required by `Closed` and `HandlerFree` in `CIL.Safety.composed`.
+- The proof has no initialization or static-value assumptions. The local gate requires its
+  extraction to have no imports or exception clauses.
 - It states `C.Holds Extracted.program 0` for the generated program, canonical zero and the
   same contract constant declared by one of the file's modules. A `HoldsGiven` premise or a
   contract declared in the proof module cannot discharge a caller.
