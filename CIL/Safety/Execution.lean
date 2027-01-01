@@ -441,6 +441,11 @@ theorem callbackCall_arguments {method : CIL.Extraction.MethodRef}
 
 #print axioms callbackCall_arguments
 
+/-- The outcome of a hardware division that raises #DE. Optimized code drops a hardware intrinsic
+    whose result nothing reads, so the CLR can continue where unoptimized code throws. -/
+def hardwareDivideError : ExecutionFault :=
+  .unsupported "Hardware divide error, which optimized code can skip"
+
 /-- Evaluates an intrinsic. Operands with unspecified bits are allowed only where the
     result does not observe them; arithmetic faults are reported, not swallowed. -/
 def checkedIntrinsic (operation : CIL.Intrinsic) (operands : List CIL.Value) : ExecutionResult CIL.Value :=
@@ -453,7 +458,7 @@ def checkedIntrinsic (operation : CIL.Intrinsic) (operands : List CIL.Value) : E
     (CIL.evalIntegerMath kind width signed operands).mapError ExecutionFault.arithmetic
   | .scalar (.divRem width signed) =>
     (CIL.evalDivRem width signed operands).mapError ExecutionFault.arithmetic
-  | .x86Base .divRem64 => (CIL.X86.divRemValue operands).mapError ExecutionFault.arithmetic
+  | .x86Base .divRem64 => (CIL.X86.divRemValue operands).mapError fun _ => hardwareDivideError
   | _ => match CIL.evalIntrinsic operation operands with
     | some value => .ok value
     | none => .error .invalidState

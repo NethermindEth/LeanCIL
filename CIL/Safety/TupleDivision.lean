@@ -65,10 +65,10 @@ theorem divRem_fields {lower upper divisor : CIL.W64} (fits : upper.toNat < divi
   simp [checkedIntrinsic, CIL.Value.hasUnspecified, CIL.X86.divRemValue,
     CIL.X86.divRem64_ok fits, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
 
-/-- `upper ≥ divisor`, including a zero divisor, is a located arithmetic fault, never a tuple. -/
+/-- `upper ≥ divisor`, including a zero divisor, is an unsupported outcome, never a tuple. -/
 theorem divRem_fault {lower upper divisor : CIL.W64} (overflows : divisor.toNat ≤ upper.toNat) :
     checkedIntrinsic (.x86Base .divRem64) [.i64 lower, .i64 upper, .i64 divisor] =
-      .error (.arithmetic (if divisor = 0 then .divideByZero else .overflow)) := by
+      .error hardwareDivideError := by
   simp only [checkedIntrinsic, CIL.X86.divRemValue, CIL.X86.divRem64_fault overflows,
     List.any_cons, List.any_nil, CIL.Value.hasUnspecified, Bool.false_or, Bool.false_eq_true,
     ite_false, Except.mapError, Bind.bind, Except.bind]

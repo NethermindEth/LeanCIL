@@ -668,7 +668,7 @@ set_option maxRecDepth 4096 in
 theorem divRem_checked_fault :
     CIL.Safety.step (divRemMethod { architecture := .x64, x86Base64 := true }) (.call hardwareDivRem) 0 []
       ⟨0, [], [], 0, []⟩ [.scalar (.i64 3), .scalar (.i64 3), .scalar (.i64 0)] Memory.empty =
-      .error (.arithmetic .overflow) := rfl
+      .error CIL.Safety.hardwareDivideError := rfl
 
 set_option maxRecDepth 4096 in
 theorem divRem_requires_x86Base :

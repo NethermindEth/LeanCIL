@@ -28,6 +28,16 @@ theorem ResultRenamed.arithmetic (mapping : AllocationRenaming)
   | ok value => exact .ok rfl
 #print axioms ResultRenamed.arithmetic
 
+/-- A hardware division's result or unsupported fault is independent of allocation identities. -/
+theorem ResultRenamed.hardwareDivision (mapping : AllocationRenaming)
+    (result : Except CIL.ArithmeticFault α) :
+    ResultRenamed mapping Eq (result.mapError fun _ => hardwareDivideError)
+      (result.mapError fun _ => hardwareDivideError) := by
+  cases result with
+  | error => exact .error hardwareDivideError
+  | ok value => exact .ok rfl
+#print axioms ResultRenamed.hardwareDivision
+
 /-- Intrinsic evaluation preserves scalar results and arithmetic or unsupported diagnostics. -/
 theorem AllocationRenaming.checkedIntrinsic (mapping : AllocationRenaming)
     (operation : CIL.Intrinsic) (operands : List CIL.Value) :
@@ -38,6 +48,7 @@ theorem AllocationRenaming.checkedIntrinsic (mapping : AllocationRenaming)
     | exact .ok rfl
     | exact .error _
     | exact ResultRenamed.arithmetic mapping _
+    | exact ResultRenamed.hardwareDivision mapping _
     | split
 #print axioms AllocationRenaming.checkedIntrinsic
 

@@ -6,7 +6,8 @@ import CIL.Safety.TupleDivision
 # X86Base.X64.DivRem quotient contract
 
 `X86Base.X64.DivRem(lower, upper, divisor).Quotient` is the natural quotient of the 128-bit
-dividend `upper:lower` when it fits in 64 bits, and the divide error otherwise.
+dividend `upper:lower` when it fits in 64 bits. Otherwise the model makes no claim, because
+optimized code can skip a divide error whose result nothing reads.
 -/
 
 namespace ExampleProof
@@ -18,8 +19,8 @@ def inputs (lower upper divisor : W64) : List CIL.Safety.Value :=
 
 -- Comparing the two fully assembly-qualified tuple arguments needs additional reduction depth.
 set_option maxRecDepth 2048 in
-/-- `DivRem(lower, upper, divisor).Quotient` is the natural quotient when it fits, and faults
-    otherwise. -/
+/-- `DivRem(lower, upper, divisor).Quotient` is the natural quotient when it fits, and its outcome
+    is unsupported otherwise. -/
 theorem correctness (lower upper divisor : W64) :
     (upper.toNat < divisor.toNat → ∃ quotient : W64,
       (invoke Extracted.program 8 0 (inputs lower upper divisor) Memory.empty).map Prod.snd =
@@ -27,7 +28,7 @@ theorem correctness (lower upper divisor : W64) :
       quotient.toNat = (upper.toNat * 2 ^ 64 + lower.toNat) / divisor.toNat) ∧
     (divisor.toNat ≤ upper.toNat →
       invoke Extracted.program 8 0 (inputs lower upper divisor) Memory.empty =
-        .error ⟨0, 3, .arithmetic (if divisor = 0 then .divideByZero else .overflow)⟩) := by
+        .error ⟨0, 3, hardwareDivideError⟩) := by
   refine ⟨fun fits => ?_, fun overflows => ?_⟩
   · obtain ⟨quotient, remainder, evaluated, -, -, exact, -⟩ :=
       divRem_fields (lower := lower) fits [] Memory.empty
