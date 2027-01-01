@@ -1920,11 +1920,42 @@ partial class Program
     {
         Library(Inputs(At("CIL.lean")));
         var directory = At(".lake/leancil-checkout");
-        Directory.CreateDirectory(directory);
-        WriteIfChanged(Path.Combine(directory, "lakefile.toml"), "name = \"leancil-checkout\"\nsrcDir = \"../..\"\n" +
-            FrameworkRequirement(directory, library!) + LibraryDeclarations(At("lakefile.toml")));
-        WriteIfChanged(Path.Combine(directory, "lean-toolchain"), File.ReadAllText(At("lean-toolchain")));
+        WriteCheckoutConfiguration(directory, library!);
         return directory;
+    }
+
+    // Without a manifest the first Lake processes write it in place while other fixtures read it.
+    // Only the framework's lakefile names the physical library. Its path in the manifest stays relative.
+    const string CheckoutManifest = """
+        {"version":"1.3.0","name":"«leancil-checkout»","packagesDir":".lake/packages",
+         "lakeDir":".lake","fixedToolchain":false,
+         "packages":[{"type":"path","scope":"","name":"leancil","dir":".lake/leancil-framework",
+                      "configFile":"lakefile.toml","manifestFile":"lake-manifest.json","inherited":false,"copy":false}]}
+        """;
+
+    static void WriteCheckoutConfiguration(string directory, string library)
+    {
+        Directory.CreateDirectory(directory);
+        using var configuration = LockCheckoutConfiguration(directory);
+        WriteIfChanged(Path.Combine(directory, "lakefile.toml"), "name = \"leancil-checkout\"\nsrcDir = \"../..\"\n" +
+            FrameworkRequirement(directory, library) + LibraryDeclarations(At("lakefile.toml")));
+        WriteIfChanged(Path.Combine(directory, "lean-toolchain"), File.ReadAllText(At("lean-toolchain")));
+        WriteIfChanged(Path.Combine(directory, "lake-manifest.json"), CheckoutManifest);
+    }
+
+    // Windows can reject a rename while a second writer reads the old file. Release before running Lake.
+    static FileStream LockCheckoutConfiguration(string directory)
+    {
+        var path = Path.Combine(directory, ".configure.lock");
+        var waiting = Stopwatch.StartNew();
+        while (true)
+        {
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (File.Exists(path) && waiting.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(10);
+            }
+        }
     }
 
     /// <summary>The Lean search path of checkout tests: their own outputs, then the certified library.</summary>
