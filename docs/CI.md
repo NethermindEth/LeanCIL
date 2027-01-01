@@ -325,6 +325,20 @@ dotnet run --file scripts/SummarizeVerification.cs -- --root collected \
   --output all-stage-timings.json --markdown all-stage-timings.md
 ```
 
+### Shared build savings
+
+Each `shared` decision names a program that the `tools` job built once for every suite job. In the
+`main` run 53048271672, eleven builds in `tools` replaced 41 builds in eight suite jobs. At the
+build times of that run, the 41 builds take 211.5 seconds of runner time. The fixture step took 20
+seconds, and the upload, download and authentication of the whole tools artifact took 64 seconds
+summed over all jobs.
+
+The saving in runner time does not shorten the run by the same amount. Suite jobs wait for `tools`,
+which finished after `prepare` in that run, so the fixture step delayed every suite job by 20
+seconds. The last suite job to finish avoided six builds with 29.9 seconds of build time.
+[Shared fixture builds](performance/FixtureBuilds.md) lists the programs, the limits of these
+figures and the commands that reproduce them.
+
 ## Proof cost
 
 On a pull request the `Proof cost report` job compares the head's measurements with rows published by

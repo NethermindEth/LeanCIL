@@ -13,6 +13,7 @@ Use these commands to measure LeanCIL's proofs, library modules, extractor and C
 | `leancil watch`, or what it reuses between edits | Time from a save to its certificates, per edit | [Watch](Watch.md) |
 | Packing or restoring the certified library | Archive bytes, pack and restore time | [Library distribution](LibraryDistribution.md) |
 | Packing or restoring the Lean toolchain in CI | Archive bytes, compression and restore time | [Toolchain distribution](ToolchainDistribution.md) |
+| The programs that `scripts/PrepareFixtures.cs` shares between suite jobs | Builds avoided, and the seconds to produce and authenticate them | [Shared fixture builds](FixtureBuilds.md) |
 | Fold discovery in `CIL/Extraction/Folds.lean` | Kernel time of role discovery | [Fold discovery](#fold-discovery) |
 | Constructor binding in `CIL/Runtime/Net11WinX64`, or how `cil_evaluated` writes a package | Kernel time of one bound extraction and its consumer proof | [Bound constructor packages](#bound-constructor-packages) |
 | A test suite or its harness | Suite seconds | [Suite times](#suite-times) |
