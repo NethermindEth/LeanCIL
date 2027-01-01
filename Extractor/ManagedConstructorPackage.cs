@@ -82,11 +82,13 @@ internal static class ManagedConstructorPackage
         return ([.. chain.Skip(1).Select(GenericEvidence.ObjectType)], ObjectTypes.FieldSlot * fields);
     }
 
-    /// <summary>The image of a package's overload, with the kernel budget its binding and rows need.</summary>
+    /// <summary>
+    /// The image of a package's overload, with the recursion depth its binding and rows need. The heartbeat limit stays
+    /// the default, which ends the elaboration of the declarations after a failed binding.
+    /// </summary>
     internal static void EmitImage(StringBuilder lean, Package package) =>
         lean.AppendLine($$"""
             set_option maxRecDepth 65536
-            set_option maxHeartbeats 30000000
             /-- The CoreLib definitions, getter declarations and dependency slices of the bound constructions. -/
             def constructorImage : Runtime.Net11WinX64.ConstructorImage :=
               (Runtime.Net11WinX64.ConstructorImage.of? [{{package.Overload.Lean}}]).get (by cil_kernel_rfl)
@@ -404,7 +406,6 @@ internal static class ManagedConstructorPackage
         EmitSource(lean, assembly);
         lean.AppendLine("""
             set_option maxRecDepth 65536
-            set_option maxHeartbeats 30000000
             /-- Binding must succeed to publish this extraction. -/
             cil_evaluated boundPackage : Extraction.ManagedPackage := managedPackage
             def assemblies := Runtime.Net11WinX64.packagePins sourceAssemblies
