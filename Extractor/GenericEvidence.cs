@@ -750,6 +750,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         if (binding is not null)
         {
             var bound = $"""
+                {ManagedConstructorPackage.BindingLimit}
                 /-- This caller with its constructions bound to the image's CoreLib definitions. -/
                 cil_evaluated method{number}Binding : Runtime.Net11WinX64.BoundCaller :=
                   constructorImage.bindCaller? {binding.Base} method{number}SourceBody method{number}SourceOriginal

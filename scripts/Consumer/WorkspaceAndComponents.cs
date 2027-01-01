@@ -222,7 +222,7 @@ partial class Program
                 foreach (var name in ReadImports(path))
                 {
                     if (name == "ExtractedSymbols" || SelectionModules.Is(name)) yield return (name, path);
-                    foreach (var source in sources[name.Replace('.', '/') + ".lean"])
+                    foreach (var source in sources[ModuleSourcePath(name)])
                         if (seen.Add(source)) pending.Enqueue(source);
                 }
         }

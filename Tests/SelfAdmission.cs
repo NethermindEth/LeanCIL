@@ -14,12 +14,12 @@ using System.Text.Json;
 using Mono.Cecil;
 
 // Admission of LeanCIL's own assembly under the scalar profile against its baseline of admitted methods.
-// Fails on any difference, so a lost admission, an unrecorded gain or a removed method all need review.
+// Fails only when a baseline method still in the assembly is no longer admitted. Gains and removed methods are
+// reported, and a method missing from the baseline can lose its admission unnoticed until --update records it.
 const string Usage = "Usage: SelfAdmission.cs [--update] [--baseline baseline.txt] [--assembly assembly.dll] " +
     "[--reuse-report] [--lean-check] [--shard index/count]";
 const string Profile = "scalar";
 const int ListedBlockers = 10;
-const int ListedMethods = 20;
 var baselinePath = At("Tests/SelfAdmissionBaseline.txt");
 var assemblyPath = ExtractorPath;
 bool update = false, reuse = false, leanCheck = false;
@@ -115,18 +115,9 @@ var summary = new List<string>
     $"Since the baseline: {lost.Length} lost, {gained.Length} gained, " +
         $"{removed.Length} admitted methods removed.", ""
 };
-void List(string heading, IEnumerable<string> methods)
-{
-    var listed = methods.ToArray();
-    if (listed.Length == 0) return;
-    summary.Add(heading);
-    summary.AddRange(listed.Take(ListedMethods).Select(method => "- `" + method + "`"));
-    if (listed.Length > ListedMethods) summary.Add($"- and {listed.Length - ListedMethods} more");
-    summary.Add("");
-}
-List("Lost admissions:", lost);
-List("Gained admissions:", gained);
-List("Removed admitted methods:", removed);
+summary.AddRange(StableNames.Listed("Lost admissions:", lost));
+summary.AddRange(StableNames.Listed("Gained admissions:", gained));
+summary.AddRange(StableNames.Listed("Removed admitted methods:", removed));
 summary.Add("| Blocker | Entries | Sites |");
 summary.Add("| --- | ---: | ---: |");
 summary.AddRange(blockers.Take(ListedBlockers).Select(blocker =>
@@ -143,7 +134,8 @@ if (lost.Length != 0)
 if (gained.Length != 0 || removed.Length != 0)
     Console.WriteLine($"NOTE {baselinePath}: {gained.Length} admissions gained and " +
         $"{removed.Length} removed methods (refresh with `dotnet run --file Tests/SelfAdmission.cs -- --update`).");
-Console.WriteLine($"PASS self-admission: {Count('A')} of {current.Count} methods admitted with no regressions");
+Console.WriteLine($"PASS self-admission: {Count('A')} of {current.Count} methods admitted with no regressions, " +
+    $"{gained.Length} gained and {removed.Length} removed since the baseline");
 
 (int Index, int Count) ParseShard(string value)
 {

@@ -954,6 +954,22 @@ var (filled, _) = WatchOnce(passes: true);
 Expect(filled, "TwiceProof.lean", "verified", rechecked: true);
 Console.WriteLine("PASS watch --goals reports the goal at a proof's `sorry` each cycle, changed or not");
 
+// A helper whose module name needs quotes is a source of the proof that imports it, so changing it rechecks the proof.
+var quotedHelper = Path.Combine(package, "Client", "My Lemmas.lean");
+const string HelperHolds = "theorem helper : 1 + 1 = 2 := rfl\n";
+File.WriteAllText(quotedHelper, HelperHolds);
+Edit(thriceProof, $"import Extracted.{thriceKey}\n", $"import Extracted.{thriceKey}\nimport Client.«My Lemmas»\n");
+var (quotedImport, _) = WatchOnce(passes: true);
+Expect(quotedImport, "ThriceProof.lean", "verified", rechecked: true);
+Edit(quotedHelper, "1 + 1 = 2", "1 + 1 = 3");
+var (brokenHelper, _) = WatchOnce(passes: false);
+Expect(brokenHelper, "ThriceProof.lean", "failed", rechecked: true);
+Expect(brokenHelper, "TwiceProof.lean", "verified", rechecked: false);
+File.WriteAllText(quotedHelper, HelperHolds);
+var (restoredHelper, _) = WatchOnce(passes: true);
+Expect(restoredHelper, "ThriceProof.lean", "verified", rechecked: true);
+Console.WriteLine("PASS watch rechecks a proof after a change to a helper with a quoted module name");
+
 // MSBuild saves this edit after compilation, while the old output still verifies every proof.
 const string savedTwiceBody = "x + x + 2;";
 File.WriteAllText(Path.Combine(consumer, "watch-save.txt"),
