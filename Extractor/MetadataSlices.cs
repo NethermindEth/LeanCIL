@@ -609,6 +609,14 @@ internal sealed class MetadataSlices(PinnedAssemblies pinned)
             Text(member.Name);
             Signature(member.Signature,
                 member.GetKind() == MemberReferenceKind.Field ? Form.Field : Form.Method, true);
+            // The int32[,] Address method has no named element or dependencies. Keep the exact TypeSpec
+            // row and blob for the decoder without admitting general arrays in any other signature.
+            if (ArrayAddress.Matches(image, member))
+            {
+                Row(TokenOf(member.Parent));
+                Blob(Reader.GetTypeSpecification((TypeSpecificationHandle)member.Parent).Signature);
+                return;
+            }
             Token(TokenOf(member.Parent));
             Arity(TokenOf(member.Parent));
             var reference = (MemberReference)module.LookupToken(new MetadataToken(token));

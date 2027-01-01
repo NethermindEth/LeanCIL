@@ -330,6 +330,7 @@ private def typeTable (table : Nat) : Bool := table == 0x01 || table == 0x02 || 
 def tokenAdmits (kind : OperandKind) (table : Nat) (operand : RawOperand) : Bool :=
   match kind, operand with
   | .method, .call _ => methodTable table
+  | .method, .int32ArrayAddress => table == Table.memberRef
   | .field, .field .. => fieldTable table
   | .type, .type _ => typeTable table
   | .string, .text _ => table == 0x70
@@ -442,24 +443,33 @@ private def boundStaticToken (tokens : Std.TreeMap Nat (RawOperand × TokenFacts
     if facts.staticField == some true then some token else none
   | _ => none
 
+/-- The sites and exact tokens whose uses need checking after decoding. -/
+private structure TokenUses where
+  statics : List (Nat × Nat) := []
+  addresses : List (Nat × Nat) := []
+
 /-- Decode the instruction stream starting at byte `offset`, the instruction numbered `index`,
-    with the index and token of each bound static field operand. `fuel` is the byte count, which
-    bounds the instruction count since each instruction takes at least one byte. Branch operands
-    carry absolute byte offsets. -/
+    collecting the sites and tokens of bound static fields and array `Address` calls.
+    Each instruction takes at least one byte, so the byte count bounds the instruction count.
+    Branch operands carry absolute byte offsets. -/
 private def decodeInstructions (tokens : Std.TreeMap Nat (RawOperand × TokenFacts)) :
-    Nat → Nat → Nat → List Nat → Except BodyError (List RawInstruction × List (Nat × Nat))
-  | _, _, _, [] => .ok ([], [])
+    Nat → Nat → Nat → List Nat → Except BodyError (List RawInstruction × TokenUses)
+  | _, _, _, [] => .ok ([], {})
   | 0, offset, _, _ => .error (.truncatedOperand offset)
   | fuel + 1, offset, index, bytes => do
     let (opcode, width, afterOpcode) ← readOpcode offset bytes
     let some kind := operandKind opcode | throw (.unknownOpcode offset opcode)
     let (operand, following, remaining) ←
       decodeOperand tokens offset (offset + width) opcode kind afterOpcode
-    let (rest, statics) ← decodeInstructions tokens fuel following (index + 1) remaining
+    let (rest, uses) ← decodeInstructions tokens fuel following (index + 1) remaining
     let instruction : RawInstruction := { offset := offset, opcode := opcode, operand := operand }
+    if operand matches .int32ArrayAddress then
+      let (token, _) ← readUnsigned offset 4 afterOpcode
+      return (instruction :: rest, { uses with addresses := (index, token) :: uses.addresses })
     match boundStaticToken tokens offset operand afterOpcode with
-    | some token => .ok (instruction :: rest, (index, token) :: statics)
-    | none => .ok (instruction :: rest, statics)
+    | some token =>
+      .ok (instruction :: rest, { uses with statics := (index, token) :: uses.statics })
+    | none => .ok (instruction :: rest, uses)
 
 /-- Instruction offsets in stream order, with the instruction index and preceding-prefix flag. -/
 private def startEntries : List RawInstruction → Nat → Bool → List (Nat × (Nat × Bool))
@@ -767,6 +777,22 @@ private def checkVolatileFields (entries : List (Nat × RawOperand)) (statics : 
       (instructions[pc]?.any fun site => site.opcode == 0x7E || site.opcode == 0x80)
     if sites.isEmpty || !sites.all prefixed then throw (.metadata (.operandMismatch token))
 
+/-- Each array `Address` token has at least one use, and every use follows `readonly.`.
+    The opcode is checked at token lookup and the two holes by prefix validation. -/
+private def checkArrayAddressUses (entries : List (Nat × RawOperand))
+    (addresses : List (Nat × Nat)) (code : List RawInstruction) : Except BodyError Unit := do
+  let declared := entries.filterMap fun (token, operand) =>
+    if operand matches .int32ArrayAddress then some token else none
+  if declared.isEmpty then return ()
+  let instructions := code.toArray
+  let mut used : Std.TreeSet Nat := {}
+  for (pc, token) in addresses do
+    unless 0 < pc && (instructions[pc - 1]? matches some ⟨_, 0xFE1E, .none⟩) do
+      throw (.metadata (.operandMismatch token))
+    used := used.insert token
+  for token in declared do
+    unless used.contains token do throw (.metadata (.operandMismatch token))
+
 /-- Decode the complete instruction stream under the checked header and operand table, then the
     exception section after it, whose clauses must pass `checkRegions`. -/
 private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : BodyEvidence)
@@ -776,7 +802,9 @@ private def decodeCode (env : MetadataEnv) (arity ownerArity : Nat) (body : Body
   let frame ← (env.frame arity ownerArity).mapError BodyError.metadata
   let imports := body.imports.byIdentity
   let tokens <- checkTable env frame imports body.tokens.operands {}
-  let (raw, statics) ← decodeInstructions tokens (measured code) 0 0 code
+  let (raw, uses) ← decodeInstructions tokens (measured code) 0 0 code
+  checkArrayAddressUses body.tokens.operands uses.addresses raw
+  let statics := uses.statics
   if !body.imports.calls.isEmpty && !body.imports.checkUses imports raw then
     throw (.metadata (.operandMismatch 0))
   let starts := Thunk.mk fun _ => indexStarts raw
@@ -897,7 +925,8 @@ def BodyEvidence.constructorCandidates? (body : BodyEvidence) (arity ownerArity 
   let tokens ← fields.foldlM (init := checked) fun table (token, operand) => do
     guard (!table.contains token)
     return table.insert token (operand, {})
-  let (raw, _) ← (decodeInstructions tokens code.length 0 0 code).toOption
+  let (raw, uses) ← (decodeInstructions tokens code.length 0 0 code).toOption
+  (checkArrayAddressUses body.tokens.operands uses.addresses raw).toOption
   guard (body.imports.calls.isEmpty || body.imports.checkUses imports raw)
   return constructorTokens raw bytes indexed
 

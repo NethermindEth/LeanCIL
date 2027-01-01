@@ -43,6 +43,8 @@ inductive RawOperand where
   | call (site : CallSite)
   | indirectCall (returnType : TypeExpr) (parameters : List TypeExpr)
       (hasThis explicitThis : Bool) (callingConvention : Nat)
+  /-- The intrinsic `int32& int32[,]::Address(int32,int32)` in a dead `readonly. call`. -/
+  | int32ArrayAddress
   deriving DecidableEq, Repr
 
 /-- The typed reference a field operand names: its owner, index, held type and name. `none` for
