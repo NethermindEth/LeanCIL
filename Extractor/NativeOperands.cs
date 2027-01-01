@@ -43,6 +43,8 @@ internal static class NativeOperands
 
         internal Kind Kind => CallableKind(Metadata) ?? shape;
 
+        internal bool IsValueArray => Kind is >= Kind.ArraySigned8 and <= Kind.ArrayComposite;
+
         /// <summary>The signature of a callable pointer or table.</summary>
         internal CallableSignature Signature => Metadata switch
         {
@@ -256,6 +258,15 @@ internal static class NativeOperands
             {
                 var right = Pop();
                 var left = Pop();
+                if (left.IsValueArray || right.IsValueArray)
+                {
+                    bool equality = code is Code.Ceq or Code.Beq or Code.Beq_S or Code.Bne_Un or Code.Bne_Un_S;
+                    bool nullTest = right == Kind.NullObject && (equality || code == Code.Cgt_Un) ||
+                        left == Kind.NullObject && equality;
+                    if (!nullTest)
+                        throw new InvalidDataException("Value arrays support only comparisons with null. " +
+                            $"Array identity is not modelled: {instruction}");
+                }
                 var referenceOffset = code == Code.Add ? ReferenceAddition(left, right) :
                     code == Code.Sub && left == Kind.Reference && right.Kind is Kind.Word32 or Kind.Native;
                 var referenceDifference = code == Code.Sub && left == Kind.Reference && right == Kind.Reference;

@@ -32,6 +32,41 @@ private def transfer (opcode : Nat) (stack : List CIL.Extraction.ScalarKind) :
     Option (List CIL.Extraction.ScalarKind) :=
   CIL.Extraction.scalarTransfer holder (rawArray opcode) stack
 
+/-- Array equality accepts only the null literal on the other side. Unsigned greater-than
+    tests presence with the literal on top, and no comparison admits array ordering. -/
+theorem array_null_operands :
+    let array := CIL.Extraction.ScalarKind.array .signed32
+    transfer 65025 [array, .nullObject] = some [.word32] ∧
+    transfer 65027 [.nullObject, array] = some [.word32] ∧
+    transfer 65027 [array, .nullObject] = none ∧
+    transfer 65025 [array, array] = none ∧
+    transfer 65025 [.object, array] = none ∧
+    transfer 65025 [.reference, array] = none ∧
+    transfer 65025 [.word32, array] = none ∧
+    transfer 65029 [.nullObject, array] = none ∧
+    CIL.Extraction.scalarOpMatches none (rawArray 65025) [array, array] .ceq = false ∧
+    CIL.Extraction.scalarOpMatches none (rawArray 45 (.target 2)) [.other] (.brtrue 2) = false :=
+  by decide +kernel
+#print axioms array_null_operands
+
+/-- Short and long array branches consume their arguments and preserve the encoded target.
+    Neither two value arrays nor an ordered comparison can use an equality branch. -/
+theorem array_null_branches :
+    let array := CIL.Extraction.ScalarKind.array .signed32
+    let accepts := fun opcode stack emitted =>
+      let raw := rawArray opcode (.target 2)
+      CIL.Extraction.scalarTransfer holder raw stack == some [] &&
+        CIL.Extraction.scalarOpMatches none raw stack emitted
+    ([44, 57].all fun opcode => accepts opcode [array] (.brfalse 2)) = true ∧
+    ([45, 58].all fun opcode => accepts opcode [array] (.brtrue 2)) = true ∧
+    ([[array, .nullObject], [.nullObject, array]].all fun stack =>
+      [46, 59].all (fun opcode => accepts opcode stack (.beq 2)) &&
+      [51, 64].all (fun opcode => accepts opcode stack (.bne_un 2))) = true ∧
+    transfer 51 [array, array] = none ∧
+    transfer 53 [.nullObject, array] = none := by decide +kernel
+
+#print axioms array_null_branches
+
 /-- A typed load cannot claim an element token differing from the supplied array type, and emits
     exactly the element type its token names. -/
 theorem wrong_element_token :
@@ -85,6 +120,51 @@ private def words : ArrayView := ⟨.address ⟨0, 0⟩, 4, .signed32⟩
 private def bytes : ArrayView := ⟨.address ⟨0, 0⟩, 16, .signed8⟩
 private def noAuthority : Memory := { memory with views := [] }
 private def uninitialized : Memory := { memory with cells := fun _ _ => ⟨0, false⟩ }
+
+/-- A non-null empty array needs no read permission. Malformed views and non-null object
+    operands never establish a Boolean result. -/
+theorem array_null_validation :
+    arrayNullTest noAuthority true ⟨.address ⟨1, 0⟩, 0, .signed32⟩ .null = .ok true ∧
+    arrayNullTest noAuthority false ⟨.null, 0, .signed32⟩ .null = .ok true ∧
+    (arrayNullTest memory true { words with length := 5 } .null).isOk = false ∧
+    arrayNullTest memory false words (.address ⟨0, 0⟩) = .error .invalidState := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+#print axioms array_null_validation
+
+/-- The next instruction and resulting stack of a successful null test at pc 0. -/
+private def nullStep (op : CIL.Instruction) (stack : List Value) :
+    Option (Nat × List Value) :=
+  let body : CIL.Method := { returnsValue := false, locals := [], code := [op, .ret, .ret] }
+  match step body op 0 [] ⟨0, [], [], 0, []⟩ stack noAuthority with
+  | .ok (.next next values ..) => some (next, values)
+  | _ => none
+
+/-- Equality is symmetric. The `cgt.un` presence test takes the array on the left. -/
+private def arrayTests (view : ArrayView) (present : Bool) : Bool :=
+  let array := Value.array view
+  let literal := Value.object .null
+  let jump := fun (taken : Bool) => some (if taken then 2 else 1, ([] : List Value))
+  let result := fun (holds : Bool) => some (1, [Value.scalar (.i32 (if holds then 1 else 0))])
+  nullStep (.brtrue 2) [array] == jump present &&
+    nullStep (.brfalse 2) [array] == jump (!present) &&
+    nullStep .cgt_un [literal, array] == result present &&
+    [[array, literal], [literal, array]].all fun stack =>
+      nullStep .ceq stack == result (!present) &&
+      nullStep (.beq 2) stack == jump (!present) &&
+      nullStep (.bne_un 2) stack == jump present
+
+/-- Null and live views take opposite branches even at length zero. A non-null object
+    and a value array cannot be compared. -/
+theorem array_null_steps :
+    arrayTests ⟨.null, 0, .signed32⟩ false = true ∧
+    arrayTests ⟨.address ⟨1, 0⟩, 0, .signed32⟩ true = true ∧
+    arrayTests words true = true ∧
+    nullStep .cgt_un [.array words, .object .null] = none ∧
+    nullStep .ceq [.array words, .array words] = none ∧
+    nullStep .ceq [.object (.address ⟨0, 0⟩), .array words] = none := by
+  decide +kernel
+
+#print axioms array_null_steps
 
 /-- Distinct high-bit bytes distinguish load widths, byte order and narrow sign extension. -/
 private def numericMemory : Memory :=

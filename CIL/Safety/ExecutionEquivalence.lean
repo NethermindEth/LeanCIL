@@ -31,6 +31,14 @@ theorem Memory.Equivalent.referenceEqual {m n : Memory} (same : m.Equivalent n)
 
 #print axioms Memory.Equivalent.referenceEqual
 
+/-- Equivalent memories validate the same array extents for null tests. -/
+theorem Memory.Equivalent.arrayNullTest {m n : Memory} (same : m.Equivalent n)
+    (present : Bool) (view : ArrayView) (other : ManagedReference) :
+    arrayNullTest m present view other = arrayNullTest n present view other := by
+  simp only [CIL.Safety.arrayNullTest, same.arrayValidate]
+
+#print axioms Memory.Equivalent.arrayNullTest
+
 /-- Object null tests depend only on the allocation table. -/
 theorem Memory.Equivalent.objectNonNull {m n : Memory} (same : m.Equivalent n)
     (value : ManagedReference) : objectNonNull m value = objectNonNull n value := by
@@ -898,7 +906,7 @@ local macro "equivalent_arms" : tactic => `(tactic| (
     same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
     same.spanFieldOperands, same.referenceNonNull, same.referenceEqual, same.referenceDifference,
     same.referenceLess, same.referenceSubtract, same.objectNonNull, same.objectEqual,
-    same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
+    same.objectAboveNull, same.arrayNullTest, same.virtualTarget, same.objectTest, same.throwFault]
   repeat' first
     | with_reducible exact .error _
     | with_reducible exact same.calliStep _ _ _ _ _
@@ -1056,7 +1064,7 @@ local macro "equivalent_tests" : tactic => `(tactic| (
     same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
     same.spanFieldOperands, same.referenceNonNull, same.referenceEqual, same.referenceDifference,
     same.referenceLess, same.referenceSubtract, same.objectNonNull, same.objectEqual,
-    same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
+    same.objectAboveNull, same.arrayNullTest, same.virtualTarget, same.objectTest, same.throwFault]
   repeat' first
     | with_reducible exact .error _
     | with_reducible exact same.sharedTail _ _ _ _ _

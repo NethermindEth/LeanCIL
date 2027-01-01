@@ -529,20 +529,22 @@ private theorem branchTo {frame : Frame} {memory : Memory} {first second first' 
 private theorem comparedValues
     {types : Extraction.TypeExpr → Extraction.TypeExpr → ExecutionResult Bool}
     {objects : ManagedReference → ManagedReference → ExecutionResult Bool}
+    {arrays : ArrayView → ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
-    RelabeledOutcome r (Dispatch.comparedValues types objects resume tail stack)
-      (Dispatch.comparedValues types objects renamed renamedTail stack) := by
+    RelabeledOutcome r (Dispatch.comparedValues types objects arrays resume tail stack)
+      (Dispatch.comparedValues types objects arrays renamed renamedTail stack) := by
   unfold Dispatch.comparedValues
   split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
 #print axioms RelabeledOutcome.comparedValues
 
 private theorem comparedObjects
     {objects : ManagedReference → ManagedReference → ExecutionResult Bool}
+    {arrays : ArrayView → ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
-    RelabeledOutcome r (Dispatch.comparedObjects objects resume tail stack)
-      (Dispatch.comparedObjects objects renamed renamedTail stack) := by
+    RelabeledOutcome r (Dispatch.comparedObjects objects arrays resume tail stack)
+      (Dispatch.comparedObjects objects arrays renamed renamedTail stack) := by
   unfold Dispatch.comparedObjects
   split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
 #print axioms RelabeledOutcome.comparedObjects
@@ -569,10 +571,11 @@ private theorem testedObject {α : Type} {objects : ManagedReference → Executi
 
 private theorem testedReference
     {references : ManagedReference → ExecutionResult Bool}
+    {arrays : ArrayView → ManagedReference → ExecutionResult Bool}
     (resumes : ∀ holds rest, RelabeledOutcome r (resume holds rest) (renamed holds rest))
     (tails : RelabeledOutcome r tail renamedTail) (stack : List Value) :
-    RelabeledOutcome r (Dispatch.testedReference references resume tail stack)
-      (Dispatch.testedReference references renamed renamedTail stack) := by
+    RelabeledOutcome r (Dispatch.testedReference references arrays resume tail stack)
+      (Dispatch.testedReference references arrays renamed renamedTail stack) := by
   unfold Dispatch.testedReference
   split <;> first | exact tails | exact .bind _ fun _ => resumes _ _
 #print axioms RelabeledOutcome.testedReference

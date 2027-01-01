@@ -916,6 +916,14 @@ def endFinallyStep (body : CIL.Method) (pc : Nat) (frame : Frame) (memory : Memo
     | .raise location object => .ok (.raise location object frame memory)
   | _, _ => .error .invalidState
 
+/-- A null test of an array validates its extent without observing its allocation identity.
+    `present` selects the non-null test. The other operand must be the null literal. -/
+def arrayNullTest (memory : Memory) (present : Bool) (view : ArrayView)
+    (other : ManagedReference) : ExecutionResult Bool := do
+  if other != .null then .error .invalidState else
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  return (view.reference != .null) == present
+
 /-- Executes one instruction of `body`. Instructions that would observe unspecified vector
     bits are rejected before dispatch, and a call in the arm of its link. -/
 def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Value)
@@ -1005,6 +1013,22 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
   | .brtrue target, .object value :: rest =>
     let present ← objectNonNull m value
     return .next (if present then target else pc + 1) rest frame m
+  -- A value array is an array view, while the null literal is an object.
+  | .ceq, .object other :: .array view :: rest
+  | .ceq, .array view :: .object other :: rest =>
+    let equal ← arrayNullTest m false view other
+    return .next (pc + 1) (.scalar (.i32 (if equal then 1 else 0)) :: rest) frame m
+  | .beq target, .object other :: .array view :: rest
+  | .beq target, .array view :: .object other :: rest =>
+    let equal ← arrayNullTest m false view other
+    return .next (if equal then target else pc + 1) rest frame m
+  | .bne_un target, .object other :: .array view :: rest
+  | .bne_un target, .array view :: .object other :: rest =>
+    let equal ← arrayNullTest m false view other
+    return .next (if equal then pc + 1 else target) rest frame m
+  | .cgt_un, .object other :: .array view :: rest =>
+    let present ← arrayNullTest m true view other
+    return .next (pc + 1) (.scalar (.i32 (if present then 1 else 0)) :: rest) frame m
   -- Class type tests: null and an instance of `type` pass; another object fails the test.
   | .castclass type, .object value :: rest =>
     let result ← objectTest m type true value
@@ -1156,6 +1180,12 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
     let less ← referenceLess m right left
     return .next (if less then pc + 1 else target) rest frame m
   -- Reference observations preserve memory and do not grant byte access authority.
+  | .brfalse target, .array view :: rest =>
+    let present ← arrayNullTest m true view .null
+    return .next (if present then pc + 1 else target) rest frame m
+  | .brtrue target, .array view :: rest =>
+    let present ← arrayNullTest m true view .null
+    return .next (if present then target else pc + 1) rest frame m
   | .brfalse target, .reference value :: rest
   | .brfalse target, .readOnlyReference value :: rest =>
     let present ← referenceNonNull m value

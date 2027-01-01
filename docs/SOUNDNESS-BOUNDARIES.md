@@ -49,6 +49,12 @@ It rejects a matching new slot below the requested slot's owner, including on an
 | [`FeatureProfile.Valid`](../CIL/Features.lean) | Checks consistency conditions on the feature flags | Deployment must match the chosen target and available features | [Target selection](RUNTIME-PROFILES.md) |
 | [`Schedule.step?`](../CIL/Safety/ResumableSchedules.lean) | Advances one enabled worker and preserves the other executions | The consumer supplies shared state, handler and wake rules, and scheduling choices | [Scheduling resumable executions](CONTRACT-INTERFACES.md#scheduling-resumable-executions) |
 
+For [value-array null tests](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory),
+[`ScalarFlowValid`](../CIL/Extraction/Scalars.lean) checks the operand kinds and
+[`arrayNullTest`](../CIL/Safety/Execution.lean) checks the array extent. A comparison may
+observe nullness only. The model gives empty arrays fresh identities even when the runtime
+shares them.
+
 ## Verification and reuse
 
 | Owner | Guarantee | Required input or limit | Evidence |

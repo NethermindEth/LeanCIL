@@ -29,6 +29,8 @@ theorem Memory.Renamed.stepReference {indices : LocalIndexMap} {mapping : Alloca
   have types := mapping.runtimeTypeEqual
   have objects := related.objectEqual
   have present := related.objectNonNull
+  have absentArray := related.arrayNullTest false
+  have presentArray := related.arrayNullTest true
   have references := related.referenceEqual
   have less := related.referenceLess
   have more := fun left right leftBound rightBound => less right left rightBound leftBound
@@ -57,13 +59,14 @@ theorem Memory.Renamed.stepReference {indices : LocalIndexMap} {mapping : Alloca
   | ceq =>
     rw [Dispatch.step_ceq] at observable ⊢
     rw [Dispatch.step_ceq, metadata.profile]
-    exact .specified _ observable (.comparedValues bounds types objects push
+    exact .specified _ observable (.comparedValues bounds types objects absentArray push
       (.referencePair bounds (related.referenceCompareCall frames .same pc bounds) tails))
   | cgt_un =>
     rw [Dispatch.step_cgt_un] at observable ⊢
     rw [Dispatch.step_cgt_un, metadata.profile]
     exact .specified _ observable (.comparedObjects bounds
-      (fun left right leftBound _ => related.objectAboveNull left right leftBound) push
+      (fun left right leftBound _ => related.objectAboveNull left right leftBound)
+      presentArray push
       (.referencePair bounds (related.referenceCompareCall frames .greater pc bounds) tails))
   | clt_un =>
     rw [Dispatch.step_clt_un] at observable ⊢
@@ -73,12 +76,12 @@ theorem Memory.Renamed.stepReference {indices : LocalIndexMap} {mapping : Alloca
   | beq =>
     rw [Dispatch.step_beq] at observable ⊢
     rw [Dispatch.step_beq, metadata.profile]
-    exact .specified _ observable (.comparedValues bounds types objects (branch _ _)
+    exact .specified _ observable (.comparedValues bounds types objects absentArray (branch _ _)
       (.comparedReferences bounds references (branch _ _) tails))
   | bne_un =>
     rw [Dispatch.step_bne_un] at observable ⊢
     rw [Dispatch.step_bne_un, metadata.profile]
-    exact .specified _ observable (.comparedValues bounds types objects (branch _ _)
+    exact .specified _ observable (.comparedValues bounds types objects absentArray (branch _ _)
       (.comparedReferences bounds references (branch _ _) tails))
   | blt_un =>
     rw [Dispatch.step_blt_un] at observable ⊢
@@ -100,12 +103,12 @@ theorem Memory.Renamed.stepReference {indices : LocalIndexMap} {mapping : Alloca
     rw [Dispatch.step_brfalse] at observable ⊢
     rw [Dispatch.step_brfalse, metadata.profile]
     exact .specified _ observable (.testedObject bounds present (branch _ _)
-      (.testedReference bounds nonnull (branch _ _) tails))
+      (.testedReference bounds nonnull presentArray (branch _ _) tails))
   | brtrue =>
     rw [Dispatch.step_brtrue] at observable ⊢
     rw [Dispatch.step_brtrue, metadata.profile]
     exact .specified _ observable (.testedObject bounds present (branch _ _)
-      (.testedReference bounds nonnull (branch _ _) tails))
+      (.testedReference bounds nonnull presentArray (branch _ _) tails))
 #print axioms Memory.Renamed.stepReference
 
 end CIL.Safety
