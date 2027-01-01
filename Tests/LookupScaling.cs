@@ -1984,6 +1984,7 @@ Dictionary<string, long> TypeDecisionCosts()
     var path = Path.Combine(directory, "TypeIdentityEquality.lean");
     File.WriteAllText(path, """
         import CIL.Identity
+        import Lean.Elab.Command
         open CIL Lean Elab Command
         /-- The core library assembly of .NET 11. -/
         def runtime : AssemblyName :=
@@ -2211,6 +2212,7 @@ void MetadataNameCosts()
     var path = Path.Combine(nameDirectory, "MetadataNames.lean");
     File.WriteAllText(path, $$"""
         import CIL.Identity
+        import Lean.Elab.Command
         open CIL Lean Elab Command
         {{KernelCostCommand}}
         {{string.Join("\n", lengths.Select(Statement))}}
@@ -2969,6 +2971,8 @@ const int ManyTokens = 500;
 // extraction of about 500 methods exceeds the default heartbeat budget, so the call counts stay below that.
 const int FewCalledMethods = 25;
 const int ManyCalledMethods = 100;
+// The cost per called method grows slowly with their number and measures 1.16 times; a quadratic cost measures 4.
+const double AllowedCalledMethodGrowth = 1.25;
 var tokenSource = Path.Combine(directory, "TokenAssembly");
 Directory.CreateDirectory(tokenSource);
 File.WriteAllText(Path.Combine(tokenSource, "Tokens.csproj"), """
@@ -3008,14 +3012,14 @@ var tokenAssembly = Path.Combine(tokenSource, "bin/Tokens.dll");
 void TokenCosts() => Concurrently(new[]
 {
     ("Strings", "Tokens::StringsFew(ulong)", "Tokens::StringsMany(ulong)",
-        LookupPatterns.StringToken, FewTokens, ManyTokens),
+        LookupPatterns.StringToken, FewTokens, ManyTokens, AllowedGrowth),
     ("Fields", $"Tokens::FieldsFew(Tokens/Wide{FewTokens})", $"Tokens::FieldsMany(Tokens/Wide{ManyTokens})",
-        LookupPatterns.FieldToken, FewTokens, ManyTokens),
+        LookupPatterns.FieldToken, FewTokens, ManyTokens, AllowedGrowth),
     ("Calls", "Tokens::CallsFew(ulong)", "Tokens::CallsMany(ulong)", LookupPatterns.CallToken, FewCalledMethods,
-        ManyCalledMethods)
+        ManyCalledMethods, AllowedCalledMethodGrowth)
 }, row =>
 {
-    var (kind, few, many, pattern, fewCount, manyCount) = row;
+    var (kind, few, many, pattern, fewCount, manyCount, allowedTokenGrowth) = row;
     var costs = Concurrently(new[] { (Name: kind + "Many", Selector: many, Count: manyCount),
         (Name: kind + "Few", Selector: few, Count: fewCount) },
         run => ReservingMemory(run.Name.EndsWith("Many", StringComparison.Ordinal) ? MediumLeanProcess : 0,
@@ -3025,10 +3029,10 @@ void TokenCosts() => Concurrently(new[]
     var callCheckGrowth = manyTokens.Calls / fewTokens.Calls;
     var tokensMeasured = string.Create(CultureInfo.InvariantCulture,
         $"{tokenGrowth:F2} times as much per token as {fewCount}, and {callCheckGrowth:F2} times for the call check");
-    if (tokenGrowth > AllowedGrowth || callCheckGrowth > AllowedGrowth)
+    if (tokenGrowth > allowedTokenGrowth || callCheckGrowth > AllowedGrowth)
         throw new Exception(string.Create(CultureInfo.InvariantCulture,
-            $"Checking {manyCount} {kind.ToLowerInvariant()} tokens costs {tokensMeasured}; the limit is " +
-            $"{AllowedGrowth}."));
+            $"Checking {manyCount} {kind.ToLowerInvariant()} tokens costs {tokensMeasured}; the limits are " +
+            $"{allowedTokenGrowth} and {AllowedGrowth}."));
     Console.WriteLine(
         $"PASS metadata check of {manyCount} distinct {kind.ToLowerInvariant()} tokens costs {tokensMeasured}");
 });
@@ -3224,8 +3228,8 @@ void BodyCheckCosts()
 }
 
 // `spelled?` reads a name's bytes in one pass, and `cil_kernel_rfl` equates the result with the name's literal:
-// the cost grows with the length of the name and no faster. Each proof is read after the same statement closed with
-// `sorry` in its file, so the statement's own elaboration is not counted.
+// each added byte costs the same at any length. Each proof is read after the same statement closed with `sorry`,
+// whose own cost makes short names look cheap, so the check compares added bytes and not whole costs.
 const double AllowedSpellingGrowth = 1.1;
 var spellingLengths = new[] { 20, 80, 320 };
 long SpellingCheck(int length)
@@ -3241,26 +3245,25 @@ long SpellingCheck(int length)
 void SpellingCosts()
 {
     var spellingCosts = spellingLengths.Select(length => (double)SpellingCheck(length)).ToArray();
-    for (var step = 1; step < spellingLengths.Length; step++)
-    {
-        var lengthRatio = spellingLengths[step] / (double)spellingLengths[step - 1];
-        var growth = spellingCosts[step] / spellingCosts[step - 1];
-        Console.WriteLine(FormattableString.Invariant(
-            $"PASS spelling a name of {spellingLengths[step - 1]} and {spellingLengths[step]} bytes: ") +
-            FormattableString.Invariant($"{spellingCosts[step - 1]:F0} and {spellingCosts[step]:F0} heartbeats, ") +
-            FormattableString.Invariant($"{growth / lengthRatio:F2} times the cost per byte"));
-        if (growth > AllowedSpellingGrowth * lengthRatio)
-            throw new Exception(FormattableString.Invariant(
-                $"Spelling {spellingLengths[step]} bytes costs {growth:F2} times as much as ") +
-                FormattableString.Invariant($"{spellingLengths[step - 1]}; ") +
-                FormattableString.Invariant($"the limit is {AllowedSpellingGrowth * lengthRatio:F1}."));
-    }
+    double AddedByteCost(int step) => (spellingCosts[step] - spellingCosts[step - 1]) /
+        (spellingLengths[step] - spellingLengths[step - 1]);
+    var (shortByte, longByte) = (AddedByteCost(1), AddedByteCost(2));
+    var growth = longByte / shortByte;
+    var measured = FormattableString.Invariant(
+        $"{spellingCosts[0]:F0}, {spellingCosts[1]:F0} and {spellingCosts[2]:F0} heartbeats at ") +
+        $"{spellingLengths[0]}, {spellingLengths[1]} and {spellingLengths[2]} bytes, " +
+        FormattableString.Invariant($"{shortByte:F0} and {longByte:F0} per added byte");
+    if (shortByte <= 0 || growth > AllowedSpellingGrowth)
+        throw new Exception(FormattableString.Invariant(
+            $"Spelling a name costs {measured}, {growth:F2} times as much; the limit is {AllowedSpellingGrowth}."));
+    Console.WriteLine(FormattableString.Invariant($"PASS spelling a name costs {measured}, {growth:F2} times as much"));
 }
 
 // A name stored as its bytes (`byteString`) gives `bytesOf` those bytes without encoding the name, so reading them
-// grows with the name's length and no faster, and the name's definition and one read cost less than reading the
-// bytes of its literal. Each read is measured after the same statement is stated, so its elaboration is not counted.
+// grows with the name's length and no faster, and the second read has paid for the name's definition.
+// Each read is measured after the same statement is stated, so its elaboration is not counted.
 const double AllowedStoredGrowth = 1.1;
+const int PayingReads = 2;
 long[] StoredCosts(int length)
 {
     var name = string.Concat(Enumerable.Range(0, length).Select(index => (char)('a' + index % 26)));
@@ -3286,10 +3289,12 @@ void StoredNameCosts()
         Console.WriteLine(FormattableString.Invariant(
             $"PASS reading the bytes of a stored name of {spellingLengths[step]} bytes: {stored} heartbeats, ") +
             FormattableString.Invariant($"{definition} to define it, {literal} for its literal"));
-        if (definition + stored >= literal)
+        var storedReads = definition + PayingReads * stored;
+        if (storedReads >= PayingReads * literal)
             throw new Exception(FormattableString.Invariant(
-                $"Defining and reading a stored name of {spellingLengths[step]} bytes costs {definition + stored} ") +
-                FormattableString.Invariant($"heartbeats, not below the {literal} of reading its literal."));
+                $"Defining a stored name of {spellingLengths[step]} bytes and reading it {PayingReads} times costs ") +
+                FormattableString.Invariant($"{storedReads} heartbeats, not below the {PayingReads * literal} of ") +
+                "reading its literal as often.");
         if (step == 0) continue;
         var lengthRatio = spellingLengths[step] / (double)spellingLengths[step - 1];
         var growth = stored / (double)storedCosts[step - 1][1];

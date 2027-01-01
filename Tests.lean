@@ -67,6 +67,7 @@ import Tests.Identity
 import Tests.ImportedFieldIndex
 import Tests.ImportedLayouts
 import Tests.ImportEvidence
+import Tests.ImportOrder
 import Tests.Imports
 import Tests.ResumableImports
 import Tests.ResumableSchedules

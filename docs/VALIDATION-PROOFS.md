@@ -42,6 +42,11 @@ library and tactic regressions kernel-check the resulting proofs.
 - `Tests.InterpreterEquations` checks that each shared equation lemma is stored by its LeanCIL
   module, not rebuilt by the importer, and that a tactic macro naming `CIL.step.eq_def`
   elaborates.
+- `Tests.ImportOrder` loads `CIL`, `StrictBinding` and the opt-in modules, and fails when two modules
+  that do not import each other register rules of equal priority that match one term in the same simp
+  set, simproc set or instance table. The import order would decide which of the two rules Lean tries
+  first. `Tests.ImportOrder.Left` and `Tests.ImportOrder.Right` hold seeded pairs, which the check
+  must report.
 - `Tests.InstructionEquations` checks that `cil_instruction_equations` states one equation per pc
   of a body over two feature flags and a callee index, keeping each feature test as an `if`, and of
   bodies with no parameters, with implicit and hypothesis parameters, and composed with `++` and
@@ -183,7 +188,8 @@ using one `cil_contract_steps 3` invocation per case. Its arbitrary continuation
 widened stack and memory. The budgets detect elaboration regressions independently of
 machine speed. `ordered_widening_returns` composes that prefix with a concrete suffix which
 discards both operands and returns zero, proving that the continuation premise is satisfiable for
-every case; the prefix theorem checks the widened value.
+every case; the prefix theorem checks the widened value. Checked, contract, call and snapshot walks
+of known length run under a [budget per step](performance/ProofCost.md#stepping-budget).
 
 ### Contracts and composition
 

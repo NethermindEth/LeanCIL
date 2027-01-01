@@ -2878,4 +2878,35 @@ theorem ldflda_high_asRef_steps_through_ret (memory : Memory) (output : Referenc
 
 #print axioms ldflda_high_asRef_steps_through_ret
 
+/-- Store the first argument in four locals, then twice add the second argument to each. -/
+@[cil_code] def updateFourLocals : CIL.Method := {
+  locals := [.i64 0, .i64 0, .i64 0, .i64 0]
+  localKinds := [.word64, .word64, .word64, .word64], returnsValue := true
+  code := [.ldarg 0, .stloc 0, .ldarg 0, .stloc 1, .ldarg 0, .stloc 2, .ldarg 0, .stloc 3, .ldloc 0,
+    .ldarg 1, .add, .stloc 0, .ldloc 1, .ldarg 1, .add, .stloc 1, .ldloc 2, .ldarg 1, .add,
+    .stloc 2, .ldloc 3, .ldarg 1, .add, .stloc 3, .ldloc 0, .ldarg 1, .add, .stloc 0,
+    .ldloc 1, .ldarg 1, .add, .stloc 1, .ldloc 2, .ldarg 1, .add, .stloc 2, .ldloc 3,
+    .ldarg 1, .add, .stloc 3, .ldloc 0, .ret] }
+
+-- 42 steps, twelve of them stores, at a budget of 270 each, which the performance
+-- documentation states.
+set_option maxHeartbeats 11340 in
+/-- A snapshot walk over stores to four locals keeps within its budget per step. -/
+theorem snapshot_walk_budget (memory : Memory) (slots : List LocalSlot) (boundary : Nat)
+    (homes : CompleteWritableHomes memory boundary updateFourLocals.localKinds slots)
+    (inputs outputs : List ArgumentView) (valid : ValidCall memory inputs outputs)
+    (left right : CIL.W64) :
+    WP (Execution (fun fuel => run [updateFourLocals] fuel 0 0
+      [.scalar (.i64 left), .scalar (.i64 right)]
+      { activation := 0, locals := slots, owned := [] } [] memory))
+      (fun result => result.2 = [.scalar (.i64 (left + right + right))]) := by
+  have formed := valid.wellFormed
+  have preserved := MemoryBelow.refl boundary memory
+  have authority := (MemoryBelow.refl memory.nextIdentity memory).accessBelow
+  have snapshots := LocalSnapshots.empty memory slots
+  cil_contract_steps (snapshots := snapshots) []
+  exact rfl
+
+#print axioms snapshot_walk_budget
+
 end Tests.LocalSnapshotSteps
