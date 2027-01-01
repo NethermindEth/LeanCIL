@@ -87,7 +87,18 @@ internal static partial class VerifyReports
         return kind is null || parts.Length != 2 ? null : (kind, parts[1]);
     }
 
-    sealed record GoalLocation(int? method, int? pc, string? instruction, bool invocation);
+    sealed record GoalLocation(JsonNode? method, JsonNode? pc, string? instruction, bool invocation);
+
+    // Lean reports natural numbers, which can be larger than a manifest index.
+    static int? ObservedIndex(JsonNode? value, string field, JsonObject unknown)
+    {
+        if (value is null) return null;
+        if (value is JsonValue number && number.TryGetValue<int>(out var index) && index >= 0) return index;
+        unknown[field] = value.GetValueKind() == JsonValueKind.Number
+            ? $"the observed {field} is outside the supported integer range"
+            : $"the observed {field} did not reduce to a numeral";
+        return null;
+    }
 
     /// <summary>One open goal and the position observed in its elaboration context, when available.</summary>
     static JsonObject OpenGoal(string proof, int line, int column, string message, ManifestMethod[] methods)
@@ -105,15 +116,17 @@ internal static partial class VerifyReports
             catch (JsonException) { }
         }
         var unknown = new JsonObject();
+        var method = ObservedIndex(observed?.method, "method", unknown);
+        var pc = ObservedIndex(observed?.pc, "pc", unknown);
         const string unavailable = "no position on the extracted program was observed for this goal";
-        if (observed?.method is null)
-            unknown["method"] = observed is null ? unavailable : "the method index did not reduce to a numeral";
-        if (observed?.pc is null)
-            unknown["pc"] = observed is null ? unavailable : observed.invocation
+        if (method is null)
+            unknown["method"] ??= observed is null ? unavailable : "the method index did not reduce to a numeral";
+        if (pc is null)
+            unknown["pc"] ??= observed is null ? unavailable : observed.invocation
                 ? "the goal invokes the method before an instruction has run" : "the pc did not reduce to a numeral";
-        else if (observed.instruction is null)
+        else if (observed?.instruction is null)
             unknown["cil.leanInstruction"] = "the instruction lookup did not reduce";
-        Position(record, unknown, methods, observed?.method, observed?.pc, observed?.instruction);
+        Position(record, unknown, methods, method, pc, observed?.instruction);
         record["unknown"] = unknown;
         return record;
     }
@@ -244,8 +257,9 @@ internal static partial class VerifyReports
             unknown.Remove("obligation");
             record["tactic"] = tactic["tactic"]?.DeepClone();
             record["stopped"] = tactic["stopped"]?.DeepClone();
-            Position(record, unknown, methods, tactic["method"]?.GetValue<int>(), tactic["pc"]?.GetValue<int>(),
-                tactic["instruction"]?.DeepClone());
+            var method = ObservedIndex(tactic["method"], "method", unknown);
+            var pc = ObservedIndex(tactic["pc"], "pc", unknown);
+            Position(record, unknown, methods, method, pc, tactic["instruction"]?.DeepClone());
             var reached = tactic["reached"]?.AsObject();
             var expected = tactic["expected"]?.AsObject();
             record["state"] = reached is { Count: > 0 } || expected is { Count: > 0 }

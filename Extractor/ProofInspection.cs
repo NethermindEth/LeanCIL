@@ -189,6 +189,38 @@ internal static class ProofInspection
         return comparison;
     }
 
+    /// <summary>Give a fresh report the same revision-scoped handles as a later read-only inspection.</summary>
+    internal static void AttachRevision(JsonObject report, JsonObject revision)
+    {
+        report["revision"] = revision;
+        if (report["goals"] is not JsonArray { Count: > 0 }) return;
+        if (report["method"] is JsonObject && report["failures"] is JsonArray failures &&
+            Observations(report, Fingerprints(report)) is { } observed)
+            report["goals"] = Obligations(observed, failures, null);
+        else if (report["unknown"] is JsonObject unknown)
+            unknown["goals.id"] = "the entry method or diagnostic evidence was unavailable";
+    }
+
+    static string? FailureKind(JsonNode? failure) =>
+        failure is JsonObject fields && fields["kind"] is JsonValue value &&
+        value.TryGetValue<string>(out var kind) ? kind : null;
+
+    // A shared source location identifies a set of diagnostics, not the one that explains a particular goal.
+    static string NextAction(string kind, int[] indices, JsonArray failures)
+    {
+        if (indices.Length == 0) return kind == "sorry" ? "fill-hole" : "inspect-goal";
+        if (indices.Length > 1) return "review-diagnostics";
+        var failure = failures[indices[0]] as JsonObject;
+        return FailureKind(failure) switch
+        {
+            FailureReports.UnsupportedExtraction => "review-unsupported",
+            FailureReports.ResourceLimit => "review-resource-limit",
+            _ when failure?["missing"] is JsonObject missing && missing["shape"] is JsonValue shape &&
+                shape.TryGetValue<string>(out var name) && !string.IsNullOrWhiteSpace(name) => "inspect-missing-fact",
+            _ => "review-diagnostics"
+        };
+    }
+
     static JsonArray Obligations(List<Observation> observed, JsonArray failures, string? selected)
     {
         var byLocation = failures.Select((item, index) => (At: Position(item!["source"]), Index: index))
@@ -200,7 +232,9 @@ internal static class ProofInspection
             var result = item.Goal.DeepClone().AsObject();
             result["id"] = item.Id;
             // A single failing tactic can have several goals. Preserve every diagnostic at that location.
-            result["diagnostics"] = JsonSerializer.SerializeToNode(byLocation[item.At].ToArray());
+            var indices = byLocation[item.At].ToArray();
+            result["diagnostics"] = JsonSerializer.SerializeToNode(indices);
+            result["nextAction"] = NextAction(item.Kind, indices, failures);
             obligations.Add(result);
         }
         if (selected is not null && obligations.Count != 1)
@@ -216,7 +250,7 @@ internal static class ProofInspection
         var observed = Observations(report, fingerprints);
         var goals = Obligations(observed ?? [], failures, selected);
         var (changes, comparison) = Compare(report, fingerprints, observed, earlier);
-        var kinds = failures.Select(failure => failure!["kind"]?.GetValue<string>()).ToHashSet();
+        var kinds = failures.Select(FailureKind).ToHashSet();
         var observation = kinds.Contains(FailureReports.Refutation) ? "refutation-reported"
             : kinds.Contains(FailureReports.UnsupportedExtraction) ? "unsupported"
             : goals.Count > 0 || kinds.Contains(FailureReports.UnsolvedGoal) ? "unproved"

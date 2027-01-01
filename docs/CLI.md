@@ -1428,7 +1428,9 @@ no certificate. A saved report can be edited, so use the ordinary verification a
 process for any assurance decision.
 
 In schema 1, `obligations` lists the open goals. Each has a proof location, a kind, a goal
-and an `id`. Use the ID verbatim with `--id`. Repeated goals at one position have separate IDs.
+and an `id`. A single `verify --goals --format json` report with a revision and method includes
+the same `id`, `diagnostics` and `nextAction` on each element of `goals`. Pass the ID directly
+to `obligations --id`. Repeated goals at one position have separate IDs.
 An ID belongs to the selected method, theorem and input fingerprints. Reordering JSON fields
 keeps the same IDs. A changed revision or an unknown ID fails the lookup. Save a new report
 after editing a proof to see new goals.
@@ -1437,9 +1439,25 @@ For a recognized execution goal on the extracted program, `method.index` and `ci
 the step. `cil.ilOffset` and `cil.instruction` identify the original instruction.
 `cil.leanInstruction` is the observation from Lean. `cil.source` uses matching PDB information
 for navigation. `unknown` explains missing fields, for example when the goal is a proposition
-with no CIL position. A goal's `diagnostics` contains zero-based indexes into the report's
-`diagnostics` at the same proof location. Those records carry available state, missing facts
-and suggestions. One tactic can leave several goals.
+with no CIL position. The report handles the two indexes independently. A method index
+above 2,147,483,647 leaves `method` null, and a pc above that limit leaves `cil` null.
+A smaller pc past the end of the method keeps its `cil.pc` but has no IL offset,
+instruction or source location from the manifest.
+
+Each goal's `diagnostics` lists zero-based indexes into `failures` for `verify` and into
+`diagnostics` for `obligations`. They select every diagnostic at the same proof file, line
+and column. One tactic can leave several goals. Inspection recomputes the ID and links from
+the saved observations and gives the following advice in `nextAction`. Treat unfamiliar
+values as `review-diagnostics`.
+
+| Value | Suggested action |
+| --- | --- |
+| `fill-hole` | Replace the `sorry` using the displayed goal. No diagnostic matches this location. |
+| `inspect-goal` | Read the goal and hypotheses. No diagnostic matches this location. |
+| `inspect-missing-fact` | Inspect the linked diagnostic's `missing.shape`, `missing.residual`, `state` and `suggestions`. |
+| `review-resource-limit` | Check the resource named in the diagnostic. |
+| `review-unsupported` | Review the unsupported extraction before attempting a proof. |
+| `review-diagnostics` | Read the diagnostic, or all matching diagnostics when the location is ambiguous. |
 
 The `observation` is `unproved`, `unsupported`, `refutation-reported`, `inconclusive` or
 `no-open-goals`. `goalsObserved` distinguishes an empty list of observed goals from an
@@ -1611,8 +1629,9 @@ certificate's [`binding`](#reading-the-report) section; a run that issued no cer
 `binding` `null` and says so in `unknown.binding`. The proof's own
 Lean messages are in `messages`, and `rerun` repeats the run. With `--goals`, `goals` lists each
 open goal with its `file`, `line`, `column`, `kind` (`sorry`, `failing tactic` or `unsolved`),
-`goal` and any observed [method and CIL position](#inspect-saved-goals). Without the option
-`goals` is `null` and `unknown.goals` says why, as it does when the run stopped
+`goal` and any observed [method and CIL position](#inspect-saved-goals). With the method and
+revision available, each goal includes [its ID, diagnostic links and suggested action](#inspect-saved-goals).
+Without the option `goals` is `null` and `unknown.goals` says why, as it does when the run stopped
 before the proof was checked. `failures` holds one record per Lean error, or per goal a tactic
 stopped on, located in the developer's file as in the text report:
 

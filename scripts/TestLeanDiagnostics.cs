@@ -387,12 +387,16 @@ var invoked = Program.GoalMarker + """error {"method":1,"pc":null,"invocation":t
 var unlocated = Program.GoalMarker + "unsolved\n" + display;
 var pastEnd = Program.GoalMarker + """sorry {"method":1,"pc":2}""" + "\n" + display;
 var oversized = Program.GoalMarker + """sorry {"method":1,"pc":99999999999999}""" + "\n" + display;
+var hugeMethod = Program.GoalMarker + """sorry {"method":18446744073709551616,"pc":1}""" + "\n" + display;
+var hugeBoth = Program.GoalMarker + """sorry {"method":2147483648,"pc":2147483648}""" + "\n" + display;
+var malformed = Program.GoalMarker + """unsolved {"method":1,"pc":"?"}""" + "\n" + display;
 var goalReport = VerifyReports.Result("failed", unsolved, unsolved.theorem, proof, output, package,
     "proof checking", null, null, [("info", 7, 1, observedGoal), ("info", 8, 2, invoked),
-        ("info", 9, 3, unlocated), ("info", 10, 4, pastEnd), ("info", 11, 5, oversized)], goalsRequested: true);
+        ("info", 9, 3, unlocated), ("info", 10, 4, pastEnd), ("info", 11, 5, oversized),
+        ("info", 12, 6, hugeMethod), ("info", 13, 7, hugeBoth), ("info", 14, 8, malformed)], goalsRequested: true);
 var locatedGoals = goalReport["goals"]!.AsArray();
 var firstGoal = locatedGoals[0]!;
-Require(locatedGoals.Count == 5 && goalReport["messages"]!.AsArray().Count == 0 &&
+Require(locatedGoals.Count == 8 && goalReport["messages"]!.AsArray().Count == 0 &&
     VerifyReports.Goal(observedGoal) == ("sorry", display) && firstGoal["goal"]!.GetValue<string>() == display &&
     firstGoal["method"]!.ToJsonString() == """{"index":1,"signature":"Helper"}""" &&
     firstGoal["cil"]!["pc"]!.GetValue<int>() == 1 && firstGoal["cil"]!["ilOffset"]!.GetValue<int>() == 10 &&
@@ -406,8 +410,17 @@ Require(locatedGoals[1]!["method"]!["index"]!.GetValue<int>() == 1 && locatedGoa
     locatedGoals[2]!["method"] is null && locatedGoals[2]!["unknown"]!["method"] is not null &&
     locatedGoals[2]!["cil"] is null && locatedGoals[2]!["unknown"]!["cil"] is not null &&
     locatedGoals[3]!["cil"]!["source"] is null && locatedGoals[3]!["unknown"]!["cil.ilOffset"] is not null &&
-    locatedGoals[4]!["goal"]!.GetValue<string>() == display && locatedGoals[4]!["cil"] is null,
+    locatedGoals[4]!["goal"]!.GetValue<string>() == display && locatedGoals[4]!["cil"] is null &&
+    locatedGoals[4]!["method"]!["signature"]!.GetValue<string>() == "Helper" &&
+    locatedGoals[4]!["unknown"]!["cil"]!.GetValue<string>().Contains("outside the supported integer range"),
     "missing, out-of-range and unrepresentable positions cannot borrow an instruction", goalReport.ToJsonString());
+Require(locatedGoals[5]!["method"] is null && locatedGoals[5]!["cil"]?["pc"]?.GetValue<int>() == 1 &&
+    locatedGoals[5]!["cil"]!["instruction"] is null && locatedGoals[5]!["cil"]!["source"] is null &&
+    locatedGoals[6]!["method"] is null && locatedGoals[6]!["cil"] is null &&
+    locatedGoals[6]!["unknown"]!["method"]!.GetValue<string>().Contains("outside the supported integer range") &&
+    locatedGoals[6]!["unknown"]!["cil"]!.GetValue<string>().Contains("outside the supported integer range") &&
+    locatedGoals[7]!["unknown"]!["cil"]!.GetValue<string>().Contains("did not reduce to a numeral"),
+    "goal positions keep independent fields and distinguish malformed numbers", goalReport.ToJsonString());
 Console.WriteLine("PASS goal locations use structured observations and explain unknown positions");
 Directory.Delete(work, true);
 Console.WriteLine("PASS failure reports classify stages and Lean diagnostics and map locations to the user's files");
@@ -446,6 +459,22 @@ Require(stopped["message"]!.GetValue<string>() == "cil_loop_steps: stuck" &&
     stopped["missing"]!["shape"]!.GetValue<string>() == "load" &&
     stopped["suggestions"]![0]!.GetValue<string>() == "s" &&
     stopped["unknown"]!.AsObject().Count == 0, "a failure record fills the report's fields", stopped.ToJsonString());
+// A tactic can observe a Lean Nat larger than any manifest index. Preserve the other fields independently.
+foreach (var field in new[] { "method", "pc" })
+foreach (var number in new[] { "2147483648", "18446744073709551616" })
+{
+    var large = VerifyReports.Record(Program.FailureMarker + recordLine)!;
+    large[field] = System.Text.Json.Nodes.JsonNode.Parse(number);
+    var failure = VerifyReports.Failure(diagnostic, manifest, large);
+    var known = field == "pc"
+        ? failure["method"]?["signature"]?.GetValue<string>() == "M" && failure["cil"] is null
+        : failure["method"] is null && failure["cil"]?["pc"]?.GetValue<int>() == 1 &&
+            failure["cil"]?["source"] is null && failure["cil"]?["ilOffset"] is null;
+    var reason = failure["unknown"]?[field == "pc" ? "cil" : "method"]?.GetValue<string>();
+    Require(known && reason == $"the observed {field} is outside the supported integer range" &&
+        failure["missing"]?["shape"]?.GetValue<string>() == "load",
+        "an oversized " + field + " cannot hide the failure or borrow a source point", failure.ToJsonString());
+}
 // A different Lean program can have a different instruction at the very same method index and pc.
 var foreign = VerifyReports.Record(Program.FailureMarker + recordLine)!;
 const string unidentified = "the goal's program could not be identified as Extracted.program";

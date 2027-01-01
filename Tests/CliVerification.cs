@@ -312,6 +312,23 @@ File.WriteAllText(wrongHead, Edited(File.ReadAllText(At("Examples/Proofs/SpanDra
     "(BitVec.ofNat 32 state.val.length))], memory", "(BitVec.ofNat 32 (state.val.length + 1)))], memory"));
 RequireReport(Execute([.. cli, "verify", spanOutput, "--proof", wrongHead, "--format", "json"]), 1,
     "LoopHeadMismatch.json", (spanOutput, "<output>"), (wrongHead, "<proof>"));
+var failedWalk = JsonNode.Parse(Exited(Execute([.. cli, "verify", spanOutput, "--proof", wrongHead,
+    "--goals", "--format", "json"]), 1).Stdout)!;
+var walkGoal = failedWalk["goals"]!.AsArray().First(goal => goal!["kind"]!.GetValue<string>() == "failing tactic")!;
+var walkIndex = walkGoal["diagnostics"]!.AsArray().Single()!.GetValue<int>();
+var stopped = failedWalk["failures"]![walkIndex]!;
+var walkId = walkGoal["id"]!.GetValue<string>();
+var inspectedWalk = InspectGoals(SaveGoalReport("walk", failedWalk), "--id", walkId);
+if (walkGoal["nextAction"]?.GetValue<string>() != "inspect-missing-fact" ||
+    stopped["missing"]?["shape"]?.GetValue<string>() != "targetState" ||
+    stopped["cil"]?["ilOffset"]?.GetValue<int>() != 19 || stopped["suggestions"] is not JsonArray { Count: > 0 } ||
+    !JsonNode.DeepEquals(inspectedWalk["diagnostics"]?[walkIndex], stopped) ||
+    !JsonNode.DeepEquals(inspectedWalk["obligations"]?[0], walkGoal))
+    throw new InvalidOperationException("The failing walk lost the diagnostic for its missing fact.");
+failedWalk["revision"]!["proofSha256"] = new string('b', 64);
+var staleWalk = Execute([.. cli, "obligations", SaveGoalReport("changed-walk", failedWalk), "--id", walkId]);
+if (staleWalk.Code != 1 || !staleWalk.Stderr.Contains("Unknown or stale obligation id", StringComparison.Ordinal))
+    throw new InvalidOperationException("A changed proof revision must reject the original walk's ID as stale.");
 // The record is requested only by `--format json`; the default report is the error alone.
 var wrongHeadText = Execute([.. cli, "verify", spanOutput, "--proof", wrongHead]);
 if (wrongHeadText.Code != 1 || !wrongHeadText.Stderr.Contains("cil_loop_steps: target state not matched at pc 7") ||
@@ -493,6 +510,11 @@ foreach (var (postcondition, evidence, printed, checkReuseAndJson) in new[]
     }
     if (checkReuseAndJson)
     {
+        var withGoals = JsonNode.Parse(Exited(Execute([.. cli, "verify", specificationOutput, "--proof",
+            specifiedProof, "--goals", "--format", "json"]), 0).Stdout)!;
+        if (withGoals["goals"] is not JsonArray { Count: 0 } ||
+            InspectGoals(SaveGoalReport("verified", withGoals))["observation"]?.GetValue<string>() != "no-open-goals")
+            throw new InvalidOperationException("A verified proof reported unresolved obligations.");
         var verified = JsonNode.Parse(Exited(Execute([.. cli, "verify", specificationOutput, "--proof",
             specifiedProof, "--format", "json"]), 0).Stdout)!;
         var specifiedJson = verified["specification"]?.AsArray();
@@ -812,18 +834,27 @@ static JsonObject ReverseKeys(JsonNode node) =>
 var observed = InspectGoals(observations);
 var identifiers = GoalIds(observed);
 if (observed["observation"]?.GetValue<string>() != "unproved" || observed["goalComparison"] is not null ||
+    !JsonNode.DeepEquals(jsonGoals, observed["obligations"]) ||
+    jsonGoals.Any(goal => goal?["nextAction"]?.GetValue<string>() != "fill-hole" ||
+        goal["diagnostics"] is not JsonArray { Count: 0 }) ||
     identifiers.Distinct().Count() != 5 ||
     InspectGoals(observations, "--id", identifiers[3])["obligations"] is not JsonArray { Count: 1 } match ||
     match[0]?["cil"]?["pc"]?.GetValue<int>() != 0)
     throw new InvalidOperationException("Inspection lost a distinct goal or its instruction.");
 var updated = Path.Combine(outlines, "updated.json");
 var changedReport = outlineGoalsJson.DeepClone();
+// A saved annotation cannot override the revision or invent diagnostic evidence.
+changedReport["goals"]![3]!["id"] = identifiers[0];
+changedReport["goals"]![3]!["nextAction"] = "inspect-missing-fact";
+changedReport["goals"]![3]!["diagnostics"] = new JsonArray(0);
 var savedRevision = changedReport["revision"]!.AsObject();
 foreach (string field in new[] { "profile", "dependencies" })
     savedRevision[field] = ReverseKeys(savedRevision[field]!);
 File.WriteAllText(updated, changedReport.ToJsonString());
 var reordered = InspectGoals(updated, "--compare", observations, "--id", identifiers[3]);
-if (reordered["changes"]?["profile"]?.GetValue<string>() != "same" ||
+if (!JsonNode.DeepEquals(reordered["obligations"]?[0], jsonGoals[3]) ||
+    !JsonNode.DeepEquals(InspectGoals(updated, "--id", identifiers[0])["obligations"]?[0], jsonGoals[0]) ||
+    reordered["changes"]?["profile"]?.GetValue<string>() != "same" ||
     reordered["changes"]?["dependencies"]?.GetValue<string>() != "same")
     throw new InvalidOperationException("Reordering JSON fields changed the observed inputs.");
 savedRevision["proofSha256"] = new string('a', 64);
@@ -872,6 +903,11 @@ static JsonObject GoalReport()
 static JsonNode RevisedGoalReport(JsonObject report)
 {
     var revised = report.DeepClone();
+    // An edited record with malformed optional evidence must still be inspectable by both transports.
+    revised["failures"] = JsonSerializer.SerializeToNode(new[]
+    {
+        new { kind = 5, missing = "x", source = new { file = "Proof.lean", line = 12, column = 4 } }
+    });
     revised["revision"]!["proofSha256"] = new string('b', 64);
     JsonNode Changed(Action<JsonNode> change)
     {
@@ -927,6 +963,10 @@ void CheckGoalComparison()
         earlierOnly = before[3..], currentOnly
     });
     var selected = InspectGoals(current, "--id", after[3], "--compare", earlier);
+    var action = selected["obligations"]![0]!;
+    if (action["nextAction"]?.GetValue<string>() != "review-diagnostics" ||
+        !JsonNode.DeepEquals(action["diagnostics"], new JsonArray(0)))
+        throw new InvalidOperationException("Malformed evidence hid a diagnostic or suggested a missing fact.");
     if (!JsonNode.DeepEquals(result["goalComparison"], expected) ||
         !JsonNode.DeepEquals(selected["goalComparison"], expected))
         throw new InvalidOperationException("Mispaired goals across revisions: " + result["goalComparison"]);
@@ -935,7 +975,34 @@ void CheckGoalComparison()
         throw new InvalidOperationException("Comparison changed the current goal selection or accepted an old ID.");
     CheckInspectionServer(current, earlier, after[3], result, selected);
     CheckUnavailableGoals(earlier, before);
+    CheckGoalEvidence();
     Console.WriteLine("PASS saved goal comparison preserves duplicates, locations and unavailable observations");
+}
+
+void CheckGoalEvidence()
+{
+    var report = GoalReport();
+    var goal = report["goals"]![1]!;
+    goal["kind"] = "unsolved";
+    var source = new { file = "Proof.lean", line = 18, column = 2 };
+    JsonNode Failure(string kind) => JsonSerializer.SerializeToNode(new { kind, source })!;
+    report["failures"] = new JsonArray(Failure(FailureReports.ResourceLimit));
+    var limited = InspectGoals(SaveGoalReport("limited", report));
+    var obligations = limited["obligations"]!;
+    if (obligations[1]?["nextAction"]?.GetValue<string>() != "review-resource-limit" ||
+        obligations[0]?["nextAction"]?.GetValue<string>() != "fill-hole")
+        throw new InvalidOperationException("A resource limit was dropped or attributed to an unrelated goal.");
+    report["failures"]!.AsArray().Add(Failure(FailureReports.UnsupportedExtraction));
+    var ambiguous = InspectGoals(SaveGoalReport("ambiguous", report));
+    var linked = ambiguous["obligations"]![1]!;
+    if (ambiguous["observation"]?.GetValue<string>() != "unsupported" ||
+        linked["nextAction"]?.GetValue<string>() != "review-diagnostics" ||
+        !JsonNode.DeepEquals(linked["diagnostics"], new JsonArray(0, 1)))
+        throw new InvalidOperationException("Several diagnostics at one goal were reduced to a single cause.");
+    report["failures"]!.AsArray().RemoveAt(0);
+    var unsupported = InspectGoals(SaveGoalReport("unsupported", report));
+    if (unsupported["obligations"]?[1]?["nextAction"]?.GetValue<string>() != "review-unsupported")
+        throw new InvalidOperationException("An unsupported operation was treated as a proof obligation.");
 }
 
 void CheckUnavailableGoals(string earlier, string[] before)
