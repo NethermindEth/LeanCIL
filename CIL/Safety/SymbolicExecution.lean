@@ -1814,9 +1814,16 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
     let refl (ty val : Expr) : Expr :=
       mkApp2 (mkConst ``Eq.refl [Level.succ Level.zero]) ty val
     let pcNext := mkNatLit (pcNat + 1)
-    let accessLhs := mkApp2 (mkConst ``CIL.Method.argumentAccess) body idxExpr
-    let accessRhs := mkApp (mkConst ``CIL.ArgumentAccess.value)
+    let plainAccess := mkApp (mkConst ``CIL.ArgumentAccess.value)
       (mkApp (mkConst ``Option.none [Level.zero]) (mkConst ``CIL.NarrowKind))
+    -- By reflexivity the kernel walks the declared parameters up to the index at each load.
+    let plainAccessProof? : TacticM (Option Expr) := do
+      if let some fact ← ResolutionFacts.argumentFact? body idxExpr then
+        let some (_, _, access) := (← inferType fact).eq? | return none
+        return if ← isDefEq access plainAccess then some fact else none
+      let access := mkApp2 (mkConst ``CIL.Method.argumentAccess) body idxExpr
+      return if ← isDefEq access plainAccess then
+        some (refl (mkConst ``CIL.ArgumentAccess) plainAccess) else none
     let atArgRhs := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``Value) argVal
     let optValTy := mkApp (mkConst ``Option [Level.zero]) (mkConst ``Value)
     let outAction := mkApp4 (mkConst ``FrameAction.next)
@@ -1828,12 +1835,10 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
       let some #[sv] := argumentsOf? argVal.consumeMData ``Value.scalar 1 | return false
       let saved ← saveState
       try
-        unless ← isDefEq accessLhs accessRhs do
-          saved.restore
-          return false
+        let some access ← plainAccessProof? | saved.restore; return false
         let proof := mkAppN (mkConst ``CIL.Safety.step_ldarg_scalar)
           #[body, pc, args, frame, memory, idxExpr, stack, sv, pcNext,
-            refl (mkConst ``CIL.ArgumentAccess) accessRhs,
+            access,
             refl optValTy atArgRhs,
             refl (mkConst ``Bool) (mkConst ``Bool.true),
             refl (mkConst ``Nat) pcNext]
@@ -1888,12 +1893,10 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
       let some formProof := formProof? | return false
       let saved ← saveState
       try
-        unless ← isDefEq accessLhs accessRhs do
-          saved.restore
-          return false
+        let some access ← plainAccessProof? | saved.restore; return false
         let proof := mkAppN (mkConst lemmaName)
           #[body, pc, args, frame, memory, idxExpr, stack, refExpr, pcNext,
-            refl (mkConst ``CIL.ArgumentAccess) accessRhs,
+            access,
             refl optValTy atArgRhs,
             formProof,
             refl (mkConst ``Nat) pcNext]
