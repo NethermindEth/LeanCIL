@@ -1992,24 +1992,49 @@ example (w : Nat) (a : BitVec w) (b : BitVec 8) : True := by
     setGoals goals
   trivial
 
+set_option linter.unusedVariables false in
 open Lean Elab Tactic Meta in
 /-- A term whose tree doubles at each of sixty levels, as `.dup` then `.add` build it, has sixty
-    nodes as a DAG. Recording it visits each node once and costs heartbeats in proportion. -/
-example : True := by
-  run_tac do
-    let mut shared := mkNatLit 1
-    for _ in [:60] do
-      shared := mkApp2 (mkConst ``Nat.add) shared shared
-    let (found, (_, clean)) := (cleanWalk (fun _ => false) {} shared).run ({}, #[])
-    -- Two applications per level, and the nodes of the base: far fewer than the tree's 2^60.
-    unless !found && clean.size < 200 do
-      throwError "expected a node count linear in the depth, found {clean.size}"
-    withNormalRun do
-      withNormalNodes #[] do
-        recordNormalNodes "probe" clean
-        unless (← getNormalNodes).count == clean.size do
-          throwError "a node was recorded twice"
+    nodes as a DAG. Recording it visits each node once and costs heartbeats in proportion, for a
+    term without free variables and for one that the record checks against the local context. -/
+example (word : Nat) : True := by
+  run_tac withMainContext do
+    for base in [mkNatLit 1, (← getLocalDeclFromUserName `word).toExpr] do
+      let mut shared := base
+      for _ in [:60] do
+        shared := mkApp2 (mkConst ``Nat.add) shared shared
+      let (found, (_, clean)) := (cleanWalk (fun _ => false) {} shared).run ({}, #[])
+      -- Two applications per level, and the nodes of the base: far fewer than the tree's 2^60.
+      unless !found && clean.size < 200 do
+        throwError "expected a node count linear in the depth, found {clean.size}"
+      withNormalRun do
+        withNormalNodes #[] do
+          recordNormalNodes "probe" clean
+          unless (← getNormalNodes).count == clean.size do
+            throwError "a node was recorded twice"
+          recordResults "changed" (clean.map fun term => (term, { expr := term }))
+          unless (← getNormalNodes).count == 2 * clean.size do
+            throwError "a result was not recorded once"
   trivial
+
+/-- Doubles its argument thirty times, so the value has a tree of 2^30 leaves and thirty sums. -/
+@[cil_code] def doublings : CIL.Method := {
+  code := [.ldarg 0,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .ret], locals := [], returnsValue := true }
+
+/-- Stepping reads a shared value once, so each doubling costs the same. -/
+theorem doublingsReturn (memory : Memory) (word : CIL.W64) :
+    ∃ values, invoke [doublings] 63 0 [.scalar (.i64 word)] memory =
+      .ok (memory.enterActivation, values) :=
+  ⟨_, by cil_checked_steps⟩
+
+#print axioms doublingsReturn
 
 set_option linter.unusedVariables false in
 open Lean Elab Tactic Meta in

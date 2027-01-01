@@ -466,19 +466,51 @@ def NormalNodes.normalFor (record : NormalNodes) (name : String) : PersistentHas
 def normalNodesFor (name : String) : MetaM (PersistentHashSet Expr) := do
   return (← usableNormalNodes).map (·.normalFor name) |>.getD {}
 
-/-- Whether the record may keep `expr`. A term with metavariables or loose bound variables would
-    change its meaning with a later assignment or binder instance. A free variable outside
-    `context`, such as the temporary variables simp opens under a binder, can never occur again. -/
-def recordable (context : LocalContext) (expr : Expr) : Bool :=
-  !expr.hasMVar && !expr.hasLooseBVars &&
-    !(expr.hasFVar && expr.hasAnyFVar fun free => !context.contains free)
+/-- What the simplification `name` made of the terms it changed in earlier steps. -/
+def NormalNodes.resultsFor (record : NormalNodes) (name : String) :
+    PersistentHashMap Expr Simp.Result :=
+  (record.results.find? name).getD {}
+
+/-- The direct subterms of `expr`. -/
+def childTerms : Expr → List Expr
+  | .app function argument => [function, argument]
+  | .mdata _ body | .proj _ _ body => [body]
+  | .lam _ domain body _ | .forallE _ domain body _ => [domain, body]
+  | .letE _ type value body _ => [type, value, body]
+  | _ => []
+
+/-- Whether a free variable outside `context` occurs in `expr`. The state holds the answers so
+    far, so a shared subterm is read once: the value of a body that mixes bits has a tree that
+    doubles at each operation. No such variable occurs in a term that `kept` accepts. -/
+partial def escapes (context : LocalContext) (kept : Expr → Bool) (expr : Expr) :
+    StateM (Std.HashMap Expr Bool) Bool := do
+  if !expr.hasFVar then return false
+  if let .fvar free := expr then return !context.contains free
+  if let some answer := (← get)[expr]? then return answer
+  if kept expr then return false
+  let answer ← (childTerms expr).anyM (escapes context kept)
+  modify (·.insert expr answer)
+  return answer
+
+/-- The entries of `fresh` whose `term` the record may keep for the simplification `name`. A term
+    with metavariables or loose bound variables would change its meaning with a later assignment or
+    binder instance. A free variable outside `context`, such as the temporary variables simp opens
+    under a binder, can never occur again. -/
+def NormalNodes.recordable {α : Type} (record : NormalNodes) (name : String)
+    (context : LocalContext) (term : α → Expr) (fresh : Array α) : Array α :=
+  let (normal, results) := (record.normalFor name, record.resultsFor name)
+  let kept (expr : Expr) := normal.contains expr || results.contains expr
+  let keep (entry : α) : StateM (Std.HashMap Expr Bool) Bool := do
+    let expr := term entry
+    if expr.hasMVar || expr.hasLooseBVars then return false
+    return !(← escapes context kept expr)
+  ((fresh.filterM keep).run {}).1
 
 /-- Add the `recordable` terms of `fresh` to those the simplification `name` leaves alone, when
     the record is usable. -/
 def recordNormalNodes (name : String) (fresh : Array Expr) : MetaM Unit := do
   let some record ← usableNormalNodes | return
-  let context ← getLCtx
-  let fresh := fresh.filter (recordable context)
+  let fresh := record.recordable name (← getLCtx) id fresh
   if fresh.isEmpty then return
   let known := fresh.foldl (fun nodes expr => nodes.insert expr) (record.normalFor name)
   let nodes := record.nodes.insert name known
@@ -488,11 +520,10 @@ def recordNormalNodes (name : String) (fresh : Array Expr) : MetaM Unit := do
     record is usable. -/
 def recordResults (name : String) (changed : Array (Expr × Simp.Result)) : MetaM Unit := do
   let some record ← usableNormalNodes | return
-  let context ← getLCtx
-  let changed := changed.filter fun (expr, result) =>
-    recordable context expr && !result.expr.hasMVar && !result.proof?.any (·.hasMVar)
+  let changed := record.recordable name (← getLCtx) (·.1) (changed.filter fun (_, result) =>
+    !result.expr.hasMVar && !result.proof?.any (·.hasMVar))
   if changed.isEmpty then return
-  let known := changed.foldl (init := (record.results.find? name).getD {})
+  let known := changed.foldl (init := record.resultsFor name)
     fun known (expr, result) => known.insert expr result
   let results := record.results.insert name known
   setNormalNodes { record with results, count := record.count + changed.size }
@@ -504,14 +535,8 @@ partial def cleanWalk (flagged : Expr → Bool) (known : PersistentHashSet Expr)
     StateM (Std.HashMap Expr Bool × Array Expr) Bool := do
   if known.contains expr then return false
   if let some seen := (← get).1[expr]? then return seen
-  let children : List Expr := match expr with
-    | .app function argument => [function, argument]
-    | .mdata _ body | .proj _ _ body => [body]
-    | .lam _ domain body _ | .forallE _ domain body _ => [domain, body]
-    | .letE _ type value body _ => [type, value, body]
-    | _ => []
   let mut found := flagged expr
-  for child in children do
+  for child in childTerms expr do
     if ← cleanWalk flagged known child then found := true
   modify fun (seen, clean) =>
     (seen.insert expr found, if found || expr.hasLooseBVars then clean else clean.push expr)
@@ -725,7 +750,7 @@ def simpLeavingAlone (name : String) (target : Expr) (ctx : Simp.Context)
   let some record ← usableNormalNodes
     | return (← Simp.mainCore target ctx {} defaults).1
   let known := record.normalFor name
-  let settled := (record.results.find? name).getD {}
+  let settled := record.resultsFor name
   let methods : Simp.Methods := { defaults with
     pre := fun expr => do
       if known.contains expr then return .done { expr }
