@@ -943,12 +943,15 @@ these three exceptions with the CoreLib classes they derive from. The
 [checked interpreter](../CIL/Safety/Execution.lean) assumes that CoreCLR raises
 `System.OverflowException` for `.arithmetic .overflow`, `System.DivideByZeroException` for
 `.arithmetic .divideByZero` and `System.NullReferenceException` for the
-[listed instructions](OPCODES.md#throws) when their address is null.
+[listed accesses](OPCODES.md#accesses-through-a-null-reference) when their address is null.
 
-A `nullDereference` fault alone does not show that CoreCLR raises an exception.
-`Unsafe.ByteOffset` of two null references, for example, returns zero in .NET and faults in the
-model. `accessesNull` therefore tests the instruction and its address operand. Every other null
-dereference is unsupported in a protected range.
+A `nullDereference` fault alone does not show that CoreCLR raises an exception, because the model
+also faults where CoreCLR only computes an address. [`accessesNull`](../CIL/Safety/NullAccess.lean)
+therefore decides by the operation and its address operands. `step_raises_null_iff` in
+[NullAccessLemmas](../CIL/Safety/NullAccessLemmas.lean) proves that a listed operation which
+completes with some pointer as an address reaches the exception with another address in its place
+exactly when that address is null. CoreCLR must raise the exception at each listed access, and the
+`FaultHandlers` comparison [runs accesses of each family](VALIDATION-COVERAGE.md#execution-and-extraction-regressions) in .NET.
 
 A catch tests the class by name. `System.Runtime` and CoreLib name the same exception classes, and
 a class of the same name in another assembly makes the outcome unsupported. The catch then
@@ -959,8 +962,8 @@ message, the `HResult` or the stack trace.
 
 ### Faults in optimized code
 
-The listed instructions raise the exception in unoptimized and in optimized .NET 11 code for any
-field offset, also when nothing uses the value or the address. The JIT tests the object address of
+The listed accesses raise the exception in unoptimized and in optimized .NET 11 code for any field
+offset, also when nothing uses the value or the address. The JIT tests the object address of
 a field access
 ([`fgMorphExpandInstanceField`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3742)).
 It leaves the test to the access itself only when the field is near enough to address zero for the

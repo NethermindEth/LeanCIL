@@ -118,7 +118,7 @@ external enum dependencies are not supported.
 | `calli` | Partial | Static default-managed signatures over admitted integer/enum, reference-free aggregate and integer-vector values, and managed references to these types. The pointer must identify an authenticated catalog entry with the exact signature. Ordinary indirect calls select a forward target; tail calls permit cycles. Supplied immutable native tables also admit checked byte offsets and `ldind.i` with authenticated target provenance. No unmanaged conventions or arbitrary numeric targets. |
 | `tail.` | Partial | Every tail call must return the enclosing method's result type and immediately precede `ret`. Reachable `call` and `calli` transfers take exactly their arguments and optional function pointer, retire caller storage and revalidate argument lifetimes. Admitted same-assembly transfers may form cycles. A reachable virtual, imported or intrinsic tail call is unsupported. An unreachable `tail. callvirt ret` with an instance target is admitted with a hole at each dead instruction. |
 | `ret` | Partial | Return from an admitted method with exactly zero or one result according to its signature. Narrow integer results are truncated and sign- or zero-extended to `i32`. The checked model validates returned references and rejects references that escape expired local storage. Rejected inside a protected range or handler. |
-| `initblk`, `cpblk` | Partial | The decoded `initblk` and `cpblk` instructions carry the alignment of an immediately preceding `unaligned.` prefix, or eight without one. Execution checks managed references, the unsigned 32-bit count, alignment and access. Nonempty overlapping copies are rejected. |
+| `initblk`, `cpblk` | Partial | The decoded `initblk` and `cpblk` instructions carry the alignment of an immediately preceding `unaligned.` prefix, or eight without one. Execution checks managed references, the unsigned 32-bit count, alignment and access. Nonempty overlapping copies are rejected. A typed catch can take a null address of a nonempty block; see [Throws](#accesses-through-a-null-reference). |
 | `unaligned.` | Partial | Values 1, 2 and 4 before supported ordinary or block memory accesses, where it decodes to `nop`; any other value, an instruction it does not modify, a body ending in it, malformed prefix sequences and interior branch targets are rejected. |
 | `localloc` | Partial | Frame-owned storage within an explicit per-activation quota; checked initialization, alignment and expiry. See [dynamic stack allocation](#dynamic-stack-allocation). |
 
@@ -359,7 +359,7 @@ class and CoreLib bases listed here. The fault can come from a callee.
 | --- | --- | --- |
 | Arithmetic overflow | `System.OverflowException` | `ArithmeticException`, `SystemException`, `Exception` |
 | Zero divisor | `System.DivideByZeroException` | `ArithmeticException`, `SystemException`, `Exception` |
-| Null managed pointer given to `ldind`, `stind`, `ldobj`, `stobj`, `cpobj`, `initobj`, `ldfld`, `stfld` or `ldflda` | `System.NullReferenceException` | `SystemException`, `Exception` |
+| [Listed access](#accesses-through-a-null-reference) through a null managed pointer | `System.NullReferenceException` | `SystemException`, `Exception` |
 
 The catch receives a fresh object of that class, charged to the heap budget. The object can be
 tested, compared and thrown again. The model does not know its message or its other fields, so
@@ -374,11 +374,47 @@ example. `RaisesCLR` names the two arithmetic exceptions and no memory fault.
 Two other kinds of fault are unsupported in a protected range. The first is a fault whose class is
 known but which has no object, such as a folded `throw new E(...)`, a call on a null object or an
 invalid cast. It runs the finally handlers it crosses and is unsupported at a typed catch. The
-second is any other memory fault, including a null dereference in a block operation or a runtime
-model. It is unsupported at the instruction that faults.
+second is any other memory fault, including a null dereference outside the
+[listed accesses](#accesses-through-a-null-reference). It is unsupported at the instruction that faults.
 
 The divide error of `X86Base.X64.DivRem` is unsupported inside and outside a protected range,
 because [optimized code can skip it](SOUNDNESS-RUNTIME.md#faults-in-optimized-code).
+
+#### Accesses through a null reference
+
+An instruction or a modelled library call raises `System.NullReferenceException` when this table
+lists it and the address it names is null. `accessedAddresses` in
+[NullAccess](../CIL/Safety/NullAccess.lean) holds the list.
+
+| Operation | Address |
+| --- | --- |
+| `ldind`, `ldobj`, `ldfld`, `ldflda`, `stind`, `stobj`, `stfld`, `initobj` | The address the instruction takes |
+| `cpobj` | Source or destination |
+| `cpblk`, `Unsafe.CopyBlock`, `Unsafe.CopyBlockUnaligned` | Source or destination, for a count above zero |
+| `initblk`, `Unsafe.InitBlock`, `Unsafe.InitBlockUnaligned` | Destination, for a count above zero |
+| `Unsafe.Read`, `Unsafe.ReadUnaligned`, `Unsafe.Write`, `Unsafe.WriteUnaligned` | The reference or pointer |
+| `LoadUnsafe` and `StoreUnsafe` of `Vector64`, `Vector128` and `Vector256` | The reference, without an element offset or at offset zero |
+| `Math.DivRem` and `Math.BigMul` with an `out` parameter | The `out` parameter |
+| `BinaryPrimitives.TryRead...`, `MemoryMarshal.TryRead` | The `out` parameter, for a source of any length |
+| `MemoryMarshal.Write`, `MemoryMarshal.TryWrite` | The value, when the destination has room for it |
+| `CompareTo(T)` of a primitive integer | The receiver |
+| `HasValue`, `Value`, `GetValueOrDefault` and the constructor of `Nullable<T>` | The receiver |
+
+A block of zero bytes accesses nothing, so it completes with null addresses. A `TryWrite` into too
+short a span returns false without reading its value. An operation that faults before the access,
+such as `Math.DivRem` with a zero divisor, raises the exception of that fault.
+
+The model also reports a null dereference where .NET continues or where no comparison with .NET
+covers the access. These operations are unsupported in a protected range when an address is null:
+
+- `Unsafe.ByteOffset` and `sub` of two references or pointers compute a distance in .NET.
+- `Unsafe.Add`, `Unsafe.Subtract` and `add` or `sub` of an offset compute an address in .NET.
+- `MemoryMarshal.CreateSpan`, `MemoryMarshal.CreateReadOnlySpan` and the span constructors over a
+  reference or a pointer make a span in .NET without reading it.
+- `LoadUnsafe` and `StoreUnsafe` at a nonzero element offset access an address that need not lie in
+  the range .NET reports as null.
+- A store through a null read-only reference faults in the model as an unwritable access.
+- A load from a null native method table has no comparison with .NET.
 
 In hand-written Lean, `.throw` reads the stack. The constructor fold emits
 `.throw (some raised)` for its checked exception type. Both forms produce `.thrown raised`
@@ -879,8 +915,8 @@ byref local or argument can hold like any other reference. `IsNullRef` returns
 1 for it and 0 for every other reference, live or not, without accessing memory.
 Every load, store, copy, initialization or field access of one or more
 bytes through null faults with `nullDereference`, and no address is formed from it; zero-length
-block operations access nothing. [Throws](#throws) lists the instructions whose null dereference
-a catch of `NullReferenceException` takes. The model table binds the open declaration and external target of each call.
+block operations access nothing. A catch of `NullReferenceException` takes the null dereference of
+a [listed access](#accesses-through-a-null-reference). The model table binds the open declaration and external target of each call.
 
 Reference `add` admits either operand order, matching the
 [.NET 11 importer](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/importer.cpp#L5387-L5402);
