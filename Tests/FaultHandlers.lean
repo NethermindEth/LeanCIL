@@ -1,4 +1,5 @@
 import Tests.Support
+import CIL.Safety.Linking
 import CIL.Safety.ExecutionClasses
 
 /-!
@@ -486,5 +487,50 @@ theorem fault_classes_checked :
     ¬ ObjectSitesConsistent [⟨FaultException.divideByZero.type.identity, []⟩] program := by
   decide
 #print axioms fault_classes_checked
+
+/-- The library entry calls its divider, writes 1 in its finally handler and returns the
+    local if the catch matches. -/
+private def divisionLibrary (caught : TypeExpr) : Library :=
+  { entry := { cleaned (.call (Tests.callee 2)) caught with links := [(2, .direct 1)] }
+    helpers := [divider] }
+
+/-- The linked entry is at 1 and the helper at 2. A matched fault returns the cleanup's value.
+    An unmatched one leaves the caller at the relocated helper's division. -/
+theorem linked_division :
+    let run := fun caught =>
+      (invoke (link [reader] [divisionLibrary caught]) 32 1 [number 5, number 0] Tests.caller).map
+        Prod.snd
+    run divideByZero = .ok [number 1] ∧
+    run invalidOperation = .error ⟨2, 2, .arithmetic .divideByZero⟩ := by
+  have moved (caught : TypeExpr) :=
+    invoke_relocate (Closed.of_check rfl)
+      (link_relocates [reader] [divisionLibrary caught] (j := 0) (Nat.zero_lt_succ 0))
+      32 0 [number 5, number 0] Tests.caller (Nat.zero_lt_succ 1)
+  constructor
+  · exact (congrArg (Except.map Prod.snd) (moved divideByZero)).trans (by cil_kernel_rfl)
+  · exact (congrArg (Except.map Prod.snd) (moved invalidOperation)).trans (by cil_kernel_rfl)
+
+#print axioms linked_division
+
+/-- Resuming in the middle of cleanup moves a pending callee fault. Leaving its old index
+    in the frame would report method 1, the linked caller. -/
+theorem pending_raise_relocated :
+    let lib := divisionLibrary invalidOperation
+    let moved := linkSlot [reader] [lib] 0
+    let pending : Frame := ⟨1, [], [], 0, [(0, .raise ⟨1, 2, .arithmetic .divideByZero⟩ none)]⟩
+    Safety.run (link [reader] [lib]) 1 1 7 [] (pending.relocate moved) [] Tests.caller =
+      .error ⟨2, 2, .arithmetic .divideByZero⟩ ∧
+    Safety.run (link [reader] [lib]) 1 1 7 [] pending [] Tests.caller =
+      .error ⟨1, 2, .arithmetic .divideByZero⟩ := by
+  intro lib moved pending
+  constructor
+  · exact (run_relocate (Closed.of_check rfl)
+      (link_relocates [reader] [lib] (j := 0) (Nat.zero_lt_succ 0))
+      1 0 7 [] pending [] Tests.caller
+      (Nat.zero_lt_succ 1)).trans (by dsimp only [lib, pending]; cil_kernel_rfl)
+  · dsimp only [lib, pending]
+    cil_kernel_rfl
+
+#print axioms pending_raise_relocated
 
 end Tests.FaultHandlers

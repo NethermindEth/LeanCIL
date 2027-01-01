@@ -1598,12 +1598,15 @@ relocates it into a linked program:
 - `Closed lib` says every callee of every link-table entry in `lib` is one of its methods
   (`Closed.of_check` decides it).
 - `RelocatesInto lib linked f` says method `i` sits at `f i` relocated by `f`.
-- `HandlerFree lib` says no library method has an exception clause; the `handler_free` tactic
-  decides it. Relocation requires it, because a pending handler resumption records the located
-  fault with its method index.
-- `run_relocate` and `invoke_relocate` then give exactly the same result: the same memory and
-  values on return, and on a fault the same pc and fault with only its method index renamed to
-  `f method`.
+- `Frame.relocate f` updates the fault origin in each pending finally handler. The handler
+  index and the pc of a pending leave stay local to the method.
+- `runFaulting_relocate` transports a checked execution from any pc with that relocated frame.
+  It preserves the exception object and both the faulting and unwound memories.
+- `run_relocate` and `invoke_relocate` give the same memory and values on return. On a fault
+  they preserve the pc and cause and rename the originating method to `f method`, including
+  when a finally handler raises a callee's exception again.
+- `composed` requires `HandlerFree lib` for each library, which says no library method has an
+  exception clause. The `handler_free` tactic decides it.
 - Both `.thrown` and `.thrownClass` keep their identity, so `MethodContract.Holds.relocate` and
   `OutcomeContract.Holds.relocate` move a contract proved on the library alone to its relocated
   index.

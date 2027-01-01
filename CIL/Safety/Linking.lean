@@ -1,4 +1,5 @@
 import CIL.Extraction.KernelEquation
+import CIL.Safety.HandlerRelocation
 import CIL.Safety.Imports
 import CIL.Safety.StepFlow
 
@@ -83,10 +84,6 @@ theorem Closed.of_check {lib : CIL.Program} (checked : closedCheck lib = true) :
 /-- Method `i` of `lib` sits at `f i` in `linked`, relocated by `f`. -/
 def RelocatesInto (lib linked : CIL.Program) (f : Nat → Nat) : Prop :=
   ∀ i (bound : i < lib.length), linked[f i]? = some (lib[i].relocate f)
-
-/-- A fault at `method` is reported at `f method`, with the same pc and fault. -/
-def LocatedFault.relocateMethod (f : Nat → Nat) (fault : LocatedFault) : LocatedFault :=
-  ⟨f fault.method, fault.instruction, fault.fault⟩
 
 /-- Renames the method a call or construction enters. -/
 def FrameAction.relocate (f : Nat → Nat) : FrameAction → FrameAction
@@ -315,116 +312,213 @@ theorem Closed.callee {lib : CIL.Program} (closed : Closed lib) {method pc : Nat
   obtain ⟨entry, listed, _, member⟩ := CIL.Method.calleesAt_mem (step_callee stepped enters).2
   exact closed method body found entry listed callee member
 
-/-- A closed library runs in the linked program exactly as alone; only a fault's method index
-    is renamed. -/
-theorem run_relocate {lib linked : CIL.Program} {f : Nat → Nat} (closed : Closed lib)
+/-- Only the origin of a fault moves. Its memory and the raised exception are preserved. -/
+def FaultState.relocate (f : Nat → Nat) (state : FaultState) : FaultState :=
+  { state with location := state.location.relocateMethod f }
+
+/-- Expiring a frame reads only the allocations it owns. -/
+private theorem leaveFrame_relocate (f : Nat → Nat) (frame : Frame) (memory : Memory) :
+    leaveFrame (frame.relocate f) memory = leaveFrame frame memory := rfl
+
+#print axioms leaveFrame_relocate
+
+/-- Fresh activations have no handlers to resume. -/
+private theorem entered_relocate {body : CIL.Method} {args : List Value} {memory after : Memory}
+    {frame : Frame} (f : Nat → Nat) (entered : enterFrame body args memory = .ok (frame, after)) :
+    frame.relocate f = frame := by
+  simp only [enterFrame, Bind.bind, Except.bind, Pure.pure, Except.pure] at entered
+  split at entered
+  · contradiction
+  split at entered
+  · contradiction
+  cases entered
+  rfl
+
+#print axioms entered_relocate
+
+/-- Moving link targets preserves whether the faulting operation accesses a null pointer. -/
+private theorem raisedException_relocate (f : Nat → Nat) (body : CIL.Method) (pc : Nat)
+    (op : CIL.Instruction) (stack : List Value) (fault : ExecutionFault)
+    (object : Option Reference) :
+    raisedException (body.relocate f) pc op stack fault object =
+      raisedException body pc op stack fault object := by
+  have same : accessedAddresses (body.relocate f) pc op stack =
+      accessedAddresses body pc op stack := by
+    cases op <;> try rfl
+    simp only [accessedAddresses, CIL.Method.linkAt_relocate]
+    cases body.linkAt pc <;> rfl
+  simp only [raisedException, accessesNull, same]
+  split <;> rfl
+
+#print axioms raisedException_relocate
+
+/-- A handler abandons precisely the same pending resumptions when execution moves. -/
+private theorem exitHandlers_relocate (f : Nat → Nat) (body : CIL.Method)
+    (pc target : Nat) (frame : Frame) :
+    exitHandlers (body.relocate f) pc target (frame.relocate f) =
+      (exitHandlers body pc target frame).relocate f := by
+  simp only [exitHandlers, Frame.relocate, List.filter_map]
+  rfl
+
+#print axioms exitHandlers_relocate
+
+/-- A catch receives the same exception object. A finally clause saves its relocated origin. -/
+private theorem recover_relocate (f : Nat → Nat) (method : Nat) (body : CIL.Method) (pc : Nat)
+    (frame : Frame) (memory : Memory) (state : FaultState) :
+    recover (f method) (body.relocate f) pc (frame.relocate f) memory (state.relocate f) =
+      ((recover method body pc frame memory state).mapError (FaultState.relocate f)).map
+        (fun (target, stack, next, updated) => (target, stack, next.relocate f, updated)) := by
+  have unprotected : (body.relocate f).unprotectedAt pc = body.unprotectedAt pc := rfl
+  have handlers : (body.relocate f).handlers = body.handlers := rfl
+  simp only [recover, unprotected, handlers, exitHandlers_relocate, FaultState.relocate,
+    LocatedFault.relocateMethod]
+  repeat' first | rfl | split
+
+#print axioms recover_relocate
+
+/-- Checked execution relocates every fault origin, including a pending raise in a finally
+    handler, preserving the exception object, fault memory and unwound memory. -/
+theorem runFaulting_relocate {lib linked : CIL.Program} {f : Nat → Nat} (closed : Closed lib)
     (relocates : RelocatesInto lib linked f) (fuel method pc : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) (memory : Memory) (bound : method < lib.length)
-    (free : HandlerFree lib := by handler_free) :
-    run linked fuel (f method) pc args frame stack memory =
-      (run lib fuel method pc args frame stack memory).mapError
-        (LocatedFault.relocateMethod f) := by
+    (frame : Frame) (stack : List Value) (memory : Memory) (bound : method < lib.length) :
+    runFaulting (linked[·]?) fuel (f method) pc args (frame.relocate f) stack memory =
+      (runFaulting (lib[·]?) fuel method pc args frame stack memory).mapError
+        (FaultState.relocate f) := by
   induction fuel generalizing method pc args frame stack memory with
-  | zero => simp only [run_zero, Except.mapError, LocatedFault.relocateMethod]
+  | zero => rfl
   | succ fuel ih =>
     have found : lib[method]? = some lib[method] := List.getElem?_eq_getElem bound
     have moved := relocates method bound
-    have empty : lib[method].handlers = [] := free _ (List.getElem_mem bound)
-    generalize lib[method] = body at found moved empty
-    rw [run_succ _ _ _ _ _ _ _ _ (unprotected_of_handlers_nil moved empty pc),
-      run_succ _ _ _ _ _ _ _ _ (unprotected_of_handlers_nil found empty pc)]
+    generalize lib[method] = body at found moved
+    have recovering (active : Frame) (current : Memory) (state : FaultState) :
+        (do
+          let (target, values, next, updated) ← recover (f method) (body.relocate f) pc
+            (active.relocate f) current (state.relocate f)
+          runFaulting (linked[·]?) fuel (f method) target args next values updated) =
+        (do
+          let (target, values, next, updated) ← recover method body pc active current state
+          runFaulting (lib[·]?) fuel method target args next values updated).mapError
+            (FaultState.relocate f) := by
+      rw [recover_relocate]
+      cases recover method body pc active current state with
+      | error => rfl
+      | ok resumed =>
+        obtain ⟨target, values, next, updated⟩ := resumed
+        exact ih method target args next values updated bound
+    have entering {callee : Nat} {child : CIL.Method} {arguments : List Value}
+        {current : Memory} {setup : Frame × Memory} (inside : callee < lib.length)
+        (entered : enterFrame child arguments current = .ok setup) :
+        runFaulting (linked[·]?) fuel (f callee) 0 arguments setup.1 [] setup.2 =
+          (runFaulting (lib[·]?) fuel callee 0 arguments setup.1 [] setup.2).mapError
+            (FaultState.relocate f) := by
+      have movedChild := ih callee 0 arguments setup.1 [] setup.2 inside
+      rw [entered_relocate f entered] at movedChild
+      exact movedChild
+    rw [runFaulting_succ, runFaulting_succ]
     cases ho : body.code[pc]? with
     | none =>
       have lo : (body.relocate f).code[pc]? = none := ho
-      simp only [found, moved, ho, lo, Except.mapError, LocatedFault.relocateMethod]
+      simp only [found, moved, ho, lo]
+      rfl
     | some op =>
       have lo : (body.relocate f).code[pc]? = some op := ho
-      have ls := step_relocate f body op pc args frame stack memory
+      simp only [found, moved, ho, lo, step_relocate, step_relocateHandlers]
       cases hs : step body op pc args frame stack memory with
       | error fault =>
-        simp only [found, moved, ho, lo, ls, hs, Except.map, Bind.bind, Except.bind,
-          Except.mapError, LocatedFault.relocateMethod]
+        simp only [Except.map, raisedException_relocate]
+        exact recovering frame memory ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
+          raisedException body pc op stack fault (thrownReference memory op stack)⟩
       | ok action =>
-        cases action with
-        | next target values nextFrame updated =>
-          simp only [found, moved, ho, lo, ls, hs, Except.map, FrameAction.relocate,
-            Bind.bind, Except.bind, Except.mapError]
+        cases action <;>
+          simp only [Except.map, FrameAction.relocateHandlers, FrameAction.relocate]
+        case next target values nextFrame updated =>
           exact ih method target args nextFrame values updated bound
-        | returned values updated =>
-          simp only [found, moved, ho, lo, ls, hs, Except.map, FrameAction.relocate,
-            Bind.bind, Except.bind, Except.mapError]
+        case returned values updated =>
+          rw [leaveFrame_relocate]
           cases values.mapM (checkedValue (leaveFrame frame updated)) <;> rfl
-        | call callee arguments rest updated =>
+        case raise location object raised after =>
+          simp only [raisedException_relocate]
+          exact recovering raised after ⟨location, after, leaveFrame raised after,
+            raisedException body pc op stack location.fault object⟩
+        case call callee arguments rest updated =>
           have inside := closed.callee found hs rfl
           have child : lib[callee]? = some lib[callee] := List.getElem?_eq_getElem inside
           have childMoved := relocates callee inside
           generalize lib[callee] = callBody at child childMoved
-          simp only [found, moved, ho, lo, ls, hs, child, childMoved,
-            enterFrame_relocate, Except.map, FrameAction.relocate, Bind.bind, Except.bind,
+          simp only [child, childMoved, enterFrame_relocate, Bind.bind, Except.bind,
             Except.mapError]
           cases he : enterFrame callBody arguments updated with
-          | error fault => rfl
-          | ok entered =>
-            obtain ⟨childFrame, childMemory⟩ := entered
+          | error => rfl
+          | ok setup =>
             simp only
-            rw [ih callee 0 arguments childFrame [] childMemory inside]
-            cases run lib fuel callee 0 arguments childFrame [] childMemory with
-            | error fault => rfl
+            rw [entering inside he]
+            cases runFaulting (lib[·]?) fuel callee 0 arguments setup.1 [] setup.2 with
+            | error state => exact recovering frame state.unwoundMemory (state.unwind frame)
             | ok result =>
-              obtain ⟨final, values⟩ := result
-              exact ih method (pc + 1) args frame (values ++ rest) final bound
-        | tailCall callee arguments updated =>
+              exact ih method (pc + 1) args frame (result.2 ++ rest) result.1 bound
+        case tailCall callee arguments updated =>
           have inside := closed.callee found hs rfl
           have child : lib[callee]? = some lib[callee] := List.getElem?_eq_getElem inside
           have childMoved := relocates callee inside
           generalize lib[callee] = callBody at child childMoved
-          simp only [found, moved, ho, lo, ls, hs, child, childMoved,
-            Except.map, FrameAction.relocate, Bind.bind, Except.bind, Except.mapError]
+          simp only [child, childMoved, enterFrame_relocate, Bind.bind, Except.bind,
+            Except.mapError]
           change (if (callBody.returnsValue != body.returnsValue) then _ else _) = _
           cases returns : callBody.returnsValue != body.returnsValue with
           | true => rfl
           | false =>
-            simp only [Bool.false_eq_true, ite_false, enterFrame_relocate]
+            simp only [Bool.false_eq_true, ite_false, leaveFrame_relocate]
             cases checked : arguments.mapM (checkedValue (leaveFrame frame updated)) with
-            | error fault => rfl
+            | error => rfl
             | ok values =>
-              simp only [Except.mapError, Bind.bind, Except.bind]
-              cases entered : enterFrame callBody values (leaveFrame frame updated) with
-              | error fault => rfl
-              | ok setup => exact ih callee 0 values setup.1 [] setup.2 inside
-        | construct callee arguments rest nextFrame temporary kind updated =>
+              simp only
+              cases he : enterFrame callBody values (leaveFrame frame updated) with
+              | error => rfl
+              | ok setup => exact entering inside he
+        case construct callee arguments rest nextFrame temporary kind updated =>
           have inside := closed.callee found hs rfl
           have child : lib[callee]? = some lib[callee] := List.getElem?_eq_getElem inside
           have childMoved := relocates callee inside
           generalize lib[callee] = callBody at child childMoved
-          simp only [found, moved, ho, lo, ls, hs, child, childMoved,
-            enterFrame_relocate, Except.map, FrameAction.relocate, Bind.bind, Except.bind,
+          simp only [child, childMoved, enterFrame_relocate, Bind.bind, Except.bind,
             Except.mapError]
           cases he : enterFrame callBody arguments updated with
-          | error fault => rfl
-          | ok entered =>
-            obtain ⟨childFrame, childMemory⟩ := entered
+          | error => rfl
+          | ok setup =>
             simp only
-            rw [ih callee 0 arguments childFrame [] childMemory inside]
-            cases run lib fuel callee 0 arguments childFrame [] childMemory with
-            | error fault => rfl
+            rw [entering inside he]
+            cases runFaulting (lib[·]?) fuel callee 0 arguments setup.1 [] setup.2 with
+            | error state =>
+              exact recovering nextFrame state.unwoundMemory (state.unwind nextFrame)
             | ok result =>
               obtain ⟨final, values⟩ := result
               simp only [Except.mapError]
               cases !values.isEmpty with
-              | true => simp only [↓reduceIte, LocatedFault.relocateMethod]
+              | true => rfl
               | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte]
+                simp only [Bool.false_eq_true, ite_false]
                 cases loadLocal final (constructorSlot kind temporary) with
-                | error fault => rfl
+                | error => rfl
                 | ok value => exact ih method (pc + 1) args nextFrame (value :: rest) final bound
-        | raise location object raised after => exact (step_ne_raise empty hs).elim
+
+#print axioms runFaulting_relocate
+
+/-- A closed library runs in the linked program with the same handlers and memory. The
+    relocated frame and the result name fault origins by their linked method indices. -/
+theorem run_relocate {lib linked : CIL.Program} {f : Nat → Nat} (closed : Closed lib)
+    (relocates : RelocatesInto lib linked f) (fuel method pc : Nat) (args : List Value)
+    (frame : Frame) (stack : List Value) (memory : Memory) (bound : method < lib.length) :
+    run linked fuel (f method) pc args (frame.relocate f) stack memory =
+      (run lib fuel method pc args frame stack memory).mapError
+        (LocatedFault.relocateMethod f) := by
+  unfold run runWith
+  rw [runFaulting_relocate closed relocates _ _ _ _ _ _ _ bound]
+  cases runFaulting (lib[·]?) fuel method pc args frame stack memory <;> rfl
 
 /-- `run_relocate` from a method entry. -/
 theorem invoke_relocate {lib linked : CIL.Program} {f : Nat → Nat} (closed : Closed lib)
     (relocates : RelocatesInto lib linked f) (fuel method : Nat) (args : List Value)
-    (memory : Memory) (bound : method < lib.length)
-    (free : HandlerFree lib := by handler_free) :
+    (memory : Memory) (bound : method < lib.length) :
     invoke linked fuel (f method) args memory =
       (invoke lib fuel method args memory).mapError (LocatedFault.relocateMethod f) := by
   have found : lib[method]? = some lib[method] := List.getElem?_eq_getElem bound
@@ -435,11 +529,13 @@ theorem invoke_relocate {lib linked : CIL.Program} {f : Nat → Nat} (closed : C
   | error fault => rfl
   | ok checked =>
     simp only
-    cases enterFrame body checked memory with
+    cases he : enterFrame body checked memory with
     | error fault => rfl
     | ok entered =>
       obtain ⟨frame, entered⟩ := entered
-      exact run_relocate closed relocates fuel method 0 checked frame [] entered bound
+      have result := run_relocate closed relocates fuel method 0 checked frame [] entered bound
+      rw [entered_relocate f he] at result
+      exact result
 
 /-- Only an index the library has can return or raise. -/
 theorem invoke_bound {lib : CIL.Program} {fuel method : Nat} {args : List Value} {memory : Memory}
@@ -454,8 +550,7 @@ theorem invoke_bound {lib : CIL.Program} {fuel method : Nat} {args : List Value}
 theorem Raises.relocate {lib linked : CIL.Program} {f : Nat → Nat} {method : Nat}
     {args : List Value} {memory : Memory} {exception : ExceptionIdentity}
     (raised : Raises lib method args memory exception)
-    (closed : Closed lib) (relocates : RelocatesInto lib linked f)
-    (free : HandlerFree lib := by handler_free) :
+    (closed : Closed lib) (relocates : RelocatesInto lib linked f) :
     Raises linked (f method) args memory exception := by
   obtain ⟨fuel, fault, invoked, thrown⟩ := raised
   have bound := invoke_bound (fun located same => by
@@ -469,8 +564,8 @@ theorem Raises.relocate {lib linked : CIL.Program} {f : Nat → Nat} {method : N
 /-- A contract proved on a closed library holds at the relocated index. -/
 theorem MethodContract.Holds.relocate {Input Output : Type} {c : MethodContract Input Output}
     {lib linked : CIL.Program} {f : Nat → Nat} {method : Nat} (holds : c.Holds lib method)
-    (closed : Closed lib) (relocates : RelocatesInto lib linked f)
-    (free : HandlerFree lib := by handler_free) : c.Holds linked (f method) := by
+    (closed : Closed lib) (relocates : RelocatesInto lib linked f) :
+    c.Holds linked (f method) := by
   intro input initial permitted
   obtain ⟨fuel, ⟨final, values⟩, invoked, framed, returns⟩ := holds input initial permitted
   have bound := invoke_bound (outcome := .ok (final, values)) (fun _ h => nomatch h) invoked
@@ -483,8 +578,8 @@ theorem MethodContract.Holds.relocate {Input Output : Type} {c : MethodContract 
     `Raises.relocate`. -/
 theorem OutcomeContract.Holds.relocate {Input Output : Type} {c : OutcomeContract Input Output}
     {lib linked : CIL.Program} {f : Nat → Nat} {method : Nat} (holds : c.Holds lib method)
-    (closed : Closed lib) (relocates : RelocatesInto lib linked f)
-    (free : HandlerFree lib := by handler_free) : c.Holds linked (f method) := by
+    (closed : Closed lib) (relocates : RelocatesInto lib linked f) :
+    c.Holds linked (f method) := by
   intro input initial permitted
   have outcome := holds input initial permitted
   revert outcome
@@ -504,8 +599,7 @@ theorem MethodContract.relocateGiven {Input Output : Type} {c : MethodContract I
     {f : Nat -> Nat}
     (given : HoldsGiven base imports (fun linked => c.Holds linked method))
     (linkedPrefix : Links base completion) (met : imports completion) (closed : Closed completion)
-    (relocates : RelocatesInto completion target f)
-    (free : HandlerFree completion := by handler_free) : c.Holds target (f method) :=
+    (relocates : RelocatesInto completion target f) : c.Holds target (f method) :=
   (given completion linkedPrefix met).relocate closed relocates
 
 /-- `MethodContract.relocateGiven` for outcome contracts. -/
@@ -514,8 +608,7 @@ theorem OutcomeContract.relocateGiven {Input Output : Type} {c : OutcomeContract
     {f : Nat -> Nat}
     (given : HoldsGiven base imports (fun linked => c.Holds linked method))
     (linkedPrefix : Links base completion) (met : imports completion) (closed : Closed completion)
-    (relocates : RelocatesInto completion target f)
-    (free : HandlerFree completion := by handler_free) : c.Holds target (f method) :=
+    (relocates : RelocatesInto completion target f) : c.Holds target (f method) :=
   (given completion linkedPrefix met).relocate closed relocates
 
 /-- A separately extracted library: its exported method at index 0, then its private helpers. -/
@@ -610,12 +703,12 @@ structure Relocatable where
 /-- A method contract as an import specification. -/
 def MethodContract.relocatable {Input Output : Type} (c : MethodContract Input Output) :
     Relocatable :=
-  ⟨c.Holds, fun closed free relocates holds => holds.relocate closed relocates free⟩
+  ⟨c.Holds, fun closed _ relocates holds => holds.relocate closed relocates⟩
 
 /-- An outcome contract as an import specification. -/
 def OutcomeContract.relocatable {Input Output : Type} (c : OutcomeContract Input Output) :
     Relocatable :=
-  ⟨c.Holds, fun closed free relocates holds => holds.relocate closed relocates free⟩
+  ⟨c.Holds, fun closed _ relocates holds => holds.relocate closed relocates⟩
 
 /-- Import slot `j` of `app` meets `specs[j]`. -/
 def Imports (app : CIL.Program) (specs : List Relocatable) (linked : CIL.Program) : Prop :=

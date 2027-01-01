@@ -36,6 +36,12 @@ constructor builds; see [bound constructors](SOUNDNESS-EVIDENCE.md#folded-instru
 Outcome loop rules require preservation and decrease only for continuing iterations; exits must
 establish the specified normal or exceptional outcome from the initial state.
 
+[Relocating a closed library](PROOFS-CONTRACTS.md#link-separately-extracted-libraries) preserves
+checked execution through typed catches and finally handlers. The proof requires every call target
+to stay in the library and each method to appear at its relocated index with the corresponding
+link table. A pending raise stores the original fault's method index, which moves with that method.
+The pc, exception object and memory at the fault and after unwinding stay the same.
+
 [Countdown](../Examples/Proofs/Countdown.lean) proves termination and zero return for all uint
 inputs under its empty-memory precondition. [FillWords](../Examples/Proofs/FillWords.lean) proves a
 fill for every admitted count, final sequence contents and confinement. Neither proof is a runtime

@@ -472,8 +472,7 @@ open CIL.Extraction
     the program runs the library's method exactly as the library does. -/
 theorem MethodContract.Holds.restrict {Input Output : Type} {c : MethodContract Input Output}
     {lib linked : CIL.Program} {f : Nat → Nat} {method : Nat} (holds : c.Holds linked (f method))
-    (closed : Closed lib) (relocates : RelocatesInto lib linked f) (bound : method < lib.length)
-    (free : HandlerFree lib := by handler_free) :
+    (closed : Closed lib) (relocates : RelocatesInto lib linked f) (bound : method < lib.length) :
     c.Holds lib method := by
   intro input initial permitted
   obtain ⟨fuel, ⟨final, values⟩, invoked, framed, returns⟩ := holds input initial permitted
@@ -575,8 +574,7 @@ theorem DecodedSummary.relocate {Input Output : Type} {contract : MethodContract
     (record : ∀ item, libEvidence[index]? = some item → ∃ moved,
       targetEvidence[f index]? = some moved ∧ moved.assembly = item.assembly ∧
         moved.original = item.original ∧ moved.arguments = item.arguments ∧
-        moved.closed = item.closed ∧ moved.BodyBound)
-    (free : HandlerFree lib := by handler_free) :
+        moved.closed = item.closed ∧ moved.BodyBound) :
     DecodedSummary target targetEvidence profile environment (f index) pin token arguments
       models contract := by
   have inside : index < lib.length := by
@@ -627,14 +625,13 @@ theorem MethodContract.Holds.of_leaf_body {Input Output : Type}
     (holds : c.Holds source sourceIndex)
     (sourceFound : source[sourceIndex]? = some body)
     (targetFound : target[targetIndex]? = some body)
-    (leaf : body.callees = [])
-    (free : HandlerFree [body] := by handler_free) :
+    (leaf : body.callees = []) :
     c.Holds target targetIndex := by
   obtain ⟨closed, relocSource⟩ := leaf_closed_relocates sourceFound leaf
   obtain ⟨_, relocTarget⟩ := leaf_closed_relocates targetFound leaf
   have singleton : c.Holds [body] 0 :=
-    holds.restrict (f := fun _ => sourceIndex) closed relocSource (by simp) free
-  exact singleton.relocate closed relocTarget free
+    holds.restrict (f := fun _ => sourceIndex) closed relocSource (by simp)
+  exact singleton.relocate closed relocTarget
 
 /-- An outcome contract proved for a leaf method (`body.callees = []`) transfers directly to any
     other program containing the same body at any index `targetIndex`. -/
@@ -644,8 +641,7 @@ theorem OutcomeContract.Holds.of_leaf_body {Input Output : Type}
     (holds : c.Holds source sourceIndex)
     (sourceFound : source[sourceIndex]? = some body)
     (targetFound : target[targetIndex]? = some body)
-    (leaf : body.callees = [])
-    (free : HandlerFree [body] := by handler_free) :
+    (leaf : body.callees = []) :
     c.Holds target targetIndex := by
   obtain ⟨closed, relocSource⟩ := leaf_closed_relocates sourceFound leaf
   obtain ⟨_, relocTarget⟩ := leaf_closed_relocates targetFound leaf
@@ -673,7 +669,7 @@ theorem OutcomeContract.Holds.of_leaf_body {Input Output : Type}
         simp only [ran, Except.mapError, Except.ok.injEq] at invoked
         cases invoked
         exact ⟨fuel, final, values, ran, framed, returns⟩
-  exact singleton.relocate closed relocTarget free
+  exact singleton.relocate closed relocTarget
 
 #print axioms MethodContract.Holds.of_leaf_body
 #print axioms OutcomeContract.Holds.of_leaf_body
