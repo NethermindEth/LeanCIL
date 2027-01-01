@@ -74,12 +74,12 @@ build.
 - Look for repeated work before tuning a loop: share it across the batch, compute it once, or stream
   it instead of building an array. Keep a value between requests only if no request can change it,
   and check that a batch in random order gives each request the result it gets alone.
-- Never save time by leaving a file out of a hash comparison, comparing it before code that could
-  change it has run, running a module the user wrote beside a check, or comparing length and write
-  time where the code compares a content hash.
+- Never save time by leaving a file out of a hash comparison, by comparing it before the last code
+  that could change it has run, by running a module the user wrote at the same time as a check, or
+  by comparing length and write time where the code compares a content hash.
 - An extractor optimization must not change the generated Lean, which methods are rejected, or their
-  messages. Compare all three over every method of `Examples.dll`, and state an intended change in
-  the PR.
+  messages, unless the PR states the change and why it is correct. Compare all three over every
+  method of `Examples.dll`.
 - In `Extractor/` and `scripts/`, prefer .NET's vectorized span methods to hand-written SIMD, and
   avoid `unsafe` blocks and the `Unsafe` class. `Examples/` and `Tests/` use them on purpose.
 - On a shared machine, limit how many Lean processes run at once. `scripts/ProofCost.cs measure`
@@ -105,7 +105,8 @@ For Lean proofs, tactics and checkers:
 - Before opening a PR that changes `CIL/`, compare the heartbeats and olean bytes of the test
   modules as [validation](./docs/VALIDATION.md#proof-cost) describes. The library build and the
   `Build and verify` check both pass when a test module grows, so do not merge while
-  `Proof cost report` fails without an accepted reason.
+  `Proof cost report` fails. A justified increase needs an entry with its reason in
+  `scripts/ProofCost/proof-cost-accepted.json`.
 
 ## Pull requests
 

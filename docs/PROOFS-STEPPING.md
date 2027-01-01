@@ -1029,10 +1029,10 @@ terms that simplification visited and left unchanged. A later step of the same r
 term as it is instead of visiting it again, so the simplifications of a step visit the terms it
 produced and not the values the run has built. The goals a step leaves are those that plain
 simplification leaves. `set_option cil.stepping.record false` turns off the record and the cache
-of contexts and lookups described below; the simplifications then still run through `cil_simp_only`, so their messages and info trees differ
-from those of `simp only`. A run starts to use the record after `cil.stepping.warmup` steps (12
-by default), since the goal of a short run is small; a step is one stepping call, and a loop
-instruction takes up to four.
+of contexts and lookups described below; the simplifications then still run through
+`cil_simp_only`, so their messages and info trees differ from those of `simp only`. A run starts to
+use the record after `cil.stepping.warmup` steps (12 by default), since the goal of a short run is
+small; a step is one stepping call, and a loop instruction takes up to four.
 
 Checked calls use their caller's record while stepping the callee. The record holds one set of
 terms for each list of supplied facts the run steps with, so a loop
