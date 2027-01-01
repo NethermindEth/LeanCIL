@@ -428,16 +428,21 @@ partial class Program
             return () => Run(["hdiutil", "detach", "-force", directory], parent);
         }
         Directory.CreateDirectory(directory);
+        var reason = "the temporary directory ignores case";
         if (OperatingSystem.IsWindows())
         {
             var flag = Execute(["fsutil.exe", "file", "setCaseSensitiveInfo", directory, "enable"], parent);
-            if (flag.Code == 0) return () => { };
-            Console.WriteLine("SKIP case-sensitive volume: fsutil could not mark a directory: " + flag.Output.Trim());
-            return null;
+            if (flag.Code != 0)
+            {
+                Console.WriteLine("SKIP fsutil could not enable case-sensitive lookup. " + flag.Output.Trim());
+                return null;
+            }
+            // fsutil can report access denied and exit successfully. Check an actual lookup on the volume.
+            reason = "the directory still ignores case after fsutil. " + flag.Output.Trim();
         }
         Directory.CreateDirectory(Path.Combine(directory, "probe"));
         if (!Directory.Exists(Path.Combine(directory, "PROBE"))) return () => { };
-        Console.WriteLine("SKIP case-sensitive volume: the temporary directory ignores case");
+        Console.WriteLine("SKIP case-sensitive lookup because " + reason);
         return null;
     }
 }

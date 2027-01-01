@@ -481,8 +481,7 @@ partial class Program
         }
         foreach (var (name, _, _) in candidates.OrderByDescending(item => item.Count).ThenByDescending(item => item.Time))
         {
-            var staging = Path.Combine(Path.GetTempPath(), "leancil-consumer-restored-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(staging);
+            var staging = CreateScratch("leancil-consumer-restored-");
             try
             {
                 // RestoreSuccess verifies the local producer signature and all artifact hashes.
@@ -492,21 +491,51 @@ partial class Program
                 var restorable = RestorableConsumerSupport(record, sources);
                 if (requiredModules?.Any(module => !restorable.Contains(module)) == true) continue;
                 var files = restorable.Where(module => Selected(record, module))
-                    .SelectMany(module => record[module].Files)
-                    .Select(file => (Source: Within(staging, file), Target: Within(destination, file))).ToArray();
-                if (files.Any(file => !File.Exists(file.Source))) continue;
-                foreach (var (source, target) in files)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    File.Copy(source, target, true);
-                }
+                    .SelectMany(module => record[module].Files).Distinct(StringComparer.Ordinal)
+                    .Order(StringComparer.Ordinal).ToArray();
+                if (files.Length == 0) continue;
+                var restored = RestoreSupportFiles(staging, destination, files);
                 TouchEntry(Path.Combine(SuccessCacheRoot, name));
-                return CacheFiles(destination);
+                return restored;
             }
             catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException) { }
-            finally { Directory.Delete(staging, true); }
+            finally { DeleteScratch(staging); }
         }
         return new(StringComparer.Ordinal);
+    }
+
+    // A failed generation must leave no files for the next one. The destination is private to this restore.
+    static SortedDictionary<string, string> RestoreSupportFiles(string staging, string destination, string[] files)
+    {
+        var moved = new List<(string Name, string Path)>(files.Length);
+        try
+        {
+            foreach (var file in files)
+            {
+                var target = Within(destination, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Move(Within(staging, file), target);
+                moved.Add((file, target));
+            }
+            return HashFiles(moved);
+        }
+        catch (Exception copyError)
+        {
+            // A dirty destination cannot be used for a fallback, even if its files would be omitted from the map.
+            Exception? cleanupError = null;
+            foreach (var file in moved)
+            {
+                try { File.Delete(file.Path); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    cleanupError ??= error;
+                }
+            }
+            if (cleanupError is not null)
+                throw new InvalidOperationException("Could not discard the incomplete consumer support copy.",
+                    new AggregateException(copyError, cleanupError));
+            throw;
+        }
     }
 
     // Collects certified modules and their source/import closures. Generated certificates bind
@@ -556,16 +585,16 @@ partial class Program
             .DistinctBy(pair => pair.Key).ToDictionary(StringComparer.Ordinal));
         foreach (var name in record.Keys.Where(name => !bound.Contains(name)).ToArray()) record.Remove(name);
         if (record.Count == 0) return null;
-        var publication = Path.Combine(Path.GetTempPath(), "leancil-consumer-support-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(publication);
-        foreach (var file in record.Values.SelectMany(module => module.Files))
+        return CreateScratch("leancil-consumer-support-", prepare: publication =>
         {
-            var target = Within(publication, file);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(Within(session, file), target, true);
-        }
-        File.WriteAllText(Path.Combine(publication, ConsumerSupportRecordName), JsonSerializer.Serialize(record));
-        return publication;
+            foreach (var file in record.Values.SelectMany(module => module.Files))
+            {
+                var target = Within(publication, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(Within(session, file), target, true);
+            }
+            File.WriteAllText(Path.Combine(publication, ConsumerSupportRecordName), JsonSerializer.Serialize(record));
+        });
     }
 
     /// <summary>

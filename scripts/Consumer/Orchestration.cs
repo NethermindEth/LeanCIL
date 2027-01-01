@@ -574,9 +574,16 @@ partial class Program
         string supportKey = "";
         string[] relativeImportDirectories = [];
         // Certified extraction-independent support shared by later workspaces.
-        var support = Path.Combine(Path.GetTempPath(), "leancil-consumer-restored-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(support);
+        var support = CreateScratch("leancil-consumer-restored-");
         var supportArtifacts = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+        // Only the first workspace can replace the shared directory, before parallel readers start.
+        void ShareSupport(string collected)
+        {
+            var previous = support;
+            support = collected;
+            DeleteScratch(previous);
+        }
 
         void VerifyGroup(int[] members, string session, bool first, bool share)
         {
@@ -707,8 +714,7 @@ partial class Program
             SortedDictionary<string, string> RestoreCertificateSupport(string key, bool? dependent,
                 IReadOnlyCollection<string>? requiredModules = null)
             {
-                var own = Path.Combine(Path.GetTempPath(), "leancil-consumer-dependent-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(own);
+                var own = CreateScratch("leancil-consumer-dependent-");
                 try
                 {
                     var dependentFiles = RestoreConsumerSupport(key, bound, own, dependent, requiredModules);
@@ -723,7 +729,7 @@ partial class Program
                     RequireDeepBindingStable();
                     return dependentFiles;
                 }
-                finally { Directory.Delete(own, true); }
+                finally { DeleteScratch(own); }
             }
             if (supportKey.Length > 0) RestoreCertificateSupport(supportKey, dependent: true);
             if (checkOnly)
@@ -1109,8 +1115,32 @@ partial class Program
             }
             var portableSupport = ImportedConsumerSupport(session, trusted, currentArtifacts,
                 publishReceipts: deepChecks is null);
-            var graph = members.Length > 1 || share || UseSuccessCache || exporting || restoredArtifacts.Count > 0 || symbolHash is not null
-                ? ConsumerModuleImports(session, currentArtifacts) : null;
+            var needGraph = members.Length > 1 || share || UseSuccessCache || exporting ||
+                restoredArtifacts.Count > 0 || symbolHash is not null;
+            var graph = needGraph ? ConsumerModuleImports(session, currentArtifacts) : null;
+            var generated = new HashSet<string>(["Extracted", "ExtractedSymbols", "ExtractionAudit",
+                .. names, .. components.Sources.Keys, .. groupExtraction.Sources.Keys, .. generatedSources.Keys,
+                .. interfaceModuleNames], StringComparer.Ordinal);
+            if (deep is not null) generated.UnionWith(deep.Modules);
+            var supportParts = mainArtifacts.Where(module =>
+                    !generated.Contains(module.Name) && !IsCertifiedLibraryModule(module.Name))
+                .ToDictionary(module => module.Name, module => module.Parts, StringComparer.Ordinal);
+            HashSet<string>? dependentSupport = null;
+            SupportTheorem[]? SupportReferences(AuditedTheorem proof)
+            {
+                if (proof.references is not { Length: > 0 } references) return null;
+                var shared = new List<SupportTheorem>();
+                foreach (var item in references)
+                {
+                    if (!supportParts.TryGetValue(item.module, out var parts)) continue;
+                    // A fresh run needs the compiled import graph only if a support theorem was used.
+                    dependentSupport ??= DependentModules(graph ?? ConsumerModuleImports(session, currentArtifacts),
+                        generated);
+                    if (!dependentSupport.Contains(item.module)) shared.Add(new(item.module, item.theorem, parts));
+                }
+                return shared.Count == 0 ? null : shared.ToArray();
+            }
+
             // Cached support was checked against another Extracted or PDB, so its importers are always replayed.
             var extractionDependent = graph is null ? new HashSet<string>(StringComparer.Ordinal)
                 : DependentModules(graph, ["Extracted", "ExtractedSymbols"]);
@@ -1143,8 +1173,11 @@ partial class Program
             if (deep is not null && deep.Requests.Any(request => request.Audit.name == requests[members[0]].Theorem))
                 throw new InvalidDataException("Proof theorem collides with a deep-check request: " +
                     requests[members[0]].Theorem);
-            AuditRequest Statemented(int index, AuditRequest audit) =>
-                requests[index].Statement?.Apply(audit) ?? audit;
+            AuditRequest Statemented(int index, AuditRequest audit)
+            {
+                var proof = requests[index].Statement?.Apply(audit) ?? audit;
+                return supportParts.Count == 0 ? proof : proof with { references = true };
+            }
             AuditRequest ScopedProof(int index)
             {
                 var audit = Statemented(index, ProofTheorem(requests[index].Theorem, extractions[index]));
@@ -1268,7 +1301,7 @@ partial class Program
             // Audit the certificate and proof in one import environment containing only replayed oleans.
             var audits = new Dictionary<int,
                 (string Audit, string[] Axioms, AuditedOleans Result, AuditedTheorem Proof,
-                    VerifiedRefutation? Refutation)>();
+                    VerifiedRefutation? Refutation, SupportTheorem[]? Support)>();
             string certificateText = "";
             foreach (var i in proceeding)
             {
@@ -1308,7 +1341,8 @@ partial class Program
                     var proofAudit = namedAudits[proofAudits[0].name];
                     var refutation = ExtractedRefutation(proofAudit, extractions[i].Root,
                         required: requests[i].Statement?.Refuted == true && proofAudit.matches == true);
-                    audits[i] = (AuditText(proofAudit), AuditedAxioms(proofAudit), audited, proofAudit, refutation);
+                    audits[i] = (AuditText(proofAudit), AuditedAxioms(proofAudit), audited, proofAudit, refutation,
+                        SupportReferences(proofAudit));
                 }
                 catch (Exception error) { Fail([i], error); }
             }
@@ -1403,8 +1437,7 @@ partial class Program
                         }
                         if (share)
                         {
-                            Directory.Delete(support, true);
-                            Directory.Move(collected, support);
+                            ShareSupport(collected);
                             // Later workspaces restore their own extraction-dependent modules.
                             var record = ReadConsumerSupportRecord(Path.Combine(support, ConsumerSupportRecordName));
                             foreach (var file in record?.Values.Where(module => module.Sources.ContainsKey(ExtractedSourceKey))
@@ -1414,7 +1447,7 @@ partial class Program
                         }
                     }
                 }
-                finally { if (collected is not null && Directory.Exists(collected)) Directory.Delete(collected, true); }
+                finally { if (collected is not null && collected != support) DeleteScratch(collected); }
             }
             if (deep is null) PublishSupport();
             Dictionary<int, Report> reports = new();
@@ -1439,6 +1472,7 @@ partial class Program
                     contractImports: ContractImportAssumptions(extraction),
                     interfaceContracts: InterfaceContractAssumptions(extraction),
                     externalEffects: EffectReport(extraction),
+                    supportTheorems: audits[i].Support,
                     imports: fullResult?.Imports ?? PublishedImports(extraction),
                     contractDependencies: fullResult?.Dependencies ?? DeploymentDependencies(extraction),
                     compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,
@@ -1556,9 +1590,7 @@ partial class Program
             var dependent = DependentModules(graph, ["Extracted", "ExtractedSymbols",
                 .. extractions[members[0]].Sources.Keys, .. names]);
             var collected = CollectConsumerSupport(session, modules, graph, dependent, dependent, bound);
-            if (collected is null) return;
-            Directory.Delete(support, true);
-            Directory.Move(collected, support);
+            if (collected is not null) ShareSupport(collected);
         }
 
         void RunGroup(int[] members, bool first, bool share)
@@ -1587,8 +1619,8 @@ partial class Program
         }
         finally
         {
-            Directory.Delete(support, true);
-            if (Directory.Exists(export.Staging)) Directory.Delete(export.Staging, true);
+            try { DeleteScratch(support); }
+            finally { if (Directory.Exists(export.Staging)) Directory.Delete(export.Staging, true); }
         }
         return outcomes;
     }

@@ -74,7 +74,16 @@ File.WriteAllText(Path.Combine(root, "lakefile.toml"),
     $"name = \"consumer\"\n[[require]]\nname = \"leancil\"\ngit = {JsonSerializer.Serialize(Root.Replace('\\', '/'))}\nrev = \"{revision}\"\n[[lean_lib]]\nname = \"Client\"\n");
 File.Copy(At("lean-toolchain"), Path.Combine(root, "lean-toolchain"), true);
 var independent = Path.Combine(root, "Client", "Independent.lean");
-File.WriteAllText(independent, "namespace Client\ntheorem independent (x : Nat) : x = x := rfl\nend Client\n");
+const string independentSource = """
+/-! An arithmetic identity shared by both extracted additions. -/
+namespace Client
+/-- Either order of addition gives the same word. -/
+theorem commute (x y : BitVec 64) : x + y = y + x := BitVec.add_comm x y
+#print axioms commute
+end Client
+
+""";
+File.WriteAllText(independent, independentSource);
 const string shared = """
 import Extracted
 import CIL.Safety.Execution
@@ -89,11 +98,14 @@ var sharedPath = Path.Combine(root, "Client", "Shared.lean");
 File.WriteAllText(sharedPath, shared);
 var proof = Path.Combine(root, "Proof.lean");
 const string proofSource = """
+import Client.Independent
 import Client.Shared
 namespace ExampleProof
 theorem correctness (x y : CIL.W64) (memory : CIL.Safety.Memory) :
     CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-      .ok (memory.enterActivation, [.scalar (.i64 (x + y))]) := Client.execution x y memory
+      .ok (memory.enterActivation, [.scalar (.i64 (y + x))]) := by
+  rw [Client.execution, Client.commute x y]
+#print axioms correctness
 end ExampleProof
 """;
 var bindingGate = (Method: "InitializedTypes::Add(ulong,ulong)", Profile: "scalar",
@@ -133,10 +145,16 @@ if (!inputs.TryGetProperty("consumer:" + sharedPath, out _) ||
     throw new InvalidOperationException("Missing consumer source or dependency identity.");
 Console.WriteLine("PASS external consumer package and transitive dependency importing Extracted");
 
+var references = first.GetProperty("supportTheorems");
+if (references.GetArrayLength() != 1 || references[0].GetProperty("module").GetString() != "Client.Independent" ||
+    references[0].GetProperty("theorem").GetString() != "Client.commute")
+    throw new InvalidOperationException("Shared mathematics must exclude the extraction-dependent execution proof.");
 Verify();
 var cached = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
 if (cached.GetProperty("libraryBuild").GetString() != "consumer-proof-cache")
     throw new InvalidOperationException("Unchanged consumer proof was not reused.");
+if (!JsonElement.DeepEquals(references, cached.GetProperty("supportTheorems")))
+    throw new InvalidOperationException("A cached proof lost its shared theorem or compiled module identity.");
 Console.WriteLine("PASS unchanged consumer proof reuses an authenticated successful result");
 
 // An authenticated receipt whose certificate this tool does not accept is a miss: the run verifies afresh
@@ -219,6 +237,10 @@ try
     if (replay.Length == 0 || replay.Any(command => command.Contains("Client.Independent")) ||
         !replay.Any(command => command.Contains("Client.Shared") && command.Contains("Extracted")))
         throw new InvalidOperationException("Consumer support replay did not distinguish extraction-dependent imports.");
+    var changed = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
+    if (!JsonElement.DeepEquals(references, changed.GetProperty("supportTheorems")) ||
+        first.GetProperty("identitySha256").GetString() == changed.GetProperty("identitySha256").GetString())
+        throw new InvalidOperationException("The new entry must reuse the shared theorem with its own evidence.");
 }
 finally { Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", previousTrace); }
 Console.WriteLine("PASS extraction-independent helper reused across gates; dependent module replayed");
@@ -353,7 +375,7 @@ finally
 {
     Environment.SetEnvironmentVariable("DOTNET_HOST_PATH", savedHostPath);
     Environment.SetEnvironmentVariable(relevantVariable, null);
-    File.WriteAllText(independent, "namespace Client\ntheorem independent (x : Nat) : x = x := rfl\nend Client\n");
+    File.WriteAllText(independent, independentSource);
     Directory.Delete(Path.GetDirectoryName(unrelated)!, true);
 }
 
