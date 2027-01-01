@@ -117,8 +117,7 @@ partial class Program
         var changed = (altered ? currentModules.Keys : currentModules.Keys.Where(name => !certified.ContainsKey(name)))
             .Select(ModuleName).Distinct().ToArray();
         var checker = Path.Combine(Toolchain, "bin", OperatingSystem.IsWindows() ? "leanchecker.exe" : "leanchecker");
-        var fresh = Path.Combine(Path.GetTempPath(), "leancil-batch-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(fresh);
+        var fresh = CreateScratch("leancil-batch-");
         try
         {
             var leanPath = fresh + Path.PathSeparator + SessionLeanPath(session);
@@ -231,7 +230,7 @@ partial class Program
         }
         finally
         {
-            Directory.Delete(fresh, recursive: true);
+            DeleteScratch(fresh);
         }
     }
 }

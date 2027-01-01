@@ -766,8 +766,7 @@ partial class Program
                 string.Join("\n", support.Order(StringComparer.Ordinal)) + "\n" + JsonSerializer.Serialize(supportSources));
             if (!preparedSupport.Contains(supportKey))
             {
-                var staging = Path.Combine(Path.GetTempPath(), "leancil-support-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
+                var staging = CreateScratch("leancil-support-");
                 try
                 {
                     if (RestoreSuccess(supportKey, staging))
@@ -799,7 +798,7 @@ partial class Program
                         PublishSuccess(supportKey, staging);
                     }
                 }
-                finally { Directory.Delete(staging, true); }
+                finally { DeleteScratch(staging); }
                 preparedSupport.Add(supportKey);
             }
         }
@@ -808,8 +807,8 @@ partial class Program
         RequireOriginalProofSources();
 
         // Isolate generated code and the selected proof, then audit the named theorem.
-        var fresh = Path.Combine(output, "proof-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(fresh);
+        byte[] stagedProofBytes = CheckedProofBytes(proofSourceBytes);
+        var fresh = CreateScratch("proof-", output);
         string audit;
         VerifiedRefutation? refutation;
         string extractionAudit = "";
@@ -819,7 +818,6 @@ partial class Program
         string stagedSymbols = Path.Combine(fresh, "ExtractedSymbols.lean");
         // Diagnostics in these copies cite the files they were copied from.
         var copies = new SourceCopies(fresh);
-        byte[] stagedProofBytes = CheckedProofBytes(proofSourceBytes);
         string stagedProofHash = Convert.ToHexStringLower(SHA256.HashData(stagedProofBytes));
         void RequireStagedProofSources()
         {
@@ -1263,17 +1261,15 @@ partial class Program
         }
         finally
         {
-            Directory.Delete(fresh, true);
+            DeleteScratch(fresh);
         }
     }
 
     void IDisposable.Dispose()
     {
         AwaitToolchainQuery();
-        if (session is not null && Directory.Exists(session))
-            Directory.Delete(session, true);
-        if (ownsLibrary && library is not null && Directory.Exists(library))
-            Directory.Delete(library, true);
+        if (session is not null) DeleteScratch(session);
+        if (ownsLibrary && library is not null) DeleteScratch(library);
         foreach (var use in entryUses) use.Dispose();
     }
 
@@ -1332,9 +1328,10 @@ partial class Program
         var environment = StandaloneEnvironmentKey(completeKey, completeModules);
         var extraction = StandaloneExtractionKey(environment, promotion.ExtractionSuffix);
         var proof = StandaloneProofKey(extraction, promotion.ProofSuffix);
-        var staging = Path.Combine(Path.GetTempPath(), "leancil-promotion-" + Guid.NewGuid().ToString("N"));
+        string? staging = null;
         try
         {
+            staging = CreateScratch("leancil-promotion-");
             foreach (var (original, promoted) in new[]
                 { (promotion.ExtractionKey, extraction), (promotion.ProofKey, proof) })
             {
@@ -1350,7 +1347,7 @@ partial class Program
         {
             Console.Error.WriteLine("warning: completed-library success cache not updated: " + error.Message);
         }
-        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+        finally { if (staging is not null) DeleteScratch(staging); }
     }
 }
 /// <summary>
