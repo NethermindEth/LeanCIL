@@ -586,7 +586,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     sealed record AuditRequest(string name, object? type = null, string[]? axioms = null,
         bool statement = false, bool refutation = false, string[]? allowedModules = null, bool term = false,
-        object? expected = null, [property: JsonIgnore] ContractPin? pin = null, bool? references = null);
+        object? expected = null, [property: JsonIgnore] ContractPin? pin = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool references = false);
     /// <summary>
     /// The contract a refutation theorem refutes, the program constant and method index it names when the audit
     /// could read them, and the theorem's position.
