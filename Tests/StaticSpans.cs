@@ -39,7 +39,9 @@ var tampered = Path.Combine(root, "Tampered", "Examples.dll");
 Directory.CreateDirectory(Path.GetDirectoryName(tampered)!);
 using (var module = ModuleDefinition.ReadModule(assembly))
 {
-    var blob = module.Types.Single(t => t.Name == "<PrivateImplementationDetails>").Fields.Single(f => f.InitialValue.Length == 16);
+    var getter = module.GetType("Examples.StaticSpans").Methods.Single(method => method.Name == "get_Lookup");
+    var blob = getter.Body.Instructions.Select(instruction => instruction.Operand).OfType<FieldReference>()
+        .Single().Resolve();
     var bytes = blob.InitialValue.ToArray();
     bytes[0] = 99;
     blob.InitialValue = bytes;
