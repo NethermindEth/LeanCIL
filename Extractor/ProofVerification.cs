@@ -787,7 +787,7 @@ partial class Program
                 var result = VerifiedJson(report, view, verification.ProofMessages, theorem, proof, output,
                     proofRoot, trace, goals, dependencies);
                 if (revision is not null)
-                    result["revision"] = revision;
+                    ProofInspection.AttachRevision(result, revision);
                 Console.Write(VerifyReports.Serialize(result));
                 reported = true;
                 return;
@@ -883,7 +883,7 @@ partial class Program
                     failed.proof, output, proofRoot, stage, null, null, JsonMessages(verification?.ProofMessages),
                     trace, verification?.ProofMessages is not null, goals);
                 if (revision is not null)
-                    result["revision"] = revision;
+                    ProofInspection.AttachRevision(result, revision);
                 Console.Write(VerifyReports.Serialize(result));
                 throw new CliFailure(stage, error, reported: true);
             }
