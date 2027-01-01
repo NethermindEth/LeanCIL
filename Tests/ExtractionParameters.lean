@@ -251,13 +251,12 @@ private theorem orElse_span {native : Option StorageType} {layouts : List RawLay
 private theorem localStorage_span {type : TypeExpr} {storage : StorageType}
     {ordinary : Option StorageType}
     (classify : ordinary = some storage → spanStored storage = spanLocal type)
-    (chosen : (if type == interpolationHandler then some .object else ordinary) = some storage) :
+    (chosen : (if isInterpolationHandler type then some .object else ordinary) = some storage) :
     spanStored storage = spanLocal type := by
   split at chosen
   · rename_i handler
     cases chosen
-    rw [eq_of_beq handler]
-    rfl
+    rcases Bool.or_eq_true_iff.mp handler with named | named <;> rw [eq_of_beq named] <;> rfl
   · exact classify chosen
 #print axioms localStorage_span
 

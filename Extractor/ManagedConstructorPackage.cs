@@ -201,7 +201,8 @@ internal static class ManagedConstructorPackage
     /// <summary>
     /// The live constructions of <paramref name="only"/>, or of any bound overload, in <paramref name="method"/> whose
     /// literal loads run on every entry, when every System.Runtime type the method's metadata names is the owner or a
-    /// parameter type of one of those constructions. A base <c>Exception(string)</c> call of a pinned exception
+    /// parameter type of one of those constructions, or the string handler of an interpolation fold that the
+    /// <c>ArgumentException(string)</c> image carries. A base <c>Exception(string)</c> call of a pinned exception
     /// class's constructor is one.
     /// </summary>
     internal static IReadOnlySet<Instruction> Sites(MethodDefinition method, FeatureProfile profile,
@@ -219,6 +220,9 @@ internal static class ManagedConstructorPackage
     }
 
     static readonly IReadOnlySet<Instruction> Empty = new HashSet<Instruction>();
+
+    /// <summary>The overload whose dependency slices also define the interpolated string handler.</summary>
+    static readonly Overload ArgumentMessage = new(ExceptionType.Argument, Shape.Message);
 
     static Overload? OverloadOf(MethodDefinition method, Instruction site) => site switch
     {
@@ -252,6 +256,7 @@ internal static class ManagedConstructorPackage
             (ExceptionType.ArgumentOutOfRange, [MetadataType.String, MetadataType.String]) => Shape.MessageMessage,
             (ExceptionType.ArgumentOutOfRange, [MetadataType.String, MetadataType.Object, MetadataType.String]) =>
                 Shape.MessageActualMessage,
+            (ExceptionType.Argument, [MetadataType.String]) => Shape.Message,
             (ExceptionType.Argument, [MetadataType.String, MetadataType.String]) => Shape.MessageMessage,
             (ExceptionType.Argument, [MetadataType.String, MetadataType.String, MetadataType.Class])
                 when innerException => Shape.MessageMessageInner,
@@ -264,7 +269,7 @@ internal static class ManagedConstructorPackage
     }
 
     // The loads directly before newobj that make the message a literal, so no resource getter runs. The
-    // Exception(string) constructor reads no resource, so its message may be any string.
+    // ArgumentException and Exception(string) constructors read no resource, so their message may be any string.
     static Code[] Loads(Overload overload) => overload switch
     {
         { Raised: ExceptionType.Argument or ExceptionType.BaseException } => [],
@@ -277,7 +282,8 @@ internal static class ManagedConstructorPackage
     /// constructor sites is System.Object on the declaring type chain, or the System.Exception base whose
     /// constructor a bound site calls: a bound caller attaches the carried System.Runtime facade slice and rewrites
     /// only the bound constructor operands, so any other System.Runtime TypeRef (such as a catch type or field type)
-    /// would resolve to CoreLib and mismatch its unrewritten operand.
+    /// would resolve to CoreLib and mismatch its unrewritten operand. Lean also rewrites the handler calls of an
+    /// interpolation fold, which only the <see cref="ArgumentMessage"/> slices define.
     /// </summary>
     static bool RuntimeTypesCovered(MethodDefinition method, IReadOnlySet<Instruction> sites)
     {
@@ -286,7 +292,9 @@ internal static class ManagedConstructorPackage
         if (BaseMetadataReferences(method).Any(type =>
                 !(baseCall && ObjectTypes.IsExceptionRoot(type)) && type.Resolve() != systemObject))
             return false;
-        return !NonBoundMetadataReferences(method, sites).Any();
+        var interpolated = sites.Any(site => OverloadOf(method, site) == ArgumentMessage)
+            ? Interpolations.Analyze(method).Folded : null;
+        return !NonBoundMetadataReferences(method, sites, interpolated).Any();
     }
 
     static IEnumerable<TypeReference> RuntimeNamed(IEnumerable<TypeReference> types) =>
@@ -306,19 +314,22 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The System.Runtime class/value-type references named outside the bound constructor operands.
+    /// The System.Runtime class/value-type references named outside the bound constructor operands. When the image
+    /// carries the string handler, <paramref name="interpolated"/> holds the folded instructions whose handler calls
+    /// Lean rebinds, and admission confines every handler local to them.
     /// </summary>
     static IEnumerable<TypeReference> NonBoundMetadataReferences(MethodDefinition method,
-        IReadOnlySet<Instruction> sites)
+        IReadOnlySet<Instruction> sites, IReadOnlySet<Instruction>? interpolated)
     {
         List<TypeReference> types = [method.ReturnType,
             .. method.Parameters.Select(parameter => parameter.ParameterType),
-            .. method.Body.Variables.Select(variable => variable.VariableType)];
+            .. method.Body.Variables.Select(variable => variable.VariableType)
+                .Where(type => interpolated is null || !Interpolations.IsHandler(type))];
         foreach (var handler in method.Body.ExceptionHandlers)
             if (handler.CatchType is { } catchType) types.Add(catchType);
         foreach (var instruction in method.Body.Instructions)
         {
-            if (sites.Contains(instruction)) continue;
+            if (sites.Contains(instruction) || interpolated?.Contains(instruction) == true) continue;
             switch (instruction.Operand)
             {
                 case MethodReference reference:

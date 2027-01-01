@@ -103,14 +103,33 @@ private def distinctConstructorSites? (body : BodyEvidence) (reader : Nat → Op
       return (seen.insert token callee, (token, external, callee) :: kept)
   return reversed.reverse
 
+/-- The interpolated string handler calls of a token table as calls of carried definitions, each
+with the link of its MemberRef. `members` gives the MethodDef of each handler method by name, in
+the CoreLib slice at `position`. -/
+private def handlerCalls? (index : MetadataIndex) (position : Option Nat)
+    (members : List (MetadataName × Nat)) (operands : List (Nat × RawOperand)) :
+    Option (List (Nat × CallSite × MetadataLink)) :=
+  let calls := operands.filterMap fun
+    | (token, .call site) =>
+      if site.declaringType == interpolationHandler then some (token, site) else none
+    | _ => none
+  calls.mapM fun (token, site) => do
+    let definition ← members.lookup site.method.name
+    let reference ← if metadataTableOf token == Table.methodSpec then
+        (·.method) <$> (index.methodSpec token).toOption
+      else some token
+    return (token, site.bindHandler definition, ⟨linkDefinition, reference, ← position, definition⟩)
+
 /-- Bind external class constructors in the original caller to managed definitions. For each
 `(pc, callee)` the added rows resolve the MemberRef of the `newobj` or base-constructor `call`
 at `pc`. The defining assembly, MethodDef and signature must match `callee`. Several sites naming
 one MemberRef bind it once to one callee. The caller retains its own bytes, rows and declared
-signature. Its pins gain each missing defining assembly. A carried facade stays unpinned. -/
+signature. Its pins gain each missing defining assembly. A carried facade stays unpinned. A carried
+facade also resolves the caller's interpolated string handler, so each handler call links to the
+CoreLib MethodDef that `handlerMembers` names. -/
 def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
-    (sites : List (Nat × SpecializedMethod)) (dependencies : List MetadataSlice) :
-    Option BodyEvidence := do
+    (sites : List (Nat × SpecializedMethod)) (dependencies : List MetadataSlice)
+    (handlerMembers : List (MetadataName × Nat) := []) : Option BodyEvidence := do
   let arity := source.genericParameters.length
   let ownerArity := source.ownerParameters.length
   guard (!sites.isEmpty)
@@ -130,10 +149,17 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
   let tables ← initial.tables.toOption
   let base := { body with metadata := initial, identities, tables, pinned := pins }
   let env ← base.environment.toOption
-  let members ← distinct.mapM fun (token, _, callee) => do
+  let positionOf := fun (identity : AssemblyName) => do
     let [position] := identities.zipIdx.filterMap (fun (id, i) =>
-        if id == callee.assembly.identity then some i else none) | none
-    return (⟨linkDefinition, token, position, callee.closed.token⟩ : MetadataLink)
+        if id == identity then some i else none) | none
+    return position
+  let constructors ← distinct.mapM fun (token, _, callee) => do
+    return (⟨linkDefinition, token, ← positionOf callee.assembly.identity, callee.closed.token⟩ :
+      MetadataLink)
+  let handler ← handlerCalls? (← (env.slice 0 first).toOption) (positionOf coreLibraryAssembly)
+    handlerMembers body.tokens.operands
+  -- Instances of one generic handler method share its MemberRef and need one link.
+  let members := constructors ++ (handler.map (·.2.2)).eraseDups
   -- Carrying a facade also changes how the caller's references resolve their base types.
   let originals ← body.metadata.slices.zipIdx.mapM fun (slice, position) => do
     let index ← (env.slice position first).toOption
@@ -167,8 +193,9 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
       method, target := .managed definition, declared.parameters := parameters }
     let _ ← (checkCallOperand env frame token managed).toOption
     return (token, managed)
+  let replaced := bound ++ handler.map fun (token, call, _) => (token, call)
   let operands := body.tokens.operands.map fun entry =>
-    match bound.lookup entry.1 with
+    match replaced.lookup entry.1 with
     | some managed => (entry.1, .call managed)
     | none => entry
   let result := { linked with tokens := { operands } }
