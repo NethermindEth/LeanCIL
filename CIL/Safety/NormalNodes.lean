@@ -8,8 +8,9 @@ run has built so far. Simplifying the whole goal each time makes the cost of a s
 program counter. This module keeps, for each simplification that a step runs, the terms that
 simp visited and left unchanged (the entries of its cache whose result is the key) in earlier
 steps of the same run, and `cil_simp_only` and `cil_try_simp_only` return such a term without
-visiting it again. The literal-operand and local-result passes record the terms below which
-their detectors find nothing, which depends on the term alone. The record also keeps a
+visiting it again. It also keeps what simp made of each term it changed, with the proof, so a step
+that states a check at an earlier memory again takes its result. `foundBelow` records the terms
+below which the detector of a cleanup pass finds nothing, which depends on the term alone. The record also keeps a
 discrimination tree of the equation hypotheses by their left sides, which the lookups of every
 step read.
 
@@ -338,6 +339,9 @@ structure NormalShelf where
   count : Nat := 0
   /-- For each simplification, by name, the terms it visited and left unchanged. -/
   nodes : PersistentHashMap String (PersistentHashSet Expr) := {}
+  /-- For each simplification, by name, what it made of the terms it changed. A later step that
+      reaches such a term, as a check at an earlier memory, takes the result and its proof. -/
+  results : PersistentHashMap String (PersistentHashMap Expr Simp.Result) := {}
   /-- The contexts of simplifications given a proof term, by the text of their arguments. The
       record is undone with the attempt that wrote it, so no entry outlives its metavariables. -/
   contexts : Array (String × Simp.Context × Simp.SimprocsArray) := #[]
@@ -462,20 +466,36 @@ def NormalNodes.normalFor (record : NormalNodes) (name : String) : PersistentHas
 def normalNodesFor (name : String) : MetaM (PersistentHashSet Expr) := do
   return (← usableNormalNodes).map (·.normalFor name) |>.getD {}
 
-/-- Add `fresh` to the terms the simplification `name` leaves alone, when the record is usable.
-    Terms with metavariables or loose bound variables are not recorded: a later assignment or
-    binder instance would change what they mean. Neither are terms with a free variable outside
-    the local context, such as the temporary variables simp opens under a binder, which can
-    never occur again. -/
+/-- Whether the record may keep `expr`. A term with metavariables or loose bound variables would
+    change its meaning with a later assignment or binder instance. A free variable outside
+    `context`, such as the temporary variables simp opens under a binder, can never occur again. -/
+def recordable (context : LocalContext) (expr : Expr) : Bool :=
+  !expr.hasMVar && !expr.hasLooseBVars &&
+    !(expr.hasFVar && expr.hasAnyFVar fun free => !context.contains free)
+
+/-- Add the `recordable` terms of `fresh` to those the simplification `name` leaves alone, when
+    the record is usable. -/
 def recordNormalNodes (name : String) (fresh : Array Expr) : MetaM Unit := do
   let some record ← usableNormalNodes | return
   let context ← getLCtx
-  let fresh := fresh.filter fun expr => !expr.hasMVar && !expr.hasLooseBVars &&
-    !(expr.hasFVar && expr.hasAnyFVar fun free => !context.contains free)
+  let fresh := fresh.filter (recordable context)
   if fresh.isEmpty then return
   let known := fresh.foldl (fun nodes expr => nodes.insert expr) (record.normalFor name)
   let nodes := record.nodes.insert name known
   setNormalNodes { record with nodes, count := record.count + fresh.size }
+
+/-- Keep what the simplification `name` made of the `recordable` terms of `changed`, when the
+    record is usable. -/
+def recordResults (name : String) (changed : Array (Expr × Simp.Result)) : MetaM Unit := do
+  let some record ← usableNormalNodes | return
+  let context ← getLCtx
+  let changed := changed.filter fun (expr, result) =>
+    recordable context expr && !result.expr.hasMVar && !result.proof?.any (·.hasMVar)
+  if changed.isEmpty then return
+  let known := changed.foldl (init := (record.results.find? name).getD {})
+    fun known (expr, result) => known.insert expr result
+  let results := record.results.insert name known
+  setNormalNodes { record with results, count := record.count + changed.size }
 
 /-- Walks `expr` as a DAG, each term once. Returns whether some term satisfies `flagged`, and
     records in the state every term below which none does. Terms in `known` are clean and are
@@ -672,8 +692,9 @@ def withNormalNodes {α : Type} (facts : Array Term) (step : TacticM α) : Tacti
   return result
 
 /-- `simp only [arguments]` on the goal that leaves alone what the running stepping driver
-    already visited and left unchanged. It discharges side conditions with `steppingDischarge?`,
-    so a hypothesis outside `arguments` never proves one. -/
+    already visited and left unchanged, and takes its earlier results for what it changed. It
+    discharges side conditions with `steppingDischarge?`, so a hypothesis outside `arguments`
+    never proves one. -/
 syntax (name := cilSimpOnly) "cil_simp_only " " ["
   withoutPosition((Lean.Parser.Tactic.simpStar <|> Lean.Parser.Tactic.simpErase <|>
     Lean.Parser.Tactic.simpLemma),*,?) "]" : tactic
@@ -696,23 +717,29 @@ def steppingDischarge? (condition : Expr) : Simp.SimpM (Option Expr) := do
     return none
 
 /-- Simplify `target` with `ctx`. When the record is usable, a term the simplification `name`
-    left unchanged in an earlier step is returned as it is, and the terms this call visited and
-    left unchanged are recorded. -/
+    visited in an earlier step is left alone or replaced by what that step made of it, and the
+    terms this call visited are recorded. -/
 def simpLeavingAlone (name : String) (target : Expr) (ctx : Simp.Context)
     (simprocs : Simp.SimprocsArray) : MetaM Simp.Result := do
   let defaults := { Simp.mkDefaultMethodsCore simprocs with discharge? := steppingDischarge? }
   let some record ← usableNormalNodes
     | return (← Simp.mainCore target ctx {} defaults).1
   let known := record.normalFor name
+  let settled := (record.results.find? name).getD {}
   let methods : Simp.Methods := { defaults with
-    pre := fun expr =>
-      if known.contains expr then return .done { expr } else defaults.pre expr }
+    pre := fun expr => do
+      if known.contains expr then return .done { expr }
+      if let some result := settled.find? expr then return .done result
+      defaults.pre expr }
   let (result, state) ← Simp.mainCore target ctx {} methods
-  let unchanged := state.cache.fold (init := #[]) fun found expr visit =>
-    if visit.proof?.isNone && visit.cache && visit.expr == expr && !known.contains expr then
-      found.push expr
-    else found
+  let (unchanged, changed) := state.cache.fold (init := (#[], #[]))
+    fun (unchanged, changed) expr visit =>
+      if !visit.cache then (unchanged, changed)
+      else if visit.proof?.isNone && visit.expr == expr then
+        (if known.contains expr then unchanged else unchanged.push expr, changed)
+      else (unchanged, if settled.contains expr then changed else changed.push (expr, visit))
   recordNormalNodes name unchanged
+  recordResults name changed
   return result
 
 /-- The arguments of a simp call as text, ignoring the macro scopes that each expansion adds. A

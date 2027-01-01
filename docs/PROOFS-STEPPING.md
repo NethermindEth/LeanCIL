@@ -1039,9 +1039,11 @@ needed.
 `cil_checked_steps` in every form (including the snapshot forms), `cil_contract_steps` in every
 form, `cil_raise_steps`, `cil_loop_steps`, `cil_loop_advance`, `cil_loop_finish`,
 `cil_loop_recurse` and `cil_loop_outcome_advance` keep, for each simplification of a run, the
-terms that simplification visited and left unchanged. A later step of the same run returns such a
-term as it is instead of visiting it again, so the simplifications of a step visit the terms it
-produced and not the values the run has built. The goals a step leaves are those that plain
+terms that simplification visited and what it made of each. A later step of the same run returns a
+term that was left unchanged as it is, and replaces a term that was changed by the recorded result
+and its proof, instead of visiting it again. The simplifications of a step therefore visit the terms
+it produced and not the values the run has built, and a check at a memory that several calls have
+entered is reduced from the result of the call before. The goals a step leaves are those that plain
 simplification leaves. `set_option cil.stepping.record false` turns off the record and the cache
 of contexts and lookups described below; the simplifications then still run through
 `cil_simp_only`, so their messages and info trees differ from those of `simp only`. A run starts to
