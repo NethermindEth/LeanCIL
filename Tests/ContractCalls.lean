@@ -64,7 +64,10 @@ theorem insufficient_fuel (program : Program) (memory final : Safety.Memory) (va
   exact remaining
 #print axioms insufficient_fuel
 
-/-- Evidence for another callee cannot discharge the fetched call. -/
+-- Above the 240 it needs by less than the cost of stepping the call once.
+set_option maxHeartbeats 300 in
+/-- Evidence for another callee cannot discharge the fetched call, which is not stepped to find
+    that out. -/
 theorem wrong_callee (program : Program) (memory final : Safety.Memory) (value : W32)
     (found : program[0]? = some caller)
     (wrong : ∃ fuel, Safety.invoke program fuel 2 [] memory =
@@ -102,6 +105,33 @@ theorem supplied_contract (program : Program) (memory : Safety.Memory)
 @[cil_code] def forwarder : Method := {
   returnsValue := true, locals := [], code := [.ldarg 0, .call (Tests.callee 1) {},
     .ret], links := [(1, .direct 1)] }
+
+-- Above the 440 it needs by less than the cost of stepping the call again.
+set_option maxHeartbeats 550 in
+/-- Evidence for another argument cannot discharge the fetched call. The step is attempted once,
+    though the evidence is both supplied and in scope. -/
+theorem wrong_argument (program : Program) (memory final : Safety.Memory)
+    (value other result : W32) (found : program[0]? = some forwarder)
+    (wrong : ∃ fuel, Safety.invoke program fuel 1 [.scalar (.i32 other)] memory =
+      .ok (final, [.scalar (.i32 result)]))
+    (remaining : ∃ fuel after returned,
+      Safety.run program fuel 0 1 [.scalar (.i32 value)] ⟨0, [], [], 0, []⟩
+        [.scalar (.i32 value)] memory = .ok (after, returned) ∧
+        after = final ∧ returned = [.scalar (.i32 result)]) :
+    ∃ fuel after returned,
+      Safety.run program fuel 0 1 [.scalar (.i32 value)] ⟨0, [], [], 0, []⟩
+        [.scalar (.i32 value)] memory = .ok (after, returned) ∧
+        after = final ∧ returned = [.scalar (.i32 result)] := by
+  fail_if_success cil_contract_step [found, wrong]
+  exact remaining
+#print axioms wrong_argument
+
+/-- error: The call enters method 1 by its link, not method 2 -/
+#guard_msgs in
+example (memory : Safety.Memory) (frame : Safety.Frame) :
+    Safety.step caller (.call (Tests.callee 0) {}) 0 [] frame [] memory =
+      .ok (.call 2 [] [] memory) := by
+  cil_checked_step []
 
 /-- A helper over one word, which returns its successor. -/
 def successor : MethodContract W32 W32 where
