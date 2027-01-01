@@ -161,6 +161,9 @@ with a failing limit.
 A single caller whose throw is bound to a CoreLib constructor defines `boundPackage` with `cil_evaluated`.
 The kernel evaluates the binding in `Extracted.boundPackage_eq` and checks the package rows in `Extracted.translation_valid`.
 Consumer proofs can read the checked literal through `boundPackage`. Reducing `managedPackage` evaluates the binding again.
+Evaluating a binding costs more heartbeats the longer its caller is, and a single caller of 509 instructions needs more
+than the default 200,000. The extraction therefore raises `maxHeartbeats` for `boundPackage` and `method<n>Binding`
+alone, so the declarations after a failed binding still end at the default limit.
 See [proof binding](../PROOFS-BINDING.md).
 
 Binding several constructor sites in one caller checks its header, instruction stream and operand
