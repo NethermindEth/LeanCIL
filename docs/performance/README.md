@@ -240,6 +240,54 @@ lake env lean -Dprofiler=true -Dprofiler.threshold=100 -o $dir/Extracted.olean $
 lake env sh -c "LEAN_PATH=\"\$LEAN_PATH$sep$dir\" lean -Dprofiler=true $dir/BoundaryProof.lean"
 ```
 
+### Caller size and memory
+
+For a caller bound to one exception constructor, the kernel reduces
+`constructorImage?` while checking `Extracted.boundPackage_eq`. Its `inferFlow?` walk reads
+the instruction, fold role and supplied feature state at each visited position with
+`indexedRead?`. These reads share list suffixes. The worklist stores inferred stacks in a
+tree keyed by instruction index and shares unchanged subtrees across updates. The result has
+one entry per instruction, with `none` for each unreachable site.
+
+On Windows x64 with Lean 4.37.1, elaborating the whole extraction with one thread uses the
+following peak working sets. The measured range ends at 307 instructions. Methods with
+different branches, handlers or stack depths can have different costs.
+
+| Rounds | IL instructions | Peak working set |
+| ---: | ---: | ---: |
+| 10 | 107 | 1,351 MiB |
+| 20 | 207 | 1,759 MiB |
+| 30 | 307 | 2,153 MiB |
+
+Run these commands from the repository root after `lake build`. The generated methods use
+unrolled arithmetic so the caller grows while the constructor and its dependencies stay fixed.
+GNU time reports maximum resident memory in KiB on Linux. On Windows measure the peak working
+set of the Lean process itself.
+
+```sh
+dir=.work/long-callers
+mkdir -p "$dir"
+dotnet new classlib -o "$dir" -n Callers -f net11.0
+{
+  echo 'public static class LongCallers {'
+  for n in 5 10 20 30; do
+    echo "public static ulong R$n(ulong x) {"
+    for i in $(seq 1 "$n"); do
+      echo "x = (x * $((2*i+1))UL) ^ (x + ${i}UL);"
+    done
+    echo 'if (x == 0UL) throw new System.InvalidOperationException("value 0"); return x; }'
+  done
+  echo '}'
+} > "$dir/Class1.cs"
+dotnet build "$dir" -c Release -o "$dir/out"
+dotnet build Extractor -c Release
+for n in 10 20 30; do
+  dotnet Extractor/bin/Nethermind.LeanCIL.dll extract "$dir/out/Callers.dll" \
+    "LongCallers::R$n(ulong)" "$dir/R$n"
+  lake env /usr/bin/time -v lean -j1 "$dir/R$n/Extracted.lean"
+done
+```
+
 ### ItemPool.Rent
 
 `ItemPool::Rent()` binds its caller to six CoreLib rows. The kernel checks the bound caller and
