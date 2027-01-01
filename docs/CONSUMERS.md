@@ -10,6 +10,7 @@ commands and their output are in the [CLI reference](CLI.md).
 | Check selected C# methods for likely extraction problems | [C# source diagnostics](#c-source-diagnostics) |
 | Verify a proof that imports your own modules | [Consumer proof packages](#consumer-proof-packages) |
 | Check one method of a C# project | [Run a project proof](#run-a-project-proof) |
+| Declare proofs directly in a C# project | [Project proof items](#project-proof-items) |
 | Verify every method, profile and proof of a project | [Run a proof catalog](#run-a-proof-catalog) |
 | Split a catalog over CI jobs and check that every job passed | [Plan jobs](#plan-jobs) |
 | Verify a catalog on every pull request | [Reusable GitHub Actions workflow](CONSUMER-CI.md) |
@@ -25,7 +26,8 @@ commands and their output are in the [CLI reference](CLI.md).
 
 ## Run a proof catalog
 
-Use `gates` with a project for one method or [a manifest](#run-a-manifest) for a catalog.
+Use `gates` with a project for one method or a list of [project proof items](#project-proof-items).
+Use [a JSON manifest](#run-a-manifest) for custom profiles, variants or multiple projects.
 
 ### Run a project proof
 
@@ -61,7 +63,41 @@ reports its stage and leaves no certificate. Use separate checkouts for concurre
 the same project.
 
 The [verification options](#run-a-manifest) include `--check` for compilation alone and
-`--results` for a report. Use a manifest for custom profiles, selection, variants or planning.
+`--results` for a report.
+
+### Project proof items
+
+To verify several methods of one project, add a `LeanCILProof` item for each handwritten proof
+in the `.csproj` file. For example, add this group directly under `Project` in `Library.csproj`.
+
+```xml
+<ItemGroup>
+  <LeanCILProof Include="Proofs/Add.lean" Name="add"
+                Method="Methods::Add(ulong,ulong)" Theorem="Add.correctness" />
+  <LeanCILProof Include="Proofs/Subtract.lean" Name="subtract"
+                Method="Methods::Subtract(ulong,ulong)" Theorem="Subtract.correctness" />
+</ItemGroup>
+```
+
+```sh
+leancil gates Library.csproj
+leancil gates Library.csproj --only add
+leancil gates Library.csproj --plan 2 --format json > plan.json
+```
+
+Use the project path in place of `manifest.json` for [selection and planning](#plan-jobs),
+running a group and checking results. Each item produces a `<Name>/scalar/production` row.
+Names must be unique even when compared without case. The project must target only
+`net11.0` in Release, produce a DLL and have no project references. LeanCIL uses the
+[project build](#run-a-project-proof) and writes rows under `.work/leancil/Library.csproj/gates`.
+Passing `--proof` and `--theorem` with `--method` checks that explicit proof alone.
+
+Declare each item in an unconditional top-level `ItemGroup` with exactly the four literal
+attributes above. LeanCIL reads the selected project file directly. Imported files and MSBuild
+evaluation do not supply proofs. Conditions, child metadata, expressions, wildcards and item
+lists in declarations are errors. Use a project-relative `Include` with forward slashes and
+no links, `.` or `..` components. Each proof must exist in the same
+[Lake package](#consumer-proof-packages) at or below the project directory.
 
 ### Run a manifest
 

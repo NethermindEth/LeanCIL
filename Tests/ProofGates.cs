@@ -3,6 +3,7 @@
 #:property AssemblyName=LeanCIL.IdentityTests
 #:project ../Extractor/Extractor.csproj
 #:include ../scripts/Verification/Verification.cs
+#:include ../scripts/CI/ConsumerJobs.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
@@ -502,6 +503,7 @@ void CheckProjectGate()
         public static class Methods
         {
             public static ulong First(ulong left, ulong right) => unchecked(left + right);
+            public static ulong Second(ulong left, ulong right) => unchecked(left - right);
         }
         """;
     File.WriteAllText(source, implementation);
@@ -530,6 +532,7 @@ void CheckProjectGate()
         Text(passed, "extraction") == "extracted" && Text(verified, "theorem") == theorem &&
         Path.GetFileName(Assembly(passed)) == Path.GetFileName(ordinary) && Assembly(passed) != ordinary &&
         File.Exists(Path.Combine(output, "identity.json")), "Direct gate did not verify the Release build", passed);
+    CheckDeclaredProofs();
     var failed = Direct(1, "First.absent");
     Expect(Text(failed, "status") == "failed" && Text(failed, "build") == "built" &&
         Text(failed, "extraction") == "extracted" && !File.Exists(certificate),
@@ -638,6 +641,75 @@ void CheckProjectGate()
         var result = Execute([.. cli, "gates", path, .. options]);
         Expect(result.Code != 0 && result.Output.Contains(diagnostic, StringComparison.Ordinal),
             "Missing option diagnostic " + diagnostic + ":\n" + result.Output);
+    }
+
+    void CheckDeclaredProofs()
+    {
+        const string first = """
+            <LeanCILProof Include="Package/First.lean" Name="first"
+                          Method="Methods::First(ulong,ulong)" Theorem="First.correctness" />
+            """;
+        const string second = """
+            <LeanCILProof Include="Package/Second.lean" Name="second"
+                          Method="Methods::Second(ulong,ulong)" Theorem="Second.correctness" />
+            """;
+        var declared = Path.Combine(directory, "Declared.csproj");
+        var text = projectText.Replace("</PropertyGroup>", """
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+            </PropertyGroup>
+            """).Replace("</Project>", $"""
+              <ItemGroup>
+                <Compile Include="Direct library/Methods.cs" />
+                {first}
+                {second}
+              </ItemGroup>
+            </Project>
+            """);
+        void Reject(string xml, string diagnostic = "LeanCILProof")
+        {
+            File.WriteAllText(declared, xml);
+            Invalid(declared, diagnostic, "--only", "first", "--plan", "2");
+        }
+        Reject(projectText);
+        Reject(text.Replace("<ItemGroup>", """<ItemGroup Condition="false">"""));
+        Reject(text.Replace(second, second.Replace("Include=", """Condition="false" Include=""")));
+        Reject(text.Replace(second, $"</ItemGroup><Target Name=\"Dynamic\"><ItemGroup>{second}</ItemGroup></Target>" +
+            "<ItemGroup>"));
+        Reject(text.Replace(second, second.Replace("Include=", "Update=")));
+        Reject(text.Replace(second, second.Replace("Theorem=", "Unsupported=")));
+        Reject(text.Replace(second, second.Replace("Second.correctness", "$(Theorem)")));
+        Reject(text.Replace(second, second.Replace("Name=\"second\"", "Name=\"FIRST\"")), "duplicate gate");
+        foreach (var invalid in new[] { "../First.lean", "Package\\First.lean", "Package/*.lean",
+            "Package/First.lean;Package/Second.lean", "Package/%2E%2E/First.lean", "Package/Absent.lean" })
+            Reject(text.Replace("Package/Second.lean", invalid));
+        var nested = Directory.CreateDirectory(Path.Combine(directory, "Other package")).FullName;
+        File.WriteAllText(Path.Combine(nested, "lakefile.toml"), "name = \"other\"");
+        File.Copy(proof, Path.Combine(nested, "Second.lean"));
+        Reject(text.Replace("Package/Second.lean", "Other package/Second.lean"), "one Lake package");
+
+        File.WriteAllText(declared, text);
+        var full = JsonSerializer.Deserialize<JsonElement>(Run([.. cli, "gates", declared, "--plan", "2",
+            "--format", "json"]));
+        Expect(full.GetProperty("groups").GetArrayLength() == 2, "Expected both project proofs", full);
+        var plans = Path.Combine(directory, "plans");
+        var downloads = Path.Combine(directory, "downloads");
+        var merged = Path.Combine(directory, "merged");
+        var summary = Path.Combine(directory, "summary.md");
+        var jobs = new ConsumerJobs(ExtractorPath, Root, plans, Run(["git", "rev-parse", "HEAD"]).Trim());
+        var matrix = jobs.Plan(Path.GetRelativePath(Root, declared), "", 2, "", "", false,
+            changed: [Path.GetRelativePath(Root, Path.Combine(package, "FirstSupport.lean"))]);
+        File.WriteAllText(declared, text.ReplaceLineEndings("\n"));
+        Expect(jobs.Run(matrix.Single(), downloads, "", "", "", false) == 0, "Project shard failed");
+        Expect(jobs.Require(downloads, "shard-", merged, summary, "success") == 0,
+            "The workflow did not accept the project results");
+        var row = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(downloads, "results.json")))
+            .GetProperty("rows").EnumerateArray().Single();
+        Expect(Text(row, "id") == "first/scalar/production" && Text(row, "status") == "verified",
+            "Changed support selected the wrong project proof", row);
+        File.WriteAllText(declared, text.Replace("First.correctness", "First.other"));
+        Invalid(declared, "plan was made for", "--plan-group", Path.Combine(plans, "1.json"), "job-1");
+        File.Delete(declared);
+        Console.WriteLine("PASS project proof discovery, workflow selection, verification and collection");
     }
     Invalid(project, "--theorem", "--method", method, "--proof", proof);
     Invalid(project, "--method", "--theorem", theorem, "--proof", proof);
