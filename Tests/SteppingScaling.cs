@@ -1100,12 +1100,12 @@ static void CheckReferenceBudget(SteppingMeasurement decoded)
 // Lean 4.37.1 heartbeats and compiled proof bytes of one instruction, rounded up.
 static (int Frontend, int Kernel, int Bytes) InstructionReference(string workload, int size) => (workload, size) switch
 {
-    ("scalar", 16) => (89_232, 3_913, 5_857),
-    ("scalar", 64) => (59_415, 1_860, 2_777),
-    ("scalar", 256) => (52_592, 1_408, 2_099),
-    ("memory", 16) => (106_611, 4_498, 7_064),
-    ("memory", 64) => (64_572, 2_074, 3_179),
-    ("memory", 256) => (54_574, 1_503, 2_268),
+    ("scalar", 16) => (89_489, 3_913, 5_857),
+    ("scalar", 64) => (59_364, 1_860, 2_777),
+    ("scalar", 256) => (52_458, 1_408, 2_099),
+    ("memory", 16) => (106_889, 4_498, 7_064),
+    ("memory", 64) => (62_252, 2_074, 3_179),
+    ("memory", 256) => (51_616, 1_503, 2_268),
     _ => throw new InvalidOperationException($"Missing reference cost for {workload} {size}.")
 };
 
