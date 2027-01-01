@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -42,6 +43,7 @@ CompileModule(shared, "Templates", sharedPath);
 var restored = Directory.CreateTempSubdirectory("leancil-pool-template-");
 try { CheckTemplateBindings(restored.FullName); }
 finally { restored.Delete(recursive: true); }
+CheckFailedBinding(File.ReadAllText(Path.Combine(profiled[0], "Extracted.lean")));
 
 var mutants = new List<Mutant>();
 foreach (var mutation in new[] { "unmarked", "stale-link", "double-count", "repeated-id", "inverted-capacity" })
@@ -301,6 +303,39 @@ void CheckTemplateBindings(string restoredDirectory)
         ["method0_template"], "moved-head", movedRefusal);
     Console.WriteLine(
         "PASS shared templates bind Rent's local and CoreLib rows in two profiles and refuse a moved row");
+}
+
+// Lean must report the constructor that does not match the caller and end. The declarations after the failed binding
+// refer to names it did not define, and a raised heartbeat limit lets Lean work on one of them for minutes.
+void CheckFailedBinding(string extraction)
+{
+    const string matching = "[(.invalidOperation, [Extraction.messageParameter])]";
+    const string other = "[(.argumentOutOfRange, [Extraction.messageParameter, Extraction.messageParameter])]";
+    if (extraction.Split(matching).Length != 2)
+        throw new InvalidDataException("Rent's extraction does not name its exception's constructor once");
+    var directory = Directory.CreateDirectory(Path.Combine(root, "OtherConstructor")).FullName;
+    var file = Path.Combine(directory, "Extracted.lean");
+    File.WriteAllText(file, extraction.Replace(matching, other, StringComparison.Ordinal));
+    var start = new ProcessStartInfo(verification.LeanExecutable, ["--root=" + directory, file])
+    {
+        RedirectStandardOutput = true
+    };
+    start.Environment["LEAN_PATH"] = FixtureLeanPath();
+    using var lean = Process.Start(start)!;
+    var output = lean.StandardOutput.ReadToEndAsync();
+    var limit = TimeSpan.FromMinutes(3);
+    if (!lean.WaitForExit(limit))
+    {
+        lean.Kill(entireProcessTree: true);
+        throw new InvalidOperationException($"Lean did not end within {limit} of a failed constructor binding");
+    }
+    var firstError = output.Result.Split('\n')
+        .FirstOrDefault(line => line.Contains(": error", StringComparison.Ordinal));
+    if (lean.ExitCode == 0 || firstError is null ||
+        !firstError.Contains("constructorImage.bindCaller?", StringComparison.Ordinal) ||
+        !firstError.Contains("evaluates to none", StringComparison.Ordinal))
+        throw new InvalidOperationException("The first error does not name the failed binding: " + firstError);
+    Console.WriteLine("PASS another exception's constructor fails at Rent's binding and ends the check");
 }
 
 // The template extractor runs independently. Its manifest and source must match the scalar proof's,
