@@ -16,13 +16,15 @@ import Tests.ImportOrder.Right
 /-!
 # Independence of the library from its import order
 
-Lean tries simp rules, simprocs and instances of equal priority in the order their modules were
-loaded. Two rules for one term in modules that do not import each other would make proofs depend
-on the order of the imports in `CIL.lean` and in a consumer. This module fails to build when the
-library has such a pair. Give one of the two rules an explicit priority, or keep one rule.
+Among simp rules, simprocs and instances of equal priority, the order in which their modules were
+loaded decides which one Lean tries first. Two rules for one term in modules that do not import each
+other would make proofs depend on the order of the imports in `CIL.lean` and in a consumer. This
+module fails to build when the library has such a pair. Keep one of the two rules, or give a simp
+rule or an instance an explicit priority.
 
-The imports cover the modules `import CIL` loads and the ones a proof imports by name. The modules
-of the olean auditor and Lean's own modules are outside the check.
+The imports cover the modules `import CIL` loads and the ones a proof imports by name. Add a new
+module of the second kind here. The modules of the olean auditor are outside the check, and so are
+pairs with both rules in Lean's own modules.
 -/
 
 namespace Tests.ImportOrder
@@ -30,7 +32,7 @@ open Lean Meta
 
 /-- A rule as the module that registers it exports it. -/
 structure Registration where
-  /-- The simp set, simproc set or instance table, and for a simp set the phase. -/
+  /-- The simp set or simproc set with its phase, or the instance table. -/
   table : String
   rule : Name
   keys : List DiscrTree.Key
@@ -62,7 +64,7 @@ def importClosures (env : Environment) : Array Nat :=
       | some index => closure ||| closures[index.toNat]! ||| (1 <<< index.toNat)
       | none => closure
 
-/-- The phase suffix of a simp set's table name. Each phase has its own discrimination tree. -/
+/-- The phase suffix of a table's name. Each phase of a set has its own discrimination tree. -/
 def phase (post : Bool) : String := if post then "" else " before subterms"
 
 /-- Every rule the loaded modules register in a simp set, a simproc set or the instance table. -/
@@ -108,6 +110,7 @@ def orderDependentPairs (env : Environment) (rules : Array Registration)
   let imports (importer imported : Nat) : Bool := closures[importer]!.testBit imported
   let mut groups : Std.HashMap (String × DiscrTree.Key) (Array Registration) := {}
   for rule in rules do
+    -- Lean returns rules whose pattern is a variable before all others, in any import order.
     groups := groups.alter (rule.table, rule.keys.headD .star) fun group =>
       some ((group.getD #[]).push rule)
   let mut pairs := #[]
