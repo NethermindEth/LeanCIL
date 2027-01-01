@@ -697,18 +697,18 @@ theorem link_relocates (app : CIL.Program) (libs : List Library) {j : Nat}
 structure Relocatable where
   holds : CIL.Program → Nat → Prop
   relocate : ∀ {lib linked : CIL.Program} {f : Nat → Nat} {method : Nat},
-    Closed lib → HandlerFree lib → RelocatesInto lib linked f → holds lib method →
+    Closed lib → RelocatesInto lib linked f → holds lib method →
       holds linked (f method)
 
 /-- A method contract as an import specification. -/
 def MethodContract.relocatable {Input Output : Type} (c : MethodContract Input Output) :
     Relocatable :=
-  ⟨c.Holds, fun closed _ relocates holds => holds.relocate closed relocates⟩
+  ⟨c.Holds, fun closed relocates holds => holds.relocate closed relocates⟩
 
 /-- An outcome contract as an import specification. -/
 def OutcomeContract.relocatable {Input Output : Type} (c : OutcomeContract Input Output) :
     Relocatable :=
-  ⟨c.Holds, fun closed _ relocates holds => holds.relocate closed relocates⟩
+  ⟨c.Holds, fun closed relocates holds => holds.relocate closed relocates⟩
 
 /-- Import slot `j` of `app` meets `specs[j]`. -/
 def Imports (app : CIL.Program) (specs : List Relocatable) (linked : CIL.Program) : Prop :=
@@ -718,12 +718,11 @@ def Imports (app : CIL.Program) (specs : List Relocatable) (linked : CIL.Program
 theorem link_imports {app : CIL.Program} {libs : List Library} {specs : List Relocatable}
     (length : libs.length = specs.length)
     (closed : ∀ j (bound : j < libs.length), Closed libs[j].program)
-    (free : ∀ j (bound : j < libs.length), HandlerFree libs[j].program)
     (proved : ∀ j (bound : j < libs.length) (spec : j < specs.length),
       specs[j].holds libs[j].program 0) :
     Imports app specs (link app libs) := fun j spec =>
   have bound : j < libs.length := length ▸ spec
-  specs[j].relocate (f := linkSlot app libs j) (method := 0) (closed j bound) (free j bound)
+  specs[j].relocate (f := linkSlot app libs j) (method := 0) (closed j bound)
     (link_relocates app libs bound) (proved j bound spec)
 
 /-- A caller proved given its imports holds for the concrete program linking libraries proved
@@ -732,11 +731,10 @@ theorem composed {app : CIL.Program} {libs : List Library} {specs : List Relocat
     {claim : CIL.Program → Prop} (given : HoldsGiven app (Imports app specs) claim)
     (length : libs.length = specs.length)
     (closed : ∀ j (bound : j < libs.length), Closed libs[j].program)
-    (free : ∀ j (bound : j < libs.length), HandlerFree libs[j].program)
     (proved : ∀ j (bound : j < libs.length) (spec : j < specs.length),
       specs[j].holds libs[j].program 0) :
     claim (link app libs) :=
-  given.discharge (link_links app libs) (link_imports length closed free proved)
+  given.discharge (link_links app libs) (link_imports length closed proved)
 
 /-- A claim given stronger imports. -/
 theorem HoldsGiven.mono {base : CIL.Program} {weak strong claim : CIL.Program → Prop}
@@ -754,6 +752,7 @@ theorem HoldsGiven.mono {base : CIL.Program} {weak strong claim : CIL.Program �
 #print axioms MethodContract.relocateGiven
 #print axioms OutcomeContract.relocateGiven
 #print axioms link_relocates
+#print axioms link_imports
 #print axioms composed
 
 end CIL.Safety

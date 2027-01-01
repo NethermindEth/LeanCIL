@@ -44,7 +44,6 @@ example : linked.map (fun body => body.links.flatMap (·.2.callees)) =
 theorem root_composed : rootContract.Holds linked root :=
   composed (specs := [addContract.relocatable]) (root_given.mono fun _ met => met 0 (by decide)) rfl
     (fun j bound => by cases j with | zero => exact addLib_closed | succ => simp at bound)
-    (fun j bound => by cases j with | zero => handler_free | succ => simp at bound)
     (fun j bound _ => by cases j with | zero => exact add_holds | succ => simp at bound)
 
 def relocatedCompletion : CIL.Program :=
@@ -124,7 +123,6 @@ example : linked.map (fun body => body.links.flatMap (·.2.callees)) =
 theorem root_composed : rootContract.Holds linked root :=
   composed (specs := [percentContract.relocatable]) (root_given.mono fun _ met => met 0 (by decide)) rfl
     (fun j bound => by cases j with | zero => exact percentLib_closed | succ => simp at bound)
-    (fun j bound => by cases j with | zero => handler_free | succ => simp at bound)
     (fun j bound _ => by cases j with | zero => exact percent_holds | succ => simp at bound)
 
 def relocatedCompletion : CIL.Program :=
@@ -160,6 +158,89 @@ example : (link [] [Tests.Linking.Calls.addLib, percentLib]).map
 #print axioms root_prefix_relocated
 
 end Tests.Linking.Outcomes
+
+/-! A caller imports a library that unwinds a divide by zero through a finally and a catch. -/
+namespace Tests.Linking.Handlers
+
+open CIL CIL.Safety
+
+/-- The inner finally stores the cleanup value before the outer catch resumes execution. -/
+private def library (cleanup : W32) : Library where
+  entry := {
+    code := [.ldc_i4 1, .ldc_i4 0, .div, .pop, .leave 10, .ldc_i4 cleanup, .stloc 0,
+      .endfinally, .pop, .leave 10, .ldloc 0, .ret]
+    locals := [.i32 0], localKinds := [.word32], returnsValue := true
+    handlers := [⟨0, 5, 5, 8, .finally⟩, ⟨0, 8, 8, 10,
+      .catch (.atom Extraction.runtimeScope "System.DivideByZeroException" .classType)⟩] }
+
+/-- The caller forwards the result of the only imported method. -/
+private def caller : Method := {
+  code := [.call (Tests.callee 0) {}, .ret], links := [(0, .direct 1)]
+  locals := [], returnsValue := true }
+
+/-- The method returns the cleanup marker and preserves every prior allocation. -/
+private def marker (start : CIL.Safety.Memory) : MethodContract Unit where
+  args _ := []
+  pre _ initial := initial = start
+  footprint _ := []
+  post _ _ _ values := values = [.scalar (.i32 7)]
+
+/-- The typed handler catches the re-raised fault and returns the finally's store. -/
+private theorem cleanup_holds :
+    (marker Memory.empty.enterActivation).Holds (library 7).program 0 := by
+  rintro _ _ rfl
+  refine MethodContract.Holds.intro _ [.scalar (.i32 7)] ⟨16, rfl⟩ ?_ rfl
+  constructor
+  · decide +kernel
+  all_goals
+    intro id bound
+    have zero : id = 0 := Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ bound)
+    subst id
+    intros
+    rfl
+#print axioms cleanup_holds
+
+/-- Restricting to the entry's singleton closure keeps both handlers when the leaf moves. -/
+theorem cleanup_leaf :
+    (marker Memory.empty.enterActivation).Holds [caller, (library 7).entry] 1 :=
+  cleanup_holds.of_leaf_body (body := (library 7).entry) rfl rfl rfl
+#print axioms cleanup_leaf
+
+/-- The caller proof uses only the import contract at its slot. -/
+private theorem caller_given :
+    HoldsGiven [caller] (Imports [caller] [(marker Memory.empty.enterActivation).relocatable])
+      (fun linked => (marker Memory.empty).Holds linked 0) := by
+  rintro linked links imports input _ rfl
+  have found : linked[0]? = some caller := links.found rfl
+  have holds : (marker Memory.empty.enterActivation).Holds linked 1 := imports 0 (by decide)
+  apply WP.enter found (by rfl) (by rfl)
+  apply WP.call found (by rfl) (by cil_checked_step []) (holds input _ rfl)
+  rintro final values ⟨framed, output, rfl, rfl⟩
+  apply WP.returned found (by rfl) (by cil_checked_step []) (by rfl)
+  exact ⟨framed.fromEntered, _, rfl, rfl⟩
+#print axioms caller_given
+
+/-- The closed library fulfils the import after its entry moves from index zero to one. -/
+theorem caller_composed : (marker Memory.empty).Holds (link [caller] [library 7]) 0 :=
+  composed caller_given rfl
+    (fun j bound => by cases j with
+      | zero => exact Closed.of_check (lib := (library 7).program) (by decide)
+      | succ => simp at bound)
+    (fun j bound _ => by cases j with
+      | zero => exact cleanup_holds
+      | succ => simp at bound)
+#print axioms caller_composed
+
+/-- Changing only the finally's constant changes the linked caller's actual return. -/
+theorem changed_cleanup : (marker Memory.empty).Refuted (link [caller] [library 8]) 0 :=
+  .of_return (input := ()) (initial := Memory.empty) rfl
+    (rfl : invoke (link [caller] [library 8]) 16 0 [] Memory.empty = .ok _)
+    (by
+      rintro ⟨-, _, rfl, wrong⟩
+      exact (by decide : [Safety.Value.scalar (.i32 8)] ≠ [.scalar (.i32 7)]) wrong)
+#print axioms changed_cleanup
+
+end Tests.Linking.Handlers
 
 /-! A relocated body renames its link table and keeps its code. -/
 namespace Tests.Linking.Links
