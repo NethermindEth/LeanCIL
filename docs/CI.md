@@ -97,9 +97,10 @@ wave across the eight runners without spawning single-suite tail jobs.
 Small selections use fewer runners. Jobs start longest first, with up to eight running at once.
 
 - The duration table `scripts/CI/verification-durations.json` records the source runs. For each
-  suite it uses the median of the elapsed times from its log group plus the time to measure
-  its verified outputs in that run. The library estimate is the median of the library
-  measurements. Setup is the median job time left after subtracting suite and library work.
+  automatic suite it uses the median of the elapsed times from its log group plus the time to
+  measure its verified outputs in that run. Manual suites keep their last estimates. The library
+  estimate is the median of the library measurements. Setup is the median job time left after
+  subtracting suite and library work.
   Where a suite has been split, fixture times in the listed runs apportion its estimate across
   the parts. A suite without an estimate runs alone.
 - `dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs` prints the jobs of a full
