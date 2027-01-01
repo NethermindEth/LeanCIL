@@ -37,7 +37,7 @@ object Declaring(string name, string flag)
 var profiles = new[] { "scalar", "x64-v4", "arm64-advsimd" }.Select(name => select.Invoke(null, [name]))
     .Append(Declaring("x64-v4", "aes")).Append(Declaring("arm64-advsimd", "armAes"))
     .Append(Declaring("arm64-advsimd", "armSha3")).ToArray();
-var toolchain = RestoreCompilerToolchain();
+var toolchain = RestoreCompilerToolchain("RuntimeModelInventory");
 var admitted = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
 var instances = new SortedSet<string>(StringComparer.Ordinal);
 var primitiveNames = new[] { "Byte", "SByte", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64",
