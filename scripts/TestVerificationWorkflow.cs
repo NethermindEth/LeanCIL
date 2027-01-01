@@ -136,7 +136,7 @@ void Coverage()
     Require(File.ReadAllText(output) == "compiler\n```text\ndiff\n```\n", "Incomplete coverage summary");
 }
 
-/// <summary>The lines of a literal YAML block: those after its header that keep the block's indentation.</summary>
+// A literal YAML block ends at the first line that drops below the block's indentation.
 static string Block(string yaml, string header, string indent) => string.Join('\n', yaml.Split(header)[1].Split('\n')
     .TakeWhile(line => line.StartsWith(indent, StringComparison.Ordinal)).Select(line => line[indent.Length..]));
 

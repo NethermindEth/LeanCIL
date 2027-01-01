@@ -1,9 +1,12 @@
 using System.Runtime.CompilerServices;
 
 /// <summary>Reports a failing standalone fixture to its parent process.</summary>
-internal static class FixtureFailures
+internal static partial class FixtureFailures
 {
     const int Failure = 1;
+
+    // Verification fixtures own private working directories. Exit skips their finally blocks.
+    static partial void RemoveScratchDirectories();
 
     [ModuleInitializer]
     internal static void Install()
@@ -28,6 +31,7 @@ internal static class FixtureFailures
         {
             // A broken exception formatter or closed stderr must not turn a test failure into a crash.
         }
-        Environment.Exit(Failure);
+        try { RemoveScratchDirectories(); }
+        finally { Environment.Exit(Failure); }
     }
 }

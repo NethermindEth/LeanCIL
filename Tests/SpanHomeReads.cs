@@ -166,7 +166,7 @@ foreach (var (name, callPc, receiver) in retyped)
 }
 evidence.Check(replay: false);
 
-/// <summary>The method that `caller`'s body calls with the name `callee`.</summary>
+// The fixture expects exactly one direct call to the named method.
 static MethodReference CalledMethod(TypeDefinition owner, string caller, string callee) =>
     (MethodReference)owner.Methods.Single(method => method.Name == caller).Body.Instructions
         .Single(instruction => instruction.OpCode == OpCodes.Call &&

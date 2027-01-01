@@ -492,13 +492,16 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         string? extractor = null) => WithExtractionRequests(identity, requests, path =>
             Run(["dotnet", extractor ?? ExtractorPath, "generated-extraction-batch", mode, path]));
 
+    /// <summary>The original diagnostic and, for unsupported CIL or metadata, the exact extraction to rerun.</summary>
+    internal sealed record ExtractionRejection(string message, string[]? unsupportedRequest);
+
     /// <summary>
     /// Extracts every request in one process and returns the error of each rejected one, worded as if that process
     /// had held it alone, or null. Throws when the batch itself fails, as when an input changed while it ran.
     /// </summary>
-    static string?[] ExtractEach(IReadOnlyCollection<GeneratedExtraction> requests)
+    static ExtractionRejection?[] ExtractEach(IReadOnlyCollection<GeneratedExtraction> requests)
     {
-        var errors = new string?[requests.Count];
+        var errors = new ExtractionRejection?[requests.Count];
         WithExtractionRequests(null, requests, path =>
         {
             string[] command = ["dotnet", ExtractorPath, "generated-extraction-batch", "extract", path];
@@ -509,12 +512,15 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 if (result.Code == 0) return;
                 // Only a batch that ran to its end writes the file.
                 if (!File.Exists(rejections)) throw CommandFailure(result.Code, command, result.Output);
-                var diagnostics = JsonSerializer.Deserialize<string?[]>(File.ReadAllBytes(rejections));
+                var diagnostics = JsonSerializer.Deserialize<ExtractionRejection?[]>(File.ReadAllBytes(rejections));
                 if (diagnostics?.Length != errors.Length)
                     throw new InvalidDataException("The extraction batch did not report every request.");
                 for (var index = 0; index < errors.Length; index++)
                     if (diagnostics[index] is { } diagnostic)
-                        errors[index] = CommandFailure(result.Code, command, diagnostic).Message;
+                        errors[index] = diagnostic with
+                        {
+                            message = CommandFailure(result.Code, command, diagnostic.message).Message
+                        };
             }
             finally { File.Delete(rejections); }
         });

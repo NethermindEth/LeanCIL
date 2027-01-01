@@ -97,8 +97,8 @@ partial class Program
             }
             caseOf[i] = existing;
         }
-        // One Lean process elaborates its file on one core, so disjoint shards elaborate in parallel
-        // and are replayed and audited together. Largest fixtures go first to the least loaded shard.
+        // Each shard runs in its own Lean process, which can elaborate declarations concurrently.
+        // Assign the largest fixtures first to balance the work before joint replay and audit.
         var shardCount = Math.Min(cases.Count, Math.Min(Environment.ProcessorCount, MaxBatchShards));
         var shardOf = new int[requests.Count];
         var loads = new long[shardCount];
@@ -117,8 +117,7 @@ partial class Program
         var changed = (altered ? currentModules.Keys : currentModules.Keys.Where(name => !certified.ContainsKey(name)))
             .Select(ModuleName).Distinct().ToArray();
         var checker = Path.Combine(Toolchain, "bin", OperatingSystem.IsWindows() ? "leanchecker.exe" : "leanchecker");
-        var fresh = Path.Combine(Path.GetTempPath(), "leancil-batch-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(fresh);
+        var fresh = CreateScratch("leancil-batch-");
         try
         {
             var leanPath = fresh + Path.PathSeparator + SessionLeanPath(session);
@@ -231,7 +230,7 @@ partial class Program
         }
         finally
         {
-            Directory.Delete(fresh, recursive: true);
+            DeleteScratch(fresh);
         }
     }
 }

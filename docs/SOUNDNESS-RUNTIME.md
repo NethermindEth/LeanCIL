@@ -10,6 +10,18 @@ require their features; portable operations use software semantics. Profile vali
 but the verifier does not discover a deployment's actual CPU, runtime or resource availability.
 See [runtime profiles](RUNTIME-PROFILES.md).
 
+The [self-admission report](COMPILER-COVERAGE.md#self-admission) helps prioritize library types.
+To rank them, group rejected external and unsupported virtual calls by declaring type across generic
+instantiations and count distinct blocked entry signatures per type. `System.String` and `List<T>`
+both affect many entries. The report counts remaining blockers, including unsupported overloads
+and element types.
+
+Lean runs specifications of selected [list](#lists) and [string](#created-strings) operations.
+Proofs assume the .NET implementations agree with these specifications. CI checks particular
+inputs by running the same compiled methods on .NET and in Lean.
+I/O and environment effects outside the profile and the explicit inputs below require separate
+assumptions in a caller's proof. Extraction rejects live external calls without a model or link.
+
 `IntPtr.Size`, `UIntPtr.Size` and `System.Environment.Is64BitProcess` use the profile's required
 64-bit process assumption. The interpreter runs their calls as constant models returning 8, 8 and true.
 Hardware getter models read their named flag from the method's profile, including a false flag.
@@ -712,6 +724,10 @@ The extractor rejects locals of that type.
 The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 ## Lists
 
+The `evidence-memory` suite compares .NET and Lean results after construction, `Add`, indexer reads
+and writes, `Count` and `Clear`. Cases include signed and unsigned element conversions, invalid
+indices, a null receiver and invalid capacities. For failures the suite compares exception types.
+
 `System.Collections.Generic.List<T>` from `System.Collections` has runtime models when `T` is an
 integer, Boolean or Char primitive. Its members are not extracted from the runtime's bodies.
 Lean runs them over a binary tree keyed by allocation identity (`Memory.collectionTable`).
@@ -890,6 +906,13 @@ Lean requires the operand to name exactly that field, its owner's platform defin
 The literal image interns `""` for every method that loads `string.Empty` or calls the string constructor below (`LiteralImage.operands`).
 
 ## Created strings
+
+The `primitive` suite compares `string.Empty`, `new string(char, int)` and `string.Create` on .NET
+with their checked executions in Lean. Zero counts must return the same object as `string.Empty`,
+and negative counts must throw `ArgumentOutOfRangeException`. For positive counts the suite
+encodes the host string's length and UTF-16 code units in the model's layout and checks the full
+initialized allocation, including its terminator and padding. The callback cases include
+`U+0000`, `U+6F22` and an unpaired high surrogate. The test reads no CLR object headers.
 
 `new string(char c, int count)` of System.Runtime runs the `stringFill` runtime model, which follows .NET 11's `String.Ctor(char, int)` ([StringFill](../Examples/Proofs/StringFill.lean)).
 A negative count throws `System.ArgumentOutOfRangeException`, and a zero count returns `string.Empty`, which the model loads as `ldstr ""` does.

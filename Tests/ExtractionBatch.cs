@@ -179,7 +179,9 @@ foreach (var request in mixed)
 File.Delete(rejections);
 var reported = Invoke("extract", mixed, rejections);
 Require(reported.Code != 0, "A batch with rejected requests succeeded");
-var diagnostics = JsonSerializer.Deserialize<string?[]>(File.ReadAllText(rejections))!;
+var failures = JsonSerializer.Deserialize<Program.ExtractionRejection?[]>(File.ReadAllText(rejections))!;
+var diagnostics = failures.Select(failure => failure?.message).ToArray();
+Require(failures[0] is { unsupportedRequest: null }, "A missing method was reported as unsupported CIL");
 Require(diagnostics.Length == mixed.Length && diagnostics.Count(diagnostic => diagnostic is null) == 2 &&
     reported.Stderr == string.Concat(diagnostics), "The rejections do not match the requests:\n" + reported.Output);
 for (var index = 0; index < mixed.Length; index++)

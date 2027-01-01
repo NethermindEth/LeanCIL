@@ -86,6 +86,21 @@ File.WriteAllText(Path.Combine(second, "Spare.cs"),
 // A binding catalog generates the gates of Third, one per profile.
 File.WriteAllText(Path.Combine(second, "Third.cs"),
     "public static class Thirds { public static ulong Third(ulong x, ulong y) => unchecked(x * y); }");
+File.WriteAllText(Path.Combine(second, "Scale.cs"), """
+    public static class Scale
+    {
+        public static ulong Twice(ulong value, ref ulong slot) => unchecked(value * 2);
+        public static ulong Add(ulong value, ref ulong slot) => unchecked(value + value);
+        public static ulong Increment(ulong value, ref ulong slot) => unchecked(value + 1);
+        public static ulong Overflow(ulong value, ref ulong slot) =>
+            value > ulong.MaxValue / 2 ? throw new System.OverflowException() : unchecked(value + value);
+        public static ulong Clobber(ulong value, ref ulong slot)
+        {
+            slot = value;
+            return unchecked(value + value);
+        }
+    }
+    """);
 Run(["dotnet", "build", second, "-c", "Release", "-o", Path.Combine(second, "output")]);
 
 File.Copy(At("lean-toolchain"), Path.Combine(package, "lean-toolchain"));
@@ -93,7 +108,8 @@ File.WriteAllText(Path.Combine(package, "lakefile.toml"),
     "name = \"gates-fixture\"\n[[require]]\nname = \"leancil\"\ngit = " +
     JsonSerializer.Serialize(Root.Replace('\\', '/')) + "\nrev = " +
     JsonSerializer.Serialize(Run(["git", "rev-parse", "HEAD"]).Trim()) +
-    "\n[[lean_lib]]\nname = \"FirstSupport\"\n[[lean_lib]]\nname = \"SecondSupport\"\n");
+    "\n[[lean_lib]]\nname = \"FirstSupport\"\n[[lean_lib]]\nname = \"SecondSupport\"\n" +
+    "[[lean_lib]]\nname = \"ScaleSupport\"\n");
 Run(["lake", "update"], package);
 // This tactic reads past the end of an array; Lean prints a panic and the proof continues.
 const string PastEnd = """
@@ -328,7 +344,7 @@ void CheckProofPaths()
     }
     Console.WriteLine("PASS invalid proof paths preserve each gate's failure and the valid nested proof");
 }
-if (args is not ["--project-only"]) CheckProofPaths();
+if (args is not (["--project-only"] or ["--candidates-only"])) CheckProofPaths();
 if (args is ["--proof-paths-only"]) return;
 
 var manifest = Path.Combine(directory, "gates.json");
@@ -484,6 +500,130 @@ string? StatementStatus(JsonElement row) =>
     row.GetProperty("statement") is { ValueKind: JsonValueKind.Object } statement
     ? statement.GetProperty("status").GetString() : null;
 
+void CheckCandidateContracts()
+{
+    File.WriteAllText(Path.Combine(package, "ScaleSupport.lean"), """
+        import CIL.Safety.MethodContract
+        /-! All implementations must double a word without changing caller memory or throwing. -/
+        open CIL.Safety
+        /-- The caller has a writable word but grants this operation an empty footprint. -/
+        def Scale.contract : MethodContract (CIL.W64 × Reference) where
+          args input := [.scalar (.i64 input.1), .reference (.address input.2)]
+          pre input memory := access memory input.2 8 1 true = .ok ()
+          footprint _ := []
+          post input _ _ values := values = [.scalar (.i64 (input.1 + input.1))]
+        /-- An initialized caller word whose first byte records a stray store. -/
+        def Scale.sample : Memory := {
+          allocations := fun id => if id = 0 then some ⟨.callerStack, ⟨8, 8, []⟩, true, [8]⟩ else none
+          cells := fun _ _ => ⟨0, true⟩
+          views := [⟨0, 0, 8, true, true⟩]
+          nextIdentity := 1 }
+
+        """);
+    File.WriteAllText(Path.Combine(package, "Scale.lean"), """
+        import Extracted
+        import CIL.Safety.SymbolicExecution
+        import ScaleSupport
+        /-! Multiplication by two and a single addition implement wrapping doubling. -/
+        open CIL.Safety
+        /-- The operation returns the doubled word and preserves caller memory. -/
+        theorem Scale.correctness : Scale.contract.Holds Extracted.program 0 := by
+          rintro ⟨value, slot⟩ memory writable
+          dsimp only [Scale.contract] at writable
+          have formed := access_reference_valid _ _ _ _ _ writable
+          refine MethodContract.Holds.intro (c := Scale.contract) (input := (value, slot))
+            memory.enterActivation [.scalar (.i64 (value + value))] ?_
+            (Confined.enterActivation _ memory) rfl
+          dsimp only [Scale.contract]
+          cil_checked_steps [formed]
+          all_goals simp only [BitVec.mul_two]
+        #print axioms Scale.correctness
+
+        """);
+    var baseline = Path.Combine(second, "output", "Second.dll");
+    string Candidate(string name)
+    {
+        // Give each already compiled method the same entry name without editing its instructions.
+        Mutate(baseline, "Scale", "Twice", name, entry =>
+        {
+            entry.Name = "Production";
+            entry.DeclaringType.Methods.Single(method => method.Name == name).Name = "Twice";
+        });
+        return $"Variants/{name}/Second.dll";
+    }
+    object Rejected(string name, string reason, string witness)
+    {
+        var proof = name + ".lean";
+        File.WriteAllText(Path.Combine(package, proof), $$"""
+            import Extracted
+            import ScaleSupport
+            /-! A concrete execution violating the doubling contract. -/
+            open CIL.Safety
+            /-- {{reason}} -/
+            theorem {{name}}.refuted : Scale.contract.Refuted Extracted.program 0 :=
+              {{witness}}
+            #print axioms {{name}}.refuted
+
+            """);
+        return new { name = name.ToLowerInvariant(), assembly = Candidate(name), expect = "rejected",
+            program = "different", refutation = new { proof, theorem = name + ".refuted" } };
+    }
+    var variants = new object[]
+    {
+        new { name = "add", assembly = Candidate("Add"), expect = "certifies", program = "different" },
+        Rejected("Increment", "Incrementing two returns three instead of four.", """
+            .of_return (input := (2, ⟨0, 0⟩)) (initial := Scale.sample) rfl
+                (rfl : invoke Extracted.program 16 0 (Scale.contract.args (2, ⟨0, 0⟩)) Scale.sample = .ok _)
+                (by
+                  rintro ⟨-, out, rfl, wrong⟩
+                  change ([.scalar (.i64 3)] : List Value) = [.scalar (.i64 4)] at wrong
+                  cases wrong)
+            """),
+        Rejected("Clobber", "The return is correct but the write changes a byte outside the footprint.", """
+            .of_return (input := (2, ⟨0, 0⟩)) (initial := Scale.sample) rfl
+                (rfl : invoke Extracted.program 16 0 (Scale.contract.args (2, ⟨0, 0⟩))
+                  Scale.sample = .ok _) <| by
+              rintro ⟨framed, -⟩
+              have kept := framed.cells 0 (by decide) 0 (Outside.nil _ _)
+              exact absurd kept (by decide)
+            """),
+        Rejected("Overflow", "Doubling the high bit throws OverflowException instead of returning zero.", """
+            .of_fault (input := (0x8000000000000000, ⟨0, 0⟩)) (initial := Scale.sample)
+                (observed := 16) (fault := ⟨0, 8, .thrown .overflow⟩) rfl (by decide) rfl
+            """)
+    };
+    File.WriteAllText(manifest, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = "Package", outputRoot = "ScaleOutputs",
+        gates = new[] { new { name = "double", assembly = baseline, method = "Scale::Twice(ulong,ulong&)",
+            profiles = scalar, proof = "Scale.lean", theorem = "Scale.correctness", variants } }
+    }));
+    var rows = Gates(0);
+    foreach (var row in rows) CheckCandidate(row);
+    Expect(rows.Select(row => Text(row.GetProperty("candidate"), "assemblySha256")).Distinct().Count() == 5,
+        "The five compiled candidates did not identify distinct implementations");
+    var add = Row(rows, "add", gate: "double");
+    Expect(Text(add, "status") == "verified" && Text(add, "program") == "passed" && StatementStatus(add) == "same",
+        "Replacing multiplication by addition failed to certify", add);
+    foreach (var name in new[] { "increment", "clobber", "overflow" }) ExpectRefuted(rows, "double", "scalar", name);
+    NoRejectedCertificates(rows);
+    Console.WriteLine("PASS doubling comparison checks arithmetic, memory preservation and overflow");
+}
+
+void CheckCandidate(JsonElement row)
+{
+    var candidate = row.GetProperty("candidate");
+    var path = Path.Combine(Text(row, "output")!, "identity.json");
+    var identity = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+    Expect(Text(candidate, "assemblySha256") == Text(identity, "assemblySha256") &&
+        Text(candidate, "identitySha256") == Sha(path) && Text(candidate, "entry") == Text(identity, "entry") &&
+        JsonElement.DeepEquals(candidate.GetProperty("profile"), identity.GetProperty("profile")),
+        "The implementation or hardware assumptions differed from the checked extraction", row);
+}
+
+if (args is not ["--project-only"]) CheckCandidateContracts();
+if (args is ["--candidates-only"]) return;
+
 void CheckProjectGate()
 {
     var library = Directory.CreateDirectory(Path.Combine(directory, "Direct library")).FullName;
@@ -504,6 +644,11 @@ void CheckProjectGate()
         {
             public static ulong First(ulong left, ulong right) => unchecked(left + right);
             public static ulong Second(ulong left, ulong right) => unchecked(left - right);
+            public static ulong Unsupported(ulong left, ulong right)
+            {
+                System.Console.WriteLine(left);
+                return left + right;
+            }
         }
         """;
     File.WriteAllText(source, implementation);
@@ -528,7 +673,8 @@ void CheckProjectGate()
     var output = Text(passed, "output")!;
     var certificate = Path.Combine(output, "verified.json");
     var verified = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificate));
-    Expect(Text(passed, "status") == "verified" && Text(passed, "build") == "built" &&
+    Expect(Text(passed, "status") == "verified" && Text(passed, "outcome") == "verified" &&
+        Text(passed, "build") == "built" &&
         Text(passed, "extraction") == "extracted" && Text(verified, "theorem") == theorem &&
         Path.GetFileName(Assembly(passed)) == Path.GetFileName(ordinary) && Assembly(passed) != ordinary &&
         File.Exists(Path.Combine(output, "identity.json")), "Direct gate did not verify the Release build", passed);
@@ -539,8 +685,17 @@ void CheckProjectGate()
         "Missing theorem kept a certificate", failed);
     File.WriteAllText(certificate, verified.GetRawText());
     var absent = Direct(1, signature: "Methods::Absent(ulong,ulong)");
-    Expect(Text(absent, "stage") == "extraction" && Text(absent, "build") == "built" &&
+    Expect(Text(absent, "stage") == "extraction" && Text(absent, "outcome") == "error" &&
+        Text(absent, "build") == "built" &&
         !File.Exists(certificate), "Missing method kept a certificate", absent);
+    const string unsupportedMethod = "Methods::Unsupported(ulong,ulong)";
+    var unsupported = Direct(1, signature: unsupportedMethod);
+    var rejection = unsupported.GetProperty("failure");
+    Expect(Text(unsupported, "status") == "failed" && Text(unsupported, "outcome") == "unsupported" &&
+        Text(rejection, "kind") == "unsupported-extraction" &&
+        rejection.GetProperty("method").ValueKind == JsonValueKind.Null &&
+        rejection.GetProperty("rerun")[3].GetString() == unsupportedMethod && !File.Exists(certificate),
+        "Unsupported CIL was confused with a missing selector or attributed to a stale identity", unsupported);
 
     void BuildFailure(string diagnostic, string? framework = null)
     {
@@ -548,7 +703,7 @@ void CheckProjectGate()
         var failure = Path.Combine(output, "failed.json");
         File.WriteAllText(failure, "{}");
         var row = Direct(1, framework: framework);
-        Expect(Text(row, "stage") == "build" && Text(row, "build") == "failed" &&
+        Expect(Text(row, "stage") == "build" && Text(row, "build") == "failed" && Text(row, "outcome") == "error" &&
             Text(row, "error")!.Contains(diagnostic, StringComparison.Ordinal) &&
             !File.Exists(certificate) && !File.Exists(failure),
             "Project failure retained an earlier result or lacked its diagnostic", row);
@@ -558,7 +713,8 @@ void CheckProjectGate()
     File.WriteAllText(source, implementation.Replace("left + right", "left - right"));
     File.SetLastWriteTimeUtc(source, timestamp);
     var wrong = Direct(1);
-    Expect(Text(wrong, "stage") == "proof checking" && Text(wrong, "extraction") == "extracted" &&
+    Expect(Text(wrong, "stage") == "proof checking" && Text(wrong, "outcome") == "unproved" &&
+        Text(wrong, "extraction") == "extracted" &&
         !File.Exists(certificate), "Changed implementation kept a certificate", wrong);
     File.AppendAllText(source, "\n#error Invalid implementation\n");
     File.SetLastWriteTimeUtc(source, timestamp);
@@ -756,6 +912,9 @@ foreach (var row in all)
     var statement = variant is "production" or "unchanged-reordered" ? null
         : variant == "witness-accepted" ? "independent" : "same";
     var status = rejected ? "rejected" : variant == "unchanged-reordered" ? "unchanged" : "verified";
+    if (status == "unchanged" || statement == "independent")
+        Expect(!row.TryGetProperty("candidate", out _), "No shared contract was checked", row);
+    else CheckCandidate(row);
     var hasImports = row.TryGetProperty("importAssurance", out var imports);
     Expect(status == "verified"
             ? hasImports && imports.GetProperty("published").GetArrayLength() == 0 &&
@@ -763,7 +922,7 @@ foreach (var row in all)
                 !imports.GetProperty("locallyComposed").GetBoolean()
             : !hasImports,
         "Only a proved variant can report that it has no contract imports", row);
-    Expect(Text(row, "status") == status &&
+    Expect(Text(row, "status") == status && Text(row, "outcome") == (rejected ? "refuted" : status) &&
         Text(row, "build") == (Text(row, "gate") == "first" ? "built" : null) &&
         Text(row, "extraction") == "extracted" &&
         Text(row, "program") == (programmed.Contains(variant) ? "passed" : null) &&
@@ -842,7 +1001,7 @@ var fixtureChanged = Gates(0, "--changed", Path.Combine(fixture, "First.cs"), "-
 Expect(fixtureChanged.Length == 9 && fixtureChanged.All(row => Text(row, "gate") == "first"),
     "A changed fixture source did not select exactly the variants built from its project");
 var filtered = Gates(0, "--method", "Second", "--profile", "scalar", "--check");
-Expect(filtered.Length == 1 && Text(filtered[0], "status") == "checked" &&
+Expect(filtered.Length == 1 && Text(filtered[0], "status") == "checked" && Text(filtered[0], "outcome") == "checked" &&
     !File.Exists(Path.Combine(Text(filtered[0], "output")!, "verified.json")),
     "Catalog filters or compile-only results were incorrect");
 // Results and --profile use a named profile's name, and extraction reads its file.
@@ -911,7 +1070,8 @@ var requested = JsonDocument.Parse(File.ReadAllText(Path.Combine(outputs, "reque
 void Failed(string variant, string message, Func<JsonElement, bool> leg, string gate = "first")
 {
     var row = Row(controls, variant, gate: gate);
-    Expect(Text(row, "status") == "failed" && leg(row), message, row);
+    Expect(!row.TryGetProperty("candidate", out _), "A failed candidate retained comparison evidence", row);
+    Expect(Text(row, "status") == "failed" && Text(row, "outcome") == "error" && leg(row), message, row);
 }
 Failed("refutation-fails", "A refutation that does not verify passed or was misreported", row =>
     Text(row, "error") is null && row.GetProperty("refutation").GetProperty("status").GetString() == "failed");
@@ -1209,7 +1369,8 @@ void ExpectRefuted(IEnumerable<JsonElement> rows, string gate, string profile, s
     var production = Row(rows, "production", profile, gate);
     var mutant = Row(rows, variant, profile, gate);
     Expect(Text(production, "status") == "verified", "The production statement did not verify", production);
-    Expect(Text(mutant, "status") == "rejected" && Text(mutant, "program") == "passed" &&
+    Expect(Text(mutant, "status") == "rejected" && Text(mutant, "outcome") == "refuted" &&
+        Text(mutant, "program") == "passed" &&
         mutant.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
         StatementStatus(mutant) == "same", "The mutant did not refute the production statement", mutant);
 }
@@ -1316,7 +1477,7 @@ Expect(mixed.Code == 0, "The published caller with an inherited assumption faile
 var mixedRow = JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
     .EnumerateArray().Single();
 var mixedImports = mixedRow.GetProperty("importAssurance");
-Expect(Text(mixedRow, "status") == "verified-assuming" &&
+Expect(Text(mixedRow, "status") == "verified-assuming" && Text(mixedRow, "outcome") == "verified-assuming" &&
     mixed.Output.Contains("PUBLISHED import-caller/scalar/production", StringComparison.Ordinal) &&
     mixed.Output.Contains("ASSUMING import-caller/scalar/production", StringComparison.Ordinal) &&
     mixedImports.GetProperty("published").EnumerateArray().Single().GetString() == Text(published, "identity") &&

@@ -282,6 +282,15 @@ assembly mutation tests rebuild their changed inputs. The
 [coverage page](VALIDATION-COVERAGE.md#preparation-and-shared-infrastructure) describes the
 fixture identity.
 
+Parallel fixtures share the checkout package under `.lake/leancil-checkout`. The harness
+publishes its Lake manifest and configuration before starting the checks. The manifest names
+the local framework package by relative path.
+
+When a file-based fixture exits on an unhandled exception, it reports the original error
+and attempts to delete its private library, session and proof working directories. Published
+cache entries and supplied libraries stay in place. A locked directory or a process killed
+before it reports the error can leave temporary files behind.
+
 ## Suite and fixture timings
 
 The group runner writes `verification-suites.json` after each suite. Each entry gives the suite,

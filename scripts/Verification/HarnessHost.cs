@@ -17,6 +17,10 @@ partial class Program
 
     static bool IsToolMode => false;
 
+    static partial void TrackScratch(string path) => FixtureFailures.Scratch[path] = ResolvedPath(path);
+
+    static partial void ForgetScratch(string path) => FixtureFailures.Scratch.TryRemove(path, out _);
+
     // Settable so a test can stand a few modules in for the framework; the tool's root is fixed.
     static string Root { get; set; } = FixtureRoot() ??
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Source())!, "..", ".."));
@@ -346,6 +350,28 @@ partial class Program
             {
                 runningReservations.Remove(memory);
                 AdmitRequests();
+            }
+        }
+    }
+}
+
+internal static partial class FixtureFailures
+{
+    // Only paths created by this process are eligible. Concurrent fixtures can share the same parent.
+    internal static readonly ConcurrentDictionary<string, string> Scratch = new(StringComparer.Ordinal);
+
+    static partial void RemoveScratchDirectories()
+    {
+        foreach (var (path, original) in Scratch)
+        {
+            try
+            {
+                if (Directory.Exists(path) && Program.ResolvedPath(path) == original)
+                    Directory.Delete(path, recursive: true);
+            }
+            catch (Exception)
+            {
+                // A locked directory must not hide the original error or prevent cleanup of the others.
             }
         }
     }

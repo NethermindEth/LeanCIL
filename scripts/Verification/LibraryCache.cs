@@ -147,7 +147,7 @@ partial class Program
             TouchEntry(cached);
             return;
         }
-        var staging = cached + "." + Guid.NewGuid().ToString("N");
+        var staging = ScratchBeside(cached);
         try
         {
             var files = Path.Combine(staging, "files");
@@ -178,7 +178,7 @@ partial class Program
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }
-        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+        finally { DeleteScratch(staging); }
     }
 
     // A reader without delete sharing on Windows can briefly block an atomic cache-directory rename.
@@ -594,7 +594,11 @@ partial class Program
     /// </summary>
     static void MoveOrCopyTree(string source, string destination)
     {
-        try { Directory.Move(source, destination); }
+        try
+        {
+            Directory.Move(source, destination);
+            ForgetScratch(source);
+        }
         // Another volume or a file that a process still holds open refuses the rename.
         catch (Exception error) when (!Path.Exists(destination) &&
             error is IOException or UnauthorizedAccessException)
@@ -1363,9 +1367,8 @@ partial class Program
             }
             else
             {
-                library = Path.Combine(Path.GetTempPath(), "leancil-library-" + Guid.NewGuid().ToString("N"));
+                library = CreateScratch("leancil-library-");
                 ownsLibrary = true;
-                Directory.CreateDirectory(library);
                 if (incrementalLibrary is not null)
                 {
                     // A donor that is a cache entry is held and recorded as used while it is copied.
@@ -1409,7 +1412,7 @@ partial class Program
                 if (!fresh)
                 {
                     WriteLibraryReceipt(library, libraryKey, manifest);
-                    var staging = cached + "." + Guid.NewGuid().ToString("N");
+                    var staging = ScratchBeside(cached);
                     try
                     {
                         // A run that writes into the library keeps its private build beside the entry.
@@ -1420,14 +1423,14 @@ partial class Program
                         publishedEntry = true;
                         RemoveClosure(cacheRoot, libraryKey);
                     }
-                    finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+                    finally { DeleteScratch(staging); }
                     // Consumer cache keys bind the library directory: read the entry later runs open, unless
                     // this run writes into the library, which only its private build allows.
                     if (!writes)
                     {
                         libraryStamps = HashedCacheEntry(cached, manifest)
                             ?? throw new InvalidOperationException("Certified cache changed while copying");
-                        if (Directory.Exists(library)) Directory.Delete(library, true);
+                        DeleteScratch(library);
                         library = cached;
                         ownsLibrary = false;
                     }
@@ -1447,8 +1450,7 @@ partial class Program
         {
             var started = DateTimeOffset.UtcNow;
             var elapsed = Stopwatch.StartNew();
-            var copy = Path.Combine(Path.GetTempPath(), "leancil-library-" + Guid.NewGuid().ToString("N"));
-            CopyTree(library, copy);
+            var copy = CreateScratch("leancil-library-", prepare: path => CopyTree(library, path));
             library = copy;
             ownsLibrary = true;
             Trace(incomplete ? "Copying incomplete certified Lean verification library" : "Copying certified Lean verification library",
@@ -1648,8 +1650,8 @@ partial class Program
                 ClosureManifest(cached, sources, modules) && HashedCacheEntry(directory, cached) is { } stamps)
                 return new(directory, key, modules, cached, stamps, Built: false);
         }
-        var build = Path.Combine(Path.GetTempPath(), "leancil-library-" + Guid.NewGuid().ToString("N"));
-        var staging = directory + "." + Guid.NewGuid().ToString("N");
+        var build = CreateScratch("leancil-library-");
+        var staging = ScratchBeside(directory);
         try
         {
             foreach (var name in modules.Select(ModuleSource).Concat(LibraryConfiguration))
@@ -1682,8 +1684,8 @@ partial class Program
         }
         finally
         {
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
-            if (Directory.Exists(build)) Directory.Delete(build, true);
+            DeleteScratch(staging);
+            DeleteScratch(build);
         }
     }
 
@@ -1692,8 +1694,9 @@ partial class Program
     {
         // Read Lean's compiled import headers, not a regex over source text. This
         // also handles public/private imports and transitive package dependencies.
-        var input = Path.Combine(Path.GetTempPath(), "leancil-imports-" + Guid.NewGuid().ToString("N") + ".json");
-        var output = Path.ChangeExtension(input, ".result.json");
+        var scratch = CreateScratch("leancil-imports-");
+        var input = Path.Combine(scratch, "modules.json");
+        var output = Path.Combine(scratch, "imports.json");
         try
         {
             var paths = modules.Values.ToArray();
@@ -1704,7 +1707,7 @@ partial class Program
                 throw new InvalidDataException("Incomplete consumer compiled import graph.");
             return modules.Keys.Zip(imports).ToDictionary(pair => pair.First, pair => pair.Second!);
         }
-        finally { File.Delete(input); File.Delete(output); }
+        finally { DeleteScratch(scratch); }
     }
 
     /// <summary>
@@ -1768,10 +1771,11 @@ partial class Program
     /// A fresh package holding the given checkout sources and every library of the checkout lakefile outside
     /// the certified library, with the base as a read-only path dependency. Lake writes only below this package.
     /// </summary>
-    static string CreateSession(string certified, IEnumerable<string> extraSources)
+    static string CreateSession(string certified, IEnumerable<string> extraSources) =>
+        CreateScratch("leancil-session-", prepare: directory => PopulateSession(directory, certified, extraSources));
+
+    static void PopulateSession(string directory, string certified, IEnumerable<string> extraSources)
     {
-        var directory = Path.Combine(Path.GetTempPath(), "leancil-session-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
         // The certified lakefile omits test libraries, so only the checkout's can declare them.
         File.WriteAllText(Path.Combine(directory, "lakefile.toml"), "name = \"leancil-session\"\n" +
             FrameworkRequirement(directory, certified) + LibraryDeclarations(At("lakefile.toml")));
@@ -1782,7 +1786,6 @@ partial class Program
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(At(name), destination, true);
         }
-        return directory;
     }
 
     /// <summary>
@@ -1917,11 +1920,42 @@ partial class Program
     {
         Library(Inputs(At("CIL.lean")));
         var directory = At(".lake/leancil-checkout");
-        Directory.CreateDirectory(directory);
-        WriteIfChanged(Path.Combine(directory, "lakefile.toml"), "name = \"leancil-checkout\"\nsrcDir = \"../..\"\n" +
-            FrameworkRequirement(directory, library!) + LibraryDeclarations(At("lakefile.toml")));
-        WriteIfChanged(Path.Combine(directory, "lean-toolchain"), File.ReadAllText(At("lean-toolchain")));
+        WriteCheckoutConfiguration(directory, library!);
         return directory;
+    }
+
+    // Without a manifest the first Lake processes write it in place while other fixtures read it.
+    // Only the framework's lakefile names the physical library. Its path in the manifest stays relative.
+    const string CheckoutManifest = """
+        {"version":"1.3.0","name":"«leancil-checkout»","packagesDir":".lake/packages",
+         "lakeDir":".lake","fixedToolchain":false,
+         "packages":[{"type":"path","scope":"","name":"leancil","dir":".lake/leancil-framework",
+                      "configFile":"lakefile.toml","manifestFile":"lake-manifest.json","inherited":false,"copy":false}]}
+        """;
+
+    static void WriteCheckoutConfiguration(string directory, string library)
+    {
+        Directory.CreateDirectory(directory);
+        using var configuration = LockCheckoutConfiguration(directory);
+        WriteIfChanged(Path.Combine(directory, "lakefile.toml"), "name = \"leancil-checkout\"\nsrcDir = \"../..\"\n" +
+            FrameworkRequirement(directory, library) + LibraryDeclarations(At("lakefile.toml")));
+        WriteIfChanged(Path.Combine(directory, "lean-toolchain"), File.ReadAllText(At("lean-toolchain")));
+        WriteIfChanged(Path.Combine(directory, "lake-manifest.json"), CheckoutManifest);
+    }
+
+    // Windows can reject a rename while a second writer reads the old file. Release before running Lake.
+    static FileStream LockCheckoutConfiguration(string directory)
+    {
+        var path = Path.Combine(directory, ".configure.lock");
+        var waiting = Stopwatch.StartNew();
+        while (true)
+        {
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (File.Exists(path) && waiting.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(10);
+            }
+        }
     }
 
     /// <summary>The Lean search path of checkout tests: their own outputs, then the certified library.</summary>
@@ -2027,7 +2061,7 @@ partial class Program
                 throw new InvalidOperationException("Certified library identity or integrity mismatch; destination left unchanged");
         destination = RequireEmptyLibraryDestination(destination);
         Library(Inputs(At("CIL.lean")));
-        var staging = destination.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + "." + Guid.NewGuid().ToString("N");
+        var staging = ScratchBeside(destination);
         try
         {
             CopyTree(library!, staging);
@@ -2045,7 +2079,7 @@ partial class Program
             Directory.Move(staging, destination);
             return digest;
         }
-        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+        finally { DeleteScratch(staging); }
     }
 
     // Extend only the source set, never the certified compiled closure. Added helpers
@@ -2069,13 +2103,12 @@ partial class Program
         var additions = newSources.Where(pair => !oldSources.ContainsKey(pair.Key)).ToArray();
         if (additions.Any(pair => !CilModulePathPattern.IsMatch(pair.Key)))
             throw new InvalidDataException("Source extension accepts only new CIL modules");
-        var staging = destination.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
-            "." + Guid.NewGuid().ToString("N");
-        Directory.CreateDirectory(staging);
+        var staging = ScratchBeside(destination);
         var started = DateTimeOffset.UtcNow;
         var elapsed = Stopwatch.StartNew();
         try
         {
+            Directory.CreateDirectory(staging);
             if (!CopyCertifiedLibrary(certifiedBase, staging, trustedDigest, oldKey, oldSources) ||
                 !ValidCertifiedLibrary(staging, trustedDigest, oldKey, oldSources))
                 throw new InvalidDataException("Certified base identity or integrity mismatch");
@@ -2117,7 +2150,7 @@ partial class Program
                 ["added-sources", additions.Length.ToString(), "compiled-modules-added", "0"]);
             return digest;
         }
-        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+        finally { DeleteScratch(staging); }
     }
 
     /// <summary>

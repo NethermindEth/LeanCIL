@@ -61,6 +61,9 @@ partial class Program
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         FailureReports.Report? failure = null);
 
+    /// <summary>The implementation and complete runtime profile that a proof or counterexample checked.</summary>
+    sealed record GateCandidate(string entry, string assemblySha256, string identitySha256, JsonElement profile);
+
     /// <summary>
     /// One variant under one profile, named by `id`, `gate/profile/variant`. `status` is the variant's verdict; the
     /// fields from `proof` to `elapsedSeconds` describe its proof, or the stage that failed before its proof was
@@ -75,7 +78,23 @@ partial class Program
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        GateImportAssurance? importAssurance = null);
+        GateImportAssurance? importAssurance = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateCandidate? candidate = null)
+    {
+        /// <summary>
+        /// What the run established about the method. A checked counterexample passes a rejection expectation,
+        /// while a failed proof alone establishes no counterexample. Recompute after composing plan groups.
+        /// </summary>
+        public string outcome => status switch
+        {
+            "verified" or VerifiedAssuming or VerifiedComposed or "checked" or "unchanged" => status,
+            "rejected" when refutation?.status == "verified" && statement?.status == "same" => "refuted",
+            "failed" when failure?.kind == FailureReports.UnsupportedExtraction => "unsupported",
+            "failed" when expect == "verified" && stage is "proof checking" or "open goals" &&
+                failure?.kind is FailureReports.UnsolvedGoal or FailureReports.ElaborationError => "unproved",
+            _ => "error"
+        };
+    }
 
     [JsonConverter(typeof(JsonStringEnumConverter<ContractKind>))]
     enum ContractKind
@@ -151,6 +170,7 @@ partial class Program
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
         internal string? BuildStatus, ExtractionStatus, ProgramStatus, Stage, Error;
+        internal string[]? UnsupportedRequest;
         internal bool Failed => Error is not null;
         internal string Name => $"{Gate}/{Profile}/{Variant}";
 
@@ -913,7 +933,7 @@ partial class Program
         }
         var results = Compose(selected.Select(row => GateOutcome(row, options.CheckOnly,
             requestIndex.TryGetValue(row, out var index) ? index : null, run.Results, Statement(row),
-            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof) : null,
+            requestIndex.TryGetValue(row, out var at) ? Verified(at.Refutation ?? at.Proof) : null,
             gates.ProofRoot)).ToArray());
         var failed = results.Count(result => result.status == "failed");
         var processInitFailed = results.Count(result => result.status == "failed" &&
@@ -1549,7 +1569,7 @@ partial class Program
         static void Extract(GateRow[] batch)
         {
             if (batch.Length == 0) return;
-            string?[] errors;
+            ExtractionRejection?[] errors;
             try { errors = ExtractEach([.. batch.Select(row => row.Extraction!)]); }
             catch (InvalidOperationException error)
                 when (batch.Length > 1 && !ProcessInitFailures.IsFailureMessage(error.Message))
@@ -1559,12 +1579,14 @@ partial class Program
             }
             catch (InvalidOperationException error)
             {
-                errors = [.. Enumerable.Repeat(error.Message, batch.Length)];
+                errors = [.. Enumerable.Repeat(new ExtractionRejection(error.Message, null), batch.Length)];
             }
             foreach (var (row, error) in batch.Zip(errors))
             {
                 row.ExtractionStatus = error is null ? "extracted" : "failed";
-                if (error is not null) row.Fail("extraction", error);
+                if (error is null) continue;
+                row.UnsupportedRequest = error.unsupportedRequest;
+                row.Fail("extraction", error.message);
             }
         }
     }
@@ -1682,6 +1704,10 @@ partial class Program
             var failure = row.Failed && row.Error is not null && FailureReports.IsProcessInitFailure(row.Error)
                 ? FailureReports.Classify(row.Stage!, row.Error, null, row.Theorem, row.Proof, row.Output, proofRoot)
                 : null;
+            // A failed extraction may have left an earlier identity.json. Never attribute it to this request.
+            if (failure is null && row.UnsupportedRequest is { } rerun)
+                failure = new(1, FailureReports.UnsupportedExtraction, null, "extraction", row.Theorem, null,
+                    row.Proof, row.Output, null, null, null, null, [], row.Error!, rerun);
             return new(row.Name, row.Output, row.Proof, row.Theorem, checkOnly && !unchanged ? "checked" : row.Expect,
                 unchanged ? "unchanged" : "failed", unchanged ? "program comparison" : row.Stage!, row.Error, null,
                 null, failure, 0, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
@@ -1694,18 +1720,27 @@ partial class Program
         var expect = checkOnly ? "checked" : row.Expect;
         var status = !passed || mismatch ? "failed" : expect == "verified" && assumed is { Length: > 0 }
             ? VerifiedAssuming : expect;
+        // A rejected variant's certificate belongs to its refutation. Compilation and program comparison
+        // establish no theorem, and an independent statement makes no claim about the production contract.
+        var identity = status is "verified" or VerifiedAssuming or "rejected" && report is not null
+            ? VerifiedIdentity(proof.output, report) : default;
+        GateCandidate? candidate = null;
+        if (identity.ValueKind == JsonValueKind.Object &&
+            (row.Variant == "production" || statement.Statement?.status == "same"))
+            candidate = new(identity.GetProperty("entry").GetString()!, report!.assemblySha256,
+                report.identitySha256, identity.GetProperty("profile").Clone());
         return new(row.Name, proof.output, proof.proof, proof.theorem, expect, status,
             mismatch ? StatementIdentityStage : proof.stage,
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
                 refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
-            status == VerifiedAssuming ? LocalAssumptions(proof.output, report!) : null,
+            status == VerifiedAssuming ? LocalAssumptions(identity, report!) : null,
             status == "verified" && row.Variant == "production" && report is not null
-                ? ProvedContract(proof.output, report) : null,
+                ? ProvedContract(identity, report) : null,
             passed && !mismatch && !checkOnly ? row.Pin : null,
             status == "verified" ? report?.statementIdentity?.nonVacuity : null,
-            status is "verified" or VerifiedAssuming ? ImportAssurance(report) : null);
+            status is "verified" or VerifiedAssuming ? ImportAssurance(report) : null, candidate);
     }
 
     /// <summary>The exact extraction the theorem was checked against, including its contract sources.</summary>
@@ -1722,9 +1757,8 @@ partial class Program
     /// The complete set of local premises. A published or interface slot requires a separate justification,
     /// so a caller combining either with a local premise stays conditional.
     /// </summary>
-    static GateContract[]? LocalAssumptions(string output, Report report)
+    static GateContract[]? LocalAssumptions(JsonElement identity, Report report)
     {
-        var identity = VerifiedIdentity(output, report);
         if (AssumedModules(identity) is not { } staged || report.libraryKey is not { } library ||
             report.localContractDigests is not { } digests) return null;
         var slots = ImportSlots(identity);
@@ -1764,7 +1798,7 @@ partial class Program
     /// A verified production proof of an unconditional contract on its own entry. Only an audited constant
     /// declared by the assumed-contracts file can match a caller, even if the proof defines a similar contract.
     /// </summary>
-    static GateContract? ProvedContract(string output, Report report)
+    static GateContract? ProvedContract(JsonElement identity, Report report)
     {
         if (report.statementIdentity?.holds is not
             { entryContract: { } named, program: ExtractedProgram, method: 0, usesImports: false } claim ||
@@ -1778,13 +1812,12 @@ partial class Program
             _ => null
         };
         if (kind is null) return null;
-        var identity = VerifiedIdentity(output, report);
         if (AssumedModules(identity) is not { } staged || !staged.Modules.Contains(named.source) ||
             report.libraryKey is not { } library ||
             report.localContractDigests?.GetValueOrDefault(named.constant) is not { } digest ||
             identity.GetProperty("entryTypeArguments").GetArrayLength() != 0)
             return null;
-        // CIL.Safety.composed relocates only closed programs without exception handlers.
+        // Local composition accepts only closed programs without exception handlers.
         if (ImportSlots(identity).Length != 0 ||
             !identity.GetProperty("assumedContractsFile").GetProperty("handlerFree").GetBoolean())
             return null;
