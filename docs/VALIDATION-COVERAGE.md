@@ -904,8 +904,15 @@ they spell an escape, or not at all, must keep distinct descriptors. The same mu
 - fields, parameters and locals named by keywords, also in an object, word or span callee;
 - a new array of a class whose name has 150 characters;
 - a field named like the offset-based name of another field's facts;
+- fields named `rfl`, `_root_`, `true`, `false` or like a generated method, and two fields that differ in
+  the case of their first letter;
+- parameters named like a class, the length of another parameter's array or a library theorem;
+- a getter's result stored in a field, also after a store to another object;
 - a field whose name holds words, spaces, commas and comment marks the generator acts on elsewhere.
   The outline must equal that of the unrenamed method except for the field's name.
+
+Seven methods get a parameter for every name their outline uses. No command of the new outline may
+bind a parameter to a name it uses for something else.
 
 A parameter name that puts `import Examples.Support` at the start of a comment line must not count
 as an import. The identifiers in Lean's token table, with the library modules the generated files
