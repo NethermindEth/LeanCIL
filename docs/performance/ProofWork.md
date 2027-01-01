@@ -4,7 +4,7 @@
 
 This page describes how to time the elaboration of one `CIL/` module, and which proof forms keep
 the slowest safety modules fast. Read it before changing a proof in `CIL/Safety/`, where one
-module can take a minute to compile. For the cost of proofs in tests and extracted output, use
+module can take half a minute to compile. For the cost of proofs in tests and extracted output, use
 [proof cost](ProofCost.md) instead.
 
 ## Timing a module
@@ -35,19 +35,18 @@ are unchanged, and that the compiled module passes `leanchecker` replay.
 
 ## Reference figures
 
-The figures were taken with Lean 4.35.0, warm imports and no concurrent benchmark. Compare only
-with a time taken on the same machine class and with the same options.
+The figures were taken with Lean 4.37.1 on Windows with an AMD Ryzen 9 9950X, warm imports and
+`-Dprofiler=true`. Each is the median of at least three runs on a shared machine. Compare only with a
+time taken on the same machine class and with the same options.
 
-| Module | Seconds | Machine and options |
-| --- | ---: | --- |
-| `CIL/Safety/Embedding/Step.lean` | 49.14 | Linux x86-64 under WSL on ext4, `-j2 -Dprofiler=true` |
-| `CIL/Safety/Embedding/Step.lean`, writing its olean | 53.22 | as above |
-| `CIL/Safety/StepFlow.lean` | 21.79 | Windows, AMD Ryzen 9 9950X |
-| `CIL/Safety/Embedding/AppendLocals.lean` | 21.10 | Windows, AMD Ryzen 9 9950X |
-| `CIL/Safety/InstructionRenaming.lean` | 10.31 | Windows, AMD Ryzen 9 9950X, `-Dprofiler=true` |
-| `CIL/Safety/AllocatingStepRenaming.lean` | 7.30 | Windows, AMD Ryzen 9 9950X, `-Dprofiler=true` |
-
-In the `Step.lean` run the cumulative `simp` counter is 12.7 s and `dsimp` 14.8 s.
+| Module | Seconds |
+| --- | ---: |
+| `CIL/Safety/MethodContract.lean` | 23.9 |
+| `CIL/Safety/Embedding/Step.lean` | 12.2 |
+| `CIL/Safety/InstructionRenaming.lean` | 11.5 |
+| `CIL/Safety/Embedding/AppendLocals.lean` | 11.3 |
+| `CIL/Safety/StepFlow.lean` | 7.2 |
+| `CIL/Safety/AllocatingStepRenaming.lean` | 2.6 |
 
 ## Instruction-family proofs
 

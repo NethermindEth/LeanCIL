@@ -13,6 +13,7 @@ Use these commands to measure LeanCIL's proofs, library modules, extractor and C
 | `leancil watch`, or what it reuses between edits | Time from a save to its certificates, per edit | [Watch](Watch.md) |
 | Packing or restoring the certified library | Archive bytes, pack and restore time | [Library distribution](LibraryDistribution.md) |
 | Packing or restoring the Lean toolchain in CI | Archive bytes, compression and restore time | [Toolchain distribution](ToolchainDistribution.md) |
+| The programs that `scripts/PrepareFixtures.cs` shares between suite jobs | Builds avoided, and the seconds to produce and authenticate them | [Shared fixture builds](FixtureBuilds.md) |
 | Fold discovery in `CIL/Extraction/Folds.lean` | Kernel time of role discovery | [Fold discovery](#fold-discovery) |
 | Constructor binding in `CIL/Runtime/Net11WinX64`, or how `cil_evaluated` writes a package | Kernel time of one bound extraction and its consumer proof | [Bound constructor packages](#bound-constructor-packages) |
 | A test suite or its harness | Suite seconds | [Suite times](#suite-times) |
@@ -98,6 +99,34 @@ dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs
 
 A job's summary and each suite's transcript report the suite's verification time; see
 [CI operation](../CI.md).
+
+## Integer math fixtures
+
+The `math` suite proves 40 wrappers of `Math` against a table of 21,804 runtime results. It splits
+them into one shard per processor, up to eight, and then replays all shards together. To repeat the
+figures below with four shards, set `DOTNET_PROCESSOR_COUNT=4`, `LEAN_NUM_THREADS=1` and a directory
+in `LEANCIL_TRACE_DIRECTORY`, whose `.jsonl` files record the time of each shard:
+
+```sh
+dotnet run --file scripts/Test.cs -- --suite math
+dotnet run --file scripts/ProofCost.cs -- measure --tree . --artifacts artifacts/IntegerMath \
+  --output artifacts/math-cost.json
+```
+
+With Lean 4.37.1 on a shared Windows machine with an AMD Ryzen 9 9950X, the four shards took 19 to
+24 seconds each in three runs and differed by at most 1.4 seconds within a run. The joint replay
+took 46 to 56 seconds on one thread.
+
+The fixtures cost 779 million heartbeats, of which the kernel uses 319 million. The largest shares are:
+
+| Part | Share of all heartbeats | Share of kernel heartbeats |
+| --- | ---: | ---: |
+| Elaborating the boundary tables | 25% | under 1% |
+| Evaluating every boundary row in the kernel | 21% | 51% |
+| The shared prefix of each wrapper proof | 12% | 4% |
+| Checking method bodies against their metadata | 6% | 15% |
+
+Each other part is at most 4% of all heartbeats.
 
 ## Gate and dispatch costs
 

@@ -325,6 +325,14 @@ dotnet run --file scripts/SummarizeVerification.cs -- --root collected \
   --output all-stage-timings.json --markdown all-stage-timings.md
 ```
 
+### Shared build savings
+
+Each `shared` decision names a program that the `tools` job built once for all suite jobs. The suite
+jobs then skip their own builds of it, which saves runner time. The run does not end earlier by the
+same amount, because suite jobs wait for `tools`: when `tools` finishes after `prepare`, its fixture
+step delays every suite job. [Shared fixture builds](performance/FixtureBuilds.md) gives the builds
+avoided, the cost of producing and sharing them, and the commands that reproduce the figures.
+
 ## Proof cost
 
 On a pull request the `Proof cost report` job compares the head's measurements with rows published by
