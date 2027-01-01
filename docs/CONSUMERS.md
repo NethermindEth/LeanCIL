@@ -1113,7 +1113,7 @@ with those resolved before the build.
 ## Batch verification
 
 ```text
-leancil verify-batch requests.json [--check] [--fresh] [--rebuild-library] [--trace]
+leancil verify-batch requests.json [--check] [--fresh] [--rebuild-library] [--trace] [--dependencies]
     [--parallel count] [--results results.json] [--format text|json]
 ```
 
@@ -1145,6 +1145,7 @@ absent and reports the other requests independently.
 | `--check` | [Compile only](#check-compilation); no certificate. |
 | `--fresh`, `--rebuild-library` | As for [`verify`](CLI.md#verify). |
 | `--trace` | Trace every request's proof; see [trace the proof's steps](CLI.md#trace-the-proofs-steps). |
+| `--dependencies` | Print each verified request's [proof dependencies](CLI.md#proof-dependencies) after the per-request results or include its full input map in JSON. Incompatible with `--check`. |
 | `--parallel count` | How many workspaces after the first run at once. The default is processor count / 8, at least 1. |
 | `--results results.json` | Write every outcome as JSON, in request order. |
 | `--format json` | Print one JSON document instead of the per-request lines; see [batches](CLI.md#batches). |
@@ -1235,7 +1236,9 @@ These values help investigate a rebuild. Only the compiled part hashes decide th
 ## Portable support across machines
 
 A trusted producer can export the extraction-independent support it certified so that another
-machine skips its kernel replay.
+machine skips its kernel replay. The producer prints the manifest path and SHA256 digest to
+standard output in text mode. With `--format json` it prints both to standard error and
+writes only the JSON report to standard output.
 
 | Variable | Set on | Meaning |
 | --- | --- | --- |

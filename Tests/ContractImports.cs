@@ -1000,7 +1000,28 @@ Console.WriteLine("PASS ordinary and consumer import audits reject unrelated the
 Reset();
 Run(Command());
 File.Copy(Path.Combine(fixture, "Caller.lean"), consumerProof, true);
-Run([.. cli, "verify", output, "--proof", consumerProof, "--proof-root", package, "--fresh"]);
+var conditional = Execute([.. cli, "verify", output, "--proof", consumerProof, "--proof-root", package,
+    "--fresh", "--format", "json"]);
+if (conditional.Code != 0) throw new InvalidOperationException(conditional.Output);
+JsonElement graph = JsonSerializer.Deserialize<JsonElement>(conditional.Stdout).GetProperty("proofGraph");
+JsonElement[] nodes = graph.GetProperty("nodes").EnumerateArray().ToArray();
+JsonElement premise = nodes.Single(node => node.GetProperty("kind").GetString() == "import");
+var certificatePath = Path.Combine(output, "verified.json");
+var published = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificatePath))
+    .GetProperty("imports").EnumerateArray().Single();
+if (graph.GetProperty("schema").GetInt32() != 1 || graph.GetProperty("root").GetString() != "theorem" ||
+    premise.GetProperty("evidence").GetString() != "published" ||
+    published.GetProperty("acceptedVia").GetString() != "published-certification" ||
+    published.GetProperty("slot").GetInt32() != 0 ||
+    published.GetProperty("implementationSha256").GetString() != expectedHash ||
+    !JsonElement.DeepEquals(premise.GetProperty("detail"), published) ||
+    nodes.Any(node => node.GetProperty("kind").GetString() == "composition"))
+    throw new InvalidOperationException("The conditional graph must preserve the published import as a premise.");
+JsonElement importEdge = graph.GetProperty("edges").EnumerateArray().Single(edge =>
+    edge.GetProperty("to").GetString() == premise.GetProperty("id").GetString());
+if (importEdge.GetProperty("from").GetString() != "theorem" ||
+    importEdge.GetProperty("relation").GetString() != "assumes")
+    throw new InvalidOperationException("The caller assumes the import and has no proof discharging it.");
 RejectSubstitution(consumerProof,
     "((System.FilePath.mk (← getFileName)).parent.getD \".\") / \".lake\" / \"packages\" / \"leancil_generated\"",
     ".lake/build/lib/lean/" + interfaceModule + ".olean", "--proof-root", package);

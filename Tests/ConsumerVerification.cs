@@ -80,6 +80,9 @@ namespace Client
 /-- Either order of addition gives the same word. -/
 theorem commute (x y : BitVec 64) : x + y = y + x := BitVec.add_comm x y
 #print axioms commute
+/-- This identity shares the module but neither proof uses it. -/
+theorem unused : (0 : BitVec 64) + 0 = 0 := by decide
+#print axioms unused
 end Client
 
 """;
@@ -149,13 +152,54 @@ var references = first.GetProperty("supportTheorems");
 if (references.GetArrayLength() != 1 || references[0].GetProperty("module").GetString() != "Client.Independent" ||
     references[0].GetProperty("theorem").GetString() != "Client.commute")
     throw new InvalidOperationException("Shared mathematics must exclude the extraction-dependent execution proof.");
-Verify();
+var cachedRun = Run([.. cli, "verify", output, "--dependencies"]);
+if (!cachedRun.Contains("Proof dependencies") || !cachedRun.Contains("Verified: ExampleProof.correctness") ||
+    !cachedRun.Contains("Client.commute in Client.Independent") || !cachedRun.Contains("theorem references "))
+    throw new InvalidOperationException("Missing cached theorem dependencies: " + cachedRun);
 var cached = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
 if (cached.GetProperty("libraryBuild").GetString() != "consumer-proof-cache")
     throw new InvalidOperationException("Unchanged consumer proof was not reused.");
 if (!JsonElement.DeepEquals(references, cached.GetProperty("supportTheorems")))
     throw new InvalidOperationException("A cached proof lost its shared theorem or compiled module identity.");
 Console.WriteLine("PASS unchanged consumer proof reuses an authenticated successful result");
+
+static JsonElement CheckGraphRoot(JsonElement report, string name, string statement)
+{
+    var graph = report.GetProperty("proofGraph");
+    var theorem = graph.GetProperty("nodes").EnumerateArray().Single(node =>
+        node.GetProperty("id").GetString() == "theorem");
+    var detail = theorem.GetProperty("detail");
+    if (report.GetProperty("result").GetString() != "verified" || report.GetProperty("theorem").GetString() != name ||
+        graph.GetProperty("schema").GetInt32() != 1 ||
+        graph.GetProperty("root").GetString() != "theorem" || theorem.GetProperty("kind").GetString() != "theorem" ||
+        theorem.GetProperty("evidence").GetString() != "kernel-checked" ||
+        detail.GetProperty("name").GetString() != name || detail.GetProperty("statement").GetString() != statement)
+        throw new InvalidOperationException("The proof graph lost the audited theorem or its statement: " + graph);
+    return graph;
+}
+
+static void CheckSupportGraph(JsonElement report, JsonElement certificate)
+{
+    var audit = certificate.GetProperty("theoremAudit").GetString()!.TrimEnd();
+    var statement = audit[..audit.LastIndexOf('\n')];
+    var graph = CheckGraphRoot(report, certificate.GetProperty("theorem").GetString()!, statement);
+    var inputs = graph.GetProperty("nodes").EnumerateArray().Single(node =>
+        node.GetProperty("kind").GetString() == "inputs").GetProperty("detail");
+    var snapshot = certificate.GetProperty("inputs");
+    var proofKey = snapshot.EnumerateObject().Single(pair => pair.Name.StartsWith("proof:", StringComparison.Ordinal));
+    if (!JsonElement.DeepEquals(inputs.GetProperty("inputs"), snapshot) ||
+        !JsonElement.DeepEquals(inputs.GetProperty("proofSha256"), proofKey.Value))
+        throw new InvalidOperationException("The graph lost this request's proof or recheck inputs.");
+    var support = graph.GetProperty("nodes").EnumerateArray().Single(node =>
+        node.GetProperty("kind").GetString() == "support-theorem");
+    var expected = certificate.GetProperty("supportTheorems").EnumerateArray().Single();
+    if (expected.GetProperty("theorem").GetString() != "Client.commute" ||
+        !JsonElement.DeepEquals(support.GetProperty("detail"), expected) ||
+        !graph.GetProperty("edges").EnumerateArray().Any(edge => edge.GetProperty("from").GetString() == "theorem" &&
+            edge.GetProperty("to").GetString() == support.GetProperty("id").GetString() &&
+            edge.GetProperty("relation").GetString() == "references"))
+        throw new InvalidOperationException("Expected only a reference to the certified Client.commute: " + graph);
+}
 
 // An authenticated receipt whose certificate this tool does not accept is a miss: the run verifies afresh
 // instead of failing or reusing it. Republishing under the same key keeps the receipt authenticated.
@@ -681,11 +725,18 @@ var batchVariable = "LAKE_LEANCIL_TEST_" + Guid.NewGuid().ToString("N");
 object BatchRequest(string extraction, string proofPath, string theorem, string? expect = null) => expect is null
     ? new { output = extraction, proof = proofPath, theorem }
     : new { output = extraction, proof = proofPath, theorem, expect };
-(int Code, string Output) Batch(params object[] requests)
+(int Code, string Output, string Notices) Batch(params object[] requests)
 {
     File.WriteAllText(batchManifest, JsonSerializer.Serialize(new { schema = 1, proofRoot = root, requests }));
-    var result = Execute([.. cli, "verify-batch", batchManifest, "--results", batchResults]);
-    return (result.Code, result.Output);
+    var result = Execute([.. cli, "verify-batch", batchManifest, "--results", batchResults,
+        "--format", "json", "--dependencies"]);
+    return (result.Code, result.Code == 0 ? result.Stdout : result.Output, result.Stderr);
+}
+void CheckBatchSupport(string text)
+{
+    var requests = JsonSerializer.Deserialize<JsonElement>(text).GetProperty("requests");
+    var certificate = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(batchA, "verified.json")));
+    CheckSupportGraph(requests[0].GetProperty("report"), certificate);
 }
 try
 {
@@ -696,16 +747,18 @@ try
     // it and the second reuses those exact artifacts within the same session.
     Environment.SetEnvironmentVariable(batchVariable, "batch");
     var previous = Directory.GetFiles(testTrace, "*.jsonl").ToHashSet(StringComparer.Ordinal);
-    var (code, text) = Batch(BatchRequest(batchA, proof, "ExampleProof.correctness"),
+    var (code, text, _) = Batch(BatchRequest(batchA, proof, "ExampleProof.correctness"),
         BatchRequest(batchB, alternate, "AlternateProof.correctness"));
     var replays = NewReplayCommands(previous);
     if (code != 0 || replays.Length != 2 || replays.Count(command => command.Contains("Client.Independent")) != 1)
         throw new InvalidOperationException("Batch workspaces did not share certified support: " + text);
-    (code, text) = Batch(BatchRequest(batchA, proof, "ExampleProof.correctness"),
+    CheckBatchSupport(text);
+    (code, text, _) = Batch(BatchRequest(batchA, proof, "ExampleProof.correctness"),
         BatchRequest(batchB, alternate, "AlternateProof.correctness"));
     if (code != 0 || JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(batchResults))!
         .Any(item => item.GetProperty("libraryBuild").GetString() != "consumer-proof-cache"))
         throw new InvalidOperationException("Unchanged batch requests did not reuse authenticated results: " + text);
+    CheckBatchSupport(text);
     Console.WriteLine("PASS batch workspaces share certified support and reuse unchanged results");
 
     // A long batch must report finished requests while later workspaces still run, or it looks hung.
@@ -741,12 +794,23 @@ try
         if (process.ExitCode != 0 || buildsAtFirstResult != 1 || CompletedBuilds() != 2 ||
             !lines.First(line => line.StartsWith("PASS ", StringComparison.Ordinal)).Contains("ExampleProof.correctness") ||
             lines.Count(line => line.StartsWith("PASS verified", StringComparison.Ordinal)) != 2 ||
+            lines.Any(line => line.StartsWith("Proof dependencies", StringComparison.Ordinal)) ||
             lines[^1] != "Batch: 2 passed, 0 failed of 2 requests.")
             throw new InvalidOperationException($"Batch results were not reported as workspaces finished (builds at first result: {buildsAtFirstResult}):\n{all}");
         var results = JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(batchResults))!;
         if (results.Length != 2 || results[0].GetProperty("theorem").GetString() != "ExampleProof.correctness" ||
             results[1].GetProperty("theorem").GetString() != "AlternateProof.correctness")
             throw new InvalidOperationException("Batch results file no longer follows request order.");
+        var details = Run([.. cli, "verify-batch", batchManifest, "--dependencies"]);
+        var headings = details.Split('\n').Where(line =>
+            line.StartsWith("Proof dependencies for request ", StringComparison.Ordinal)).ToArray();
+        if (headings.Length != 2 || !headings[0].Contains("request 0 ") ||
+            !headings[0].Contains("ConsumerBatchA ExampleProof.correctness") ||
+            !headings[1].Contains("request 1 ") ||
+            !headings[1].Contains("ConsumerBatchB AlternateProof.correctness") ||
+            !details.Contains("ExampleProof.correctness :") || !details.Contains("AlternateProof.correctness :") ||
+            !details.Contains("theorem references "))
+            throw new InvalidOperationException("Expected both labeled batch dependency graphs: " + details);
     }
     finally
     {
@@ -768,7 +832,14 @@ var portableY = Path.Combine(root, "Client", "PortableY.lean");
 var proofX = Path.Combine(root, "ProofX.lean");
 var proofY = Path.Combine(root, "ProofY.lean");
 var proofXY = Path.Combine(root, "ProofXY.lean");
+var quoteProof = Path.Combine(root, "QuoteCheck.lean");
 var unionDirectory = At("artifacts/PortableUnion-" + Guid.NewGuid().ToString("N"));
+static void CheckExportNotices(string text, string manifest)
+{
+    if (!text.Contains("Certified consumer support manifest: " + Path.GetFullPath(manifest)) ||
+        !text.Contains("Certified consumer support SHA256: " + Sha(manifest)))
+        throw new InvalidOperationException("Missing the exported support manifest path or digest.");
+}
 try
 {
     File.WriteAllText(portableX, "theorem portableX : True := True.intro\n");
@@ -776,15 +847,43 @@ try
     File.WriteAllText(proofX, "import Client.PortableX\n" + File.ReadAllText(proof));
     File.WriteAllText(proofY, "import Client.PortableY\n" + File.ReadAllText(proof));
     File.WriteAllText(proofXY, "import Client.PortableX\nimport Client.PortableY\n" + File.ReadAllText(proof));
+    File.WriteAllText(quoteProof, """
+        import Extracted
+        /-! A quoted theorem name inside a statement must survive the audit report. -/
+        /-- Both string literals contain the name that also starts the axiom line. -/
+        theorem QuoteCheck.result : "'QuoteCheck.result' suffix" = "'QuoteCheck.result' suffix" := rfl
+        #print axioms QuoteCheck.result
+
+        """);
     Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", "true");
     Environment.SetEnvironmentVariable("LEANCIL_CONSUMER_SUPPORT", null);
     Environment.SetEnvironmentVariable("LEANCIL_CONSUMER_SUPPORT_SHA256", null);
     Environment.SetEnvironmentVariable("LEANCIL_EXPORT_CONSUMER_SUPPORT", Path.Combine(unionDirectory, "batch"));
-    var (code, text) = Batch(BatchRequest(batchA, proofX, "ExampleProof.correctness"),
+    var (code, text, notices) = Batch(BatchRequest(batchA, quoteProof, "QuoteCheck.result"),
+        BatchRequest(batchA, proofX, "ExampleProof.correctness"),
         BatchRequest(batchB, proofY, "ExampleProof.correctness"));
     var exported = Directory.GetFiles(Path.Combine(unionDirectory, "batch"), "*.json");
     if (code != 0 || exported.Length != 1)
         throw new InvalidOperationException("A batch session must export exactly one manifest: " + text);
+    CheckExportNotices(notices, exported[0]);
+    var requests = JsonSerializer.Deserialize<JsonElement>(text).GetProperty("requests");
+    var quoted = requests[0].GetProperty("report");
+    var sibling = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(batchA, "verified.json")));
+    CheckSupportGraph(requests[1].GetProperty("report"), sibling);
+    const string literal = "\"'QuoteCheck.result' suffix\"";
+    const string statement = $"QuoteCheck.result : Eq {literal} {literal}";
+    if (quoted.GetProperty("statement").GetString() != statement)
+        throw new InvalidOperationException("Expected both quoted literals without the axiom line: " + quoted);
+    var graph = CheckGraphRoot(quoted, "QuoteCheck.result", statement);
+    var quoteInputs = graph.GetProperty("nodes").EnumerateArray().Single(node =>
+        node.GetProperty("kind").GetString() == "inputs").GetProperty("detail").GetProperty("inputs");
+    if (!quoteInputs.TryGetProperty("proof:" + quoteProof, out _) ||
+        quoteInputs.TryGetProperty("proof:" + proofX, out _))
+        throw new InvalidOperationException("The graph used a sibling's input map in the shared output.");
+    if (graph.GetProperty("nodes").EnumerateArray().Any(node =>
+        node.GetProperty("kind").GetString() == "support-theorem"))
+        throw new InvalidOperationException("A sibling proof's support theorem appeared in the graph: " + graph);
+    Console.WriteLine("PASS batch statement retains quoted theorem names and only its own dependencies");
     var union = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(exported[0]));
     if (union.GetProperty("Schema").GetInt32() != 3 ||
         !new[] { "Client.PortableX", "Client.PortableY" }.All(module =>
@@ -792,15 +891,22 @@ try
         throw new InvalidOperationException("Batch export omitted a workspace's support closure.");
     Console.WriteLine("PASS batch export unions the support of every workspace into one manifest");
 
-    string Export(string name, string proofPath)
+    string Export(string name, string proofPath, bool json)
     {
         Environment.SetEnvironmentVariable("LEANCIL_EXPORT_CONSUMER_SUPPORT", Path.Combine(unionDirectory, name));
-        Verify("--proof", proofPath, "--proof-root", root);
+        var run = Execute([.. cli, "verify", output, "--proof", proofPath, "--proof-root", root,
+            "--format", json ? "json" : "text"]);
         Environment.SetEnvironmentVariable("LEANCIL_EXPORT_CONSUMER_SUPPORT", null);
-        return Directory.GetFiles(Path.Combine(unionDirectory, name), "*.json").Single();
+        if (run.Code != 0 || !(json
+            ? JsonSerializer.Deserialize<JsonElement>(run.Stdout).GetProperty("result").GetString() == "verified"
+            : run.Stdout.Contains("Verified: ExampleProof.correctness")))
+            throw new InvalidOperationException("Expected a verified consumer proof: " + run.Output);
+        var manifest = Directory.GetFiles(Path.Combine(unionDirectory, name), "*.json").Single();
+        CheckExportNotices(json ? run.Stderr : run.Stdout, manifest);
+        return manifest;
     }
-    var manifestX = Export("x", proofX);
-    var manifestY = Export("y", proofY);
+    var manifestX = Export("x", proofX, json: true);
+    var manifestY = Export("y", proofY, json: false);
     string[][] Receive(string paths, string digests)
     {
         Environment.SetEnvironmentVariable("LEANCIL_CONSUMER_SUPPORT", paths);
@@ -825,4 +931,5 @@ finally
     foreach (var (name, value) in savedUnionEnvironment) Environment.SetEnvironmentVariable(name, value);
     // The two batch certificates retain their proof and imported support for the proof-cost measurement.
     File.Delete(proofXY);
+    File.Delete(quoteProof);
 }

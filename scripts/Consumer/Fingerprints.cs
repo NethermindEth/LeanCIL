@@ -377,8 +377,9 @@ partial class Program
             catch (IOException) when (File.Exists(path) && Sha(path) == digest) { }
         }
         finally { File.Delete(temporary); }
-        Console.WriteLine("Certified consumer support manifest: " + path);
-        Console.WriteLine("Certified consumer support SHA256: " + digest);
+        var log = structuredFailures ? Console.Error : Console.Out;
+        log.WriteLine("Certified consumer support manifest: " + path);
+        log.WriteLine("Certified consumer support SHA256: " + digest);
         var githubOutput = Environment.GetEnvironmentVariable("GITHUB_OUTPUT");
         if (!string.IsNullOrWhiteSpace(githubOutput))
             File.AppendAllText(githubOutput, "consumer-support-sha256=" + digest + "\n");

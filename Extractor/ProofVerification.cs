@@ -24,12 +24,13 @@ partial class Program
         "rejected.";
 
     internal const string BatchUsage = "Usage: leancil verify-batch requests.json [--fresh] [--rebuild-library] " +
-        "[--parallel count] [--results results.json] [--format text|json] [--trace] [--check]";
+        "[--parallel count] [--results results.json] [--format text|json] [--trace] [--dependencies] [--check]";
 
     internal const string VerifyUsage =
         "Usage: leancil verify output-directory [--proof proof.lean] [--theorem name] " +
         "[--fresh] [--rebuild-library] [--proof-root package-directory] [--force-full-verify] " +
-        "[--full-artifact Lib=directory]... [--deep-checks digests.sha256] [--format text|json] [--trace] [--goals]";
+        "[--full-artifact Lib=directory]... [--deep-checks digests.sha256] [--format text|json] " +
+        "[--trace] [--goals] [--dependencies]";
 
     /// <summary>
     /// The tool version, the LeanCIL revision and Lean toolchain its framework comes from, and the
@@ -74,7 +75,7 @@ partial class Program
 
     /// <summary>How a batch verifies and reports its requests, from the options of `verify-batch`.</summary>
     sealed record BatchOptions(bool Fresh, bool RebuildLibrary, bool Trace, bool CheckOnly, bool Json,
-        int? Parallelism, string? ResultsPath);
+        int? Parallelism, string? ResultsPath, bool Dependencies = false);
 
     /// <summary>
     /// The outcome of each request in request order, its JSON report under `--format json`, and the report of
@@ -88,12 +89,18 @@ partial class Program
             throw new ArgumentException(BatchUsage);
         var manifestPath = Path.GetFullPath(args[0]);
         var options = ParseBatchOptions(args[1..]);
+        if (options.CheckOnly && options.Dependencies)
+            throw new ArgumentException("--dependencies requires a verified proof. Remove --check.");
         var manifest = JsonSerializer.Deserialize<BatchManifest>(File.ReadAllText(manifestPath),
             new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow })
             ?? throw new InvalidDataException("Missing batch manifest.");
         if (manifest.requests?.Any(request => request?.expect == "unproved") == true)
             throw new InvalidDataException(BatchManifestError);
         var run = RunBatch(manifest, Path.GetDirectoryName(manifestPath)!, options);
+        if (options.Dependencies && !options.Json)
+            for (var i = 0; i < run.Verified.Length; i++)
+                if (run.Verified[i] is { } verified)
+                    PrintDependencies(DependenciesOf(verified), verified.theorem, run.Results[i].output, i);
         var count = run.Results.Length;
         var failed = run.Results.Count(result => result.status == "failed");
         var processInitFailed = run.Results.Count(result =>
@@ -128,6 +135,7 @@ partial class Program
         var rebuildLibrary = false;
         var trace = false;
         var checkOnly = false;
+        var dependencies = false;
         string? format = null;
         int? parallelism = null;
         string? resultsPath = null;
@@ -137,6 +145,11 @@ partial class Program
             if (option == "--check" && !checkOnly)
             {
                 checkOnly = true;
+                continue;
+            }
+            if (option == "--dependencies" && !dependencies)
+            {
+                dependencies = true;
                 continue;
             }
             if (option == "--trace" && !trace)
@@ -173,7 +186,7 @@ partial class Program
                     throw new ArgumentException($"Unknown or duplicate option: {option}");
             }
         }
-        return new(fresh, rebuildLibrary, trace, checkOnly, format == "json", parallelism, resultsPath);
+        return new(fresh, rebuildLibrary, trace, checkOnly, format == "json", parallelism, resultsPath, dependencies);
     }
 
     /// <summary>
@@ -398,6 +411,11 @@ partial class Program
                 proofRoot, verified ? null : outcome.Stage, outcome.Report?.axioms,
                 outcome.Report is { } checkedReport ? StatementOf(checkedReport) : null, JsonMessages(messages), trace,
                 messages is not null, binding: verified ? outcome.Report!.binding : null);
+            if (verified)
+            {
+                var graph = DependenciesOf(outcome.Report!, includeInputs: options.Dependencies);
+                report["proofGraph"] = JsonSerializer.SerializeToNode(graph, Json);
+            }
             return new JsonObject { ["expect"] = expect, ["status"] = status, ["report"] = report };
         }
     }
@@ -460,7 +478,7 @@ partial class Program
     }
 
     static JsonObject VerifiedJson(Report report, StatementView? view, ProofMessage[]? messages, string theorem,
-        string proof, string output, string? proofRoot, bool trace, bool goals)
+        string proof, string output, string? proofRoot, bool trace, bool goals, bool dependencies = false)
     {
         var refutation = FailureReports.Refuted(report.refutation, report.theoremAudit, theorem, proof,
             output, proofRoot);
@@ -471,6 +489,7 @@ partial class Program
             JsonMessages(messages), trace, messages is not null, goals, Specification(view), report.binding);
         if (report.assumedContracts is not null)
             result["assumedContracts"] = JsonSerializer.SerializeToNode(report.assumedContracts);
+        result["proofGraph"] = JsonSerializer.SerializeToNode(DependenciesOf(report, view, dependencies), Json);
         return result;
     }
 
@@ -567,6 +586,7 @@ partial class Program
         var json = args.Zip(args.Skip(1)).Any(pair => pair is ("--format", "json"));
         var trace = false;
         var goals = false;
+        var dependencies = false;
         string? format = null;
         string? proof = null;
         string? theorem = null;
@@ -604,6 +624,11 @@ partial class Program
             if (option == "--goals" && !goals)
             {
                 goals = true;
+                continue;
+            }
+            if (option == "--dependencies" && !dependencies)
+            {
+                dependencies = true;
                 continue;
             }
             if (++index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
@@ -760,7 +785,7 @@ partial class Program
             if (json)
             {
                 var result = VerifiedJson(report, view, verification.ProofMessages, theorem, proof, output,
-                    proofRoot, trace, goals);
+                    proofRoot, trace, goals, dependencies);
                 if (revision is not null)
                     result["revision"] = revision;
                 Console.Write(VerifyReports.Serialize(result));
@@ -831,6 +856,7 @@ partial class Program
             foreach (var line in statement.Split('\n'))
                 Console.WriteLine("    " + line.TrimEnd());
             Console.Write(SpecificationReport(view));
+            if (dependencies) PrintDependencies(DependenciesOf(report, view), report.theorem, output);
             var (proofMessages, steps, _) = Observed(verification.ProofMessages, trace, goals);
             Console.Write(ProofMessagesReport(proofMessages, proof, output));
             Console.Write(TraceReport(steps, proof));
@@ -903,7 +929,13 @@ partial class Program
         (messages ?? []).Select(message => (message.severity, message.line, message.column, message.text));
 
     /// <summary>The verified statement as the theorem audit printed it.</summary>
-    static string StatementOf(Report report) => report.theoremAudit.Split("'" + report.theorem + "'", 2)[0].Trim();
+    static string StatementOf(Report report)
+    {
+        // AuditText puts the axiom summary last. A string in the statement can quote the theorem name too.
+        var audit = report.theoremAudit.AsSpan().TrimEnd();
+        var summary = audit.LastIndexOf('\n');
+        return summary < 0 ? "" : audit[..summary].Trim().ToString();
+    }
 
     /// <summary>Record diagnostic inputs before elaboration, independently of any certificate.</summary>
     static JsonObject InspectionRevision(JsonElement manifest, SortedDictionary<string, string> inputs,

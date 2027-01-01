@@ -506,6 +506,7 @@ partial class Program
                 JsonElement current = extractions[i].Root;
                 var report = JsonSerializer.Deserialize<Report>(outcomes[i].Detail!)! with
                 {
+                    Subject = VerifiedSubject.From(current),
                     identitySha256 = identities[i].ToString(),
                     assemblySha256 = Sha(requests[i].Assembly), inputs = before[i], imports = PublishedImports(current),
                     contractImports = ContractImportAssumptions(current),
@@ -1479,7 +1480,8 @@ partial class Program
                     initializationAssumptions: InitializationAssumptions(extraction),
                     statementIdentity: requests[i].Statement is null ? null : Identity(audits[i].Proof),
                     refutation: audits[i].Refutation, assumedContracts: AssumedContractsOrNull(extraction),
-                    localContractDigests: baseUnchanged ? LocalContractDigests(extractions[i], checkedClosures) : null);
+                    localContractDigests: baseUnchanged ? LocalContractDigests(extractions[i], checkedClosures) : null)
+                    { Subject = VerifiedSubject.From(extraction) };
                 reports.Add(i, report);
             }
             // The display runs initializers of the proof's imports, so it comes after everything the reports state.

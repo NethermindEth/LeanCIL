@@ -175,10 +175,14 @@ if (cohort == "full")
         "_root_.CIL.Safety.HoldsGiven _root_.Extracted.program _root_.Extracted.ImportsHold (fun _ => True) := by\n" +
         "  intro linked links imported\n  trivial\nend ExampleProof\n");
     string pairTrace = Path.Combine(root, "pair-trace");
+    JsonElement graph;
     try
     {
         Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", pairTrace);
-        Run([.. cli, "verify", pairArtifact, "--proof", pairCaller, "--force-full-verify"]);
+        var result = Execute([.. cli, "verify", pairArtifact, "--proof", pairCaller,
+            "--force-full-verify", "--format", "json"]);
+        if (result.Code != 0) throw new InvalidOperationException(result.Output);
+        graph = JsonSerializer.Deserialize<JsonElement>(result.Stdout).GetProperty("proofGraph");
     }
     finally { Environment.SetEnvironmentVariable("LEANCIL_TRACE_DIRECTORY", previousTrace); }
     JsonElement pairReport = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(pairArtifact, "verified.json")));
@@ -194,6 +198,29 @@ if (cohort == "full")
         pairStages.Count(stage => stage == "Building fresh consumer proof and dependencies") != 2 ||
         pairStages.Count(stage => stage.StartsWith("Checking Proof:", StringComparison.Ordinal)) != 1)
         throw new InvalidOperationException("Two imports from one bundle were not verified with one library build: " + string.Join(", ", pairStages));
+    JsonElement[] nodes = graph.GetProperty("nodes").EnumerateArray().ToArray();
+    JsonElement composition = nodes.Single(node => node.GetProperty("kind").GetString() == "composition");
+    var importsBySlot = nodes.Where(node => node.GetProperty("kind").GetString() == "import")
+        .ToDictionary(node => node.GetProperty("detail").GetProperty("slot").GetInt32());
+    if (composition.GetProperty("id").GetString() != "composition" ||
+        composition.GetProperty("evidence").GetString() != "kernel-checked" ||
+        importsBySlot.Count != pairImports.Length ||
+        importsBySlot.Values.Select(node => node.GetProperty("id").GetString())
+            .Distinct().Count() != pairImports.Length)
+        throw new InvalidOperationException("Full verification must include the composition proof and both imports.");
+    foreach (JsonElement published in pairImports)
+    {
+        int slot = published.GetProperty("slot").GetInt32();
+        JsonElement import = importsBySlot[slot];
+        if (import.GetProperty("evidence").GetString() != "independently-composed" ||
+            !JsonElement.DeepEquals(import.GetProperty("detail"), published))
+            throw new InvalidOperationException($"The composed import at slot {slot} differs from the certificate.");
+        bool HasEdge(string from, string relation) => graph.GetProperty("edges").EnumerateArray().Any(edge =>
+            edge.GetProperty("from").GetString() == from && edge.GetProperty("relation").GetString() == relation &&
+            edge.GetProperty("to").GetString() == import.GetProperty("id").GetString());
+        if (!HasEdge("theorem", "assumes") || !HasEdge("composition", "discharges"))
+            throw new InvalidOperationException($"The composition must discharge the premise at slot {slot}.");
+    }
     completed.CompleteCase("full.pair");
     Console.WriteLine("PASS two imports from one source bundle share one independent library build");
 

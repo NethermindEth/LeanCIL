@@ -585,6 +585,14 @@ partial class Program
     /// <summary>A direct reference in a proof term and the compiled parts of its declaring module.</summary>
     sealed record SupportTheorem(string module, string theorem, SortedDictionary<string, string> artifacts);
 
+    /// <summary>The entry and execution profile of the exact extraction checked for this request.</summary>
+    sealed record VerifiedSubject(string entry, string assembly, JsonElement profile)
+    {
+        internal static VerifiedSubject From(JsonElement extraction) =>
+            new(extraction.GetProperty("entry").GetString()!, extraction.GetProperty("assemblyIdentity").GetString()!,
+                extraction.GetProperty("profile").Clone());
+    }
+
     sealed record Report(int schema, string assemblySha256, string identitySha256, string theorem, string[] axioms,
         string theoremAudit, SortedDictionary<string, string> inputs, BindingSection binding,
         string? libraryKey = null, string? libraryBuild = null,
@@ -609,7 +617,12 @@ partial class Program
         ExternalEffectReport? externalEffects = null,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        SupportTheorem[]? supportTheorems = null);
+        SupportTheorem[]? supportTheorems = null)
+    {
+        // Keep the checked subject for display. The certificate binds it by identitySha256.
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal VerifiedSubject? Subject { get; init; }
+    }
 
     static JsonElement[] InitializationAssumptions(JsonElement extraction) =>
         extraction.TryGetProperty("initializationAssumptions", out var assumptions)
@@ -1245,7 +1258,8 @@ partial class Program
                 initializationAssumptions: InitializationAssumptions(extraction.Root), libraryModules: libraryModules,
                 statementIdentity: statement is null ? null : Identity(proved), refutation: refutation,
                 assumedContracts: AssumedContractsOrNull(extraction.Root),
-                localContractDigests: LocalContractDigests(extraction, checkedClosures));
+                localContractDigests: LocalContractDigests(extraction, checkedClosures))
+                { Subject = VerifiedSubject.From(extraction.Root) };
             RequireContractInterfaceArtifacts(fresh, importModules, acceptedInterfaceArtifacts);
             var deepPublication = deep is null ? null : StageDeepResult(deep, fresh);
             if (!proofRestored) PublishProof();
