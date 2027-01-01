@@ -23,7 +23,7 @@ library precedes `LEAN_PATH`, so a user module cannot shadow `Init`, `Std` or `L
 REQUEST (JSON):
   { "modules":   ["Proof", ...],
     "theorems":  [{ "name": N, "type": E?, "levelParams": [u, ...]?, "axioms": [N, ...],
-                    "statement": bool?, "refutation": bool?, "term": bool?,
+                    "statement": bool?, "refutation": bool?, "term": bool?, "references": bool?,
                     "expected": { "term": T, "refuted": bool }?, "allowedModules": [M, ...]? }],
     "constants": [{ "name": N, "value": E, "type": E?, "axioms": [N, ...]? }],
     "interfaces": [M, ...]?, "closures": [{ "name": N }]?, "replayTargets": [M, ...]?,
@@ -35,6 +35,7 @@ A theorem must be a `theorem` whose type matches `E` (when given) and whose axio
 in `axioms`. An `allowedModules` scope requires its declaring module and every reachable
 replay-target declaration's module to belong to that set;
 scoped replay rejects duplicate declarations instead of selecting another proof's body.
+`references` requests the theorems mentioned directly by the proof value and their modules.
 A constant must be a definition whose value (and type) match. Every declaration
 of the `interfaces` modules must pass `CIL.Interface.validateInterfaceDeclarations`, and each
 `closures` entry reports `CIL.Interface.contractClosure`: its contract kind and canonical
@@ -68,6 +69,7 @@ about each linked program, whose program is then `HoldsGiven`'s base.
 RESULT (JSON):
   { "modules": { N: olean path },
     "theorems":  [{ "name": N, "error": string?, "axioms": [N, ...], "statement": string?,
+                    "references": [{ "module": M, "theorem": N }]?,
                     "refutes": { "contract": N, "program": N?, "method": n?, "line": n,
                                  "column": n }?,
                     "term": T?, "termError": string?,
@@ -602,6 +604,17 @@ def checkAxioms (allowed : Array Name) (found : Array Name) : Option String :=
   if bad.isEmpty then none
   else some s!"Unapproved proof axioms: {", ".intercalate (bad.toList.map toString)}"
 
+/-- Theorems directly referenced by a proof value, with the module names used for artifact
+    paths. A module component containing a dot has no unambiguous path spelling. -/
+def theoremReferences (kernel : Kernel.Environment) (ownerOf : Name → Option Name)
+    (proof : Expr) : Array Json :=
+  (proof.getUsedConstants.qsort Name.lt).filterMap fun constant => do
+    let some (.thmInfo _) := kernel.find? constant | none
+    let source ← ownerOf constant
+    let path := source.toString (escape := false)
+    guard ((path.splitOn ".").foldl Name.str .anonymous == source)
+    return Json.mkObj [("module", toJson path), ("theorem", toJson constant.toString)]
+
 /-- Audits one theorem's kind, owner scope, level parameters, type and axiom closure. -/
 def theorem? (env : Environment) (req : Json)
     (ownerOf : Name → Option Name) (replayed : NameSet)
@@ -624,6 +637,8 @@ def theorem? (env : Environment) (req : Json)
     return result [("error", toJson
       s!"Theorem dependency is outside its request's import closure: {constant}")]
   let mut fields := [("axioms", toJson (found.map toString))]
+  if req.getObjValAs? Bool "references" matches .ok true then
+    fields := fields ++ [("references", Json.arr (theoremReferences kernel ownerOf info.value))]
   if req.getObjValAs? Bool "statement" matches .ok true then
     fields := fields ++ [("statement", toJson (← statement env thm info.type))]
   if req.getObjValAs? Bool "refutation" matches .ok true then
