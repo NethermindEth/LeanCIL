@@ -48,12 +48,12 @@ two words and of a body that stores and loads a word through a reference. The fi
 
 | Body | Instructions | Frontend heartbeats | Kernel heartbeats | Proof bytes |
 | --- | ---: | ---: | ---: | ---: |
-| scalar | 14 | 89,232 | 3,913 | 5,857 |
-| scalar | 62 | 59,415 | 1,860 | 2,777 |
-| scalar | 254 | 52,592 | 1,408 | 2,099 |
-| memory | 15 | 106,611 | 4,498 | 7,064 |
-| memory | 63 | 64,572 | 2,074 | 3,179 |
-| memory | 255 | 54,574 | 1,503 | 2,268 |
+| scalar | 14 | 89,489 | 3,913 | 5,857 |
+| scalar | 62 | 59,364 | 1,860 | 2,777 |
+| scalar | 254 | 52,458 | 1,408 | 2,099 |
+| memory | 15 | 106,889 | 4,498 | 7,064 |
+| memory | 63 | 62,252 | 2,074 | 3,179 |
+| memory | 255 | 51,616 | 1,503 | 2,268 |
 
 The cost of stating the theorem and entering the method is shared by all instructions, so a short
 body costs more per instruction. Heartbeats and bytes repeat between runs to well under 1%. Measure

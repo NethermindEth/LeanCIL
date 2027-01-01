@@ -1992,24 +1992,170 @@ example (w : Nat) (a : BitVec w) (b : BitVec 8) : True := by
     setGoals goals
   trivial
 
+set_option linter.unusedVariables false in
 open Lean Elab Tactic Meta in
 /-- A term whose tree doubles at each of sixty levels, as `.dup` then `.add` build it, has sixty
-    nodes as a DAG. Recording it visits each node once and costs heartbeats in proportion. -/
-example : True := by
-  run_tac do
-    let mut shared := mkNatLit 1
-    for _ in [:60] do
-      shared := mkApp2 (mkConst ``Nat.add) shared shared
-    let (found, (_, clean)) := (cleanWalk (fun _ => false) {} shared).run ({}, #[])
-    -- Two applications per level, and the nodes of the base: far fewer than the tree's 2^60.
-    unless !found && clean.size < 200 do
-      throwError "expected a node count linear in the depth, found {clean.size}"
-    withNormalRun do
-      withNormalNodes #[] do
-        recordNormalNodes "probe" clean
-        unless (← getNormalNodes).count == clean.size do
-          throwError "a node was recorded twice"
+    nodes as a DAG. Recording it visits each node once and costs heartbeats in proportion, for a
+    term without free variables and for one that the record checks against the local context. -/
+example (word : Nat) : True := by
+  run_tac withMainContext do
+    for base in [mkNatLit 1, (← getLocalDeclFromUserName `word).toExpr] do
+      let mut shared := base
+      for _ in [:60] do
+        shared := mkApp2 (mkConst ``Nat.add) shared shared
+      let (found, (_, clean)) := (cleanWalk (fun _ => false) {} shared).run ({}, #[])
+      -- Two applications per level, and the nodes of the base: far fewer than the tree's 2^60.
+      unless !found && clean.size < 200 do
+        throwError "expected a node count linear in the depth, found {clean.size}"
+      withNormalRun do
+        withNormalNodes #[] do
+          recordNormalNodes "probe" clean
+          unless (← getNormalNodes).count == clean.size do
+            throwError "a node was recorded twice"
+          recordResults "changed" (clean.map fun term => (term, { expr := term }))
+          unless (← getNormalNodes).count == 2 * clean.size do
+            throwError "a result was not recorded once"
   trivial
+
+/-- Doubles its argument thirty times, so the value has a tree of 2^30 leaves and thirty sums. -/
+@[cil_code] def doublings : CIL.Method := {
+  code := [.ldarg 0,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .dup, .add, .dup, .add, .dup, .add, .dup, .add, .dup, .add,
+    .ret], locals := [], returnsValue := true }
+
+/-- Stepping reads a shared value once, so each doubling costs the same. -/
+theorem doublingsReturn (memory : Memory) (word : CIL.W64) :
+    ∃ values, invoke [doublings] 63 0 [.scalar (.i64 word)] memory =
+      .ok (memory.enterActivation, values) :=
+  ⟨_, by cil_checked_steps⟩
+
+#print axioms doublingsReturn
+
+open Lean Elab Tactic Meta in
+/-- The heartbeats of the last of `length` steps of one run. Step `size` runs `cleanup` on the goal
+    `statement size`. The state is restored afterwards. -/
+def lastStepCost (length : Nat) (statement : Nat → Expr) (cleanup : TSyntax `tactic) :
+    TacticM Nat := do
+  let saved ← saveState
+  try
+    withNormalRun do
+      let mut cost := 0
+      for size in [1:length + 1] do
+        setGoals [(← mkFreshExprMVar (statement size)).mvarId!]
+        let started ← IO.getNumHeartbeats
+        withNormalNodes #[] (withMainContext (evalTactic cleanup))
+        cost := (← IO.getNumHeartbeats) - started
+      return cost
+  finally saved.restore
+
+set_option linter.unusedVariables false in
+open Lean Elab Tactic Meta in
+/-- A step simplifies what it added to the goal and not what the run built before it. Each call
+    enters another activation above the memory of an object check, and each addition puts another
+    sum above the value on the stack, so a step that reads all of them costs four times as much
+    after four times the steps. -/
+example (memory : Memory) (object : ManagedReference) (checked : ExecutionResult Value)
+    (left right : CIL.W64) : True := by
+  run_tac withMainContext do
+    let local? (name : Name) := return (← getLocalDeclFromUserName name).toExpr
+    let (object, checked) := (← local? `object, ← local? `checked)
+    let (left, right) := (← local? `left, ← local? `right)
+    let mut entered := #[← local? `memory]
+    let mut sums := #[left]
+    for _ in [:80] do
+      entered := entered.push (← mkAppM ``Memory.enterActivation #[entered.back!])
+      sums := sums.push (← mkAppM ``HAdd.hAdd #[sums.back!, right])
+    let checks ← entered.mapM fun memory => do
+      mkEq (← mkAppM ``formObject #[memory, object]) checked
+    let stacks ← sums.mapM (mkEq · left)
+    let bounded (statements : Array Expr) (cleanup : TSyntax `tactic) : TacticM Unit := do
+      let early ← lastStepCost 20 (statements[·]!) cleanup
+      let late ← lastStepCost 80 (statements[·]!) cleanup
+      unless 0 < early && late < 2 * early do
+        throwError "{cleanup} cost {early} heartbeats at step 20 and {late} at step 80"
+    bounded checks (← `(tactic| cil_try_simp_only [formObject_enterActivation]))
+    bounded stacks (← `(tactic| cil_stack_cleanup_extra))
+  trivial
+
+/-- Adds its two declared arguments, as an extraction states a method: a constant that the
+    `cil_code` set does not unfold, with its instruction equations and argument facts. -/
+def declaredSum : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .add, .ret], locals := [], returnsValue := true,
+  declared := { parameters := [.primitive .int64, .primitive .int64],
+                returnType := .primitive .int64 } }
+
+cil_instruction_equations declaredSum
+
+/-- The return fact that `cil_resolution_facts` reads. -/
+theorem declaredSum_returnsValue : declaredSum.returnsValue = true := rfl
+
+#print axioms declaredSum_returnsValue
+
+/-- The declared signature that `cil_resolution_facts` reads. -/
+theorem declaredSum_declared : declaredSum.declared =
+    { parameters := [.primitive .int64, .primitive .int64], returnType := .primitive .int64 } := rfl
+
+#print axioms declaredSum_declared
+
+cil_resolution_facts declaredSum
+
+/-- Stepping returns the sum; the check below reads how the proof loads the arguments. -/
+theorem declaredSumReturns (memory : Memory) (left right : CIL.W64) :
+    invoke [declaredSum] 5 0 [.scalar (.i64 left), .scalar (.i64 right)] memory =
+      .ok (memory.enterActivation, [.scalar (.i64 (left + right))]) := by
+  cil_checked_steps
+
+#print axioms declaredSumReturns
+
+open Lean in
+-- By reflexivity the kernel would walk the declared parameters up to the index at each load.
+run_cmd do
+  let some proof := (← getEnv).find? ``declaredSumReturns |>.bind (·.value? (allowOpaque := true))
+    | throwError "declaredSumReturns has no proof"
+  for fact in [``declaredSum_argumentAccess0, ``declaredSum_argumentAccess1] do
+    unless proof.getUsedConstants.contains fact do
+      throwError "the argument load did not use {fact}"
+
+/-- Returns its first argument. -/
+@[cil_code] def firstArgument : CIL.Method := {
+  code := [.ldarg 0, .ret], locals := [], returnsValue := true }
+
+open Lean Elab Tactic Meta in
+/-- Lean writes a list of 64 entries with `let` terms. The run states its goal without them, or the
+    kernel would compare both forms of the argument list at the first instruction. -/
+example (memory : Memory) (word : CIL.W64) :
+    invoke [firstArgument] 3 0 [
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word),
+      .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word), .scalar (.i64 word)] memory =
+      .ok (memory.enterActivation, [.scalar (.i64 word)]) := by
+  run_tac do
+    let goal ← getMainGoal
+    unless ((← goal.getType).find? (·.isLet)).isSome do
+      throwError "the argument list holds no `let`, so the test checks nothing"
+    evalTactic (← `(tactic| cil_checked_steps))
+    let proof ← instantiateMVars (.mvar goal)
+    let entry := proof.find? (·.isAppOf ``invoke_of_run)
+    unless entry.any (fun entry => (entry.find? (·.isLet)).isNone) do
+      throwError "the run kept the `let` terms of its argument list"
 
 set_option linter.unusedVariables false in
 open Lean Elab Tactic Meta in

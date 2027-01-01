@@ -1088,16 +1088,9 @@ elab "cil_literal_operands" : tactic => do
   -- A step that closed its goal leaves nothing to normalise.
   if (← getGoals).isEmpty then return
   withMainContext do
-  let name := "cil_literal_operands"
   let target ← instantiateMVars (← getMainTarget)
-  let found ← if (← usableNormalNodes).isNone then pure (hasClosedLiteralOperand target)
-    else do
-      let (found, (_, clean)) :=
-        (cleanWalk closedLiteralOperand (← normalNodesFor name) target).run ({}, #[])
-      -- The terms below which no operand occurs stay so, whatever the step does next.
-      recordNormalNodes name clean
-      pure found
-  if found then evalTactic (← `(tactic| cil_try_simp_only [cil_literal]))
+  if ← foundBelow "cil_literal_operands" closedLiteralOperand target then
+    evalTactic (← `(tactic| cil_try_simp_only [cil_literal]))
 
 open Lean Elab Tactic Meta in
 /-- State the goal with each decided `localResult` as the value it loads as
@@ -1109,13 +1102,7 @@ elab "cil_local_results" : tactic => do
     let target ← instantiateMVars (← goal.getType)
     let name := "cil_local_results"
     let known ← normalNodesFor name
-    let isLocalResult (term : Expr) := term.isConstOf ``CIL.Safety.localResult
-    let found ← if (← usableNormalNodes).isNone then pure (target.find? isLocalResult).isSome
-      else do
-        let (found, (_, clean)) := (cleanWalk isLocalResult known target).run ({}, #[])
-        recordNormalNodes name clean
-        pure found
-    if found then
+    if ← foundBelow name (·.isConstOf ``CIL.Safety.localResult) target then
       let reduced ← reduceLocalResults target known.contains
       unless reduced == target do replaceMainGoal [← goal.replaceTargetDefEq reduced]
 
@@ -1126,9 +1113,9 @@ elab "cil_stack_cleanup_extra" : tactic => do
   if (← getGoals).isEmpty then return
   withMainContext do
     let target ← instantiateMVars (← getMainTarget)
-    let hasExtra := (target.find? fun e =>
-      e.isConstOf ``CIL.Safety.snapshotValue || e.isConstOf ``CIL.NarrowKind.extend).isSome
-    if hasExtra then
+    if ← foundBelow "cil_stack_cleanup_extra" (fun term =>
+        term.isConstOf ``CIL.Safety.snapshotValue || term.isConstOf ``CIL.NarrowKind.extend)
+        target then
       evalTactic (← `(tactic| cil_try_simp_only [
         CIL.Safety.snapshotValue_known_aggregate, CIL.Safety.snapshotValue_known_vector128,
         CIL.Safety.snapshotValue_known_vector256, CIL.Safety.snapshotValue_known_vector512,
@@ -1827,9 +1814,16 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
     let refl (ty val : Expr) : Expr :=
       mkApp2 (mkConst ``Eq.refl [Level.succ Level.zero]) ty val
     let pcNext := mkNatLit (pcNat + 1)
-    let accessLhs := mkApp2 (mkConst ``CIL.Method.argumentAccess) body idxExpr
-    let accessRhs := mkApp (mkConst ``CIL.ArgumentAccess.value)
+    let plainAccess := mkApp (mkConst ``CIL.ArgumentAccess.value)
       (mkApp (mkConst ``Option.none [Level.zero]) (mkConst ``CIL.NarrowKind))
+    -- By reflexivity the kernel walks the declared parameters up to the index at each load.
+    let plainAccessProof? : TacticM (Option Expr) := do
+      if let some fact ← ResolutionFacts.argumentFact? body idxExpr then
+        let some (_, _, access) := (← inferType fact).eq? | return none
+        return if ← isDefEq access plainAccess then some fact else none
+      let access := mkApp2 (mkConst ``CIL.Method.argumentAccess) body idxExpr
+      return if ← isDefEq access plainAccess then
+        some (refl (mkConst ``CIL.ArgumentAccess) plainAccess) else none
     let atArgRhs := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``Value) argVal
     let optValTy := mkApp (mkConst ``Option [Level.zero]) (mkConst ``Value)
     let outAction := mkApp4 (mkConst ``FrameAction.next)
@@ -1841,12 +1835,10 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
       let some #[sv] := argumentsOf? argVal.consumeMData ``Value.scalar 1 | return false
       let saved ← saveState
       try
-        unless ← isDefEq accessLhs accessRhs do
-          saved.restore
-          return false
+        let some access ← plainAccessProof? | saved.restore; return false
         let proof := mkAppN (mkConst ``CIL.Safety.step_ldarg_scalar)
           #[body, pc, args, frame, memory, idxExpr, stack, sv, pcNext,
-            refl (mkConst ``CIL.ArgumentAccess) accessRhs,
+            access,
             refl optValTy atArgRhs,
             refl (mkConst ``Bool) (mkConst ``Bool.true),
             refl (mkConst ``Nat) pcNext]
@@ -1901,12 +1893,10 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
       let some formProof := formProof? | return false
       let saved ← saveState
       try
-        unless ← isDefEq accessLhs accessRhs do
-          saved.restore
-          return false
+        let some access ← plainAccessProof? | saved.restore; return false
         let proof := mkAppN (mkConst lemmaName)
           #[body, pc, args, frame, memory, idxExpr, stack, refExpr, pcNext,
-            refl (mkConst ``CIL.ArgumentAccess) accessRhs,
+            access,
             refl optValTy atArgRhs,
             formProof,
             refl (mkConst ``Nat) pcNext]
@@ -7453,10 +7443,21 @@ elab_rules : tactic
     goal; fails if it takes none. -/
 syntax "cil_checked_steps" "[" term,* "]" : tactic
 
+open Lean Elab Tactic Meta in
+/-- States the goal without `let` terms, as the simplifications of a step leave it. Lean writes a
+    list literal of 64 or more entries with `let`, and the kernel would compare the two forms. -/
+private def expandLets : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let target ← instantiateMVars (← goal.getType)
+  if (target.find? (·.isLet)).isSome then
+    let expanded ← zetaReduce target (zetaDelta := false) (beta := false)
+    replaceMainGoal [← goal.replaceTargetDefEq (ShareCommon.shareCommon' expanded)]
+
 open Lean Elab Tactic in
 elab_rules : tactic
   | `(tactic| cil_checked_steps [$facts:term,*]) => do
     evalTactic (← `(tactic| (cil_supply_fuel; cil_unfold_contracts)))
+    expandLets
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_checked_steps_normalized [$[$prepared:term],*]))
 
