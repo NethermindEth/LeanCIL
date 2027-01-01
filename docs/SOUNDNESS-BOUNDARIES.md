@@ -73,6 +73,10 @@ A selector inherits the assumptions of the operation that uses it.
   implementation of the selected feature or intrinsic.
 - **Fault** cases are represented for decoding and fault if reached.
 
+The [fault exceptions](SOUNDNESS-RUNTIME.md#fault-exceptions) `overflow`, `divideByZero` and
+`nullReference` are **Runtime** cases. The CLR chooses the exception class and builds the object.
+[`allocateFaultException`](../CIL/Safety/HeapObjects.lean) models that object without its fields.
+
 [`MemoryOp.callReached`](../CIL/RuntimeModel.lean) distinguishes operations that only calls
 can reach from those that instructions use directly. A call to a block operation still
 requires the helper assumption. [`Intrinsic.available`](../CIL/SIMD/Availability.lean) lets
@@ -83,10 +87,6 @@ each step in a static array initializer to the instruction checked by the
 [initializer decoder](../CIL/Extraction/StaticValues.lean). For a folded interpolation,
 [`newString`](../CIL/Safety/Strings.lean) allocates an opaque string. A finite heap budget
 prevents this allocation because its size is unknown.
-
-The [fault exceptions](SOUNDNESS-RUNTIME.md#fault-exceptions) `overflow`, `divideByZero` and
-`nullReference` are **Runtime** cases. The CLR chooses the exception class and builds the object.
-[`allocateFaultException`](../CIL/Safety/HeapObjects.lean) models that object without its fields.
 
 For [selected integer fields](SOUNDNESS-EVIDENCE.md#selected-integer-field-operands),
 `ldflda`, `Request.readField` and `Request.writeField` have **Checked** operand and access
