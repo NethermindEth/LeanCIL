@@ -107,9 +107,12 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The image of a package's overloads, with the recursion depth its binding and rows need. The heartbeat limit stays
-    /// the default, which ends the elaboration of the declarations after a failed binding.
+    /// The heartbeat limit of a command that evaluates a caller's binding, whose cost grows with the caller's body. It
+    /// applies to that command alone, so the declarations after a failed binding end at the default limit.
     /// </summary>
+    internal const string BindingLimit = "set_option maxHeartbeats 30000000 in";
+
+    /// <summary>The image of a package's overloads, with the recursion depth its binding and rows need.</summary>
     internal static void EmitImage(StringBuilder lean, Package package)
     {
         var overloads = string.Join(", ", package.Overloads.Select(overload => overload.Lean));
@@ -440,8 +443,9 @@ internal static class ManagedConstructorPackage
     internal static void Emit(StringBuilder lean, int assembly)
     {
         EmitSource(lean, assembly);
-        lean.AppendLine("""
+        lean.AppendLine($$"""
             set_option maxRecDepth 65536
+            {{BindingLimit}}
             /-- Binding must succeed to publish this extraction. -/
             cil_evaluated boundPackage : Extraction.ManagedPackage := managedPackage
             def assemblies := Runtime.Net11WinX64.packagePins sourceAssemblies

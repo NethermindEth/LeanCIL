@@ -54,6 +54,7 @@ var restored = Directory.CreateTempSubdirectory("leancil-pool-template-");
 try { CheckTemplateBindings(restored.FullName); }
 finally { restored.Delete(recursive: true); }
 CheckFailedBinding(File.ReadAllText(Path.Combine(profiled[0], "Extracted.lean")));
+CheckLongCallerBindings();
 
 var mutants = new List<Mutant>();
 foreach (var mutation in new[] { "unmarked", "stale-link", "double-count", "repeated-id", "inverted-capacity" })
@@ -346,6 +347,44 @@ void CheckFailedBinding(string extraction)
         !firstError.Contains("evaluates to none", StringComparison.Ordinal))
         throw new InvalidOperationException("The first error does not name the failed binding: " + firstError);
     Console.WriteLine("PASS another exception's constructor fails at Rent's binding and ends the check");
+}
+
+// A binding needs more heartbeats the longer its caller is: 509 instructions with one throw exceed the default limit.
+// A tenth of that limit on the rest of the file stands for a longer caller, so each binding must carry its own.
+void CheckLongCallerBindings()
+{
+    const string recursionDepth = "set_option maxRecDepth 65536\n";
+    var directory = Directory.CreateDirectory(Path.Combine(root, "LongCallers")).FullName;
+    string Caller(string name, int rounds, int throws) => $"public static ulong {name}(ulong x) {{ " +
+        string.Concat(Enumerable.Range(1, rounds).Select(round => $"x = (x * {2 * round + 1}UL) ^ (x + {round}UL); ")) +
+        string.Concat(Enumerable.Range(0, throws).Select(value =>
+            $"if (x == {value}UL) throw new System.InvalidOperationException(\"value {value}\"); ")) + "return x; }\n";
+    File.WriteAllText(Path.Combine(directory, "LongCallers.cs"),
+        "public static class LongCallers {\n" + Caller("One", 25, 1) + Caller("Two", 100, 2) + "}\n");
+    File.WriteAllText(Path.Combine(directory, "LongCallers.csproj"), """
+        <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
+        <Optimize>true</Optimize></PropertyGroup></Project>
+        """);
+    Run(["dotnet", "build", Path.Combine(directory, "LongCallers.csproj"), "-c", "Release"]);
+    // A caller's only call is bound with its whole program, and several throws are bound in their caller's evidence.
+    foreach (var (name, next) in new[] { ("One", "def assemblies :="), ("Two", "theorem method0Original_eq ") })
+    {
+        var output = Path.Combine(directory, name);
+        Run(Extract("extract", Path.Combine(directory, "bin", "LongCallers.dll"), "LongCallers",
+            $"LongCallers::{name}(ulong)", output));
+        var extraction = File.ReadAllText(Path.Combine(output, "Extracted.lean")).ReplaceLineEndings("\n");
+        if (extraction.Split(recursionDepth).Length != 2 || extraction.Split("\n" + next).Length != 2)
+            throw new InvalidDataException($"{name}'s extraction does not hold one binding");
+        var bound = extraction[..(extraction.IndexOf("\n" + next, StringComparison.Ordinal) + 1)]
+            .Replace(recursionDepth, recursionDepth + "set_option maxHeartbeats 20000\n", StringComparison.Ordinal);
+        var file = Path.Combine(output, "Binding.lean");
+        File.WriteAllText(file, bound + "end Extracted\n");
+        var lean = Execute([verification.LeanExecutable, "--root=" + output, file],
+            environment: new Dictionary<string, string> { ["LEAN_PATH"] = FixtureLeanPath() });
+        if (lean.Code != 0)
+            throw new InvalidOperationException($"{name}'s binding has no heartbeat limit of its own:\n" + lean.Output);
+    }
+    Console.WriteLine("PASS bindings of long callers keep their own heartbeat limit");
 }
 
 // The template extractor runs independently. Its manifest and source must match the scalar proof's,
