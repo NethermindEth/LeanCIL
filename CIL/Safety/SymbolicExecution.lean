@@ -1709,12 +1709,16 @@ private def readsLink (target : Lean.Expr) : Bool :=
 
 open Lean Elab Tactic Meta in
 /-- Whether the statement of `fact` reads a link, so that a link fact can discharge a premise of
-    it. A fact that does not elaborate on its own counts as one that does. -/
+    it. A fact that states the link itself does not count, and one that does not elaborate on its
+    own does. -/
 private def factReadsLink (fact : Term) : TacticM Bool := do
   let saved ← saveState
   try
     let proof ← Term.withoutErrToSorry (Term.elabTerm fact none)
-    return readsLink (← instantiateMVars (← inferType proof))
+    let type := (← instantiateMVars (← inferType proof)).consumeMData
+    if let some (_, link, value) := type.eq? then
+      if link.isAppOf ``CIL.Method.linkAt then return readsLink value
+    return readsLink type
   catch _ => return true
   finally saved.restore
 
