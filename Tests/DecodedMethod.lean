@@ -1344,12 +1344,20 @@ theorem handler_receiver_type :
     let emitted := frame (List.replicate code.length .nop)
     objectSites source live emitted = some [] ∧
       objectSites { source with locals := [.primitive .int32] } live emitted = none ∧
-      objectSites { source with locals := [] } live emitted = none ∧
-      objectSites { source with locals := [coreInterpolationHandler] } live emitted = none ∧
-      objectSites { source with
-        locals := [coreInterpolationHandler], code := withHandlerCalls (·.bindHandler 7) code }
-        live emitted = some [] := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+      objectSites { source with locals := [] } live emitted = none := by
+  exact ⟨rfl, rfl, rfl⟩
 #print axioms handler_receiver_type
+
+/-- The addressed local and the handler's constructor must name the same definition. -/
+theorem bound_handler_receiver_type :
+    let code := interpolated (.integer 2) (.integer 1)
+    let source := method 8 false [coreInterpolationHandler] code
+    let live := List.replicate code.length true
+    let emitted := frame (List.replicate code.length .nop)
+    objectSites { source with code := withHandlerCalls (·.bindHandler 7) code } live emitted =
+        some [] ∧
+      objectSites source live emitted = none := by
+  exact ⟨rfl, rfl⟩
+#print axioms bound_handler_receiver_type
 
 end Tests.DecodedMethod
