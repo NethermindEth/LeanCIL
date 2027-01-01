@@ -20,6 +20,9 @@ const double HypothesisCostLimit = 100.0;
 // Limit the frontend and kernel heartbeats for checked fields and intrinsic calls relative to their references.
 const double DecodedFrontendLimit = 1.03;
 const double DecodedKernelLimit = 1.08;
+// The highest accepted work per instruction of a scalar or memory body, as a factor of its reference. Heartbeats and
+// bytes repeat between runs, so the margin is the growth one library change may add before the reference is reviewed.
+const double InstructionCostLimit = 1.10;
 const int Repetitions = 3;
 const int LocalCount = 8;
 const int HypothesisBodyCycles = 30;
@@ -117,11 +120,13 @@ var report = new
     TimingIsolation = "External machine load is not controlled; wall times are observations",
     Measurement = "Frontend includes its initial kernel check; kernel columns are separate rechecks. " +
         "Module command time excludes imports. Compiled proof bytes subtract the same body without its proof.",
-    Budgets = new { WorkGrowthLimit, HypothesisCostLimit },
+    Budgets = new { WorkGrowthLimit, HypothesisCostLimit, InstructionCostLimit },
     Rows = rows
 };
 File.WriteAllText(reportPath,
     JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+foreach (var row in rows.Where(row => row.Workload is "scalar" or "memory"))
+    CheckInstructionBudget(row);
 foreach (var workload in rows.GroupBy(row => row.Workload))
 {
     var measurements = workload.OrderBy(row => row.Size).ToArray();
@@ -255,7 +260,7 @@ static string StructFieldDefinitions(int count)
         /-- The sixteen-byte layout shared by every field access. -/
         def pairComputed : CIL.Extraction.ComputedLayout :=
           { layout := { size := 16, fields := List.replicate {{count}} { offset := 8, width := 8 } },
-            alignment := 8 }
+            alignment := 8, spans := [] }
         /-- The method environment containing the struct's raw and computed layouts. -/
         @[cil_code] def environment : CIL.LayoutEnvironment :=
           { rawLayouts := [pairLayout], layouts := #[pairComputed] }
@@ -392,7 +397,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             /-- The checked layout of `pairLayout`: eight bytes. -/
             def pairComputed : CIL.Extraction.ComputedLayout :=
               { layout := { size := 8, fields := [{ offset := 0, width := 4 }, { offset := 4, width := 4 }] },
-                alignment := 4 }
+                alignment := 4, spans := [] }
             /-- The one struct the body's typed accesses name. -/
             def environment : CIL.LayoutEnvironment := { rawLayouts := [pairLayout], layouts := #[pairComputed] }
             """ + "\n",
@@ -550,7 +555,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
         "table" => $$"""
             /-- Repeated native table offsets need only the checked cursor addition of each step. -/
             theorem checked (memory : Memory) (table selected : CIL.MethodTable) (offset : CIL.W32)
-                (added : addNativeTable table memory (offset.signExtend 64) = .ok selected) :
+                (added : addNativeTable table memory.enterActivation (offset.signExtend 64) = .ok selected) :
                 invoke [body] {{operations.Length + 1}} 0
                   [.methodTable table, .scalar (.i32 offset)] memory =
                   .ok (memory.enterActivation, [.methodTable table]) := by
@@ -566,7 +571,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
                   .ok (memory.enterActivation, [.scalar (.i64 word)]) := by
               have formed := access_reference_valid _ _ _ _ _ (read_access loaded)
               have loadFact := load_word64_of_read loaded
-              have storeFact := step_stind_i8_of_write written
+              have storeFact := step_stind_i8_of_write (write_enterActivation written)
               cil_checked_steps [formed, loadFact, storeFact]
             """,
         "accumulate" => $$"""
@@ -663,7 +668,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
         "allocation" => $$"""
             /-- Every `newarr` resolves its class element and allocates by one fact that keeps the memory. -/
             theorem checked (memory : Memory) (array : Reference)
-                (allocated : newReferenceArray memory ({{NodeType}}) (.i32 2) = .ok (array, memory)) :
+                (allocated : newReferenceArray memory.enterActivation ({{NodeType}}) (.i32 2) =
+                  .ok (array, memory.enterActivation)) :
                 invoke [body] {{operations.Length + 1}} 0 [] memory =
                   .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               cil_checked_steps [allocated]
@@ -671,7 +677,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
         "constructions" => $$"""
             /-- Every `newobj` allocates by one fact that keeps the memory and enters the constructor. -/
             theorem checked (memory : Memory) (object : Reference)
-                (allocated : allocateObject memory ⟨{{NodeType}}, []⟩ 8 = .ok (object, memory))
+                (allocated : ∀ entered, allocateObject entered ⟨{{NodeType}}, []⟩ 8 = .ok (object, entered))
                 (formed : formObject memory (.address object) = .ok (.object (.address object))) :
                 invoke [body, constructor] {{operations.Length + 3}} 0 [] memory =
                   .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}},
@@ -698,7 +704,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
                 invoke [body] {{operations.Length + 1}} 0
                   [.reference (.address target), .scalar (.i64 word)] memory =
                   .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
-              cil_checked_steps [formed, located, loaded, written]
+              cil_checked_steps [formed, located, loaded, write_enterActivation written]
             """,
         "structfieldscontract" => $$"""
             /-- Contract stepping reads each struct field access from the same supplied facts. -/
@@ -710,7 +716,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
                 WP (Execution (fun fuel => invoke [body] fuel 0
                   [.reference (.address target), .scalar (.i64 word)] memory))
                   (fun (final, values) => final = memory.enterActivation /\ values = [.scalar (.i32 0)]) := by
-              cil_contract_steps [formed, located, loaded, written]
+              cil_contract_steps [formed, located, loaded, write_enterActivation written]
               exact And.intro rfl rfl
             """,
         "objectconstructors" => $$"""
@@ -745,9 +751,10 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             /-- Every element access reads the one element the index names, whose store keeps the memory. -/
             theorem checked (memory : Memory) (view : ArrayView) (index : CIL.W32) (element : Reference)
                 (word : CIL.Value) (valid : view.validate memory = .ok ())
-                (found : arrayElement memory view index.toNat 4 = .ok element)
-                (loaded : loadValue memory (.address element) 4 false = .ok word)
-                (written : write memory element (numberBytes index.toNat 4) 1 = .ok memory) :
+                (found : arrayElement memory.enterActivation view index.toNat 4 = .ok element)
+                (loaded : loadValue memory.enterActivation (.address element) 4 false = .ok word)
+                (written : write memory.enterActivation element (numberBytes index.toNat 4) 1 =
+                  .ok memory.enterActivation) :
                 invoke [body] {{operations.Length + 1}} 0 [.array view, .scalar (.i32 index)] memory =
                   .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               have loadFact := step_ldelem_of_element .i4 (index := .i32 index) rfl found loaded
@@ -760,14 +767,17 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (view pairs : ArrayView) (index : CIL.W32) (element : Reference)
                 (word pair : CIL.Value) (valid : view.validate memory = .ok ())
                 (pairsValid : pairs.validate memory = .ok ())
-                (found : arrayElement memory view index.toNat 4 = .ok element)
-                (loaded : loadValue memory (.address element) 4 false = .ok word)
-                (written : write memory element (numberBytes index.toNat 4) 1 = .ok memory)
+                (found : arrayElement memory.enterActivation view index.toNat 4 = .ok element)
+                (loaded : loadValue memory.enterActivation (.address element) 4 false = .ok word)
+                (written : write memory.enterActivation element (numberBytes index.toNat 4) 1 =
+                  .ok memory.enterActivation)
                 (specified : pair.hasUnspecified = false)
                 (pairLoaded : ∀ rest, arrayTransferInstruction ({{PairElement}}) false
-                  (.scalar (.i32 index) :: .array pairs :: rest) memory = .ok (memory, .scalar pair :: rest))
+                  (.scalar (.i32 index) :: .array pairs :: rest) memory.enterActivation =
+                  .ok (memory.enterActivation, .scalar pair :: rest))
                 (pairStored : ∀ rest, arrayTransferInstruction ({{PairElement}}) true
-                  (.scalar pair :: .scalar (.i32 index) :: .array pairs :: rest) memory = .ok (memory, rest)) :
+                  (.scalar pair :: .scalar (.i32 index) :: .array pairs :: rest) memory.enterActivation =
+                  .ok (memory.enterActivation, rest)) :
                 invoke [body] {{operations.Length + 1}} 0 [.array view, .scalar (.i32 index), .array pairs]
                   memory = .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               have load := step_ldelem_any_of_element (index := .i32 index) body_elementShape0 rfl rfl
@@ -785,17 +795,17 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (view pairs : ArrayView) (index : CIL.W32) (word pair : CIL.Value)
                 (valid : view.validate memory = .ok ()) (pairsValid : pairs.validate memory = .ok ())
                 (load : ∀ body pc args frame rest, step body (.ldelem_any ({{Int32Type}})) pc args frame
-                  (.scalar (.i32 index) :: .array view :: rest) memory =
-                  .ok (.next (pc + 1) (.scalar word :: rest) frame memory))
+                  (.scalar (.i32 index) :: .array view :: rest) memory.enterActivation =
+                  .ok (.next (pc + 1) (.scalar word :: rest) frame memory.enterActivation))
                 (store : ∀ body pc args frame rest, step body (.stelem_any ({{Int32Type}})) pc args frame
-                  (.scalar (.i32 index) :: .scalar (.i32 index) :: .array view :: rest) memory =
-                  .ok (.next (pc + 1) rest frame memory))
+                  (.scalar (.i32 index) :: .scalar (.i32 index) :: .array view :: rest) memory.enterActivation =
+                  .ok (.next (pc + 1) rest frame memory.enterActivation))
                 (pairLoad : ∀ body pc args frame rest, step body (.ldelem_any ({{PairType}})) pc args frame
-                  (.scalar (.i32 index) :: .array pairs :: rest) memory =
-                  .ok (.next (pc + 1) (.scalar pair :: rest) frame memory))
+                  (.scalar (.i32 index) :: .array pairs :: rest) memory.enterActivation =
+                  .ok (.next (pc + 1) (.scalar pair :: rest) frame memory.enterActivation))
                 (pairStore : ∀ body pc args frame rest, step body (.stelem_any ({{PairType}})) pc args frame
-                  (.scalar pair :: .scalar (.i32 index) :: .array pairs :: rest) memory =
-                  .ok (.next (pc + 1) rest frame memory)) :
+                  (.scalar pair :: .scalar (.i32 index) :: .array pairs :: rest) memory.enterActivation =
+                  .ok (.next (pc + 1) rest frame memory.enterActivation)) :
                 invoke [body] {{operations.Length + 1}} 0 [.array view, .scalar (.i32 index), .array pairs]
                   memory = .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               cil_checked_steps [valid, pairsValid, load, store, pairLoad, pairStore]
@@ -804,7 +814,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             /-- Every element address is the element the index names, writable or read-only. -/
             theorem checked (memory : Memory) (view : ArrayView) (index : CIL.W32) (element : Reference)
                 (valid : view.validate memory = .ok ()) (typed : view.elementType = .signed32)
-                (found : arrayElement memory view index.toNat 4 = .ok element) :
+                (found : arrayElement memory.enterActivation view index.toNat 4 = .ok element) :
                 invoke [body] {{operations.Length + 1}} 0 [.array view, .scalar (.i32 index)] memory =
                   .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               have writable := step_ldelema_of_element false body_elementShape0 typed (index := .i32 index) rfl
@@ -818,11 +828,11 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (view : ArrayView) (index : CIL.W32) (element : Reference)
                 (valid : view.validate memory = .ok ())
                 (writable : ∀ body pc args frame rest, step body (.ldelema ({{Int32Type}}) false) pc args frame
-                  (.scalar (.i32 index) :: .array view :: rest) memory =
-                  .ok (.next (pc + 1) (.reference (.address element) :: rest) frame memory))
+                  (.scalar (.i32 index) :: .array view :: rest) memory.enterActivation =
+                  .ok (.next (pc + 1) (.reference (.address element) :: rest) frame memory.enterActivation))
                 (readOnly : ∀ body pc args frame rest, step body (.ldelema ({{Int32Type}}) true) pc args frame
-                  (.scalar (.i32 index) :: .array view :: rest) memory =
-                  .ok (.next (pc + 1) (.readOnlyReference (.address element) :: rest) frame memory)) :
+                  (.scalar (.i32 index) :: .array view :: rest) memory.enterActivation =
+                  .ok (.next (pc + 1) (.readOnlyReference (.address element) :: rest) frame memory.enterActivation)) :
                 invoke [body] {{operations.Length + 1}} 0 [.array view, .scalar (.i32 index)] memory =
                   .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               cil_checked_steps [valid, writable, readOnly]
@@ -1033,6 +1043,16 @@ static void ScalingChecks()
     if (!Rejects(() => CheckReferenceBudget(fieldBody with { KernelHeartbeats = 2 * fieldBody.KernelHeartbeats })) ||
         !Rejects(() => CheckReferenceBudget(fieldBody with { FrontendHeartbeats = 2 * fieldBody.FrontendHeartbeats })))
         throw new InvalidOperationException("The field budget accepted twice the reference cost.");
+    // Each metric is limited on its own, and a slower clock alone is no failure.
+    var (frontend, kernel, bytes) = InstructionReference("scalar", 64);
+    var budgeted = baseline with { Workload = "scalar", Size = 64, Instructions = 100, FrontendMs = 1_000_000,
+        FrontendHeartbeats = 109 * frontend, KernelHeartbeats = 109 * kernel, ProofBytes = 109 * bytes };
+    CheckInstructionBudget(budgeted);
+    if (!Rejects(() => CheckInstructionBudget(budgeted with { FrontendHeartbeats = 111 * frontend })) ||
+        !Rejects(() => CheckInstructionBudget(budgeted with { KernelHeartbeats = 111 * kernel })) ||
+        !Rejects(() => CheckInstructionBudget(budgeted with { ProofBytes = 111 * bytes })) ||
+        !Rejects(() => CheckInstructionBudget(budgeted with { ProofBytes = 0 })))
+        throw new InvalidOperationException("The instruction budget accepted a cost above its limit.");
     // With the same instructions at every size, per-instruction cost must stay flat in the size: a
     // step that scans each hypothesis in scope grows with it.
     var flat = baseline with { Size = 256, FrontendHeartbeats = 17000, KernelHeartbeats = 1700 };
@@ -1074,6 +1094,35 @@ static void CheckReferenceBudget(SteppingMeasurement decoded)
         if (referenceCost <= 0 || ratio > limit)
             throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"""{decoded.Workload} {metric}: {ratio:F4} of reference at size {decoded.Size}; limit {limit:F4}"""));
+    }
+}
+
+// Lean 4.37.1 heartbeats and compiled proof bytes of one instruction, rounded up.
+static (int Frontend, int Kernel, int Bytes) InstructionReference(string workload, int size) => (workload, size) switch
+{
+    ("scalar", 16) => (89_232, 3_913, 5_857),
+    ("scalar", 64) => (59_415, 1_860, 2_777),
+    ("scalar", 256) => (52_592, 1_408, 2_099),
+    ("memory", 16) => (106_611, 4_498, 7_064),
+    ("memory", 64) => (64_572, 2_074, 3_179),
+    ("memory", 256) => (54_574, 1_503, 2_268),
+    _ => throw new InvalidOperationException($"Missing reference cost for {workload} {size}.")
+};
+
+// Growth budgets compare sizes of one run, so only these limits catch a change that raises every size alike.
+static void CheckInstructionBudget(SteppingMeasurement measured)
+{
+    var (frontend, kernel, bytes) = InstructionReference(measured.Workload, measured.Size);
+    Check("frontend heartbeats", measured.FrontendHeartbeatsPerInstruction, frontend);
+    Check("kernel heartbeats", measured.KernelHeartbeatsPerInstruction, kernel);
+    Check("proof bytes", measured.ProofBytesPerInstruction, bytes);
+
+    void Check(string metric, double cost, int reference)
+    {
+        var limit = reference * InstructionCostLimit;
+        if (cost <= 0 || cost > limit)
+            throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{measured.Workload} {metric}/instruction: {cost:F0} at size {measured.Size}; limit {limit:F0}."));
     }
 }
 

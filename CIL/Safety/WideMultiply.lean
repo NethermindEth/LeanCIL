@@ -25,9 +25,8 @@ theorem step_bigMul64_of_write {body : CIL.Method} {pc : Nat} {args rest : List 
       memory = .ok (.next (pc + 1)
         (.scalar (.i64 (CIL.WideMultiply.high64 left right)) :: rest) frame result) := by
   rw [step_call_model (link := unlinked) (found := model) (direct := rfl),
-    step_memory_bigMul64_eq]
-  simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false, referenceAt,
-    checkedAt, stored, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    step_memory_bigMul64_eq, storeValue_word64_of_write stored]
+  rfl
 
 #print axioms step_bigMul64_of_write
 
@@ -43,9 +42,8 @@ theorem step_bigMul64_signed_of_write {body : CIL.Method} {pc : Nat} {args rest 
       memory = .ok (.next (pc + 1)
         (.scalar (.i64 (CIL.WideMultiply.signedHigh64 left right)) :: rest) frame result) := by
   rw [step_call_model (link := unlinked) (found := model) (direct := rfl),
-    step_memory_bigMul64_signed_eq]
-  simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false, referenceAt,
-    checkedAt, stored, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    step_memory_bigMul64_signed_eq, storeValue_word64_of_write stored]
+  rfl
 
 #print axioms step_bigMul64_signed_of_write
 
@@ -57,11 +55,12 @@ theorem bigMul64_of_write (memory result : Memory) (reference : Reference)
       (.reference (.address reference) :: .scalar (.i64 right) :: .scalar (.i64 left) :: rest)
         memory =
       .ok (result, .scalar (.i64 (CIL.WideMultiply.high64 left right)) :: rest) := by
-  simp only [memoryInstruction, wideArithmeticInstruction, storeValue, referenceAt, checkedAt,
-    stored,    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
-    List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
-    Bool.false_or, Bool.false_eq_true, ite_false,
-    Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  change (do
+    let written ← storeValue memory (.address reference) (.i64 (left * right))
+    return (written, .scalar (.i64 (CIL.WideMultiply.high64 left right)) :: rest) :
+      ExecutionResult (Memory × List Value)) = _
+  rw [storeValue_word64_of_write stored]
+  rfl
 
 /-- Write permission is sufficient; the out location need not be initialized.
     No allocation or cell outside its eight bytes changes. -/
@@ -99,11 +98,12 @@ theorem bigMul64_signed_of_write (memory result : Memory) (reference : Reference
       (.reference (.address reference) :: .scalar (.i64 right) :: .scalar (.i64 left) :: rest)
         memory =
       .ok (result, .scalar (.i64 (CIL.WideMultiply.signedHigh64 left right)) :: rest) := by
-  simp only [memoryInstruction, wideArithmeticInstruction, storeValue, referenceAt, checkedAt,
-    stored,    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
-    List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
-    Bool.false_or, Bool.false_eq_true, ite_false,
-    Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  change (do
+    let written ← storeValue memory (.address reference) (.i64 (left * right))
+    return (written, .scalar (.i64 (CIL.WideMultiply.signedHigh64 left right)) :: rest) :
+      ExecutionResult (Memory × List Value)) = _
+  rw [storeValue_word64_of_write stored]
+  rfl
 
 /-- Signed `BigMul` needs only write permission: it reads back the low word and preserves
     allocations and every cell outside the output's eight bytes. -/

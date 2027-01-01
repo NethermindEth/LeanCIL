@@ -293,6 +293,17 @@ theorem loadLocal_of_read {m : Memory} {reference : Reference} {kind : CIL.Local
     Pure.pure, Except.pure]
   cases kind <;> rfl
 
+/-- A successful write of a word's encoding stores the word in a 64-bit local and keeps its slot. -/
+theorem storeLocal_word64_of_write {memory after : Memory} {reference : Reference}
+    {word : BitVec 64} (written :
+      write memory reference (numberBytes word.toNat 8) 1 = .ok after) :
+    storeLocal memory (.bytes .word64 reference) (.scalar (.i64 word)) =
+      .ok (.bytes .word64 reference, after) := by
+  simp only [storeLocal, Value.hasUnspecified, CIL.Value.hasUnspecified, Bool.false_and,
+    Bool.false_eq_true, ite_false, localNumber, localWidth, written, checkedAt, Except.mapError,
+    Bind.bind, Except.bind, Pure.pure, Except.pure]
+#print axioms storeLocal_word64_of_write
+
 /-- The scalar stack value decoded from `bytes` read out of a byte-backed local of `kind`. -/
 @[reducible] def localScalar (kind : CIL.LocalKind) (bytes : List (BitVec 8)) : CIL.Value :=
   match kind with
