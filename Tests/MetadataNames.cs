@@ -147,7 +147,11 @@ var similar = new (string Name, string First, string Second)[]
     ("Guillemet", "a»", @"a\u00BB"),
     ("LineBreak", "a\n", @"a\u000A"),
     ("Backslash", @"a\\", @"a\"),
-    ("Shared", "a»", "a»")
+    ("Shared", "a»", "a»"),
+    // The descriptors name these in their own namespace, where a field of the same name would be read instead.
+    ("Reflexivity", "rfl", "_root_"),
+    ("Booleans", "true", "false"),
+    ("Evidence", "method0", "method0_environment")
 };
 var collisions = similar.AsParallel().AsOrdered().Select(item =>
 {
