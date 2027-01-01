@@ -92,11 +92,11 @@ Indirect accesses are matched exactly too. Each integer `ldind` and `stind` must
 each `newarr`, `ldlen`, integer `ldelem.*` and `stelem.*`, typed `ldelem` and `stelem`, `ldelema`,
 `ldelem.ref` and `stelem.ref`, a handler table's `ldlen`, `ldelem.i` and `ldelem` included. A typed
 access or element address takes its element's width from the element shape of the method's checked
-layouts. An `ldelema` decodes read-only exactly when `readonly.` precedes it, and `readonly.`
-decodes to `nop`. Closed method construction requires the next raw instruction to be
-`ldelema` with a type operand, even at a dead site. The scalar check also applies
-`readOnlyPrefixMatches` to every reachable prefix. Object loads, stores, initializations, copies
-and sizes decode with their type tokens.
+layouts. An `ldelema` decodes read-only exactly when `readonly.` precedes it. The prefix
+decodes to `nop` at such a site. The scalar check applies `readOnlyPrefixMatches` to every
+reachable prefix. A dead `readonly. call` can instead name the rectangular array address
+member described under [method body decoding](#method-body-decoding). Object loads,
+stores, initializations, copies and sizes decode with their type tokens.
 `ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand.
 For a struct with span fields it admits `sizeof` and, with exactly one such field, a typed `ldobj`.
 A parameter home for a struct with a span field must match the computed size and reserve exactly that field.
@@ -172,6 +172,12 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
   A constrained static call requires a static virtual method on an interface. Lean binds that
   claim to the declaring type and method flags in the carried metadata. A tail transfer
   requires matching return types and an adjacent return.
+- The special operand `RawOperand.int32ArrayAddress` binds a MemberRef named `Address` with
+  a TypeSpec parent encoding `int32[,]`, no explicit sizes and at most two zero lower bounds.
+  The decoder checks the entire instance signature for two Int32 parameters and an Int32
+  byref result. It rejects a definition link, an unused token and any use outside a
+  `readonly. call` pair. Prefix validation requires an opcode-tagged hole for each site of
+  that pair. This operand supplies no executable array operation.
 - A token operand is read from the four bytes in the body, looked up in the table, and must
   belong to a metadata table the opcode accepts. A token has one entry, and a field access names
   a static or instance field as its opcode requires.
@@ -496,7 +502,8 @@ What `MetadataResolution` and `MetadataBinding` check:
   The default local check can accept the same atom for a type named `Value` in namespace `N` and a type whose simple name is
   `N.Value` in the empty namespace (#610).
 - A table or signature form the checker does not read is an explicit error: tables other than
-  those the checker names, general arrays, `typedref`, pinned locals and vararg conventions,
+  those the checker names, general arrays outside the [dead array address
+  operand](#method-body-decoding), `typedref`, pinned locals and vararg conventions,
   module references and `AssemblyRef` rows with a public key flag. The supported modifiers are
   `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return,
   `modreq(IsExternalInit)` on a `void` return and `modreq(IsVolatile)` on a

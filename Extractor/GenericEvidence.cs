@@ -539,6 +539,16 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 return $".type ({term})";
             case MethodReference callee:
                 var called = (MethodReference)original.Operand;
+                if (called.DeclaringType is ArrayType { IsVector: false })
+                {
+                    if (!reachable.Contains(admittedInstruction) &&
+                        admittedInstruction.Previous is { } prefix && !reachable.Contains(prefix) &&
+                        ArrayAddress.ValidCall(original))
+                        return ".int32ArrayAddress";
+                    throw new UnboundOperand(admitted, admittedInstruction).Error(
+                        "Unsupported metadata signature: general array. Only an unreachable readonly. call " +
+                        "to int32[,]::Address(int32,int32) is supported.");
+                }
                 bool monitor = imports?.MonitorOperand(admittedInstruction) == true;
                 return $".call {Call(callee, called, admittedInstruction, reachable, monitor)}";
             case Mono.Cecil.CallSite site when instruction.OpCode.Code == Code.Calli:

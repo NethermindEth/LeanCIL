@@ -9,7 +9,8 @@ internal static class SoundnessInventory
 
     static readonly string[] RequiredOwners =
     [
-        "RawInstruction", "Instruction", "CIL.step", "CIL.Safety.step", "invoke", "runFaulting_relocate",
+        "RawInstruction", "checkArrayAddressOperand", "Instruction", "CIL.step", "CIL.Safety.step", "invoke",
+        "runFaulting_relocate",
         "ExternalEffects", "Resumable.invoke", "Resumable.Ensures", "access",
         "TranslationValid", "MethodEvidenceValid.code_eq", "MethodEvidenceValid.modelsAgree",
         "MethodEvidenceValid.ofBody?", "decodedProgram?_eq_some", "TranslationValid.entry",

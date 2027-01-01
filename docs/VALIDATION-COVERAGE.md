@@ -559,8 +559,12 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   `readonly.`, to `PrefixEntryFree`, which refuses it. Against a readonly and a writable address
   body that the scalar check and that equation accept, it shows that the pair refuses a forged
   flag or element type, a final `readonly.`, a second `readonly.`, a `nop` or an `ldelem` after
-  `readonly.`, and `ldelema` after `unaligned.`, and that a call after `readonly.` has no
-  decoding and the `readonly.` before it is refused at its own site. Both run in the `evidence-memory` suite.
+  `readonly.`, and `ldelema` after `unaligned.`. A live `readonly. call` is refused at the
+  prefix. Both run in the `evidence-memory` suite.
+- The `blocks` suite checks that an unreachable `readonly. call` to the intrinsic
+  `int32[,]::Address` leaves two holes. It rejects a live call, a branch past the prefix,
+  a bare reuse of the token and malformed member or array signatures. The `core` suite
+  changes the TypeSpec, MemberRef, definition link, uses and holes independently.
 - `Tests/ReadOnlyReturns.cs` gives a compiled array-element accessor the `ref readonly` return
   signature and proves that it returns the element's address and that a caller reading through it
   returns the element, and that a caller storing through it writes the element as through a plain

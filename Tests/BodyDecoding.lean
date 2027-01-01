@@ -188,6 +188,73 @@ theorem branch_to_a_prefix_decodes :
         instr 5 0x2A]) [] = true := by decide +kernel
 #print axioms branch_to_a_prefix_decodes
 
+/-! ## An unreachable readonly. call to a rectangular array's Address method -/
+
+/-- The TypeSpec and MemberRef of `int32& int32[,]::Address(int32,int32)`. -/
+private structure AddressRows where
+  shape : List Nat := [0x14, 8, 2, 0, 2, 0, 0]
+  signature : List Nat := [0x20, 2, 0x10, 8, 8, 8]
+  name : String := "Address"
+  typeRef : Bool := false
+  linked : Bool := false
+
+/-- The MemberRef belongs to an array TypeSpec. A runtime-provided method has no MethodDef link. -/
+private def addressWorld (rows : AddressRows) : Step Nat := do
+  let _ ← ownWorld
+  let parent ← row Table.typeSpec [← blob rows.shape]
+  let encoded := (parent - 0x1B000000) * 8 + 4
+  let member ← row Table.memberRef
+    [if rows.typeRef then 9 else encoded, ← string rows.name, ← blob rows.signature]
+  if rows.linked then link linkDefinition member 0 tokens.main
+  return member
+
+/-- Decode the token at every use in the unreachable suffix, including a repeated use. -/
+private def addressUses (rows : AddressRows := {})
+    (sites : List (List Nat) := [[0xFE, 0x1E, 0x28]]) : Bool :=
+  let (slice, member) := build (addressWorld rows) (bytesOf "T")
+  let suffix := sites.flatMap fun site => site ++ token member
+  let bytes := (4 * (suffix.length + 1) + 2) :: 0x2A :: suffix
+  let main := method 8 false [] []
+  let metadata : MethodMetadata := { own := slice, others := [lib] }
+  let body := evidenceOf bytes [(member, .int32ArrayAddress)] metadata main worldPlatform
+  (checkBody body main []).toOption.isSome
+
+/-- Every occurrence must be a readonly. call, even if a valid use precedes the forgery. -/
+theorem address_needs_every_prefix :
+    let call := [0xFE, 0x1E, 0x28]
+    addressUses && addressUses (sites := [call, call]) && !addressUses (sites := []) &&
+      [[0x28], [0xFE, 0x1E, 0x6F], [0xFE, 0x1E, 0x73], [0xFE, 0x1E, 0xD0]].all
+        (fun site => !addressUses (sites := [call, site])) = true := by decide +kernel
+#print axioms address_needs_every_prefix
+
+/-- Only the exact array element, shape, name, instance signature and index types bind. -/
+theorem address_rejects_forged_rows :
+    addressUses { shape := [0x14, 8, 2, 0, 0] } &&
+    ([{ shape := [0x14, 9, 2, 0, 0] }, { shape := [0x14, 8, 3, 0, 0] },
+      { shape := [0x14, 8, 2, 1, 3, 0] }, { shape := [0x14, 8, 2, 0, 1, 2] },
+      { shape := [0x14, 8, 2, 0, 3, 0, 0, 0] }, { shape := [0x14, 8, 2, 0, 0, 0] },
+      { name := "Get" }, { typeRef := true }, { linked := true },
+      { signature := [0, 2, 0x10, 8, 8, 8] }, { signature := [0x20, 2, 8, 8, 8] },
+      { signature := [0x20, 2, 0x10, 9, 8, 8] }, { signature := [0x20, 2, 0x10, 8, 8, 9] },
+      { signature := [0x20, 2, 0x10, 8, 8, 8, 0] }] : List AddressRows).all
+      (fun rows => !addressUses rows) = true := by decide +kernel
+#print axioms address_rejects_forged_rows
+
+/-- Both sites require their exact holes. A branch may not bypass the modifier. -/
+theorem address_requires_holes :
+    let pair := [instr 0 0xFE1E, instr 2 0x28 .int32ArrayAddress]
+    let holes : List Instruction := [.unadmitted 0xFE1E, .unadmitted 0x28]
+    let branch := fun target =>
+      [instr 0 0x2B (.target target), instr 2 0xFE1E, instr 4 0x28 .int32ArrayAddress]
+    rawPrefixesValid .void pair holes &&
+    !rawPrefixesValid .void pair [.nop, .unadmitted 0x28] &&
+    !rawPrefixesValid .void pair [.unadmitted 0xFE1E, .nop] &&
+    !rawPrefixesValid .void pair [.unadmitted 0xFE1E, .unadmitted 0x6F] &&
+    rawPrefixesValid .void (branch 1) (.unadmitted 0x2B :: holes) &&
+    !rawPrefixesValid .void (branch 2) (.unadmitted 0x2B :: holes) =
+      true := by decide +kernel
+#print axioms address_requires_holes
+
 /-! ## A static volatile Int32 FieldDef -/
 
 /-- The field and the TypeRef of its required modifier. TypeRef 2 has coded index 9. -/

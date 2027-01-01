@@ -50,6 +50,8 @@ internal static class InstructionPrefixes
                     throw new InvalidDataException("Unsupported constrained method slot");
                 break;
             case Code.Readonly:
+                if (next is not null && ArrayAddress.ValidCall(next))
+                    throw new InvalidDataException("Unsupported reachable readonly. call to int32[,]::Address");
                 if (instruction.Operand is not null ||
                     next is not { OpCode.Code: Code.Ldelema, Operand: TypeReference })
                     throw new InvalidDataException("Readonly prefix requires an immediate array element address");
@@ -94,6 +96,7 @@ internal static class InstructionPrefixes
             prefix.Next is { OpCode.Code: Code.Volatile } modifier ? MemoryAccess(modifier.Next)
                 : MemoryAccess(prefix.Next) && !MemoryPrefixes.SupportedTarget(prefix.Next),
         Code.No when prefix.Operand is byte flags && flags != 0 => (flags & ~SuppressibleChecks(prefix.Next)) == 0,
+        Code.Readonly when prefix.Next is { } call => ArrayAddress.ValidCall(call),
         _ => false
     };
 

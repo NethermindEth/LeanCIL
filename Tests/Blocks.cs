@@ -363,6 +363,73 @@ CheckPrefixBody("LiveVolatileField", false, "volatile.", method => VolatileField
 CheckPrefixBody("LiveVirtualMethod", false, "no.", VirtualMethod);
 CheckPrefixBody("WrongVolatileField", true, "Field does not match ldsfld", method => VolatileField(method, false));
 
+// Rectangular arrays encode a zero lower bound for each dimension and one Int32 index per dimension.
+static MethodReference ArrayAddress(TypeReference element, int rank)
+{
+    var array = new ArrayType(element, rank);
+    var address = new MethodReference("Address", new ByReferenceType(element), array) { HasThis = true };
+    for (var axis = 0; axis < rank; axis++)
+    {
+        array.Dimensions[axis] = new ArrayDimension(0, null);
+        address.Parameters.Add(new ParameterDefinition(element.Module.TypeSystem.Int32));
+    }
+    return address;
+}
+
+static Instruction[] AddressCall(MethodReference address, bool readOnly = true, bool bypass = false)
+{
+    var call = Instruction.Create(OpCodes.Call, address);
+    var code = new List<Instruction>();
+    if (address.HasThis) code.Add(Instruction.Create(OpCodes.Ldnull));
+    foreach (var index in address.Parameters)
+        code.Add(index.ParameterType.MetadataType == MetadataType.Int64
+            ? Instruction.Create(OpCodes.Ldc_I8, 0L) : Instruction.Create(OpCodes.Ldc_I4_0));
+    if (bypass) code.Add(Instruction.Create(OpCodes.Br, call));
+    if (readOnly) code.Add(Instruction.Create(OpCodes.Readonly));
+    return [.. code, call, Instruction.Create(OpCodes.Pop)];
+}
+
+const string readonlyError = "Readonly prefix requires";
+CheckPrefixBody("DeadReadonlyAddresses", true, null, method =>
+{
+    var address = ArrayAddress(method.Module.TypeSystem.Int32, 2);
+    return [.. AddressCall(address), .. AddressCall(address)];
+});
+CheckPrefixBody("LiveReadonlyAddress", false, "Unsupported reachable readonly.", method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 2)));
+CheckPrefixBody("ReadonlyAddressEntry", true, "Branch enters the instruction after a prefix", method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 2), bypass: true));
+CheckPrefixBody("BareAddressReuse", true, "Unsupported metadata signature: general array", method =>
+{
+    var address = ArrayAddress(method.Module.TypeSystem.Int32, 2);
+    return [.. AddressCall(address), .. AddressCall(address, readOnly: false)];
+});
+
+void RejectAddress(string name, Action<MethodReference, TypeSystem> edit, bool dead = true) =>
+    CheckPrefixBody("ReadonlyAddress" + name, dead, readonlyError, method =>
+    {
+        var types = method.Module.TypeSystem;
+        var address = ArrayAddress(types.Int32, 2);
+        edit(address, types);
+        return AddressCall(address);
+    });
+CheckPrefixBody("ReadonlyOtherRank", true, readonlyError, method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 3)));
+CheckPrefixBody("ReadonlyOtherElement", true, readonlyError, method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int64, 2)));
+RejectAddress("Name", (address, _) => address.Name = "Get");
+RejectAddress("Static", (address, _) => address.HasThis = false);
+RejectAddress("VarArg", (address, _) => address.CallingConvention = MethodCallingConvention.VarArg);
+RejectAddress("ByValue", (address, types) => address.ReturnType = types.Int32);
+RejectAddress("Element", (address, types) => address.ReturnType = new ByReferenceType(types.UInt32));
+RejectAddress("Index", (address, types) => address.Parameters[0].ParameterType = types.Int64);
+RejectAddress("LiveIndex", (address, types) => address.Parameters[0].ParameterType = types.Int64, dead: false);
+RejectAddress("Rank", (address, _) => address.Parameters.RemoveAt(1));
+RejectAddress("LowerBound", (address, _) =>
+    ((ArrayType)address.DeclaringType).Dimensions[0] = new ArrayDimension(1, null));
+RejectAddress("Size", (address, _) =>
+    ((ArrayType)address.DeclaringType).Dimensions[0] = new ArrayDimension(0, 3));
+
 // Roslyn supplies the FieldDef and modreq(IsVolatile). Only the method body needs unreachable CIL.
 static FieldDefinition Signal(MethodDefinition method) => method.DeclaringType.Fields.Single(f => f.Name == "Signal");
 static Instruction[] ReadSignal(FieldReference field) =>

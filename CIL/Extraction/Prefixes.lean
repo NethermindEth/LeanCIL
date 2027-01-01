@@ -157,6 +157,9 @@ private def deadPrefixTakes (modifier next : RawInstruction) (after : List RawIn
       (if next.opcode == 0xFE13 then deadAccess after code else memoryTarget next)
   | 0xFE19, .integer flags =>
     flags > 0 && (flags.toNat &&& suppressibleChecks next) == flags.toNat
+  | 0xFE1E, .none => match next.opcode, next.operand with
+    | 0x28, .int32ArrayAddress => true
+    | _, _ => false
   | _, _ => false
 
 /-- An unsupported prefix and its immediate follower must both be holes of their own opcodes. -/
