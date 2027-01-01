@@ -34,6 +34,8 @@ RequireLeanFixtures("CIL.Extraction.Translation", "CIL.Safety.Execution");
 
 CheckInterpolation();
 CheckArgumentMessages();
+CheckTwoOverloads();
+CheckNamedTypes();
 CheckNamedThrows();
 
 void CheckNamedThrows()
@@ -201,6 +203,149 @@ void CheckArgumentMessages()
         queue.Add(new($"Throws::{name}(uint)", At("Tests/ExceptionConstructor/Proof.lean"),
             Path.Combine(output, "Verified"), Theorem: "ExceptionConstructorProof.correctness", Assembly: dll),
             () => Console.WriteLine($"PASS {name}: every input runs the bound ArgumentException constructor"));
+    }
+}
+
+// Percent raises ArgumentOutOfRangeException above 100 and otherwise calls a helper that raises ArgumentException, so
+// one extraction holds two methods whose constructors need different dependency slices.
+void CheckTwoOverloads()
+{
+    var output = Path.Combine(root, "TwoOverloads");
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    using (var image = ModuleDefinition.ReadModule(assembly))
+    {
+        var methods = image.GetType("Examples.Throws").Methods;
+        var percent = methods.Single(candidate => candidate.Name == "Percent").Body;
+        var helper = methods.Single(candidate => candidate.Name == "ThrowDestination");
+        var il = percent.GetILProcessor();
+        var exit = percent.Instructions[^1];
+        il.InsertBefore(exit, il.Create(OpCodes.Ldstr, "value"));
+        il.InsertBefore(exit, il.Create(OpCodes.Call, helper));
+        image.Write(dll);
+    }
+    var compiled = Assembly.Load(File.ReadAllBytes(dll)).GetType("Examples.Throws")!.GetMethod("Percent")!;
+    foreach (var (value, raised) in new[]
+    {
+        (0u, typeof(ArgumentException)), (100u, typeof(ArgumentException)), (101u, typeof(ArgumentOutOfRangeException))
+    })
+    {
+        try
+        {
+            compiled.Invoke(null, [value]);
+        }
+        catch (TargetInvocationException error) when (error.InnerException?.GetType() == raised)
+        {
+            continue;
+        }
+        throw new InvalidOperationException($"Expected {raised.Name} for {value}.");
+    }
+    queue.Add(new("Throws::Percent(uint)", At("Tests/ExceptionConstructor/TwoOverloads.lean"),
+        Path.Combine(output, "Verified"), Theorem: "TwoOverloadsProof.correctness", Assembly: dll),
+        () => Console.WriteLine("PASS two overloads in two methods run their own CoreLib constructors"));
+}
+
+// The dependency slices define no System.Runtime base of a pinned type except System.Object, and no primitive. Two
+// constructions bind in a method that names neither. Otherwise they keep folds that Lean accepts.
+void CheckNamedTypes()
+{
+    const int First = 200;
+    foreach (var (name, bound) in new[]
+    {
+        ("enum", false), ("declared-exception", false), ("primitive-array", false), ("derived-exception", true)
+    })
+    {
+        var output = Path.Combine(root, "Named-types-" + name);
+        Directory.CreateDirectory(output);
+        var dll = Path.Combine(output, "Examples.dll");
+        int[] throws;
+        using (var image = ModuleDefinition.ReadModule(assembly))
+        {
+            var methods = image.GetType("Examples.Throws").Methods;
+            var percent = methods.Single(candidate => candidate.Name == "Percent").Body;
+            var argument = methods.Single(candidate => candidate.Name == "ThrowDestination").Body.Instructions
+                .Single(site => site.OpCode.Code == Code.Newobj).Operand;
+            var il = percent.GetILProcessor();
+            var entry = percent.Instructions[0];
+            foreach (var instruction in new[]
+            {
+                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldc_I4, First), il.Create(OpCodes.Ble_Un, entry),
+                il.Create(OpCodes.Ldstr, "message"), il.Create(OpCodes.Ldstr, "value"),
+                il.Create(OpCodes.Newobj, (MethodReference)argument), il.Create(OpCodes.Throw)
+            })
+                il.InsertBefore(entry, instruction);
+
+            var declared = image.GetType("Examples.ReaderException");
+            if (name == "primitive-array")
+            {
+                il.InsertBefore(entry, il.Create(OpCodes.Ldc_I4_1));
+                il.InsertBefore(entry, il.Create(OpCodes.Newarr, image.TypeSystem.Int32));
+                il.InsertBefore(entry, il.Create(OpCodes.Pop));
+            }
+            else
+            {
+                var local = name == "enum" ? image.GetType("Examples.Signed32") : declared;
+                if (name == "derived-exception")
+                {
+                    local = new TypeDefinition("Examples", "DerivedReaderException",
+                        Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, declared);
+                    declared.Attributes &= ~Mono.Cecil.TypeAttributes.Sealed;
+                    image.Types.Add(local);
+                }
+                percent.Variables.Add(new VariableDefinition(local));
+                percent.InitLocals = true;
+            }
+            throws = [.. percent.Instructions.Index().Where(site => site.Item.OpCode.Code == Code.Throw)
+                .Select(site => site.Index)];
+            image.Write(dll);
+        }
+        var compiled = Assembly.Load(File.ReadAllBytes(dll)).GetType("Examples.Throws")!.GetMethod("Percent")!;
+        foreach (var (value, raised) in new[]
+        {
+            (First + 1, typeof(ArgumentException)), (First, typeof(ArgumentOutOfRangeException))
+        })
+        {
+            try
+            {
+                compiled.Invoke(null, [(uint)value]);
+            }
+            catch (TargetInvocationException error) when (error.InnerException?.GetType() == raised)
+            {
+                continue;
+            }
+            throw new InvalidOperationException($"Expected {raised.Name} for {value} beside {name}.");
+        }
+        var proof = Path.Combine(output, "Proof.lean");
+        File.WriteAllText(proof, $$"""
+            import Extracted
+            import CIL.Runtime.ProgramEntry
+            import CIL.Safety.Execution
+            namespace ExampleProof
+            open CIL CIL.Safety CIL.Runtime.Net11WinX64
+            set_option maxRecDepth 65536
+
+            private def initial :=
+              ((Extracted.translation_valid.entry .net11WinX64).bind (·.initialMemory.toOption)).getD .empty
+            private def raised (value : W32) :=
+              match invoke Extracted.program 63 0 [.scalar (.i32 value)] initial with
+              | .error fault => some fault
+              | .ok _ => none
+
+            /-- Each path raises its own exception. The program holds both CoreLib constructors when the
+                constructions bind, and neither when they keep their folds. -/
+            theorem correctness :
+                raised {{First + 1}} = some ⟨0, {{throws[0]}}, .thrown .argument⟩ ∧
+                raised {{First}} = some ⟨0, {{throws[1]}}, .thrown .argumentOutOfRange⟩ ∧
+                [Core.ArgumentCtor.definition.token, Core.RangeCtor.definition.token].map
+                  (Extracted.specializedMethods.map (·.closed.token)).contains =
+                    [{{(bound ? "true, true" : "false, false")}}] := by
+              refine ⟨?_, ?_, ?_⟩ <;> cil_kernel_rfl
+            #print axioms correctness
+            end ExampleProof
+
+            """);
+        queue.Add(new("Throws::Percent(uint)", proof, Path.Combine(output, "Verified"), Assembly: dll), () =>
+            Console.WriteLine($"PASS constructions beside a named {name} {(bound ? "bind" : "keep their folds")}"));
     }
 }
 

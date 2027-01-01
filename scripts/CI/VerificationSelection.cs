@@ -200,7 +200,7 @@ internal static partial class VerificationSelection
         inputs["docs"].UnionWith(WalkthroughInputs(root));
         inputs["evidence-calls"].UnionWith(["Examples/Proofs/Percent.lean",
             "Tests/CompiledPercent/Proof.lean", "Tests/ExceptionConstructor/Interpolated.lean",
-            "Tests/ExceptionConstructor/Proof.lean"]);
+            "Tests/ExceptionConstructor/Proof.lean", "Tests/ExceptionConstructor/TwoOverloads.lean"]);
         inputs["imports"].UnionWith(["Tests/ContractClosure.lean", "Tests/ContractImports/Lib.leancil.contracts", "Tests/ContractImports/ImportFixture.lean", "Tests/ContractImports/Caller.lean",
             "Tests/ContractImports/EffectCaller.lean",
             "Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs", "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);

@@ -284,8 +284,9 @@ internal static class VerificationSuites
         new("assemblies-binding", "Tests/MultiAssembly.cs",
             "joint verification and rejection of altered image and method evidence", ["--binding"]),
         new("pool", "Tests/ItemPool.cs",
-            "object pool reuse, creation, exhaustion, null-pool and free-list search proofs, the mutations " +
-            "they reject, and shared templates binding Rent's CoreLib constructor rows in two profiles"),
+            "object pool reuse, creation, exhaustion, null-pool, return and free-list search proofs, the mutations " +
+            "they reject, rejection of changed merged slices, and shared templates binding Rent's CoreLib " +
+            "constructor rows in two profiles"),
         new("arraypool", "Tests/ArrayPooling.cs",
             "primitive array pools, exact call signatures, rental ownership, clearing and finally cleanup"),
         new("blockers", "Tests/Blockers.cs", "admission reports with deduplicated blockers, call chains, " +

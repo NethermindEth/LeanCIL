@@ -201,11 +201,11 @@ void CheckFolds(string profile, JsonElement report)
             throw new InvalidOperationException($"Wrong folded constructors in {signature} on {profile}.");
     }
 
-    // Percent binds on its own. Rent and the interpolated ThrowCharacter bind as part of a package on the supported
-    // x64 image.
+    // Percent binds on its own. Rent, the interpolated ThrowCharacter and both overloads in Return bind as part of a
+    // package on the supported x64 image.
     var unbound = profile == "arm64-advsimd" ? 1 : 0;
     CheckMessageSites(percent, unbound);
     CheckMessageSites(rent, unbound);
-    CheckMessageSites(returnItem, 2);
+    CheckMessageSites(returnItem, 2 * unbound);
     CheckMessageSites(throwCharacter, unbound);
 }

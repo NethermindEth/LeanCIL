@@ -36,35 +36,60 @@ internal static class ManagedConstructorPackage
         const string Message = "Extraction.messageParameter";
         const string Inner = "Extraction.innerParameter";
 
-        /// <summary>The CoreLib definitions <c>ConstructorImage.of?</c> places for this overload alone.</summary>
-        internal int Definitions => Raised switch
+        /// <summary>
+        /// The CoreLib definitions <c>ConstructorImage.of?</c> places for this overload alone, in order and by the name
+        /// of the Lean namespace that holds each. The overload's own constructor is the first.
+        /// </summary>
+        internal string[] Definitions => this switch
         {
-            ExceptionType.ArgumentOutOfRange => 7,
-            ExceptionType.BaseException => 4,
-            _ => 6
+            { Raised: ExceptionType.ArgumentOutOfRange, Shape: Shape.MessageMessage } =>
+                ["RangeCtor", "ArgumentCtor", .. MessageBases],
+            { Raised: ExceptionType.ArgumentOutOfRange } => ["ActualValueCtor", "ArgumentCtor", .. MessageBases],
+            { Raised: ExceptionType.Argument, Shape: Shape.Message } => ["ArgumentMessageCtor", .. MessageBases],
+            { Raised: ExceptionType.Argument, Shape: Shape.MessageMessage } => ["ArgumentCtor", .. MessageBases],
+            { Raised: ExceptionType.Argument } => ["ArgumentInnerCtor", .. InnerBases],
+            { Raised: ExceptionType.InvalidOperation, Shape: Shape.Message } =>
+                ["InvalidOperationMessageCtor", .. MessageBases],
+            { Raised: ExceptionType.InvalidOperation } => ["InvalidOperationInnerCtor", .. InnerBases],
+            { Raised: ExceptionType.BaseException } => MessageBases[1..],
+            _ => throw new InvalidOperationException($"No constructor definitions for {Raised}.")
         };
     }
 
-    /// <summary>A caller's construction links and the binding its evidence states.</summary>
-    internal sealed record BoundCaller(IReadOnlyList<(int Pc, string Link)> Links, GenericEvidence.Binding Evidence);
+    // Outside Overload: a static field gives a type a static constructor, and extraction refuses its methods.
+    static readonly string[] Roots = ["ExceptionCtor", "ObjectCtor", "SetHResult"];
+    static readonly string[] MessageBases = ["SystemExceptionCtor", "ExceptionMessageCtor", .. Roots];
+    static readonly string[] InnerBases = ["SystemInnerCtor", "ExceptionInnerCtor", .. Roots];
 
     /// <summary>
-    /// The links of <paramref name="method"/>'s bound constructions to the image's head definition, the first slot
-    /// after the <paramref name="locals"/> local methods: an allocation, or a direct call for a base constructor.
+    /// A caller's construction links, the program slots of the constructors they name, and the binding its evidence
+    /// states.
     /// </summary>
-    internal static BoundCaller Binding(MethodDefinition method, IReadOnlySet<Instruction> sites, int locals)
+    internal sealed record BoundCaller(IReadOnlyList<(int Pc, string Link)> Links, IReadOnlySet<int> Constructors,
+        GenericEvidence.Binding Evidence);
+
+    /// <summary>
+    /// The links of the constructions <paramref name="package"/> binds in <paramref name="method"/>, or null for a
+    /// method without one. Each link names its overload's constructor among the image's definitions, which follow
+    /// the <paramref name="locals"/> local methods: an allocation, or a direct call for a base constructor.
+    /// </summary>
+    internal static BoundCaller? Binding(MethodDefinition method, Package package, int locals)
     {
+        if (package.Of(method) is not { } sites) return null;
         var code = method.Body.Instructions;
         var pcs = Enumerable.Range(0, code.Count).Where(pc => sites.Contains(code[pc])).ToArray();
+        SortedSet<int> constructors = [];
         var links = pcs.Select(pc =>
         {
-            if (code[pc].OpCode.Code == Code.Call) return (pc, $".direct {locals}");
+            var slot = locals + package.Position(OverloadOf(method, code[pc])!.Value);
+            constructors.Add(slot);
+            if (code[pc].OpCode.Code == Code.Call) return (pc, $".direct {slot}");
             var constructor = ((MethodReference)code[pc].Operand).Resolve() ??
                 throw new InvalidDataException($"Unresolved bound constructor: {code[pc].Operand}");
             var (bases, size) = Allocation(constructor.DeclaringType);
-            return (pc, $".object {locals} {LeanText.ClassList(bases)} {size} []");
+            return (pc, $".object {slot} {LeanText.ClassList(bases)} {size} []");
         }).ToArray();
-        return new(links, new(locals, pcs));
+        return new(links, constructors, new(locals, pcs));
     }
 
     /// <summary>
@@ -88,14 +113,17 @@ internal static class ManagedConstructorPackage
     /// </summary>
     internal const string BindingLimit = "set_option maxHeartbeats 30000000 in";
 
-    /// <summary>The image of a package's overload, with the recursion depth its binding and rows need.</summary>
-    internal static void EmitImage(StringBuilder lean, Package package) =>
+    /// <summary>The image of a package's overloads, with the recursion depth its binding and rows need.</summary>
+    internal static void EmitImage(StringBuilder lean, Package package)
+    {
+        var overloads = string.Join(", ", package.Overloads.Select(overload => overload.Lean));
         lean.AppendLine($$"""
             set_option maxRecDepth 65536
-            /-- The CoreLib definitions, getter declarations and dependency slices of the bound constructions. -/
+            /-- The CoreLib definitions and getter declarations of the bound constructions. -/
             def constructorImage : Runtime.Net11WinX64.ConstructorImage :=
-              (Runtime.Net11WinX64.ConstructorImage.of? [{{package.Overload.Lean}}]).get (by cil_kernel_rfl)
+              (Runtime.Net11WinX64.ConstructorImage.of? [{{overloads}}]).get (by cil_kernel_rfl)
             """);
+    }
 
     /// <summary>
     /// The image's rows after the local methods, checked with the pins of the first bound caller. The decoder inputs
@@ -144,11 +172,19 @@ internal static class ManagedConstructorPackage
             """);
     }
 
-    /// <summary>The literal-message sites a package binds, by method, all of one overload.</summary>
-    internal sealed class Package(Overload overload,
+    /// <summary>The sites a package binds, by method, and the overloads they construct, each once.</summary>
+    internal sealed class Package(Overload[] overloads,
         IReadOnlyDictionary<MethodDefinition, IReadOnlySet<Instruction>> sites)
     {
-        internal Overload Overload { get; } = overload;
+        internal IReadOnlyList<Overload> Overloads { get; } = overloads;
+
+        /// <summary>The image's CoreLib definitions. One that several overloads reach has its first position.</summary>
+        readonly string[] definitions = [.. overloads.SelectMany(overload => overload.Definitions).Distinct()];
+
+        internal int DefinitionCount => definitions.Length;
+
+        /// <summary>The position of <paramref name="overload"/>'s constructor among the image's definitions.</summary>
+        internal int Position(Overload overload) => Array.IndexOf(definitions, overload.Definitions[0]);
 
         /// <summary>The bound sites of <paramref name="method"/>, or null for a method without one.</summary>
         internal IReadOnlySet<Instruction>? Of(MethodDefinition method) => sites.GetValueOrDefault(method);
@@ -170,28 +206,18 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The sites bound to one constructor image, or null when none bind. Every bound caller carries the
-    /// dependency slices of one overload, so sites of a second overload keep their fold, as do all sites of a method
-    /// whose metadata also names a type of a second overload. A base <c>Exception(string)</c> call has no fold, so its
-    /// overload is the one bound whenever a method makes one, whatever the method order.
+    /// The sites bound to one constructor image, or null when none bind. The image holds every overload those sites
+    /// construct, in method and code order, and each bound caller carries the dependency slices of its own overloads.
     /// </summary>
     internal static Package? Bind(MethodDefinition[] methods, FeatureProfile profile, int imports)
     {
         if (imports != 0) return null;
-        var bound = methods.Select(method => (Method: method, Sites: Sites(method, profile)))
+        var sites = methods.Select(method => (Method: method, Sites: Sites(method, profile)))
             .Where(entry => entry.Sites.Count != 0).ToArray();
-        if (bound.Length == 0) return null;
-        var first = bound.SelectMany(entry => entry.Method.Body.Instructions
-                .Where(site => entry.Sites.Contains(site) && BaseMessageCall(entry.Method, site))
-                .Select(site => (entry.Method, Site: site)))
-            .Concat(bound.Select(entry =>
-                (entry.Method, Site: entry.Method.Body.Instructions.First(entry.Sites.Contains))))
-            .First();
-        var overload = OverloadOf(first.Method, first.Site)!.Value;
-        // Rechecked for the selected overload alone, whose slices define no other overload's types.
-        var sites = methods.Select(method => (Method: method, Sites: Sites(method, profile, overload)))
-            .Where(entry => entry.Sites.Count != 0).ToDictionary(entry => entry.Method, entry => entry.Sites);
-        return sites.Count == 0 ? null : new(overload, sites);
+        if (sites.Length == 0) return null;
+        var overloads = sites.SelectMany(entry => entry.Method.Body.Instructions.Where(entry.Sites.Contains)
+            .Select(site => OverloadOf(entry.Method, site)!.Value)).Distinct().ToArray();
+        return new(overloads, sites.ToDictionary(entry => entry.Method, entry => entry.Sites));
     }
 
     /// <summary>The bound constructions of each method of an extraction, single-method or packaged.</summary>
@@ -204,21 +230,20 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The live constructions of <paramref name="only"/>, or of any bound overload, in <paramref name="method"/> whose
-    /// literal loads run on every entry, when every System.Runtime type the method's metadata names is the owner or a
-    /// parameter type of one of those constructions, or the string handler of an interpolation fold that the
-    /// <c>ArgumentException(string)</c> image carries. A base <c>Exception(string)</c> call of a pinned exception
+    /// The live constructions of any bound overload in <paramref name="method"/> whose literal loads run on every
+    /// entry, when every System.Runtime type the method's metadata names is the owner or a parameter type of one of
+    /// those constructions, the owner of a null guard, or the string handler of an interpolation fold that the
+    /// <c>ArgumentException(string)</c> slices carry. A base <c>Exception(string)</c> call of a pinned exception
     /// class's constructor is one.
     /// </summary>
-    internal static IReadOnlySet<Instruction> Sites(MethodDefinition method, FeatureProfile profile,
-        Overload? only = null)
+    internal static IReadOnlySet<Instruction> Sites(MethodDefinition method, FeatureProfile profile)
     {
         if (!method.HasBody || method.HasGenericParameters || method.DeclaringType.HasGenericParameters ||
             profile.Architecture == "arm64" || profile.NativeWidth != 64 || !profile.LittleEndian) return Empty;
         HashSet<Instruction> sites = [];
         HashSet<Instruction>? branchTargets = null;
         foreach (var site in method.Body.Instructions)
-            if (OverloadOf(method, site) is { } overload && (only is null || overload == only) &&
+            if (OverloadOf(method, site) is { } overload &&
                 LoadsOnEveryEntry(branchTargets ??= BranchTargets(method.Body), site, Loads(overload)))
                 sites.Add(site);
         return sites.Count != 0 && RuntimeTypesCovered(method, sites) ? sites : Empty;
@@ -288,19 +313,38 @@ internal static class ManagedConstructorPackage
     /// constructor a bound site calls: a bound caller attaches the carried System.Runtime facade slice and rewrites
     /// only the bound constructor operands, so any other System.Runtime TypeRef (such as a catch type or field type)
     /// would resolve to CoreLib and mismatch its unrewritten operand. Lean also rewrites the handler calls of an
-    /// interpolation fold, which only the <see cref="ArgumentMessage"/> slices define.
+    /// interpolation fold, which only the <see cref="ArgumentMessage"/> slices define, and resolves each
+    /// <c>ThrowIfNull</c> guard to the CoreLib definition that the facade forwards to. The same two bases are the only
+    /// System.Runtime bases that a pinned type named elsewhere may have, and no operand may name a primitive.
     /// </summary>
     static bool RuntimeTypesCovered(MethodDefinition method, IReadOnlySet<Instruction> sites)
     {
         var systemObject = method.Module.TypeSystem.Object.Resolve();
         var baseCall = sites.Any(site => site.OpCode.Code == Code.Call);
-        if (BaseMetadataReferences(method).Any(type =>
-                !(baseCall && ObjectTypes.IsExceptionRoot(type)) && type.Resolve() != systemObject))
-            return false;
+        bool Defined(TypeReference type) =>
+            baseCall && ObjectTypes.IsExceptionRoot(type) || type.Resolve() == systemObject;
+
+        if (!BaseMetadataReferences(method).All(Defined)) return false;
         var interpolated = sites.Any(site => OverloadOf(method, site) == ArgumentMessage)
             ? Interpolations.Analyze(method).Folded : null;
-        return !NonBoundMetadataReferences(method, sites, interpolated).Any();
+        var unbound = UnboundInstructions(method, sites, interpolated).ToArray();
+        if (unbound.Any(NamesPrimitive)) return false;
+        var named = NonBoundMetadataReferences(method, unbound, interpolated).SelectMany(Named).ToArray();
+        return !RuntimeNamed(named).Any() && RuntimeNamed(PinnedBases(method.Module, named)).All(Defined);
     }
+
+    // Lean reads a pinned type's storage kind from its immediate base alone, so a base further up needs no definition.
+    static IEnumerable<TypeReference> PinnedBases(ModuleDefinition module, IEnumerable<TypeReference> types) =>
+        types.Where(type => PinnedAssemblies.Declares(type, module)).Select(type => type.Resolve()?.BaseType)
+            .OfType<TypeReference>();
+
+    // A signature encodes a primitive as an element type. An operand or a member's owner names it by a System.Runtime
+    // TypeRef, which the slices do not forward; they forward System.Object but define none of its members.
+    static bool NamesPrimitive(Instruction instruction) =>
+        (instruction.Operand as TypeReference ?? (instruction.Operand as MemberReference)?.DeclaringType) is { } type &&
+        type is not (TypeDefinition or TypeSpecification or GenericParameter) &&
+        type.MetadataType is not (MetadataType.Class or MetadataType.ValueType) &&
+        LayoutEvidence.Scope(type) == TypeTests.RuntimeScope;
 
     static IEnumerable<TypeReference> RuntimeNamed(IEnumerable<TypeReference> types) =>
         types.SelectMany(Named).Where(type => type is not TypeDefinition &&
@@ -319,12 +363,22 @@ internal static class ManagedConstructorPackage
     }
 
     /// <summary>
-    /// The System.Runtime class/value-type references named outside the bound constructor operands. When the image
-    /// carries the string handler, <paramref name="interpolated"/> holds the folded instructions whose handler calls
-    /// Lean rebinds, and admission confines every handler local to them.
+    /// The instructions outside the bound constructor sites and the null guards, whose forwarder and definition
+    /// every bound caller can carry. When the image carries the string handler, <paramref name="interpolated"/> holds
+    /// the folded instructions whose handler calls Lean rebinds.
+    /// </summary>
+    static IEnumerable<Instruction> UnboundInstructions(MethodDefinition method, IReadOnlySet<Instruction> sites,
+        IReadOnlySet<Instruction>? interpolated) =>
+        method.Body.Instructions.Where(instruction =>
+            !sites.Contains(instruction) && interpolated?.Contains(instruction) != true &&
+            !(instruction.Operand is MethodReference guard && ArgumentGuards.IsNullGuard(guard)));
+
+    /// <summary>
+    /// The types that the signature, locals, catch clauses and <paramref name="unbound"/> instructions name. Admission
+    /// confines every handler local to the <paramref name="interpolated"/> instructions.
     /// </summary>
     static IEnumerable<TypeReference> NonBoundMetadataReferences(MethodDefinition method,
-        IReadOnlySet<Instruction> sites, IReadOnlySet<Instruction>? interpolated)
+        IEnumerable<Instruction> unbound, IReadOnlySet<Instruction>? interpolated)
     {
         List<TypeReference> types = [method.ReturnType,
             .. method.Parameters.Select(parameter => parameter.ParameterType),
@@ -332,9 +386,8 @@ internal static class ManagedConstructorPackage
                 .Where(type => interpolated is null || !Interpolations.IsHandler(type))];
         foreach (var handler in method.Body.ExceptionHandlers)
             if (handler.CatchType is { } catchType) types.Add(catchType);
-        foreach (var instruction in method.Body.Instructions)
+        foreach (var instruction in unbound)
         {
-            if (sites.Contains(instruction) || interpolated?.Contains(instruction) == true) continue;
             switch (instruction.Operand)
             {
                 case MethodReference reference:
@@ -356,7 +409,7 @@ internal static class ManagedConstructorPackage
                     break;
             }
         }
-        return RuntimeNamed(types);
+        return types;
     }
 
     static IEnumerable<TypeReference> Named(TypeReference type) => type switch

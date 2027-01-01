@@ -15,8 +15,9 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 // An object pool with an intrusive free list: Rent reuses the free-list head, creates an item while
-// under capacity, throws when every item is rented out, and faults on a null pool. Each mutation breaks one stated
-// postcondition. The kernel checks the counterexample against the corresponding positive statement.
+// under capacity, throws when every item is rented out, and faults on a null pool. Return takes a rented item back and
+// refuses a null, foreign or idle one. Each mutation breaks one stated postcondition. The kernel checks the
+// counterexample against the corresponding positive statement.
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/ItemPool");
@@ -27,6 +28,15 @@ string? cleanExtractionKey = null;
 var checkedRent = verification.Verify(assembly, "Examples", Rent, proof, Path.Combine(root, "Rent"),
     onCleanExtractionCompiled: key => cleanExtractionKey = key);
 Console.WriteLine("PASS Rent reuses the free-list head, creates under capacity, throws when exhausted or null");
+
+// Return constructs two exceptions through overloads with different dependency slices and calls ThrowIfNull, so its
+// caller carries the merged slices. The second proof changes their rows and links and requires refusal.
+const string Return = "ItemPool::Return(Examples.PooledItem)";
+verification.Verify(assembly, "Examples", Return, At("Examples/Proofs/PoolReturn.lean"), Path.Combine(root, "Return"));
+Console.WriteLine("PASS Return relinks a rented item and runs the CoreLib constructor of each refusal");
+verification.Verify(assembly, "Examples", Return, At("Tests/ItemPool/ReturnSlices.lean"),
+    Path.Combine(root, "ReturnSlices"), theorem: "ReturnSlices.correctness");
+Console.WriteLine("PASS Return's merged slices resolve both constructors and ThrowIfNull, and changed slices are refused");
 
 // Rent's exhausted throw binds to CoreLib constructor rows after its three local methods. One set of shared
 // templates must bind every row of both profiles' extractions, and must refuse the CoreLib head moved to another row.
