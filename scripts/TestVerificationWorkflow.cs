@@ -219,6 +219,10 @@ void Bootstrap()
     Require(identity >= 0 && identity < workflow.IndexOf("uses: actions/checkout@", StringComparison.Ordinal) &&
         workflow.Split("      - *identity\n      - *verifier").Length == 3 &&
         workflow.Contains("if: needs.plan.result != 'success'"), "Missing check before checkout");
+    var source = workflow[identity..workflow.IndexOf("      - &verifier", StringComparison.Ordinal)];
+    Require(source.Contains("id: verifier-source") && source.Contains("SOURCE: ${{ job.workflow_repository }}") &&
+        source.Contains("REVISION: ${{ job.workflow_sha }}") && source.Contains("EXPECTED: ${{ inputs.revision }}"),
+        "The called job must supply both verifier coordinates and check the optional pin");
     const string launcher = "shell: dotnet run --file \"{0}\"";
     const string location = "working-directory: ${{ runner.temp }}";
     Require(workflow.Split(launcher + "\n        " + location).Length == 3 &&
@@ -231,12 +235,13 @@ void Bootstrap()
     var sha = new string('a', 40);
     var environment = new Dictionary<string, string>
     {
-        ["GITHUB_WORKSPACE"] = caller,
+        ["GITHUB_WORKSPACE"] = caller, ["GITHUB_OUTPUT"] = output, ["EXPECTED"] = sha,
         ["SOURCE"] = "owner/repo", ["REVISION"] = sha, ["ID"] = "1", ["RUN"] = "2",
         ["MANIFEST"] = digest, ["ARCHIVE"] = digest
     };
     void Run(string label, string? failure = null)
     {
+        File.Delete(output);
         var start = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true
@@ -250,10 +255,18 @@ void Bootstrap()
         var message = stdout.Result + stderr.Result;
         Require(failure is null ? process.ExitCode == 0 : process.ExitCode != 0 && message.Contains(failure),
             label + ": " + message);
+        if (failure is not null) Require(!File.Exists(output), label + " published checkout inputs");
     }
+    void CheckSource() => Require(File.ReadAllLines(output).SequenceEqual(["repository=owner/repo", "revision=" + sha]),
+        "Checkout must use the repository and commit defining the job");
     File.WriteAllText(script, Block(workflow[identity..], "run: |\n", "          "));
     Run("complete library");
-    foreach (var (key, value) in new[] { ("SOURCE", ""), ("REVISION", sha + "\n"), ("ID", "01"),
+    CheckSource();
+    environment["EXPECTED"] = new string('b', 40);
+    Run("wrong verifier pin", "does not match the requested commit");
+    environment["EXPECTED"] = "";
+    foreach (var (key, value) in new[] { ("SOURCE", ""), ("SOURCE", "owner/repo\nextra=value"),
+        ("SOURCE", "owner"), ("REVISION", "main"), ("REVISION", sha + "\n"), ("ID", "01"),
         ("RUN", ""), ("MANIFEST", digest.ToUpperInvariant()), ("ARCHIVE", digest + "\n") })
     {
         var original = environment[key];
@@ -263,9 +276,9 @@ void Bootstrap()
     }
     foreach (var key in new[] { "ID", "RUN", "MANIFEST", "ARCHIVE" }) environment[key] = "";
     Run("no donated library");
+    CheckSource();
     File.WriteAllText(script, Block(setup, "run: |\n", "        "));
     environment["GITHUB_ACTION_PATH"] = Path.GetFullPath(".github/actions/setup");
-    environment["GITHUB_OUTPUT"] = output;
     environment["GITHUB_ENV"] = Path.Combine(root, "environment");
     environment["EXPECTED"] = "invalid";
     Run("wrong verifier revision", "does not match the requested commit");

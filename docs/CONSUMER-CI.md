@@ -177,8 +177,10 @@ checkout and setting `costs` to that path. Timings influence scheduling only.
 
 Before either checkout, the workflow installs the SDK pinned in `global.json` and runs a
 C# check from the workflow itself with `dotnet run --file`. Each job requires the called
-repository and its full commit SHA. A supplied library needs both positive decimal IDs and
-both lowercase SHA256 digests. An incomplete set fails before consumer code can run.
+repository and its full commit SHA. The check compares an optional `revision` pin with the
+called workflow's commit before giving the repository and commit to the verifier checkout.
+A supplied library needs both positive decimal IDs and both lowercase SHA256 digests.
+An incomplete set fails before consumer code can run.
 
 The workflow checks out its own [job workflow revision](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
 separately from the caller, installs the pinned toolchain, and builds the matching verifier.

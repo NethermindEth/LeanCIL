@@ -132,11 +132,13 @@ jobs:
           dotnet-version: '11.0.100'
       - &identity
         name: Require a called workflow identity and complete library inputs
+        id: verifier-source
         shell: dotnet run --file "{0}"
         working-directory: ${{ runner.temp }}
         env:
           SOURCE: ${{ job.workflow_repository }}
           REVISION: ${{ job.workflow_sha }}
+          EXPECTED: ${{ inputs.revision }}
           ID: ${{ inputs.library-id }}
           RUN: ${{ inputs.library-run }}
           MANIFEST: ${{ inputs.manifest-sha256 }}
@@ -146,19 +148,24 @@ jobs:
           #:property PublishAot=false
           using System.Text.RegularExpressions;
           static string Value(string name) => Environment.GetEnvironmentVariable(name) ?? "";
-          if (string.IsNullOrWhiteSpace(Value("SOURCE")) || !Regex.IsMatch(Value("REVISION"), @"\A[0-9a-f]{40}\z"))
+          string source = Value("SOURCE"), revision = Value("REVISION"), expected = Value("EXPECTED");
+          if (!Regex.IsMatch(source, @"\A[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\z") ||
+              !Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
               throw new InvalidDataException("Missing called workflow identity.");
+          if (expected.Length != 0 && revision != expected)
+              throw new InvalidDataException("The called workflow does not match the requested commit.");
           string id = Value("ID"), run = Value("RUN"), manifest = Value("MANIFEST"), archive = Value("ARCHIVE");
-          if ((id + run + manifest + archive).Length == 0) return;
           const string number = @"\A[1-9][0-9]*\z", digest = @"\A[0-9a-f]{64}\z";
-          if (!Regex.IsMatch(id, number) || !Regex.IsMatch(run, number) ||
-              !Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest))
+          if ((id + run + manifest + archive).Length != 0 &&
+              (!Regex.IsMatch(id, number) || !Regex.IsMatch(run, number) ||
+               !Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest)))
               throw new InvalidDataException("Expected a library ID, run ID and both SHA256 digests.");
+          File.AppendAllText(Value("GITHUB_OUTPUT"), $"repository={source}\nrevision={revision}\n");
       - &verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: ${{ steps.verifier-source.outputs.repository }}
+          ref: ${{ steps.verifier-source.outputs.revision }}
           path: leancil
           fetch-depth: 0
           persist-credentials: false
