@@ -442,8 +442,8 @@ theorem callbackCall_arguments {method : CIL.Extraction.MethodRef}
 
 #print axioms callbackCall_arguments
 
-/-- The outcome of a hardware division that raises #DE. Optimized code drops a hardware intrinsic
-    whose result nothing reads, so the CLR can continue where unoptimized code throws. -/
+/-- The outcome of an `X86Base.X64.DivRem` that raises #DE. Optimized code drops that instruction
+    when nothing reads its result, so the CLR can continue where unoptimized code throws. -/
 def hardwareDivideError : ExecutionFault :=
   .unsupported "Hardware divide error, which optimized code can skip"
 
