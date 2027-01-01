@@ -1,13 +1,5 @@
 [
   {
-    "group": "Tests.Objects",
-    "name": "Tests.Objects.object_sites_checked",
-    "measure": "heartbeats",
-    "from": 439488,
-    "to": 578066,
-    "reason": "The site check now also decides that the three exceptions a faulting instruction raises agree with the catalog, because a typed catch creates them."
-  },
-  {
     "group": "Tests.OpaqueClassFields",
     "name": "Tests.OpaqueClassFields.opaque_fields_copied",
     "measure": "heartbeats",
@@ -1550,5 +1542,13 @@
     "from": 8690,
     "to": 190713,
     "reason": "One proof per external identity replaces the proofs of its 32-byte chunks; the whole extraction costs less."
+  },
+  {
+    "group": "Tests.Objects",
+    "name": "Tests.Objects.object_sites_checked",
+    "measure": "heartbeats",
+    "from": 439488,
+    "to": 578066,
+    "reason": "The site check now also decides that the three exceptions a faulting instruction raises agree with the catalog, because a typed catch creates them."
   }
 ]
