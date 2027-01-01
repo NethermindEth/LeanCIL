@@ -171,7 +171,8 @@ failure and what each one establishes.
   as optional outputs do.
 - `FaultHandlers` catches arithmetic overflow, zero divisors and accesses through a null reference
   by their own class or a base class, lets them pass a catch of another class, and runs a
-  `finally` block before an outer catch receives the exception.
+  `finally` block before an outer catch receives the exception. It also faults inside a handler, in
+  a loop, at a distant field and on values that nothing uses.
 - `VirtualCalls` calls an abstract and a defaulted virtual method of `Animal` on any animal:
   `AnimalLegs.lean` and `AnimalLoudness.lean` prove the override or inherited body the receiver's
   runtime class selects, the null receiver's `NullReferenceException`, and that a class outside

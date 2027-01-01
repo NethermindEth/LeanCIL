@@ -9,21 +9,30 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ../scripts/Checking/BatchVerification.cs
 
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.Tracing;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using CompilerOptions = Mono.Cecil.MethodImplAttributes;
 
 // .NET decides which handler takes an overflow, a zero divisor or a null access, and the model must return the same
-// number or leave the method with the fault of the same instruction.
+// number or leave the method with the fault of the same instruction. Unoptimized and optimized code must agree.
+const string ExampleName = "Examples.FaultHandlers";
+using var compiled = new CompiledMethods();
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/FaultHandlers");
 Directory.CreateDirectory(root);
 var queue = new GeneratedQueue(verification, assembly);
 using var metadata = ModuleDefinition.ReadModule(assembly);
-var methods = metadata.GetType("Examples.FaultHandlers").Methods;
+var methods = metadata.GetType(ExampleName).Methods;
 var copyAssembly = CopyThroughNull();
 var comparisons = 0;
+var loaded = new Dictionary<string, Type>();
 
 (int, int)[] pairs = [(6, 2), (5, 0), (int.MinValue, -1), (int.MaxValue, 1), (0, 0)];
 object[][] signedPairs = [.. pairs.Select(pair => new object[] { pair.Item1, pair.Item2 })];
@@ -32,17 +41,35 @@ Compare("Forwarded", [[7u, 4u], [7u, 0u]]);
 Compare("Read", [[0UL, true], [0UL, false]]);
 Compare("Magnitude", [[-7], [int.MinValue]]);
 foreach (var name in new[] { "ReadField", "FieldAddress", "Clear", "ReadUnrelated" }) Compare(name, [[]]);
-foreach (var name in new[] { "Write", "WriteField" }) Compare(name, [[7UL]]);
+foreach (var name in new[] { "Write", "WriteField", "WriteFar" }) Compare(name, [[7UL]]);
+foreach (var name in new[]
+    { "ClassifyRemainder", "LibraryQuotient", "DiscardedQuotient", "FaultInCatch", "FaultInFinally" })
+    Compare(name, signedPairs);
+foreach (var name in new[] { "ReadFar", "DiscardedRead", "DiscardedAddress" }) Compare(name, [[]]);
+Compare("ReadParameter", [[true], [false]]);
+Compare("StoreThenRead", [[0UL]]);
+Compare("FirstFault", [[5, 0, true], [5, 0, false], [6, 2, true], [6, 2, false]]);
+Compare("CountedSteps", [[4, 2], [2, 4]]);
 Compare("Clear", [[]], copyAssembly);
+CheckKnownDepartures();
+CheckCompilation();
 queue.Flush();
 Console.WriteLine($"PASS fault handlers: {comparisons} runtime comparisons of catches, finally handlers and uncaught " +
-    "faults");
+    "faults, each in unoptimized and in optimized code");
 
 void Compare(string name, object[][] inputs, string? copy = null)
 {
     var image = copy ?? assembly;
-    var method = Assembly.Load(File.ReadAllBytes(image)).GetType("Examples.FaultHandlers")!.GetMethod(name)!;
-    var claims = inputs.Select(input => Claim(name, method, input)).ToList();
+    var suffix = copy is null ? "" : "Copy";
+    var unoptimized = Compiled(image, "Unoptimized" + suffix, CompilerOptions.NoOptimization).GetMethod(name)!;
+    var optimized = Compiled(image, "Optimized" + suffix, CompilerOptions.AggressiveOptimization).GetMethod(name)!;
+    var claims = inputs.Select(input =>
+    {
+        // A method may write through an argument, so each call gets its own.
+        var (slow, fast) = (Claim(name, unoptimized, [.. input]), Claim(name, optimized, [.. input]));
+        return slow == fast ? slow : throw new InvalidOperationException(
+            $"{name}({string.Join(", ", input)}): unoptimized code gave {slow} and optimized code {fast}");
+    }).ToList();
     if (name == "Classify") claims.AddRange(FaultClasses());
     var output = Path.Combine(root, copy is null ? name : "Copy");
     Directory.CreateDirectory(output);
@@ -139,4 +166,181 @@ string CopyThroughNull()
     clear.OpCode = OpCodes.Cpobj;
     module.Write(path);
     return path;
+}
+
+// The example class of an image under another name, with every method compiled at one optimization level.
+Type Compiled(string image, string suffix, CompilerOptions level)
+{
+    if (loaded.TryGetValue(suffix, out var known)) return known;
+    using var module = ModuleDefinition.ReadModule(image);
+    var type = module.GetType(ExampleName);
+    type.Name += suffix;
+    AddKnownDepartures(type);
+    // NoOptimization also stops inlining, so the private helpers keep the attributes they have.
+    foreach (var method in type.Methods.Where(method => method.IsPublic)) method.ImplAttributes |= level;
+    using var bytes = new MemoryStream();
+    module.Write(bytes);
+    var result = Assembly.Load(bytes.ToArray()).GetType(type.FullName)!;
+    loaded.Add(suffix, result);
+    return result;
+}
+
+// Three methods whose optimized code departs from CIL. Each takes a null reference and returns 1 where it does not.
+static void AddKnownDepartures(TypeDefinition type)
+{
+    var module = type.Module;
+    var hardwareDivision = (MethodReference)module.GetType("Examples.TupleDivision").Methods
+        .Single(method => method.Name == "Quotient").Body.Instructions
+        .First(instruction => instruction.OpCode.Code == Code.Call).Operand;
+
+    // result = 1; try { _ = -1 - address; result = 0; } catch (NullReferenceException) { } return result;
+    Add("DroppedRead", 1, typeof(NullReferenceException), body =>
+    {
+        body.Emit(OpCodes.Ldc_I8, -1L);
+        body.Emit(OpCodes.Ldarg_0);
+        body.Emit(OpCodes.Ldind_I8);
+        body.Emit(OpCodes.Sub);
+        body.Emit(OpCodes.Pop);
+        body.Emit(OpCodes.Ldc_I4_0);
+        body.Emit(OpCodes.Stloc_0);
+    });
+    // result = 0; try { do { result++; _ = address; } while (++index < 10); } catch (NullReferenceException) { }
+    // return result;
+    Add("HoistedRead", 0, typeof(NullReferenceException), body =>
+    {
+        var top = Instruction.Create(OpCodes.Ldloc_0);
+        body.Append(top);
+        body.Emit(OpCodes.Ldc_I4_1);
+        body.Emit(OpCodes.Add);
+        body.Emit(OpCodes.Stloc_0);
+        body.Emit(OpCodes.Ldarg_0);
+        body.Emit(OpCodes.Ldind_I8);
+        body.Emit(OpCodes.Pop);
+        body.Emit(OpCodes.Ldloc_1);
+        body.Emit(OpCodes.Ldc_I4_1);
+        body.Emit(OpCodes.Add);
+        body.Emit(OpCodes.Stloc_1);
+        body.Emit(OpCodes.Ldloc_1);
+        body.Emit(OpCodes.Ldc_I4, 10);
+        body.Emit(OpCodes.Blt, top);
+    });
+
+    // result = 1; try { DivRem(1, 0, 0); result = 0; } catch (DivideByZeroException) { } return result;
+    Add("DroppedDivision", 1, typeof(DivideByZeroException), body =>
+    {
+        body.Emit(OpCodes.Ldc_I8, 1L);
+        body.Emit(OpCodes.Ldc_I8, 0L);
+        body.Emit(OpCodes.Ldc_I8, 0L);
+        body.Emit(OpCodes.Call, hardwareDivision);
+        body.Emit(OpCodes.Pop);
+        body.Emit(OpCodes.Ldc_I4_0);
+        body.Emit(OpCodes.Stloc_0);
+    });
+
+    void Add(string name, int initial, Type caught, Action<ILProcessor> protectedRange)
+    {
+        var integer = module.TypeSystem.Int32;
+        var method = new MethodDefinition(name,
+            Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, integer);
+        method.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.UInt64)));
+        method.Body.InitLocals = true;
+        method.Body.Variables.Add(new VariableDefinition(integer));
+        method.Body.Variables.Add(new VariableDefinition(integer));
+        var body = method.Body.GetILProcessor();
+        var (start, handler, end) = (Instruction.Create(OpCodes.Nop), Instruction.Create(OpCodes.Pop),
+            Instruction.Create(OpCodes.Ldloc_0));
+        body.Emit(OpCodes.Ldc_I4, initial);
+        body.Emit(OpCodes.Stloc_0);
+        body.Append(start);
+        protectedRange(body);
+        body.Emit(OpCodes.Leave, end);
+        body.Append(handler);
+        body.Emit(OpCodes.Leave, end);
+        body.Append(end);
+        body.Emit(OpCodes.Ret);
+        method.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+        {
+            TryStart = start, TryEnd = handler, HandlerStart = handler, HandlerEnd = end,
+            CatchType = module.ImportReference(caught)
+        });
+        type.Methods.Add(method);
+    }
+}
+
+// docs/SOUNDNESS-RUNTIME.md names each case here, so a runtime that no longer departs fails until the text changes.
+void CheckKnownDepartures()
+{
+    foreach (var name in new[] { "DroppedRead", "HoistedRead", "DroppedDivision" })
+    {
+        if (name == "DroppedDivision" && !X86Base.X64.IsSupported)
+        {
+            Console.WriteLine($"SKIP {name}: X86Base.X64 is unsupported on this machine");
+            continue;
+        }
+        var (slow, fast) = (Result("Unoptimized", name), Result("Optimized", name));
+        if ((slow, fast) != (1, 0)) throw new InvalidOperationException(
+            $"{name}: unoptimized code gave {slow} and optimized code {fast}, where 1 and 0 are documented");
+        Console.WriteLine($"PASS {name}: optimized code departs as documented");
+    }
+    int Result(string level, string name) =>
+        loaded[level].GetMethod(name)!.CreateDelegate<Departure>()(ref Unsafe.NullRef<ulong>());
+}
+
+// The comparison says nothing about optimized code unless the runtime reports that optimized code ran.
+void CheckCompilation()
+{
+    var called = loaded.SelectMany(pair =>
+    {
+        var level = pair.Key.StartsWith("Optimized", StringComparison.Ordinal) ? "Optimized" : "MinOptJitted";
+        return pair.Value.GetMethods(BindingFlags.Static | BindingFlags.Public)
+            .Where(method => pair.Key is "Unoptimized" or "Optimized" || method.Name == "Clear")
+            .Where(method => method.Name != "DroppedDivision" || X86Base.X64.IsSupported)
+            .Select(method => (Method: pair.Value.FullName + "." + method.Name, Level: level));
+    }).ToArray();
+    var inlined = loaded["Optimized"].FullName + ".LoadInlined";
+    // The runtime delivers its events on another thread.
+    var waited = Stopwatch.StartNew();
+    while (waited.Elapsed < TimeSpan.FromSeconds(30) &&
+        !(called.All(entry => compiled.Levels.ContainsKey(entry.Method)) && compiled.Inlined.ContainsKey(inlined)))
+        Thread.Sleep(50);
+    var wrong = called.Select(entry =>
+            (entry.Method, entry.Level, Reported: compiled.Levels.GetValueOrDefault(entry.Method, "unreported")))
+        .Where(entry => entry.Reported != entry.Level)
+        .Select(entry => $"{entry.Method} ran as {entry.Reported} code, expected {entry.Level}").ToArray();
+    if (wrong.Length != 0) throw new InvalidOperationException(string.Join('\n', wrong));
+    if (!compiled.Inlined.ContainsKey(inlined)) throw new InvalidOperationException($"{inlined} was not inlined");
+    Console.WriteLine($"PASS compilation: {called.Length} methods ran at the optimization level they were given");
+}
+
+delegate int Departure(ref ulong address);
+
+// How the runtime reports that it compiled each example method, and which of their callees it inlined.
+sealed class CompiledMethods : EventListener
+{
+    const EventKeywords JitKeyword = (EventKeywords)0x10, InliningKeyword = (EventKeywords)0x1000;
+    // MethodFlags holds the level from bit 7, in the order of CoreCLR's PrepareCodeConfig::JitOptimizationTier.
+    const int LevelShift = 7, LevelMask = 7;
+    static readonly string[] LevelNames = ["Unknown", "MinOptJitted", "Optimized", "QuickJitted", "OptimizedTier1",
+        "OptimizedTier1OSR", "InstrumentedTier", "InstrumentedTierOptimized"];
+    public ConcurrentDictionary<string, string> Levels { get; } = new();
+    public ConcurrentDictionary<string, bool> Inlined { get; } = new();
+
+    protected override void OnEventSourceCreated(EventSource source)
+    {
+        if (source.Name == "Microsoft-Windows-DotNETRuntime")
+            EnableEvents(source, EventLevel.Verbose, JitKeyword | InliningKeyword);
+    }
+
+    protected override void OnEventWritten(EventWrittenEventArgs written)
+    {
+        string Text(string field) => (string)written.Payload![written.PayloadNames!.IndexOf(field)]!;
+        if (written.EventName is not { } name) return;
+        if (name.StartsWith("MethodLoadVerbose", StringComparison.Ordinal))
+        {
+            var flags = Convert.ToUInt32(written.Payload![written.PayloadNames!.IndexOf("MethodFlags")]);
+            Levels[Text("MethodNamespace") + "." + Text("MethodName")] = LevelNames[(flags >> LevelShift) & LevelMask];
+        }
+        else if (name.StartsWith("MethodJitInliningSucceeded", StringComparison.Ordinal))
+            Inlined[Text("InlineeNamespace") + "." + Text("InlineeName")] = true;
+    }
 }
