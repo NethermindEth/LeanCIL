@@ -12,11 +12,21 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 // The methods extracted for the admitted entries of the examples assembly under each CI profile, against a
-// checked-in baseline: a baseline method no longer extracted fails, and so does an addition until --update
-// records it, so a change that stops admitting an example fails even when no proof of it runs.
-const string Usage = "Usage: ExampleAdmission.cs [--update]";
+// checked-in baseline. A baseline method still in the assembly but no longer extracted fails, even when no proof of it
+// runs. Gains and removed methods are reported, and a gain is not protected until --update records it.
+const string Usage = "Usage: ExampleAdmission.cs [--update] [--baseline baseline.txt] [--reuse-report]";
 const string UpdateCommand = "dotnet run --file Tests/ExampleAdmission.cs -- --update";
-var update = args switch { [] => false, ["--update"] => true, _ => throw new ArgumentException(Usage) };
+var baselinePath = At("Tests/ExampleAdmissionBaseline.txt");
+bool update = false, reuse = false;
+for (var index = 0; index < args.Length; index++)
+    switch (args[index])
+    {
+        case "--update": update = true; break;
+        // The gate's own tests compare existing reports with altered baselines.
+        case "--reuse-report": reuse = true; break;
+        case "--baseline" when index + 1 < args.Length: baselinePath = Path.GetFullPath(args[++index]); break;
+        default: throw new ArgumentException(Usage);
+    }
 // A report from another extractor describes another extraction.
 string ExtractorHash() => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(ExtractorPath)));
 var extractorHash = ExtractorHash();
@@ -36,7 +46,6 @@ string[] Excess(Dictionary<string, int> counts, Dictionary<string, int> bound) =
         Enumerable.Repeat(pair.Key, Math.Max(0, pair.Value - bound.GetValueOrDefault(pair.Key))))
         .Order(StringComparer.Ordinal)];
 
-var baselinePath = At("Tests/ExampleAdmissionBaseline.txt");
 var examplesAssembly = At("Examples/Assembly/bin/Examples.dll");
 string[] profiles = ["scalar", "x64-sse42", "x64-v3", "x64-v4", "arm64-advsimd"];
 var examplesDirectory = At("artifacts/ExampleAdmission");
@@ -54,12 +63,13 @@ if (methods.Length != listedCount)
 // The runs only read the built extractor, so they run at once; one rebuilt meanwhile would mix two extractions.
 var reports = await Task.WhenAll(profiles.Select(profile => Task.Run(() =>
 {
+    var output = Path.Combine(examplesDirectory, profile + "-blockers.json");
+    if (reuse) return (Profile: profile, Path: output);
     var manifest = Path.Combine(examplesDirectory, profile + "-manifest.json");
     File.WriteAllText(manifest, JsonSerializer.Serialize(new
     {
         entries = methods.Select(signature => new { signature, profile })
     }));
-    var output = Path.Combine(examplesDirectory, profile + "-blockers.json");
     Run(["dotnet", ExtractorPath, "blockers", examplesAssembly, "--manifest", manifest, "--output", output]);
     return (Profile: profile, Path: output);
 })));
@@ -106,7 +116,21 @@ var missing = Excess(baselineCounts, currentCounts);
 var lost = missing.Where(entry => presentByProfile.ContainsKey(entry)).ToArray();
 var removed = missing.Where(entry => !presentByProfile.ContainsKey(entry)).ToArray();
 var added = Excess(currentCounts, baselineCounts);
-foreach (var method in added) Console.WriteLine("  added: " + method);
+string[] summary =
+[
+    "# Admission of the examples assembly", "",
+    "A method counts once under each profile that extracts it. Only lost methods fail.", "",
+    $"{current.Length} extracted. Since the baseline: {lost.Length} lost, {added.Length} gained, " +
+        $"{removed.Length} removed from the assembly.", "",
+    .. StableNames.Listed("Lost methods:", lost),
+    .. StableNames.Listed("Gained methods:", added),
+    .. StableNames.Listed("Removed methods:", removed)
+];
+// Reused reports check an altered baseline, so they must not replace the real scan's summary.
+File.WriteAllLines(Path.Combine(examplesDirectory, reuse ? "summary-check.md" : "summary.md"), summary);
+if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } stepSummary && !reuse)
+    File.AppendAllLines(stepSummary, summary);
+Console.WriteLine(string.Join('\n', summary));
 if (lost.Length != 0)
     throw new InvalidOperationException($"Methods listed in {baselinePath} are no longer extracted:\n" +
         string.Join('\n', lost));
@@ -119,7 +143,8 @@ if (update)
 if (added.Length != 0 || removed.Length != 0)
     Console.WriteLine($"NOTE {baselinePath}: {added.Length} newly extracted and {removed.Length} removed methods " +
         $"(refresh with `{UpdateCommand}`).");
-Console.WriteLine($"PASS example admission: {current.Length} methods extracted across the profiles with no regressions");
+Console.WriteLine($"PASS example admission: {current.Length} methods extracted across the profiles with no " +
+    $"regressions, {added.Length} gained and {removed.Length} removed since the baseline");
 
 void CheckFolds(string profile, JsonElement report)
 {

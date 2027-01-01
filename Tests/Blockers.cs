@@ -797,8 +797,9 @@ Require(sites.Count == 2 && reaches.Count == 2 && chains.Count == 2 &&
 
 // LeanCIL's own assembly against its checked-in baseline, then the gate's decisions on altered baselines.
 const string selfAdmission = "Tests/SelfAdmission.cs";
+const string exampleAdmission = "Tests/ExampleAdmission.cs";
 Run(["dotnet", "run", "--file", selfAdmission], streamOutput: true, progress: "Self-admission");
-Run(["dotnet", "run", "--file", "Tests/ExampleAdmission.cs"], streamOutput: true, progress: "Example admission");
+Run(["dotnet", "run", "--file", exampleAdmission], streamOutput: true, progress: "Example admission");
 Run(holeCommand, streamOutput: true, progress: "Hole corpus");
 var selfReport = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(At("artifacts/SelfAdmission/blockers.json")))
     .GetProperty("entries").EnumerateArray().ToArray();
@@ -806,14 +807,14 @@ var selfReport = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(At("ar
 string? Existing(string status) => selfReport.FirstOrDefault(e => e.GetProperty("status").GetString() == status &&
     !e.GetProperty("signature").GetString()!.Contains('<'))
     is { ValueKind: JsonValueKind.Object } entry ? entry.GetProperty("signature").GetString() : null;
-(int Code, string Output) Gate(params string[] lines)
+(int Code, string Output) Compare(string test, string[] lines)
 {
-    var path = Path.Combine(directory, "self-baseline.txt");
+    var path = Path.Combine(directory, "altered-baseline.txt");
     File.WriteAllLines(path, lines);
-    var result = Execute(["dotnet", "run", "--file", selfAdmission, "--", "--baseline", path, "--reuse-report"]);
+    var result = Execute(["dotnet", "run", "--file", test, "--", "--baseline", path, "--reuse-report"]);
     return (result.Code, result.Output);
 }
-// The exact admitted set passes; a lost admission, a removed method or an unrecorded gain each fail.
+(int Code, string Output) Gate(params string[] lines) => Compare(selfAdmission, lines);
 var admittedMethods = selfReport.Where(e => e.GetProperty("status").GetString() == "admitted")
     .Select(e => e.GetProperty("signature").GetString()!).ToArray();
 // Each admitted method is extracted; an admitted entry may also extract closed generic callees it reaches.
@@ -855,6 +856,31 @@ if (admittedMethods.Length != 0)
         gained.Output.Contains(unrecorded),
         "A gained admission failed the regression-only gate:\n" + gained.Output);
 }
+
+// The same decisions on the examples' baseline, which names a profile before each method. The exact set comes from the
+// scan itself, so drift of the checked-in baseline cannot change this result.
+var exactExamples = Path.Combine(directory, "example-baseline.txt");
+File.Delete(exactExamples);
+Run(["dotnet", "run", "--file", exampleAdmission, "--", "--baseline", exactExamples, "--update", "--reuse-report"]);
+var extractedExamples = File.ReadAllLines(exactExamples);
+var exampleEntry = JsonSerializer.Deserialize<JsonElement>(
+        File.ReadAllText(At("artifacts/ExampleAdmission/scalar-blockers.json")))
+    .GetProperty("entries").EnumerateArray()
+    .First(e => e.GetProperty("status").GetString() == "blocked" &&
+        !e.GetProperty("signature").GetString()!.Contains('<'));
+var lostExample = "scalar " + exampleEntry.GetProperty("signature").GetString();
+var lostExtraction = Compare(exampleAdmission, [.. extractedExamples, lostExample]);
+Require(lostExtraction.Code != 0 && lostExtraction.Output.Contains("are no longer extracted:\n" + lostExample),
+    "A lost example method passed:\n" + lostExtraction.Output);
+var goneExample = "scalar " + gone;
+var gainedExample = extractedExamples[0];
+var drifted = Compare(exampleAdmission, [.. extractedExamples.Skip(1), goneExample]);
+var driftSummary = File.ReadAllText(At("artifacts/ExampleAdmission/summary-check.md"));
+Require(drifted.Code == 0 && drifted.Output.Contains("PASS example admission:") &&
+    driftSummary.Contains("Gained methods:") && driftSummary.Contains(gainedExample) &&
+    driftSummary.Contains("Removed methods:") && driftSummary.Contains(goneExample),
+    "A gained and a removed example method failed or went unreported:\n" + drifted.Output);
+
 // Debug builds write to bin/Debug without overwriting bin/, and SelfAdmission refuses any non-Release assembly.
 var releaseFixture = Path.Combine(source, "bin", "Fixture.dll");
 var releaseFixtureHash = Sha(releaseFixture);

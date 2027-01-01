@@ -93,9 +93,10 @@ opt-in Lean check of every admitted method is described in [validation](VALIDATI
 The gate checks admission regressions and ignores blocker totals: it fails only when a method
 present in the assembly and admitted in the baseline is no longer admitted. Newly gained admissions
 and removed or renamed methods are reported in `artifacts/SelfAdmission/summary.md` and the CI job
-summary without failing CI; refresh the baseline periodically with
-`dotnet run --file Tests/SelfAdmission.cs -- --update`. The baseline names a
-compiler-generated method (a closure, lambda, local function or state machine) by the source
+summary without failing CI, and the `PASS self-admission` line of the suite's log counts them. A
+gained method can be lost again unnoticed until the baseline lists it, so refresh the baseline with
+`dotnet run --file Tests/SelfAdmission.cs -- --update` when that line counts gains. The baseline
+names a compiler-generated method (a closure, lambda, local function or state machine) by the source
 method it was generated for, one line per admitted method, since the compiler numbers it by
 positions that unrelated edits shift. Any change to a source compiled into the extractor, or to
 the baseline, selects the suite.
@@ -109,9 +110,11 @@ every method extracted for an admitted entry is itself admitted.
 `x64-v4` and `arm64-advsimd` profiles at once, and compares the methods each extracts for its
 admitted entries, as `<profile> <name>` lines named as the baseline names methods, with the
 checked-in [baseline](../Tests/ExampleAdmissionBaseline.txt). A closed generic instantiation an
-admitted entry calls is listed with it. A method still in the assembly that leaves the baseline
-fails the scan; newly admitted or removed methods are logged without failing and can be recorded
-with `dotnet run --file Tests/ExampleAdmission.cs -- --update`. The runs only read the built
+admitted entry calls is listed with it. The scan fails when a method of the baseline that is still
+in the assembly is no longer extracted. Gained and removed methods are reported the same way as for
+self-admission, in `artifacts/ExampleAdmission/summary.md`, the CI job summary and the
+`PASS example admission` line. Record them with
+`dotnet run --file Tests/ExampleAdmission.cs -- --update`. The runs only read the built
 extractor, and the check fails if its hash changes while they run.
 
 ### Folded exception constructors

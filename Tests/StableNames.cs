@@ -38,6 +38,19 @@ static partial class StableNames
         names.GroupBy(name => name, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
 
+    /// <summary>How many names a Markdown list prints before it only counts the rest.</summary>
+    const int ListedNames = 20;
+
+    /// <summary>A Markdown list of <paramref name="names"/> under its heading, or nothing without names.</summary>
+    internal static string[] Listed(string heading, string[] names) => names.Length == 0 ? [] :
+    [
+        heading,
+        // Generic type names contain a backtick, which would end a span quoted by one.
+        .. names.Take(ListedNames).Select(name => "- `` " + name + " ``"),
+        .. names.Length > ListedNames ? [$"- and {names.Length - ListedNames} more"] : Array.Empty<string>(),
+        ""
+    ];
+
     // The first nonempty bracketed name, which the compiler sets to the method it generated code for;
     // a closure class's own constructor has none and counts toward its outer type's closure classes.
     [GeneratedRegex(@"<(?<name>[^<>]+)>")]
