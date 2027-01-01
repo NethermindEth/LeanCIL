@@ -957,6 +957,39 @@ fields of `System.Exception`, charged to the heap budget. The runtime chooses th
 those fields, so the model records none and grants no access to them. A proof cannot read the
 message, the `HResult` or the stack trace.
 
+### Faults in optimized code
+
+The listed instructions raise the exception in unoptimized and in optimized .NET 11 code for any
+field offset, also when nothing uses the value or the address. The JIT tests the object address of
+a field access
+([`fgMorphExpandInstanceField`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3742)).
+It leaves the test to the access itself only when the field is near enough to address zero for the
+access to fault
+([`fgMarkAddrModeForFieldAddr`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L3609)).
+
+Optimized .NET 11 code departs from the CIL in three cases, and LeanCIL covers only the first:
+
+- It drops an `X86Base.X64.DivRem` whose result nothing uses, because the JIT records no exception
+  for a hardware intrinsic other than a memory access or a vector division
+  ([`OperExceptions`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/gentree.cpp#L8828-L8860)).
+  It can also move the division out of a protected range. The divide error is therefore an
+  `unsupported` fault, `hardwareDivideError`, which no catch takes and no proof can name.
+- It can lose the null test of a read that is subtracted from a constant such as minus one or the
+  largest value of the type, as in `-1 - value` for a `ref long value`. The JIT turns the
+  subtraction into an exclusive or and processes the operand twice
+  ([`fgOptimizeAddition`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/morph.cpp#L10640-L10668)),
+  and the second time it takes the address as tested
+  ([`optNonNullAssertionProp_Ind`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/assertionprop.cpp#L5352-L5372)).
+  A read whose result nothing uses then disappears and the method continues. Otherwise the JIT can
+  remove the handler, so the exception leaves a protected range that catches it.
+- It can move a faulting operation with the same operands in every iteration to the front of its
+  loop, past assignments to local variables
+  ([`optimizer.cpp`](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/jit/optimizer.cpp#L4842-L4864)).
+  The right handler runs, and reads those locals as they were before the loop.
+
+The model follows the CIL in the last two cases, so a theorem about such a method can be false of
+its optimized code. No check reports them.
+
 ## Argument guards
 
 `ArgumentNullException.ThrowIfNull(object, string)` and the integer instances of

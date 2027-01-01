@@ -377,6 +377,9 @@ invalid cast. It runs the finally handlers it crosses and is unsupported at a ty
 second is any other memory fault, including a null dereference in a block operation or a runtime
 model. It is unsupported at the instruction that faults.
 
+The divide error of `X86Base.X64.DivRem` is unsupported inside and outside a protected range,
+because [optimized code can skip it](SOUNDNESS-RUNTIME.md#faults-in-optimized-code).
+
 In hand-written Lean, `.throw` reads the stack. The constructor fold emits
 `.throw (some raised)` for its checked exception type. Both forms produce `.thrown raised`
 for a type named by `ExceptionType`.
