@@ -52,9 +52,7 @@ their step count times a budget per step, so a slower step fails the build. The 
 
 Each walk fails at the lower number of the last column and passes at the higher, so its limit
 leaves at least 9% above its need. The limit also covers the preparation of the walk's facts, which
-happens once at entry and, in the snapshot walk, once after each store. Preparation uses 2.4% of
-the heartbeats of the checked and contract walks, 2.2% of those of the call walk and 0.7% of those
-of the snapshot walk.
+happens once at entry and, in the snapshot walk, once after each store.
 
 Build the walks, which fails if one exceeds its limit:
 
