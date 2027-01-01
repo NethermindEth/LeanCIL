@@ -270,7 +270,7 @@ partial class Program
         {
             foreach (var import in SourceImports(File.ReadAllText(path)).Distinct(StringComparer.Ordinal))
             {
-                var module = "/" + import.Replace('.', '/') + ".lean";
+                var module = "/" + ModuleSourcePath(import);
                 foreach (var source in sources[FileName(module)])
                     if (source.Relative.EndsWith(module, StringComparison.Ordinal)) yield return source.Path;
             }

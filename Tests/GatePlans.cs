@@ -183,10 +183,12 @@ foreach (var (path, imports) in new (string, string[])[]
     ("Diamond.lean", ["Left", "Right"]), ("Enter.lean", ["Around"]), ("Around.lean", ["Enter"]),
     ("Cycle.lean", ["Enter"]), ("X/Helper.lean", []), ("Y/Helper.lean", []), ("Ambiguous.lean", ["Helper"]),
     ("Qualified.lean", ["X.Helper"]), ("Dangling.lean", ["Gone.Module", "Right"]), ("Witness.lean", []),
-    ("Refutation.lean", ["Witness"]), ("Unused.lean", ["Base"]), ("Commented.lean", ["Y.Unused -- import Unused"])
+    ("Refutation.lean", ["Witness"]), ("Unused.lean", ["Base"]), ("Commented.lean", ["Y.Unused -- import Unused"]),
+    ("X/My Lemmas.lean", []), ("X/My.Lemmas.lean", []), ("Lemmas.lean", []),
+    ("Spaced.lean", ["X.«My Lemmas»"]), ("Dotted.lean", ["«X».«My.Lemmas»"])
 })
     Source(path, imports);
-string[] graphProofs = ["Diamond", "Cycle", "Ambiguous", "Qualified", "Dangling", "Commented"];
+string[] graphProofs = ["Diamond", "Cycle", "Ambiguous", "Qualified", "Dangling", "Commented", "Spaced", "Dotted"];
 Write(JsonSerializer.SerializeToNode(new
 {
     schema = 1, proofRoot = "Graph", outputRoot = "GraphOutputs", defaults = new { assembly },
@@ -208,6 +210,9 @@ foreach (var (changed, rows) in new (string, string[])[]
     ("X/Helper.lean", ["Ambiguous/scalar/production", "Qualified/scalar/production"]),
     ("Y/Helper.lean", ["Ambiguous/scalar/production"]), ("Witness.lean", ["Diamond/scalar/refuted"]),
     ("Unused.lean", []),
+    // A quoted component is one file name, whatever it holds.
+    ("X/My Lemmas.lean", ["Spaced/scalar/production"]), ("X/My.Lemmas.lean", ["Dotted/scalar/production"]),
+    ("Lemmas.lean", []),
     // No import names the configuration, and only a changed Lean file is judged without extracting the rows.
     ("lakefile.lean", [.. diamond, .. graphProofs[1..].Select(name => name + "/scalar/production")])
 })
@@ -217,7 +222,8 @@ foreach (var (changed, rows) in new (string, string[])[]
 }
 Expect(GraphRows("Witness.lean", "Enter.lean").SequenceEqual(["Diamond/scalar/refuted", "Cycle/scalar/production"]),
     "Two changed helpers did not select the rows of both");
-Console.WriteLine("PASS changed helpers through shared, diamond, cyclic, ambiguous, missing and refutation imports");
+Console.WriteLine("PASS changed helpers through shared, diamond, cyclic, ambiguous, missing, quoted and refutation " +
+    "imports");
 
 // The rows share one assembly, and a copy of it without its PDB, so each file is read for several methods.
 var sources = Directory.CreateDirectory(Path.Combine(root, "Sources")).FullName;
