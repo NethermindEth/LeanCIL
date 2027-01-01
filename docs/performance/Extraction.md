@@ -54,11 +54,11 @@ of the same build. Startup changes show only in `cold`.
 
 ## Reference figures
 
-Windows x64, .NET SDK 11.0.100, an ordinary Release build and the default options, which select 339
-methods. The machine was shared, so CPU time is the range of six measurements, from two runs.
+Windows x64, .NET SDK 11.0.100, an ordinary Release build and the default options, which select 331
+methods. The machine was shared, so CPU time is the range of four measurements.
 
 | Workload | Methods | Allocated MiB | gen2 | CPU ms |
 | --- | ---: | ---: | ---: | ---: |
-| `cold` | 10 | 263 to 264 | 10 | 2,406 to 2,781 |
-| `separate` | 339 | 8,717 to 8,723 | 337 | 5,609 to 6,344 |
-| `batch` | 339 | 251 to 252 | 1 | 828 to 1,047 |
+| `cold` | 10 | 261 | 10 | 2,109 to 3,031 |
+| `separate` | 331 | 8,513 to 8,520 | 329 | 6,562 to 7,766 |
+| `batch` | 331 | 244 to 245 | 1 | 969 to 1,156 |
