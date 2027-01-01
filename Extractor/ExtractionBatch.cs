@@ -215,7 +215,7 @@ internal static partial class Program
                 throw new InvalidDataException("Extraction batch outputs must be distinct.");
         }
         // Given a rejections file, the batch also runs the requests after a rejected one.
-        var rejections = args.Length == 3 ? new string?[requests.Length] : null;
+        var rejections = args.Length == 3 ? new global::Program.ExtractionRejection?[requests.Length] : null;
         using var batch = new ExtractionBatch();
         for (var index = 0; index < requests.Length; index++)
         {
@@ -237,15 +237,23 @@ internal static partial class Program
     }
 
     /// <summary>The diagnostic of a rejected command, which is also written to stderr; null if it succeeded.</summary>
-    static string? Rejection(string[] command, ExtractionBatch batch)
+    static global::Program.ExtractionRejection? Rejection(string[] command, ExtractionBatch batch)
     {
         var errors = Console.Error;
         using var diagnostic = new StringWriter();
         Console.SetError(diagnostic);
         int code;
-        try { code = Run(command, batch); }
+        bool unsupported = false;
+        try
+        {
+            code = Run(command, batch, rejected: (stage, error) =>
+                unsupported = stage == "metadata and CIL validation" &&
+                    error is InvalidDataException or NotSupportedException &&
+                    Rejections.Of(error) != Nethermind.LeanCIL.Rejection.Selector);
+        }
         finally { Console.SetError(errors); }
-        errors.Write(diagnostic.ToString());
-        return code == 0 ? null : diagnostic.ToString();
+        var message = diagnostic.ToString();
+        errors.Write(message);
+        return code == 0 ? null : new(message, unsupported ? ["leancil", .. command] : null);
     }
 }

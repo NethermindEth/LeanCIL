@@ -93,7 +93,7 @@ internal static partial class Program
         Action<TemplateEmitter.Variant>? checkedTemplate = null, TextWriter? report = null, bool rethrow = false,
         Action<ProofOutline.Extraction>? inspect = null, bool refresh = false,
         Blockers.EntryExtraction? admission = null, Action<Sha256Digest>? checkedManifest = null,
-        bool gateInput = false)
+        bool gateInput = false, Action<string, Exception>? rejected = null)
     {
         report ??= Console.Out;
         if (args.Length == 0 || args is ["--help"] or ["-h"])
@@ -203,6 +203,7 @@ internal static partial class Program
         catch (Exception exception)
         {
             if (rethrow) throw;
+            rejected?.Invoke(stage, exception);
             if (exception is CliFailure { Reported: true }) return 1;
             CliDiagnostics.Write(exception, stage,
                 args[0] is "check" or "verify" or "audit-library");

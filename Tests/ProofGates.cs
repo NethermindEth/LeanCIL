@@ -504,6 +504,11 @@ void CheckProjectGate()
         {
             public static ulong First(ulong left, ulong right) => unchecked(left + right);
             public static ulong Second(ulong left, ulong right) => unchecked(left - right);
+            public static ulong Unsupported(ulong left, ulong right)
+            {
+                System.Console.WriteLine(left);
+                return left + right;
+            }
         }
         """;
     File.WriteAllText(source, implementation);
@@ -528,7 +533,8 @@ void CheckProjectGate()
     var output = Text(passed, "output")!;
     var certificate = Path.Combine(output, "verified.json");
     var verified = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificate));
-    Expect(Text(passed, "status") == "verified" && Text(passed, "build") == "built" &&
+    Expect(Text(passed, "status") == "verified" && Text(passed, "outcome") == "verified" &&
+        Text(passed, "build") == "built" &&
         Text(passed, "extraction") == "extracted" && Text(verified, "theorem") == theorem &&
         Path.GetFileName(Assembly(passed)) == Path.GetFileName(ordinary) && Assembly(passed) != ordinary &&
         File.Exists(Path.Combine(output, "identity.json")), "Direct gate did not verify the Release build", passed);
@@ -539,8 +545,17 @@ void CheckProjectGate()
         "Missing theorem kept a certificate", failed);
     File.WriteAllText(certificate, verified.GetRawText());
     var absent = Direct(1, signature: "Methods::Absent(ulong,ulong)");
-    Expect(Text(absent, "stage") == "extraction" && Text(absent, "build") == "built" &&
+    Expect(Text(absent, "stage") == "extraction" && Text(absent, "outcome") == "error" &&
+        Text(absent, "build") == "built" &&
         !File.Exists(certificate), "Missing method kept a certificate", absent);
+    const string unsupportedMethod = "Methods::Unsupported(ulong,ulong)";
+    var unsupported = Direct(1, signature: unsupportedMethod);
+    var rejection = unsupported.GetProperty("failure");
+    Expect(Text(unsupported, "status") == "failed" && Text(unsupported, "outcome") == "unsupported" &&
+        Text(rejection, "kind") == "unsupported-extraction" &&
+        rejection.GetProperty("method").ValueKind == JsonValueKind.Null &&
+        rejection.GetProperty("rerun")[3].GetString() == unsupportedMethod && !File.Exists(certificate),
+        "Unsupported CIL was confused with a missing selector or attributed to a stale identity", unsupported);
 
     void BuildFailure(string diagnostic, string? framework = null)
     {
@@ -548,7 +563,7 @@ void CheckProjectGate()
         var failure = Path.Combine(output, "failed.json");
         File.WriteAllText(failure, "{}");
         var row = Direct(1, framework: framework);
-        Expect(Text(row, "stage") == "build" && Text(row, "build") == "failed" &&
+        Expect(Text(row, "stage") == "build" && Text(row, "build") == "failed" && Text(row, "outcome") == "error" &&
             Text(row, "error")!.Contains(diagnostic, StringComparison.Ordinal) &&
             !File.Exists(certificate) && !File.Exists(failure),
             "Project failure retained an earlier result or lacked its diagnostic", row);
@@ -558,7 +573,8 @@ void CheckProjectGate()
     File.WriteAllText(source, implementation.Replace("left + right", "left - right"));
     File.SetLastWriteTimeUtc(source, timestamp);
     var wrong = Direct(1);
-    Expect(Text(wrong, "stage") == "proof checking" && Text(wrong, "extraction") == "extracted" &&
+    Expect(Text(wrong, "stage") == "proof checking" && Text(wrong, "outcome") == "unproved" &&
+        Text(wrong, "extraction") == "extracted" &&
         !File.Exists(certificate), "Changed implementation kept a certificate", wrong);
     File.AppendAllText(source, "\n#error Invalid implementation\n");
     File.SetLastWriteTimeUtc(source, timestamp);
@@ -763,7 +779,7 @@ foreach (var row in all)
                 !imports.GetProperty("locallyComposed").GetBoolean()
             : !hasImports,
         "Only a proved variant can report that it has no contract imports", row);
-    Expect(Text(row, "status") == status &&
+    Expect(Text(row, "status") == status && Text(row, "outcome") == (rejected ? "refuted" : status) &&
         Text(row, "build") == (Text(row, "gate") == "first" ? "built" : null) &&
         Text(row, "extraction") == "extracted" &&
         Text(row, "program") == (programmed.Contains(variant) ? "passed" : null) &&
@@ -842,7 +858,7 @@ var fixtureChanged = Gates(0, "--changed", Path.Combine(fixture, "First.cs"), "-
 Expect(fixtureChanged.Length == 9 && fixtureChanged.All(row => Text(row, "gate") == "first"),
     "A changed fixture source did not select exactly the variants built from its project");
 var filtered = Gates(0, "--method", "Second", "--profile", "scalar", "--check");
-Expect(filtered.Length == 1 && Text(filtered[0], "status") == "checked" &&
+Expect(filtered.Length == 1 && Text(filtered[0], "status") == "checked" && Text(filtered[0], "outcome") == "checked" &&
     !File.Exists(Path.Combine(Text(filtered[0], "output")!, "verified.json")),
     "Catalog filters or compile-only results were incorrect");
 // Results and --profile use a named profile's name, and extraction reads its file.
@@ -911,7 +927,7 @@ var requested = JsonDocument.Parse(File.ReadAllText(Path.Combine(outputs, "reque
 void Failed(string variant, string message, Func<JsonElement, bool> leg, string gate = "first")
 {
     var row = Row(controls, variant, gate: gate);
-    Expect(Text(row, "status") == "failed" && leg(row), message, row);
+    Expect(Text(row, "status") == "failed" && Text(row, "outcome") == "error" && leg(row), message, row);
 }
 Failed("refutation-fails", "A refutation that does not verify passed or was misreported", row =>
     Text(row, "error") is null && row.GetProperty("refutation").GetProperty("status").GetString() == "failed");
@@ -1209,7 +1225,8 @@ void ExpectRefuted(IEnumerable<JsonElement> rows, string gate, string profile, s
     var production = Row(rows, "production", profile, gate);
     var mutant = Row(rows, variant, profile, gate);
     Expect(Text(production, "status") == "verified", "The production statement did not verify", production);
-    Expect(Text(mutant, "status") == "rejected" && Text(mutant, "program") == "passed" &&
+    Expect(Text(mutant, "status") == "rejected" && Text(mutant, "outcome") == "refuted" &&
+        Text(mutant, "program") == "passed" &&
         mutant.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
         StatementStatus(mutant) == "same", "The mutant did not refute the production statement", mutant);
 }
@@ -1316,7 +1333,7 @@ Expect(mixed.Code == 0, "The published caller with an inherited assumption faile
 var mixedRow = JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
     .EnumerateArray().Single();
 var mixedImports = mixedRow.GetProperty("importAssurance");
-Expect(Text(mixedRow, "status") == "verified-assuming" &&
+Expect(Text(mixedRow, "status") == "verified-assuming" && Text(mixedRow, "outcome") == "verified-assuming" &&
     mixed.Output.Contains("PUBLISHED import-caller/scalar/production", StringComparison.Ordinal) &&
     mixed.Output.Contains("ASSUMING import-caller/scalar/production", StringComparison.Ordinal) &&
     mixedImports.GetProperty("published").EnumerateArray().Single().GetString() == Text(published, "identity") &&
