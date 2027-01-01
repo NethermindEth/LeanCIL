@@ -18,8 +18,8 @@ public sealed class SourceDiagnosticsAnalyzer : DiagnosticAnalyzer
         "This conversion may emit the unsupported CIL 'box' instruction. Keep the value in its concrete type",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    static readonly DiagnosticDescriptor Capture = new("LCIL0002", "Capturing lambda",
-        "This lambda may generate unsupported closure code. Use a static lambda and pass captured state explicitly",
+    static readonly DiagnosticDescriptor Capture = new("LCIL0002", "Capturing anonymous function",
+        "This capture may emit unsupported closure code. Pass state explicitly to a static lambda or anonymous method",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     static readonly DiagnosticDescriptor Filter = new("LCIL0003", "Exception filter",
@@ -61,10 +61,10 @@ public sealed class SourceDiagnosticsAnalyzer : DiagnosticAnalyzer
             block.CancellationToken.ThrowIfCancellationRequested();
             if (block.OwningSymbol is not IMethodSymbol method || method.GetDocumentationCommentId() is not { } id ||
                 !targets.Contains(id)) return;
-            // Keep the selected method's identity even when an operation belongs to a nested lambda.
+            // Keep the selected method's identity even inside nested functions.
             var properties = ImmutableDictionary<string, string?>.Empty.Add("documentationId", id);
             block.RegisterOperationAction(op => CheckConversion(op, properties), OperationKind.Conversion);
-            block.RegisterOperationAction(op => CheckLambda(op, properties), OperationKind.AnonymousFunction);
+            block.RegisterOperationAction(op => CheckCapture(op, properties), OperationKind.AnonymousFunction);
             block.RegisterOperationAction(op => CheckCatch(op, properties), OperationKind.CatchClause);
         });
     }
@@ -77,19 +77,26 @@ public sealed class SourceDiagnosticsAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Boxing, conversion.Syntax.GetLocation(), properties));
     }
 
-    static void CheckLambda(OperationAnalysisContext context, ImmutableDictionary<string, string?> properties)
+    static void CheckCapture(OperationAnalysisContext context, ImmutableDictionary<string, string?> properties)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
-        if (context.Operation.Syntax is not LambdaExpressionSyntax lambda) return;
-        var flow = context.Operation.SemanticModel?.AnalyzeDataFlow(lambda);
+        if (context.Operation.Syntax is not AnonymousFunctionExpressionSyntax function) return;
+        var flow = context.Operation.SemanticModel?.AnalyzeDataFlow(function);
         context.CancellationToken.ThrowIfCancellationRequested();
         if (flow is not { Succeeded: true }) return;
         foreach (var captured in flow.CapturedInside)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            // A nested lambda can capture a variable declared by this lambda.
+            // A nested function can capture a variable declared by this function.
             if (flow.VariablesDeclared.Contains(captured, SymbolEqualityComparer.Default)) continue;
-            context.ReportDiagnostic(Diagnostic.Create(Capture, lambda.ArrowToken.GetLocation(), properties));
+            SyntaxToken? marker = function switch
+            {
+                LambdaExpressionSyntax lambda => lambda.ArrowToken,
+                AnonymousMethodExpressionSyntax method => method.DelegateKeyword,
+                _ => null
+            };
+            if (marker is { IsMissing: false } token)
+                context.ReportDiagnostic(Diagnostic.Create(Capture, token.GetLocation(), properties));
             return;
         }
     }

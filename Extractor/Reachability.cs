@@ -40,11 +40,16 @@ internal static class Reachability
         Queue<Instruction> pending = new();
         HashSet<Instruction> queued = [instructions[0]];
         pending.Enqueue(instructions[0]);
+        // Catch and filter handlers and filter expressions start with the exception. Finally and fault start empty.
         foreach (var handler in method.Body.ExceptionHandlers)
         {
-            incoming[handler.HandlerStart] =
-                FeatureConstants.HandlerEntry(handler.HandlerType == ExceptionHandlerType.Catch);
+            incoming[handler.HandlerStart] = FeatureConstants.HandlerEntry(StackEffects.ReceivesException(handler));
             if (queued.Add(handler.HandlerStart)) pending.Enqueue(handler.HandlerStart);
+            if (handler.FilterStart is { } filter)
+            {
+                incoming[filter] = FeatureConstants.HandlerEntry(true);
+                if (queued.Add(filter)) pending.Enqueue(filter);
+            }
         }
         // Revisit successors when a backedge or join weakens a constant fact.
         // Facts only move from a constant to unknown, so this reaches a fixed point.

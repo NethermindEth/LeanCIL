@@ -171,11 +171,16 @@ internal static class NativeOperands
 
         var pending = new Queue<Instruction>();
         pending.Enqueue(method.Body.Instructions[0]);
-        // A catch handler starts with the caught object and a finally handler with an empty stack.
+        // Catch and filter handlers and filter expressions start with the exception. Finally and fault start empty.
         foreach (var handler in method.Body.ExceptionHandlers)
         {
-            incoming[handler.HandlerStart] = handler.HandlerType == ExceptionHandlerType.Catch ? [Kind.Object] : [];
+            incoming[handler.HandlerStart] = StackEffects.ReceivesException(handler) ? [Kind.Object] : [];
             pending.Enqueue(handler.HandlerStart);
+            if (handler.FilterStart is { } filter)
+            {
+                incoming[filter] = [Kind.Object];
+                pending.Enqueue(filter);
+            }
         }
         while (pending.TryDequeue(out var instruction))
         {
