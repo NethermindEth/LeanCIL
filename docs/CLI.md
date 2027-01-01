@@ -771,8 +771,8 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   nested aggregate locals inside loops are not outlined.
 - An instance of an admitted class is a `Reference`. An instance method binds `this` under its
   class's name in lower case, such as `account`, or as `receiver` for a compiler-generated class.
-  A parameter named like a hypothesis or memory the proof introduces, such as `held` or `stored1`,
-  is bound as `argument` and its position instead. The statement assumes
+  A parameter with a name the outline uses for something else, such as `held1`, the class `Account`
+  or a library theorem, is bound as `argument` and its position instead. The statement assumes
   `LiveObject initial account`, `Readable` of each field of each object that the body or a callee
   it steps reads, and `Owned` of each they write, using the field views the extraction emits in
   `Extracted.Classes` (see [Frame class instances](PROOFS-CONTRACTS.md#frame-class-instances)). An
@@ -919,9 +919,14 @@ warnings that a declaration uses `sorry`, and `leancil verify` rejects it at the
 
 Comments give methods, parameters and source files the names the assembly and its PDB hold. A line
 break or other invisible character in a name is written as its code, such as `\u000A`, and `-/` and
-`/-` as `-\/` and `/\-`, so no name ends its comment. Inside a quoted instruction a line break is `\n`. A parameter or local whose name is a keyword
-or no plain Lean identifier is bound under another name. Facts about a field whose name is no plain
-identifier are named by the field's offset, such as `accountField8_`.
+`/-` as `-\/` and `/\-`, so no name ends its comment. Inside a quoted instruction a line break is `\n`.
+
+A parameter or local whose name is a keyword, no plain Lean identifier or a name the outline uses
+for something else is bound under another name. The header gives the name of each such parameter of
+the method. Facts about a field are named by the field's offset, such as `accountField8_`, when its
+name is no plain identifier or gives a fact the name of another, as the fields `limit` and `Limit`
+of one class do. The extraction adds a number to the name of a field that the descriptors of its
+class already use, so a field named `rfl` gets the descriptor `Account.rfl1`.
 
 `new-proof` writes this outline for the countdown:
 

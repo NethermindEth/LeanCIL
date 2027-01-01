@@ -36,7 +36,7 @@ using var verification = new Program();
 var libraryPath = verification.CheckoutLeanPath();
 
 // Extracts the entry `edit` returns from an edited copy of the examples, writes its outline and elaborates both.
-Generated Generate(string name, Func<ModuleDefinition, MethodDefinition> edit)
+Generated Generate(string name, Func<ModuleDefinition, MethodDefinition> edit, bool elaborate = true)
 {
     var directory = Path.Combine(root, name);
     Directory.CreateDirectory(directory);
@@ -56,6 +56,7 @@ Generated Generate(string name, Func<ModuleDefinition, MethodDefinition> edit)
         .Split('\n').Single(line => line.StartsWith("  Holes: ", StringComparison.Ordinal));
     var extracted = File.ReadAllText(Path.Combine(extraction, "Extracted.lean"));
     var outline = File.ReadAllText(proof);
+    if (!elaborate) return new(extracted, outline, holes, null);
 
     var elaborated = Execute([verification.LeanExecutable, "--root=" + extraction, "-o",
         Path.Combine(directory, "Extracted.olean"), Path.Combine(extraction, "Extracted.lean")],
@@ -147,7 +148,11 @@ var similar = new (string Name, string First, string Second)[]
     ("Guillemet", "a»", @"a\u00BB"),
     ("LineBreak", "a\n", @"a\u000A"),
     ("Backslash", @"a\\", @"a\"),
-    ("Shared", "a»", "a»")
+    ("Shared", "a»", "a»"),
+    // The descriptors name these in their own namespace, where a field of the same name would be read instead.
+    ("Reflexivity", "rfl", "_root_"),
+    ("Booleans", "true", "false"),
+    ("Evidence", "method0", "method0_environment")
 };
 var collisions = similar.AsParallel().AsOrdered().Select(item =>
 {
@@ -366,6 +371,44 @@ var ordinary = new (string Name, Func<ModuleDefinition, MethodDefinition> Edit)[
         RenameFields(module, ("Account::Limit", "Balance_accessed"));
         return Method(module, "Account", "get_Headroom");
     }),
+    // A class, the length of another parameter's array and a library theorem, which the outline names.
+    ("ClassName", module => RenameParameter(module, "Objects", "Replace", 0, "Account")),
+    ("LengthName", module => RenameParameter(module, "NodeArrays", "At", 1, "nodesLength")),
+    ("TheoremName", module => RenameParameter(module, "Counter", "Add", 0, "add")),
+    // The outline is first written with a token like this for each C# name.
+    ("TokenName", module => RenameParameter(module, "Objects", "Replace", 1, "given99\u02B9")),
+    ("InitialCase", module =>
+    {
+        // The facts of both fields add the name with a capital first letter to the name of their object.
+        RenameFields(module, ("Account::Limit", "balance"));
+        return Method(module, "Account", "get_Headroom");
+    }),
+    ("StoredResult", module =>
+    {
+        // The field's new value is a sum of fields, which the getter reads in the memory of its own activation.
+        var entry = Method(module, "Objects", "Bump");
+        var store = entry.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Stfld);
+        entry.Body.Instructions.Clear();
+        foreach (var instruction in new[] { Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call, Method(module, "Account", "get_Headroom")), store,
+            Instruction.Create(OpCodes.Ret) })
+            entry.Body.Instructions.Add(instruction);
+        return entry;
+    }),
+    ("StoredAfterStore", module =>
+    {
+        // The account that takes the getter's result is pushed after the first store, and the call does not take it.
+        var store = Method(module, "Objects", "Bump").Body.Instructions
+            .Single(instruction => instruction.OpCode == OpCodes.Stfld);
+        var entry = Method(module, "Objects", "DepositBoth");
+        entry.Body.Instructions.Clear();
+        foreach (var instruction in new[] { Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldarg_2),
+            store, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_1),
+            Instruction.Create(OpCodes.Call, Method(module, "Account", "get_Headroom")),
+            Instruction.Create(OpCodes.Stfld, (FieldReference)store.Operand), Instruction.Create(OpCodes.Ret) })
+            entry.Body.Instructions.Add(instruction);
+        return entry;
+    }),
     ("PrimedMemory", module =>
     {
         // The outline replaces the memory `initial`, which this name ends in.
@@ -407,6 +450,52 @@ var refused = ordinary.AsParallel().AsOrdered().Select(item =>
 }).Where(failure => failure is not null).ToArray();
 if (refused.Length == 0)
     Console.WriteLine($"PASS {ordinary.Length} methods whose names are keywords or resemble generated ones");
+
+// A parameter can have any name its outline uses for something else: a class, a hypothesis made from another
+// parameter, or a library theorem. No command of an outline may bind a parameter to a name it uses itself.
+var shared = new (string Owner, string Method, string Local)[]
+{
+    ("Objects", "Replace", ""), ("NodeArrays", "At", ""), ("Counter", "Add", ""), ("Loops", "FillWords", ""),
+    ("Gauge", "Twice", ""),
+    // The cutpoint of a loop binds only the parameters it mentions.
+    ("Loops", "Fill", ""),
+    // No parameter takes the name of the local, from which the null test makes others.
+    ("ItemPool", "IsIdle", "node")
+};
+var captured = shared.AsParallel().AsOrdered().Select(item =>
+{
+    var (owner, method, local) = item;
+    var plain = Commands(Generate($"{owner}{method}Plain", module => Method(module, owner, method),
+        elaborate: false).Outline);
+    var names = plain.SelectMany(command => command.Names).Except(plain.SelectMany(command => command.Bound))
+        .Except([local]).ToArray();
+    var crowded = Commands(Generate($"{owner}{method}Crowded", module =>
+    {
+        var entry = Method(module, owner, method);
+        foreach (var name in names)
+            entry.Parameters.Add(new(name, ParameterAttributes.None, module.TypeSystem.UInt32));
+        return entry;
+    }, elaborate: false).Outline);
+    int Bound((string Head, string[] Names, string[] Bound)[] outline) =>
+        outline.Single(command => command.Head == "def Precondition").Bound.Length;
+    var used = plain.ToLookup(command => command.Head, command => command.Names);
+    // An outline can also keep the parameter's name and add a number to its own.
+    var taken = crowded.SelectMany(command =>
+        command.Bound.Intersect(names).Intersect(used[command.Head].SelectMany(own => own))
+            .Where(name => !command.Names.Contains(name + "1"))).Distinct().ToArray();
+    return Bound(crowded) != Bound(plain) + names.Length ? $"{owner}.{method} does not bind each added parameter"
+        : taken.Length == 0 ? null : $"{owner}.{method} binds parameters to names it uses: {string.Join(' ', taken)}";
+}).Where(failure => failure is not null).ToArray();
+if (captured.Length == 0)
+    Console.WriteLine($"PASS {shared.Length} outlines bind no parameter to a name they use for something else");
+
+// The commands of an outline, each with its first two words, the names it holds and those it binds.
+static (string Head, string[] Names, string[] Bound)[] Commands(string outline) =>
+    [.. CommandStart.Split(LeanComment.Replace(outline, "")).Select(command => (
+        string.Join(' ', command.Split((char[]?)null, 3).Take(2)),
+        UnqualifiedName.Matches(command).Select(match => match.Value).Distinct().ToArray(),
+        BinderNames.Matches(command).SelectMany(match => match.Groups["name"].Captures)
+            .Select(capture => capture.Value).Distinct().ToArray()))];
 
 // An outline breaks the full name of a struct element over lines. A name of 46 characters fills the line it starts
 // on, and a break must split no escape.
@@ -517,7 +606,8 @@ var unlisted = !tokens.Contains("theorem") ? "Lean lists no token `theorem`"
 if (unlisted is null)
     Console.WriteLine($"PASS {tokens.Length} tokens shaped like identifiers are written in guillemets");
 
-string?[] problems = [.. failures, .. collisions, .. refused, .. wrapped, .. changed, miscounted, unread, unlisted];
+string?[] problems = [.. failures, .. collisions, .. refused, .. captured, .. wrapped, .. changed, miscounted,
+    unread, unlisted];
 if (problems.Any(problem => problem is not null))
     throw new InvalidOperationException(string.Join("\n", problems.Where(problem => problem is not null)));
 
@@ -533,6 +623,16 @@ partial class Program
     [GeneratedRegex(@"^(?:.*: warning: declaration uses `sorry`|'[^']+' (?:does not depend on any axioms|" +
         @"depends on axioms: \[[^\]]*\]))\r?$", RegexOptions.Multiline)]
     private static partial Regex ExpectedOutput { get; }
+
+    // `(name := term)` names an argument of the applied constant, which no binder captures.
+    [GeneratedRegex(@"(?<![\w.])(?!(?<=\()\w+ :=)[A-Za-z_]\w*")]
+    private static partial Regex UnqualifiedName { get; }
+
+    [GeneratedRegex(@"\((?:(?<name>\w+)\s+)+:\s")]
+    private static partial Regex BinderNames { get; }
+
+    [GeneratedRegex(@"\n(?=\S)")]
+    private static partial Regex CommandStart { get; }
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spacing { get; }

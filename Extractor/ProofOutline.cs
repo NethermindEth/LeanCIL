@@ -149,7 +149,11 @@ internal static partial class ProofOutline
     internal sealed record Extraction(MethodDefinition[] Methods, Method[] Emitted,
         ClassViews.View[] Views, IReadOnlyDictionary<(int Method, int Pc), ClassViews.FieldOperation> ClassFields,
         string Architecture,
-        ComputedLayout[] Layouts);
+        ComputedLayout[] Layouts)
+    {
+        /// <summary>The C# names this outline of the extraction may bind.</summary>
+        internal Naming Naming { get; init; } = new();
+    }
 
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComputedLayout[],
         Dictionary<string, int>> LayoutIndices = new();
