@@ -103,14 +103,18 @@ Small selections use fewer runners. Jobs start longest first, with up to eight r
   subtracting suite and library work.
   Where a suite has been split, fixture times in the listed runs apportion its estimate across
   the parts. A suite without an estimate runs alone.
-- `dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs` prints the jobs of a full
-  run with their estimated minutes, including the library measurement. Append
-  `--timings <file>` to estimate the same groups using another run's times. The file has the
-  same format as the duration table and must include exactly the current automatic suites.
-  Only the repository table determines the groups that run in CI.
+- `dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs` prints the groups,
+  total runner time, mean and longest job, and wall time for all automatic suites. Append
+  `--no-libraries` for a PR that skips test-library measurement. This also regroups the suites.
+  Append `--timings <file>` last to estimate those groups with a separate run's measurements.
+  The file uses the duration table format and must cover exactly the current automatic suites.
+  Only a sample supplied with `--no-libraries` may set `librarySeconds` to zero. The repository
+  table sets the groups and includes per-suite proof measurements. To estimate a run that
+  skips those measurements too, supply a sample with just the suite wall times.
 - A job's time limit is the largest of its members' (90 minutes for `imports`, 120 for each
   `exports` partition and 30 for any other suite) and at least twice the job's measured time,
-  rounded up to ten minutes.
+  rounded up to ten minutes. Only a job that measures the test libraries includes that work
+  in its time limit.
 - A job is named for its suites, or for its longest suite and the number of others when it runs
   more than three, so job names change when the durations do. Only `Build and verify` is a stable
   check name.
