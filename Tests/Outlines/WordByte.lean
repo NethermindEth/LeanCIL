@@ -29,8 +29,7 @@ theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
   rintro word initial permitted
   dsimp only [get_BitsContract] at *
   obtain ⟨wordLive, wordBits⟩ := permitted
-  have wordLiveCaller := wordLive.formed
-  cil_contract_steps [wordLiveCaller, leaveFrame]
+  cil_contract_steps [leaveFrame]
   exact MethodContract.Holds.returns ((Confined.enterActivation _ initial)) ⟨rfl, rfl⟩
 
 #print axioms get_Bits_holds
@@ -62,21 +61,18 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
       Postcondition receiver index initial final result) := by
   rintro args initial ⟨rfl, wellFormed, receiverLive, receiverWord, receiverWordHeld,
       receiverWordTargetLive, receiverWordTargetBits, assumed⟩
-  have receiverLiveCaller := receiverLive.formed
   have receiverLive := receiverLive.after_confined (Confined.enterActivation [] initial)
   have receiverWordEntered := receiverWord.frame (Confined.enterActivation [] initial) (by simp)
   have receiverWord := receiverWordEntered.1
   have receiverWordHeldEntered := receiverWordEntered.2.trans receiverWordHeld
-  have receiverWordTargetLiveCaller := receiverWordTargetLive.formed
   have receiverWordTargetLive := receiverWordTargetLive.after_confined
       (Confined.enterActivation [] initial)
   have receiverWordTargetBitsEntered := receiverWordTargetBits.frame
       (Confined.enterActivation [] initial) (by simp)
   have receiverWordTargetBits := receiverWordTargetBitsEntered.1
-  cil_contract_steps [receiverLiveCaller, receiverWordEntered.2, receiverWordTargetLiveCaller,
-      receiverWordTargetBitsEntered.2, receiverWord.facts receiverWordHeldEntered
-        receiverWordTargetLive, receiverWordTargetLive, receiverWordTargetBits, get_Bits_holds,
-      get_BitsContract, leaveFrame]
+  cil_contract_steps [receiverWordEntered.2, receiverWordTargetBitsEntered.2,
+      receiverWord.facts receiverWordHeldEntered receiverWordTargetLive, receiverWordTargetLive,
+      receiverWordTargetBits, get_Bits_holds, get_BitsContract, leaveFrame]
     with stored1 output1 call1
   have post1 := call1.post
   dsimp only [get_BitsContract] at post1
