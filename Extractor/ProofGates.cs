@@ -1442,8 +1442,7 @@ partial class Program
     }
 
     /// <summary>
-    /// Builds each distinct project and property set the rows use once, and gives each row its assembly. A
-    /// failed build fails every row that uses it.
+    /// Build each distinct project and property set once. A failed build fails every row that uses it.
     /// </summary>
     static void BuildGateProjects(IEnumerable<GateRow> rows)
     {
@@ -1451,19 +1450,22 @@ partial class Program
             .GroupBy(row => row.Build!.Directory))
         {
             var plan = group.First().Build!;
-            string? assembly = null, error = null;
-            try { assembly = BuildGateProject(plan); }
+            try { BuildGateProject(plan, group); }
             catch (Exception failure) when (failure is InvalidOperationException or IOException ||
                 plan.AssemblyName is null && failure is InvalidDataException)
             {
-                error = failure.Message;
+                FailBuild(group, failure.Message);
             }
-            foreach (var row in group)
-            {
-                row.BuildStatus = error is null ? "built" : "failed";
-                if (error is null) row.Assembly = assembly;
-                else row.Fail("build", error);
-            }
+        }
+    }
+
+    /// <summary>Fail the affected rows at the build stage, preserving any earlier file error.</summary>
+    static void FailBuild(IEnumerable<GateRow> rows, string message)
+    {
+        foreach (var row in rows)
+        {
+            row.BuildStatus = "failed";
+            row.Fail("build", message);
         }
     }
 
@@ -1527,7 +1529,6 @@ partial class Program
     /// <summary>Resolve conditional output and project references in the selected inner build.</summary>
     static (string File, string[] Arguments) ProjectTarget(GateBuildPlan plan, string[] arguments, string output)
     {
-        if (plan.AssemblyName is { } assembly) return (assembly, arguments);
         var evaluation = EvaluateProject(plan.Project, arguments);
         var selected = SelectFramework(evaluation.Properties, plan.Framework);
         if (evaluation.Properties.TargetFrameworks.Length != 0)
@@ -1547,11 +1548,29 @@ partial class Program
         return (file, arguments);
     }
 
-    /// <summary>
-    /// Builds `plan` into its own output, intermediate and project-extension directories,
-    /// and returns the assembly of the project's name in its output directory.
-    /// </summary>
-    static string BuildGateProject(GateBuildPlan plan)
+    /// <summary>Only accept outputs cleared of earlier builds before invoking MSBuild.</summary>
+    static List<IGrouping<string, GateRow>> PrepareBuildOutputs(IEnumerable<GateRow> rows, string output,
+        string? directFile)
+    {
+        List<IGrouping<string, GateRow>> outputs = [];
+        bool existing = Directory.Exists(output);
+        foreach (var target in rows.GroupBy(row => row.Build!.AssemblyName ?? directFile!, StringComparer.Ordinal))
+        {
+            try
+            {
+                if (existing) File.Delete(Path.Combine(output, target.Key));
+                outputs.Add(target);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                FailBuild(target, error.Message);
+            }
+        }
+        return outputs;
+    }
+
+    /// <summary>Build into a private directory and resolve each requested assembly independently.</summary>
+    static void BuildGateProject(GateBuildPlan plan, IEnumerable<GateRow> rows)
     {
         if (!File.Exists(plan.Project))
             throw new InvalidDataException("Project not found: " + CliPaths.Display(plan.Project));
@@ -1566,10 +1585,10 @@ partial class Program
             "-p:IntermediateOutputPath=" + Path.Combine(intermediate, "build") + Path.DirectorySeparatorChar,
             "-p:MSBuildProjectExtensionsPath=" + intermediate,
             .. plan.Properties.Select(pair => $"-p:{pair.Key}={pair.Value}")];
-        var (file, selected) = ProjectTarget(plan, arguments, output);
-        var assembly = Path.Combine(output, file);
-        // A stale assembly from an earlier build of this key must not pass for this build's output.
-        if (Directory.Exists(output)) File.Delete(assembly);
+        var (directFile, selected) = plan.AssemblyName is null
+            ? ProjectTarget(plan, arguments, output) : (null, arguments);
+        var outputs = PrepareBuildOutputs(rows, output, directFile);
+        if (outputs.Count == 0) return;
         // A separate dotnet build restore can visit every framework. Keep the same target for restore and rebuild.
         string[] command = plan.AssemblyName is null
             ? ["dotnet", "msbuild", plan.Project, "-restore", "-target:Rebuild", .. selected]
@@ -1577,8 +1596,20 @@ partial class Program
         Run(command, Path.GetDirectoryName(plan.Project),
             progress: "Building " + Path.GetFileName(plan.Project) + " " +
                 string.Join(' ', plan.Properties.Select(pair => pair.Key + "=" + pair.Value)));
-        return File.Exists(assembly) ? assembly : throw new InvalidDataException(
-            $"The build wrote no {file} to {CliPaths.Display(output)}.");
+        foreach (var target in outputs)
+        {
+            var assembly = Path.Combine(output, target.Key);
+            if (!File.Exists(assembly))
+            {
+                FailBuild(target, $"The build wrote no {target.Key} to {CliPaths.Display(output)}.");
+                continue;
+            }
+            foreach (var row in target)
+            {
+                row.BuildStatus = "built";
+                row.Assembly = assembly;
+            }
+        }
     }
 
     /// <summary>Extracts every row that has an assembly; a failed extraction fails only its own row.</summary>

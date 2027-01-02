@@ -688,6 +688,94 @@ void CheckCandidate(JsonElement row)
 if (args is not ["--project-only"]) CheckCandidateContracts();
 if (args is ["--candidates-only"]) return;
 
+void CheckProjectOutputs()
+{
+    var shared = Directory.CreateDirectory(Path.Combine(directory, "Shared")).FullName;
+    var builds = Path.Combine(shared, "builds.txt");
+    File.WriteAllText(Path.Combine(shared, "First.csproj"), """
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>net11.0</TargetFramework>
+            <DefineConstants>$(DefineConstants);Baseline</DefineConstants>
+          </PropertyGroup>
+          <ItemGroup><Compile Include="../Fixture/First.cs" /></ItemGroup>
+          <Target Name="CountBuilds" BeforeTargets="PrepareForBuild">
+            <WriteLinesToFile File="$(MSBuildProjectDirectory)/builds.txt" Lines="built" Overwrite="false" />
+            <Error Condition="Exists('FailBuild')" Text="Shared build failed" />
+          </Target>
+          <Target Name="SharedOutputs" AfterTargets="Build">
+            <Copy SourceFiles="../Second/output/Second.dll" DestinationFolder="$(OutDir)"
+                  Condition="!Exists('OmitSecond')" />
+          </Target>
+        </Project>
+        """);
+    object Gate(string name, string project) => new
+    {
+        name, build = new { project }, method = $"Methods::{project}(ulong,ulong)", profiles = scalar,
+        proof = project + ".lean", theorem = project + ".correctness"
+    };
+    JsonElement[] RunShared(int exit, string initial, string next, params string[] options)
+    {
+        string[] names = [initial, next];
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new
+        {
+            schema = 1, proofRoot = "Package", outputRoot = "SharedOutputs",
+            projects = names.ToDictionary(name => name, name => new
+            {
+                path = "Shared/First.csproj", assembly = name + ".dll", properties = new { Configuration = "Release" }
+            }),
+            gates = new[] { Gate(initial, initial), Gate(next, next), Gate("Repeat", "Second") }
+        }));
+        File.Delete(builds);
+        var rows = Gates(exit, options);
+        Expect(File.ReadAllLines(builds).Length == 1, "The shared project should build exactly once");
+        return rows;
+    }
+    var both = RunShared(0, "First", "Second");
+    var first = Assembly(Row(both, "production", gate: "First"));
+    var secondRow = Row(both, "production", gate: "Second");
+    var other = Assembly(secondRow);
+    var certificate = Path.Combine(Text(secondRow, "output")!, "verified.json");
+    Expect(both.Length == 3 && both.All(row => Text(row, "status") == "verified") &&
+        Path.GetFileName(first) == "First.dll" && Assembly(Row(both, "production", gate: "Repeat")) == other &&
+        other == Path.Combine(Path.GetDirectoryName(first)!, "Second.dll") &&
+        File.Exists(other) && File.Exists(certificate), "The rows did not verify their own assemblies");
+
+    var previous = File.ReadAllBytes(certificate);
+    JsonElement[] RunWithoutSecond(string initial, string next, params string[] options)
+    {
+        File.Copy(Path.Combine(second, "output", "Second.dll"), other, overwrite: true);
+        File.WriteAllBytes(certificate, previous);
+        return RunShared(1, initial, next, options);
+    }
+    void ExpectBuildFailure(JsonElement row, string diagnostic)
+    {
+        Expect(Text(row, "status") == "failed" && Text(row, "stage") == "build" &&
+            Text(row, "build") == "failed" && Text(row, "error")!.Contains(diagnostic, StringComparison.Ordinal) &&
+            !File.Exists(Path.Combine(Text(row, "output")!, "verified.json")) && !File.Exists(other),
+            "Expected a build failure with no stale certificate or assembly", row);
+    }
+    File.WriteAllText(Path.Combine(shared, "OmitSecond"), "");
+    foreach (var (initial, next) in new[] { ("First", "Second"), ("Second", "First") })
+    {
+        var rows = RunWithoutSecond(initial, next);
+        var valid = Row(rows, "production", gate: "First");
+        Expect(Text(valid, "status") == "verified" && Assembly(valid) == first,
+            "An absent sibling output prevented verification", valid);
+        ExpectBuildFailure(Row(rows, "production", gate: "Second"), "Second.dll");
+        ExpectBuildFailure(Row(rows, "production", gate: "Repeat"), "Second.dll");
+    }
+    var only = RunWithoutSecond("First", "Second", "--only", "Second").Single();
+    Expect(Text(only, "gate") == "Second", "The missing row was not selected", only);
+    ExpectBuildFailure(only, "Second.dll");
+
+    File.WriteAllText(Path.Combine(shared, "FailBuild"), "");
+    var failed = RunWithoutSecond("First", "Second");
+    Expect(failed.Length == 3 && !File.Exists(first), "A failed build retained a previous assembly or lost a row");
+    foreach (var row in failed) ExpectBuildFailure(row, "Shared build failed");
+    Console.WriteLine("PASS shared project outputs verify independently in either order");
+}
+
 void CheckProjectGate()
 {
     var library = Directory.CreateDirectory(Path.Combine(directory, "Direct library")).FullName;
@@ -1047,6 +1135,7 @@ void CheckProjectGate()
     Console.WriteLine("PASS direct project gate isolates the build and clears stale certificates on failure");
 }
 
+CheckProjectOutputs();
 CheckProjectGate();
 if (args is ["--project-only"]) return;
 Manifest(controls: false);
