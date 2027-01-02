@@ -415,7 +415,17 @@ measured alone. Before measuring, the job checks that ownership accounts for eve
 verified: the group runner records when each member started, and an owned directory whose report
 another member wrote, or a report a proof suite wrote outside its directories, stops the
 measurement of the suites involved. A proof suite that gains an output directory declares it
-there. The job containing the shortest selected suite also measures `libraries`, which needs
+there.
+
+Measurements retain the actual output paths. When comparing runs, the report omits the
+eight-digit hexadecimal run ID on `CertificateReuse` and the 32-digit hexadecimal IDs on
+`ConsumerSupportUnion` and `SupportExtractionCache`. The extraction subdirectory and
+module name still identify the proof. A comparison fails if either side contains two run
+directories for one of these fixtures or if a refused certificate prevents measurement of
+an output measured at the base. For a local comparison, measure each run in a separate
+artifacts directory.
+
+The job containing the shortest selected suite also measures `libraries`, which needs
 only the certified library. The profiler queues independent imports together, measures each
 checkout module once and waits for its imports before compiling it. The worker limit applies
 to the Lean processes. A failed measurement leaves its source without rows. A PR that
