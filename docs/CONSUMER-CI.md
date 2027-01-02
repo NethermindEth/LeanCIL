@@ -50,6 +50,8 @@ and the Lake package is in `src/Proofs`, use these inputs in the same caller wor
 
 The workflow plans, verifies and collects the project's scalar production rows directly.
 Each group builds the project in Release. Use `only` to select items by their `Name` attribute.
+For a multi-target project, set `framework` to `net11.0`. The plan carries that choice to
+every group and to the results check.
 
 Require **Require verified contracts** in branch protection. The workflow cancels superseded
 runs of this workflow and manifest on the same ref. Rerun **all jobs** to start a new attempt.
@@ -92,6 +94,7 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | Input | Meaning |
 | --- | --- |
 | `manifest` | Path relative to the caller checkout. Defaults to `leancil.gates.json`. |
+| `framework` | Target framework of the primary C# project. Use `net11.0` for a multi-target project. Omit for a JSON manifest. |
 | `regressions` | Additional manifest paths, one per line. Each has its own plan. |
 | `only` | Optional `--only` prefixes, one per line, for the primary manifest. Empty selects all rows. |
 | `changed` | Set to `true` to apply each catalog's [changed-file selection](CONSUMERS.md#run-a-proof-catalog) on pull requests. Default `false`. |

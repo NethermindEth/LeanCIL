@@ -36,7 +36,8 @@ switch (args)
         var paths = jobs.ChangedPaths(bool.Parse(Input("CHANGED")), Input("GITHUB_EVENT_NAME"),
             Optional("BASE_SHA"), Optional("HEAD_SHA"));
         var include = jobs.Plan(Input("MANIFEST"), Optional("REGRESSIONS"), int.Parse(Input("LIMIT")),
-            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0, int.Parse(Input("GROUP_COUNT")), paths);
+            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0, int.Parse(Input("GROUP_COUNT")), paths,
+            Optional("PROJECT_FRAMEWORK"));
         var matrix = JsonSerializer.Serialize(new { include });
         var hasWork = include.Length > 0 ? "true" : "false";
         File.AppendAllText(Input("GITHUB_OUTPUT"), $"matrix={matrix}\nhas-work={hasWork}\n");

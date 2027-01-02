@@ -744,20 +744,8 @@ void CheckProjectGate()
     Run(["dotnet", "build", project, "-c", "Release", "--no-incremental"]);
     Expect(Sha(ordinary) == original, "The ordinary build picked up generated project sources");
 
-    void CheckFrameworkSelection()
-    {
-        const string target = "net11.0";
-        var single = Direct(0, framework: target);
-        Expect(Text(single, "status") == "verified", "Explicit single framework failed", single);
-        foreach (var empty in new[] { "", "   " })
-            Invalid(project, "requires a target framework name", [.. Options(theorem), "--framework", empty]);
-        Expect(File.Exists(certificate), "A blank framework option cleared the previous run");
-        File.WriteAllText(project, projectText.Replace("net11.0", "net10.0;net11.0"));
-        BuildFailure("Use TargetFrameworks", target);
-        File.WriteAllText(project, projectText.Replace("</PropertyGroup>",
-            "<TargetFrameworks>net10.0;net11.0</TargetFrameworks></PropertyGroup>"));
-        BuildFailure("either TargetFramework or TargetFrameworks", target);
-        const string multi = """
+    static string MultiTargetProject() =>
+        """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <TargetFrameworks>net10.0</TargetFrameworks>
@@ -777,6 +765,21 @@ void CheckProjectGate()
               </Target>
             </Project>
             """;
+
+    void CheckFrameworkSelection()
+    {
+        const string target = "net11.0";
+        var single = Direct(0, framework: target);
+        Expect(Text(single, "status") == "verified", "Explicit single framework failed", single);
+        foreach (var empty in new[] { "", "   " })
+            Invalid(project, "requires a target framework name", [.. Options(theorem), "--framework", empty]);
+        Expect(File.Exists(certificate), "A blank framework option cleared the previous run");
+        File.WriteAllText(project, projectText.Replace("net11.0", "net10.0;net11.0"));
+        BuildFailure("Use TargetFrameworks", target);
+        File.WriteAllText(project, projectText.Replace("</PropertyGroup>",
+            "<TargetFrameworks>net10.0;net11.0</TargetFrameworks></PropertyGroup>"));
+        BuildFailure("either TargetFramework or TargetFrameworks", target);
+        var multi = MultiTargetProject();
         File.WriteAllText(project, multi);
         File.WriteAllText(source, implementation + "\n#if NET10_0\n#error Unselected framework\n#endif\n");
         BuildFailure("--framework net11.0");
@@ -819,7 +822,7 @@ void CheckProjectGate()
                           Method="Methods::Second(ulong,ulong)" Theorem="Second.correctness" />
             """;
         var declared = Path.Combine(directory, "Declared.csproj");
-        var text = projectText.Replace("</PropertyGroup>", """
+        string Declare(string xml) => xml.Replace("</PropertyGroup>", """
               <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
             </PropertyGroup>
             """).Replace("</Project>", $"""
@@ -830,6 +833,7 @@ void CheckProjectGate()
               </ItemGroup>
             </Project>
             """);
+        var text = Declare(projectText);
         void Reject(string xml, string diagnostic = "LeanCILProof")
         {
             File.WriteAllText(declared, xml);
@@ -862,18 +866,59 @@ void CheckProjectGate()
         var merged = Path.Combine(directory, "merged");
         var summary = Path.Combine(directory, "summary.md");
         var jobs = new ConsumerJobs(ExtractorPath, Root, plans, Run(["git", "rev-parse", "HEAD"]).Trim());
-        var matrix = jobs.Plan(Path.GetRelativePath(Root, declared), "", 2, "", "", false,
-            changed: [Path.GetRelativePath(Root, Path.Combine(package, "FirstSupport.lean"))]);
-        File.WriteAllText(declared, text.ReplaceLineEndings("\n"));
-        Expect(jobs.Run(matrix.Single(), downloads, "", "", "", false) == 0, "Project shard failed");
-        Expect(jobs.Require(downloads, "shard-", merged, summary, "success") == 0,
-            "The workflow did not accept the project results");
-        var row = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(downloads, "results.json")))
-            .GetProperty("rows").EnumerateArray().Single();
-        Expect(Text(row, "id") == "first/scalar/production" && Text(row, "status") == "verified",
-            "Changed support selected the wrong project proof", row);
+        var projectPlan = Path.Combine(plans, "1.json");
+        JsonElement CheckWorkflow(string xml, string framework = "")
+        {
+            File.WriteAllText(declared, xml);
+            var matrix = jobs.Plan(Path.GetRelativePath(Root, declared), "", 2, "", "", false,
+                changed: [Path.GetRelativePath(Root, Path.Combine(package, "FirstSupport.lean"))],
+                framework: framework);
+            File.WriteAllText(declared, xml.ReplaceLineEndings("\n"));
+            Expect(jobs.Run(matrix.Single(), downloads, "", "", "", false) == 0, "Project shard failed");
+            Expect(jobs.Require(downloads, "shard-", merged, summary, "success") == 0,
+                "The workflow did not accept the project results");
+            var report = File.ReadAllText(Path.Combine(downloads, "results.json"));
+            var row = JsonSerializer.Deserialize<JsonElement>(report).GetProperty("rows").EnumerateArray().Single();
+            Expect(Text(row, "id") == "first/scalar/production" && Text(row, "status") == "verified",
+                "Changed support selected the wrong project proof", row);
+            return row;
+        }
+        CheckWorkflow(text);
+        var single = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(projectPlan));
+        Expect(!single.GetProperty("selection").TryGetProperty("framework", out _) &&
+            Text(single, "manifest") == Text(full, "manifest"), "The workflow added a target to an implicit plan");
+        Invalid(declared, "differs from the project's saved plan",
+            "--framework", "net11.0", "--plan-group", projectPlan, "job-1");
         File.WriteAllText(declared, text.Replace("First.correctness", "First.other"));
-        Invalid(declared, "plan was made for", "--plan-group", Path.Combine(plans, "1.json"), "job-1");
+        Invalid(declared, "plan was made for", "--plan-group", projectPlan, "job-1");
+
+        var multi = Declare(MultiTargetProject());
+        File.WriteAllText(declared, multi);
+        Invalid(declared, "--framework net11.0", "--only", "second");
+        Invalid(declared, "requires a target framework name", "--framework", "   ", "--plan", "2");
+        Invalid(declared, "supports only net11.0", "--framework", "net10.0", "--plan", "2");
+        Invalid(declared, "--require-results needs --plan", "--require-results", downloads);
+        var chosen = JsonSerializer.Deserialize<JsonElement>(Run([.. cli, "gates", declared,
+            "--framework", "NET11.0", "--only", "second", "--plan", "2", "--format", "json"]));
+        Expect(Text(chosen.GetProperty("selection"), "framework") == "net11.0" &&
+            chosen.GetProperty("selected").EnumerateArray().Single().GetString() == "second/scalar/production",
+            "Framework selection lost the declared second proof", chosen);
+        var selected = CheckWorkflow(multi, framework: " net11.0 ");
+        Expect(Path.GetFileName(Assembly(selected)) == "Selected.Target.dll",
+            "The workflow built the wrong project target", selected);
+        Invalid(declared, "supports only net11.0", "--framework", "net10.0", "--plan-group", projectPlan, "job-1");
+        Run([.. cli, "gates", declared, "--framework", "NET11.0", "--require-results", downloads,
+            "--plan", projectPlan]);
+        var planned = JsonNode.Parse(File.ReadAllText(projectPlan))!;
+        Expect(planned["manifest"]!.GetValue<string>() == Text(chosen, "manifest"),
+            "Framework case changed the project digest");
+        Expect(planned["selection"]!.AsObject().Remove("framework"), "Workflow plan omitted the explicit framework");
+        File.WriteAllText(projectPlan, planned.ToJsonString());
+        Invalid(declared, "plan was made for", "--plan-group", projectPlan, "job-1");
+        Invalid(declared, "plan was made for", "--require-results", downloads, "--plan", projectPlan);
+        var combined = jobs.Plan(Path.GetRelativePath(Root, declared), "Examples/Gates/leancil.gates.json",
+            1, "", "", false, framework: "net11.0");
+        Expect(combined is [{ catalog: 1 }, { catalog: 2 }], "The target also applied to the JSON catalog");
         File.Delete(declared);
         Console.WriteLine("PASS project proof discovery, workflow selection, verification and collection");
     }

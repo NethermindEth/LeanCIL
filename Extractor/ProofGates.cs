@@ -129,8 +129,9 @@ partial class Program
     /// <summary>A job of a plan: its row ids in manifest order and their estimated seconds.</summary>
     sealed record GatePlanGroup(string id, string[] rows, double cost);
 
-    /// <summary>What selected a plan's rows: filters, changed paths relative to the manifest, the count.</summary>
-    sealed record GatePlanSelection(string? method, string? profile, string[] only, string[] changed, int count);
+    /// <summary>The row filters, changed paths, group count and explicit project target of a plan.</summary>
+    sealed record GatePlanSelection(string? method, string? profile, string[] only, string[] changed, int count,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? framework = null);
 
     /// <summary>
     /// A partition of the selected rows into jobs. Every row of one gate and profile is in one group, and the
@@ -211,7 +212,9 @@ partial class Program
         "       leancil gates manifest.json --require-results directory --plan plan.json [--format text|json]\n" +
         "       leancil gates project.csproj [--framework net11.0] --method signature --proof file.lean " +
         "--theorem name [verification options] [--format text|json]\n" +
-        "       leancil gates project.csproj [catalog options for declared LeanCILProof items]";
+        "       leancil gates project.csproj [--framework net11.0] [catalog options for declared LeanCILProof items]";
+
+    const string SupportedProjectFramework = "net11.0";
 
     // Build settings the tool owns, so a manifest cannot point two builds at one output.
     static readonly HashSet<string> ReservedBuildProperties = new(StringComparer.OrdinalIgnoreCase)
@@ -237,13 +240,23 @@ partial class Program
         var options = ParseGateOptions(args);
         var path = Path.GetFullPath(args[0]);
         var project = Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase);
-        var direct = options.Proof is not null || options.Theorem is not null || options.Framework is not null;
+        var direct = options.Proof is not null || options.Theorem is not null;
         if (project && direct) return RunProjectGate(path, options);
-        if (direct)
+        if (!project && (direct || options.Framework is not null))
             throw new ArgumentException("--proof, --theorem and --framework require a C# project path (.csproj).");
-        var gates = project ? LoadProjectProofs(path) : LoadGates(path, materialize: options.RequireResults is null);
-        if (options.RequireResults is not null) return RequireGateResults(gates, options);
-        var selected = options.PlanGroup is { } group ? PlannedRows(gates, group.Plan, group.Group)
+
+        var planPath = options.PlanGroup?.Plan ?? (options.RequireResults is null ? null : options.Plan);
+        var plan = planPath is null ? null : ReadGatePlan(planPath);
+        if (!project && plan?.selection.framework is not null)
+            throw new InvalidDataException("A plan with a target framework requires a C# project.");
+        if (project) options.Framework = DeclaredFramework(options.Framework, plan);
+        var gates = project ? LoadProjectProofs(path, options.Framework)
+            : LoadGates(path, materialize: options.RequireResults is null);
+        if (plan is not null && plan.manifest != gates.Digest)
+            throw new InvalidDataException($"The plan was made for manifest {plan.manifest}, but the manifest and " +
+                $"its catalogs are now {gates.Digest}.");
+        if (options.RequireResults is not null) return RequireGateResults(gates, options, plan!);
+        var selected = options.PlanGroup is { } group ? PlannedRows(gates, plan!, group.Group)
             : SelectGates(gates, options);
         if (selected is null)
         {
@@ -300,7 +313,8 @@ partial class Program
         if (options.RequireResults is not null)
         {
             if (options.Plan is null || selects || verifies || options.PlanGroup is not null || options.Costs.Count > 0)
-                throw new ArgumentException("--require-results takes only --plan plan.json and --format.");
+                throw new ArgumentException("--require-results needs --plan plan.json and accepts --format " +
+                    "and a matching project --framework.");
             options.Plan = Path.GetFullPath(options.Plan);
         }
         else if (options.Plan is not null)
@@ -319,7 +333,7 @@ partial class Program
     }
 
     /// <summary>Build the SDK project's Release target once for its scalar production rows.</summary>
-    static GateBuildPlan ProjectBuild(string project, string output, string? framework = null) =>
+    static GateBuildPlan ProjectBuild(string project, string output, string? framework) =>
         new(project, null, new(StringComparer.OrdinalIgnoreCase) { ["Configuration"] = "Release" },
             Path.Combine(output, "build"), framework);
 
@@ -395,8 +409,23 @@ partial class Program
         return new(Literal("Name"), Literal("Method"), ["scalar"], proof, Literal("Theorem"));
     }
 
+    /// <summary>The target recorded for every worker. Only a build evaluates the project's declarations.</summary>
+    static string? DeclaredFramework(string? requested, GatePlan? plan)
+    {
+        var framework = requested ?? plan?.selection.framework;
+        if (framework is null) return null;
+        if (string.IsNullOrWhiteSpace(framework))
+            throw new ArgumentException("--framework requires a target framework name.");
+        if (!framework.Equals(SupportedProjectFramework, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"A project gate supports only {SupportedProjectFramework}.");
+        if (plan is not null && !framework.Equals(plan.selection.framework, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("--framework differs from the project's saved plan. " +
+                "Run --plan again with the requested framework.");
+        return SupportedProjectFramework;
+    }
+
     /// <summary>Read the selected project's literal proof items without evaluating MSBuild.</summary>
-    static LoadedGates LoadProjectProofs(string project)
+    static LoadedGates LoadProjectProofs(string project, string? framework)
     {
         var directory = Path.GetDirectoryName(project)!;
         var text = File.ReadAllText(project);
@@ -422,11 +451,11 @@ partial class Program
         var output = Path.Combine(directory, ".work", "leancil", Path.GetFileName(project));
         var gates = Path.Combine(output, "gates");
         var manifest = new GateManifest(1, package, gates, [.. entries]);
-        var rows = GateRows(manifest, directory, package, gates, [], ProjectBuild(project, output));
+        var rows = GateRows(manifest, directory, package, gates, [], ProjectBuild(project, output, framework));
         // Bind the project in the consumer checkout, independent of the worker's absolute checkout path.
         var relative = GitRevParse(directory, "--show-prefix") + Path.GetFileName(project);
         var digest = ContentKey(relative + "\0" + Path.GetRelativePath(directory, package).Replace('\\', '/') +
-            "\0" + text.ReplaceLineEndings("\n"));
+            "\0" + text.ReplaceLineEndings("\n") + (framework is null ? "" : "\0" + framework));
         return new(project, directory, package, gates, rows, digest, [], []);
     }
 
@@ -610,13 +639,9 @@ partial class Program
         ExtractGateRows(prepared);
     }
 
-    /// <summary>The rows of group `group` of the plan at `planPath`, which must be a plan of this manifest.</summary>
-    static List<GateRow> PlannedRows(LoadedGates gates, string planPath, string group)
+    /// <summary>The rows in one group of a plan for this manifest.</summary>
+    static List<GateRow> PlannedRows(LoadedGates gates, GatePlan plan, string group)
     {
-        var plan = ReadGatePlan(planPath);
-        if (plan.manifest != gates.Digest)
-            throw new InvalidDataException($"The plan was made for manifest {plan.manifest}, but the manifest and " +
-                $"its catalogs are now {gates.Digest}.");
         var rows = gates.Rows.Select((row, index) => (row, index)).ToDictionary(entry => entry.row.Name,
             StringComparer.Ordinal);
         var planned = plan.groups.SingleOrDefault(candidate => candidate.id == group) ??
@@ -692,7 +717,7 @@ partial class Program
         var plan = new GatePlan(gates.Digest, GitRevision(gates.Directory),
             new(options.Method, options.Profile, [.. options.Only],
                 [.. options.Changed.Select(path => Path.GetRelativePath(gates.Directory, path).Replace('\\', '/'))
-                    .Order(StringComparer.Ordinal)], options.PlanCount.Value),
+                    .Order(StringComparer.Ordinal)], options.PlanCount.Value, options.Framework),
             [.. selected.Select(row => row.Name)],
             [.. members.Select((rows, index) => new GatePlanGroup("job-" + (index + 1),
                 [.. rows.OrderBy(row => order[row]).Select(row => row.Name)], Math.Round(loads[index], 3)))]);
@@ -712,12 +737,8 @@ partial class Program
     /// Checks that the results files under `--require-results` hold exactly one passing result for each row the
     /// plan selected, all made from the plan's manifest digest and revision, and reports each row that does not.
     /// </summary>
-    static int RequireGateResults(LoadedGates gates, GateOptions options)
+    static int RequireGateResults(LoadedGates gates, GateOptions options, GatePlan plan)
     {
-        var plan = ReadGatePlan(options.Plan!);
-        if (plan.manifest != gates.Digest)
-            throw new InvalidDataException($"The plan was made for manifest {plan.manifest}, but the manifest and " +
-                $"its catalogs are now {gates.Digest}.");
         var directory = options.RequireResults!;
         var files = Directory.Exists(directory)
             ? Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
@@ -1482,7 +1503,6 @@ partial class Program
     /// <summary>Select a declared framework before setting any global TargetFramework property.</summary>
     static string SelectFramework(ProjectProperties properties, string? requested)
     {
-        const string supported = "net11.0";
         var comparer = StringComparer.OrdinalIgnoreCase;
         if (properties.TargetFrameworks.Length != 0 && properties.TargetFramework.Length != 0)
             throw new InvalidDataException("Declare either TargetFramework or TargetFrameworks in Release.");
@@ -1495,11 +1515,12 @@ partial class Program
         if (frameworks.Length == 0 || frameworks[0].Length == 0)
             throw new InvalidDataException("The project declares no target framework in Release.");
         if (requested is null && frameworks.Length > 1)
-            throw new InvalidDataException($"A multi-target project requires --framework {supported}.");
+            throw new InvalidDataException(
+                $"A multi-target project requires --framework {SupportedProjectFramework}.");
         var selected = frameworks.FirstOrDefault(name => requested is null || comparer.Equals(name, requested)) ??
             throw new InvalidDataException($"The project does not declare {requested} in Release.");
-        if (!comparer.Equals(selected, supported))
-            throw new InvalidDataException($"A direct gate supports only {supported}.");
+        if (!comparer.Equals(selected, SupportedProjectFramework))
+            throw new InvalidDataException($"A project gate supports only {SupportedProjectFramework}.");
         return selected;
     }
 

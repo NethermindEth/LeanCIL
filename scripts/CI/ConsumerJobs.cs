@@ -98,7 +98,7 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
 
     /// <summary>Only catalog numbers and CLI group identifiers enter the Actions matrix.</summary>
     internal Job[] Plan(string manifest, string regressions, int maxParallel, string costs, string only, bool audit,
-        int groups = 0, string[]? changed = null)
+        int groups = 0, string[]? changed = null, string framework = "")
     {
         if (maxParallel is < 1 or > MatrixLimit)
             throw new InvalidDataException("max-parallel must be an integer between 1 and 256.");
@@ -116,6 +116,7 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
         {
             var number = catalogs.Count + 1;
             string[] filters = number == 1 ? [.. Lines(only).SelectMany(value => new[] { "--only", value })] : [];
+            if (number == 1 && framework.Length > 0) filters = [.. filters, "--framework", framework.Trim()];
             var cost = costs.Length > 0 ? Path.Combine(Input(costs), number + ".json") : null;
             if (Tool(["gates", Input(path), "--plan", groups.ToString(CultureInfo.InvariantCulture), "--format",
                     "json", .. filters, .. changes, .. cost is null ? Array.Empty<string>() : ["--costs", cost]],

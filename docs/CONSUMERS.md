@@ -49,10 +49,10 @@ leancil gates Library.csproj --framework net11.0 --method "Methods::Add(ulong,ul
   --proof Proofs/Add.lean --theorem Add.correctness --format json
 ```
 
-Only `net11.0` is supported. The option is optional for a single target and applies only to
-direct project commands. LeanCIL reads the declared frameworks before selecting one. MSBuild
-restores and builds only the chosen target. That target must produce a DLL and have no project
-references. Its conditional `AssemblyName` determines the output name.
+LeanCIL supports `net11.0`. You can omit `--framework` for a single target. LeanCIL reads
+the declared frameworks before selecting one. MSBuild restores and builds only the chosen
+target. That target must produce a DLL and have no project references. Its conditional
+`AssemblyName` determines the output name.
 
 Each run builds under `.work/leancil/Library.csproj/build` beside the project, leaving the
 ordinary `bin` and `obj` directories in place. LeanCIL extracts the method with the scalar
@@ -87,10 +87,26 @@ leancil gates Library.csproj --plan 2 --format json > plan.json
 
 Use the project path in place of `manifest.json` for [selection and planning](#plan-jobs),
 running a group and checking results. Each item produces a `<Name>/scalar/production` row.
-Names must be unique even when compared without case. The project must target only
-`net11.0` in Release, produce a DLL and have no project references. LeanCIL uses the
-[project build](#run-a-project-proof) and writes rows under `.work/leancil/Library.csproj/gates`.
-Passing `--proof` and `--theorem` with `--method` checks that explicit proof alone.
+Names must be unique even when compared without case. The project must declare `net11.0`
+in Release. LeanCIL uses the [project build](#run-a-project-proof) and writes rows under
+`.work/leancil/Library.csproj/gates`. Passing `--proof` and `--theorem` with `--method`
+checks that explicit proof alone.
+
+For a multi-target project, pass `--framework net11.0` when verifying or planning the
+declared proofs. You can combine it with filters such as `--only` or `--changed`.
+
+```sh
+leancil gates Library.csproj --framework net11.0 --only add
+leancil gates Library.csproj --framework net11.0 --plan 2 --format json > plan.json
+leancil gates Library.csproj --plan-group plan.json job-1 --results results/job-1.json
+```
+
+An explicit target appears in `selection.framework` and contributes to the project digest.
+`--plan-group` and `--require-results` read it from the plan. A conflicting option or a plan
+whose recorded target no longer matches the digest fails. Static planning reads the proof
+items without evaluating MSBuild. If a group reports that the project needs a framework,
+rerun `--plan` with `--framework net11.0`. The build checks the project's declared frameworks,
+conditional assembly name and references for the selected target.
 
 Declare each item in an unconditional top-level `ItemGroup` with exactly the four literal
 attributes above. LeanCIL reads the selected project file directly. Imported files and MSBuild

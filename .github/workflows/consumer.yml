@@ -7,6 +7,10 @@ on:
         description: Gate manifest or C# project with LeanCILProof items, relative to the checkout.
         type: string
         default: leancil.gates.json
+      framework:
+        description: Target framework for the primary C# project. Use net11.0 for a multi-target project.
+        type: string
+        default: ''
       regressions:
         description: Additional manifest paths, one per line.
         type: string
@@ -209,6 +213,7 @@ jobs:
           MANIFEST: ${{ inputs.manifest }}
           REGRESSIONS: ${{ inputs.regressions }}
           ONLY: ${{ inputs.only }}
+          PROJECT_FRAMEWORK: ${{ inputs.framework }}
           CHANGED: ${{ inputs.changed }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
