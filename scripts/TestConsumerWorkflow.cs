@@ -81,6 +81,8 @@ foreach (var (project, module, prefixes) in new[] { ("", "", "Model"), ("Proofs"
     catch (InvalidDataException) { continue; }
     throw new InvalidOperationException("Incomplete supporting audit accepted.");
 }
+Expect(workflow.Contains("PROJECT_FRAMEWORK: ${{ inputs.framework }}"),
+    "the planner receives the primary project's target framework");
 Expect(workflow.Contains("max-parallel: ${{ inputs.max-parallel }}") &&
     workflow.Contains("GROUP_COUNT: ${{ inputs.groups }}") &&
     workflow.Contains("timeout-minutes: ${{ inputs.group-timeout }}") &&
