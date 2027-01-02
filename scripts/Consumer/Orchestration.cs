@@ -3,6 +3,8 @@ using System.Text.Json;
 // Consumer and batch proof verification orchestration.
 partial class Program
 {
+    const string RefutationAuditFile = "Proof.refutation.json";
+
     sealed record ConsumerExportAudit(string Source, Action<string, string, string, AuditedOleans> Checked,
         AuditRequest[]? Theorems = null, Dictionary<string, string>? GeneratedSources = null,
         string[]? Closures = null);
@@ -492,6 +494,16 @@ partial class Program
                     // A receipt whose certificate this run does not accept is a miss, never a failure.
                     if (ReadCertificate(File.ReadAllText(Path.Combine(receipt, "report.json")), BindingMode.Default,
                         out _) is not { } report) continue;
+                    if (report.refutation is not null)
+                    {
+                        // An unrelated rebuild can change the callee's DLL without changing the extracted program.
+                        var path = Path.Combine(receipt, RefutationAuditFile);
+                        if (!File.Exists(path) ||
+                            JsonSerializer.Deserialize<AuditedTheorem>(File.ReadAllText(path)) is not { } audit ||
+                            ExtractedRefutation(audit, extractions[i].Root, required: true) is not { } refutation)
+                            continue;
+                        report = report with { refutation = refutation };
+                    }
                     var cachedMessages = Path.Combine(receipt, ProofMessagesFile);
                     outcomes[i].Messages = File.Exists(cachedMessages)
                         ? JsonSerializer.Deserialize<ProofMessage[]>(File.ReadAllText(cachedMessages)) : null;
@@ -1517,6 +1529,10 @@ partial class Program
                 var receipt = Path.Combine(session, "receipt-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(receipt);
                 File.WriteAllText(Path.Combine(receipt, "report.json"), JsonSerializer.Serialize(report, Json));
+                // The audit binds the method index. The report alone only names its original assembly.
+                if (report.refutation is not null)
+                    File.WriteAllText(Path.Combine(receipt, RefutationAuditFile),
+                        JsonSerializer.Serialize(audits[i].Proof));
                 File.WriteAllText(Path.Combine(receipt, ProofMessagesFile),
                     JsonSerializer.Serialize(outcomes[i].Messages));
                 if (views.GetValueOrDefault(i) is { } view)

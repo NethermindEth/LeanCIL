@@ -19,27 +19,32 @@ Directory.CreateDirectory(Path.Combine(package, "Client"));
 Directory.CreateDirectory(Path.Combine(package, "Proofs"));
 const string Selector = "Calls::Root(ulong&,ulong&)";
 const string RootSignature = "System.Void Contracts.Calls::Root(System.UInt64&,System.UInt64&)";
+const string MixSignature = "System.UInt64 Contracts.Calls::Mix(System.UInt64,System.UInt64)";
 
-string Build(string name, string helpers)
+static string Calls(string helpers) => "namespace Contracts; public static class Calls { " + helpers +
+    "public static void Root(ref ulong r, in ulong b) { AddTo(in r, in b, out r); r = Mix(r, b); } }";
+
+string Build(string name, string code, string assembly = "Contracts", string references = "")
 {
     var source = Path.Combine(root, name);
     Directory.CreateDirectory(source);
-    File.WriteAllText(Path.Combine(source, "Contracts.csproj"), """
+    var project = Path.Combine(source, assembly + ".csproj");
+    File.WriteAllText(project, $"""
     <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
-    <Optimize>true</Optimize></PropertyGroup></Project>
+    <Optimize>true</Optimize></PropertyGroup><ItemGroup>{references}</ItemGroup></Project>
     """);
-    File.WriteAllText(Path.Combine(source, "Contracts.cs"), "namespace Contracts; public static class Calls { " + helpers +
-        "public static void Root(ref ulong r, in ulong b) { AddTo(in r, in b, out r); r = Mix(r, b); } }");
-    Run(["dotnet", "build", Path.Combine(source, "Contracts.csproj"), "-c", "Release"]);
-    return Path.Combine(source, "bin/Contracts.dll");
+    File.WriteAllText(Path.Combine(source, assembly + ".cs"), code);
+    Run(["dotnet", "build", project, "-c", "Release"]);
+    return Path.Combine(source, "bin", assembly + ".dll");
 }
 // Mix is off by one; AddTo is correct unless `res` aliases `b`, which the contract permits.
-var arithmetic = Build("Arithmetic",
+const string ArithmeticHelpers =
     "public static ulong Mix(ulong x, ulong y) => x * 3 + y + 1; " +
-    "public static void AddTo(in ulong a, in ulong b, out ulong res) => res = a + b; ");
-var aliasing = Build("Aliasing",
+    "public static void AddTo(in ulong a, in ulong b, out ulong res) => res = a + b; ";
+var arithmetic = Build("Arithmetic", Calls(ArithmeticHelpers));
+var aliasing = Build("Aliasing", Calls(
     "public static ulong Mix(ulong x, ulong y) => x * 3 + y; " +
-    "public static void AddTo(in ulong a, in ulong b, out ulong res) { res = a; res += b; } ");
+    "public static void AddTo(in ulong a, in ulong b, out ulong res) { res = a; res += b; } "));
 
 const string Contracts = """
 import Extracted
@@ -410,13 +415,62 @@ var refutation = results[2].GetProperty("failure");
 var (refutedLine, _) = Lines(refuted);
 // The refutation names the callee it refutes, not the extraction's entry.
 if (Text(refutation, "kind") != "refutation" || Text(refutation, "file") != refuted || Number(refutation, "line") != refutedLine ||
-    refutation.GetProperty("method").GetProperty("entry").GetString() !=
-        "System.UInt64 Contracts.Calls::Mix(System.UInt64,System.UInt64)" ||
+    refutation.GetProperty("method").GetProperty("entry").GetString() != MixSignature ||
     Number(refutation, "column") != "theorem ".Length || !File.Exists(Path.Combine(outputs["Refuted"], "verified.json")) ||
     results.Where((_, i) => i != 2).Any(item => item.GetProperty("failure") is { ValueKind: JsonValueKind.Object } other &&
         Text(other, "kind") == "refutation"))
     throw new InvalidOperationException("Only the verified refutation may be reported as one:\n" + refutation);
 Console.WriteLine("PASS only the verified refutation is reported as a disproved contract, at its theorem, beside its certificate");
+
+// A callee's refutation names its own DLL, even when another method in that DLL changes.
+void CheckRebuiltReference()
+{
+    string Library(int other) => Build("Library",
+        Calls(ArithmeticHelpers + $"public static int Unrelated() => {other}; "));
+    var library = Library(3);
+    var caller = Build("App", """
+        public static class Caller
+        {
+            public static void Forward(ref ulong r, in ulong b) => Contracts.Calls.Root(ref r, in b);
+        }
+        """, "App", """<ProjectReference Include="../Library/Contracts.csproj" />""");
+    var output = Path.Combine(root, "Out", "Caller");
+    string ExtractCaller()
+    {
+        Run([.. cli, "extract", caller, "Caller::Forward(ulong&,ulong&)", output, "--reference", library]);
+        return Sha(Path.Combine(output, "Extracted.lean"));
+    }
+    void VerifyReference(bool? expectReuse = null, params string[] options)
+    {
+        File.Delete(Path.Combine(output, "verified.json"));
+        File.Delete(Path.Combine(output, "failed.json"));
+        Run([.. cli, "verify", output, "--proof", refuted, "--proof-root", package, .. options]);
+        var report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
+        var witness = report.GetProperty("refutation").GetProperty("method");
+        var failure = Failure(output).GetProperty("method");
+        var digest = Sha(library);
+        if (Text(report, "identitySha256") != Sha(Path.Combine(output, "identity.json")) ||
+            Text(witness, "signature") != MixSignature || Text(failure, "entry") != MixSignature ||
+            Text(witness, "assemblySha256") != digest || Text(failure, "assemblySha256") != digest)
+            throw new InvalidOperationException($"Expected a refutation of Mix in {digest}: {witness}, {failure}");
+        var reused = Text(report, "libraryBuild") == "consumer-proof-cache";
+        if (expectReuse.HasValue && reused != expectReuse)
+            throw new InvalidOperationException($"Expected proof reuse {expectReuse} for reference {digest}.");
+    }
+
+    var original = Sha(library);
+    var generated = ExtractCaller();
+    VerifyReference();
+    VerifyReference(expectReuse: true);
+    Library(4);
+    if (Sha(library) == original || ExtractCaller() != generated)
+        throw new InvalidOperationException("Expected a changed reference with byte-identical extracted code.");
+    VerifyReference(expectReuse: true);
+    VerifyReference(expectReuse: true);
+    VerifyReference(false, "--fresh");
+    Console.WriteLine("PASS cached and fresh refutations name the current referenced assembly");
+}
+CheckRebuiltReference();
 
 var stale = results[5].GetProperty("failure");
 if (Text(stale, "kind") != "stale-input" || Text(stale, "stage") != "extraction integrity" || Text(stale, "file") is not null ||
@@ -634,8 +688,7 @@ File.WriteAllText(aliasProof, $$"""
 var aliasRun = Execute([.. cli, "verify", aliasRefuted, "--proof", aliasProof]);
 var aliasReport = Failure(aliasRefuted);
 if (Text(aliasReport, "kind") != "refutation" || !File.Exists(Path.Combine(aliasRefuted, "verified.json")) ||
-    aliasReport.GetProperty("method").GetProperty("entry").GetString() !=
-        "System.UInt64 Contracts.Calls::Mix(System.UInt64,System.UInt64)")
+    aliasReport.GetProperty("method").GetProperty("entry").GetString() != MixSignature)
     throw new InvalidOperationException(
         $"A refutation naming an alias of the program was not bound:\n{aliasRun.Output}");
 Console.WriteLine("PASS a refutation naming the program through an alias is bound to the refuted method");
