@@ -46,7 +46,7 @@ foreach (var methodName in new[] { "Drain", "Clear" })
             Contents initial (outlineCountdown.element 1 8) 8 [count] →
             state.count + state.remaining = count + remaining
         """);
-    source = ReceiverMeasure.Replace(source, "$1 state.remaining.toNat");
+    source = FillCountdownMeasure(source);
     source = InvariantCase.Replace(source, """
         case invariant =>
               intro remaining count first second
@@ -65,19 +65,6 @@ foreach (var methodName in new[] { "Drain", "Clear" })
                 change (state.count + 1) + (state.remaining - 1) = count + remaining
                 bv_omega
         """, 1);
-    source = source.Replace("case measure => sorry -- The continuing iteration decreases", """
-        case measure =>
-                change (state.remaining - 1).toNat < state.remaining.toNat
-                have positive : 0 < state.remaining.toNat := by
-                  have nonzero : state.remaining.toNat ≠ 0 := by
-                    intro zero
-                    exact branch2 (BitVec.eq_of_toNat_eq zero)
-                  omega
-                rw [BitVec.toNat_sub_of_le]
-                · simp; omega
-                · change 1 ≤ state.remaining.toNat
-                  omega
-        """, StringComparison.Ordinal);
     source = source.Replace("all_goals sorry -- Required postcondition at this return", """
         all_goals
               simp only [leaveFrame, List.foldl_nil]
@@ -134,6 +121,68 @@ if (unfinished.Code == 0 || !unfinished.Output.Contains("Unapproved proof axioms
     throw new InvalidOperationException("The do/while outline failed before its open obligations:\n" +
         unfinished.Output);
 Console.WriteLine("PASS do/while receiver outline elaborates and rejects unfilled proof obligations");
+
+var literalRoot = At("artifacts/ReceiverLoopOutlines/Literals");
+Directory.CreateDirectory(literalRoot);
+var literals = Path.Combine(literalRoot, "Examples.dll");
+using (var module = ModuleDefinition.ReadModule(assembly))
+{
+    var countdown = module.GetType("Examples.OutlineCountdown");
+    var body = countdown.Methods.Single(method => method.Name == "Clear").Body;
+    var il = body.GetILProcessor();
+    var exit = body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Ret);
+    // Store -1 both ways on loop exit. Sign extension and zero extension give different 64-bit values.
+    foreach (var (field, conversion) in new[] { ("Remaining", OpCodes.Conv_I8), ("Count", OpCodes.Conv_U8) })
+    {
+        il.InsertBefore(exit, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(exit, il.Create(OpCodes.Ldc_I4_M1));
+        il.InsertBefore(exit, il.Create(conversion));
+        il.InsertBefore(exit, il.Create(OpCodes.Stfld, countdown.Fields.Single(item => item.Name == field)));
+    }
+    module.Write(literals);
+}
+Run(Extract("extract", literals, "Examples", "OutlineCountdown::Clear()", literalRoot));
+var literalProof = Path.Combine(literalRoot, "Outline.lean");
+File.Delete(literalProof);
+Run(["dotnet", ExtractorPath, "new-proof", literalRoot, literalProof]);
+var literalSource = File.ReadAllText(literalProof);
+if (literalSource.Contains("-- not outlined:", StringComparison.Ordinal))
+    throw new InvalidOperationException("Receiver loop with literal stores left an execution hole");
+literalSource = OutlinePrecondition.Replace(literalSource, "$1 True");
+literalSource = OutlinePostcondition.Replace(literalSource, """
+    $1
+      Contents final outlineCountdown 8 [(-1 : W64)] ∧
+        Contents final (outlineCountdown.element 1 8) 8 [(4294967295 : W64)]
+    """);
+literalSource = ReceiverInvariant.Replace(literalSource, "$1 True");
+literalSource = InvariantCase.Replace(literalSource, "case invariant => exact True.intro");
+literalSource = FillCountdownMeasure(literalSource);
+literalSource = literalSource.Replace("all_goals sorry -- Required postcondition at this return", """
+    all_goals
+            simp only [leaveFrame, List.foldl_nil]
+            exact ⟨by assumption, by assumption⟩
+    """, StringComparison.Ordinal);
+File.WriteAllText(literalProof, literalSource);
+Run(["dotnet", ExtractorPath, "verify", literalRoot, "--proof", literalProof]);
+Console.WriteLine("PASS receiver loop stores sign-extended and zero-extended literals on exit");
+
+static string FillCountdownMeasure(string source)
+{
+    source = ReceiverMeasure.Replace(source, "$1 state.remaining.toNat");
+    return source.Replace("case measure => sorry -- The continuing iteration decreases", """
+        case measure =>
+                change (state.remaining - 1).toNat < state.remaining.toNat
+                have positive : 0 < state.remaining.toNat := by
+                  have nonzero : state.remaining.toNat ≠ 0 := by
+                    intro zero
+                    exact branch2 (BitVec.eq_of_toNat_eq zero)
+                  omega
+                rw [BitVec.toNat_sub_of_le]
+                · simp; omega
+                · change 1 ≤ state.remaining.toNat
+                  omega
+        """, StringComparison.Ordinal);
+}
 
 partial class Program
 {
