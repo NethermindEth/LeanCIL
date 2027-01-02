@@ -55,34 +55,53 @@ try
     prepared.WriteLibraryReceipt(entry, key, manifest);
     File.WriteAllText(ClosureRecord(cache, wholeKey), key);
 
-    // The child sees the private entry just as it would on a second run after a failed completion.
-    var trace = Path.Combine(directory, "trace");
-    var result = Execute(["dotnet", executable, "verify", output, "--proof", proof],
-        environment: new Dictionary<string, string>
-        {
-            ["CI"] = "false", ["GITHUB_ACTIONS"] = "false", ["LEANCIL_CACHE_DIR"] = cache,
-            ["LEANCIL_CERTIFIED_LIBRARY"] = "", ["LEANCIL_CERTIFIED_LIBRARY_SHA256"] = "",
-            ["LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR"] = "",
-            ["LEANCIL_TRACE_DIRECTORY"] = trace
-        });
+    var descriptor = Path.Combine(directory, "missing-library.json");
     var certificate = Path.Combine(output, "verified.json");
-    if (result.Code != 1 || !result.Stderr.Contains("Stage: Lean library build", StringComparison.Ordinal) ||
-        !result.Stderr.Contains("Building the whole certified library for later runs.", StringComparison.Ordinal) ||
-        !result.Output.Contains(missing, StringComparison.Ordinal) || !File.Exists(certificate))
-        throw new InvalidOperationException("Completion must fail after writing the certificate: " + result.Output);
-    var report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificate));
-    if (report.GetProperty("libraryBuild").GetString() != "closure-cache" ||
-        report.GetProperty("libraryKey").GetString() != key ||
-        !report.GetProperty("libraryModules").EnumerateArray().Select(module => module.GetString())
-            .SequenceEqual(modules))
-        throw new InvalidOperationException("The certificate does not identify the verified import closure.");
-    var requests = Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
-        .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
-        .Where(row => row.GetProperty("stage").GetString() == "Selecting certified library scope");
-    var request = requests.Single().GetProperty("command").EnumerateArray().Select(value => value.GetString());
-    if (!request.SequenceEqual(["closure", .. roots]))
-        throw new InvalidOperationException("The CLI did not request the imports of the proof and extraction.");
-    Console.WriteLine($"PASS the CLI records {modules.Length} certified imports and reports failed completion");
+    CheckCompletion("first");
+    CheckCompletion("retry");
+    Console.WriteLine($"PASS both commands check {modules.Length} certified imports and try the release once each");
+
+    void CheckCompletion(string name)
+    {
+        var trace = Path.Combine(directory, name);
+        File.Delete(certificate);
+        var result = Execute(["dotnet", executable, "verify", output, "--proof", proof],
+            environment: new Dictionary<string, string>
+            {
+                ["CI"] = "false", ["GITHUB_ACTIONS"] = "false", ["LEANCIL_CACHE_DIR"] = cache,
+                ["LEANCIL_CERTIFIED_LIBRARY"] = "", ["LEANCIL_CERTIFIED_LIBRARY_SHA256"] = "",
+                ["LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR"] = descriptor,
+                ["LEANCIL_TRACE_DIRECTORY"] = trace
+            });
+
+        const string completion = "Building the whole certified library for later runs.";
+        var completing = result.Stderr.IndexOf(completion, StringComparison.Ordinal);
+        var failure = result.Stderr.IndexOf("Stage: Lean library build", StringComparison.Ordinal);
+        if (result.Code != 1 || completing < 0 || failure <= completing ||
+            !result.Output.Contains(missing, StringComparison.Ordinal) || !File.Exists(certificate))
+            throw new InvalidOperationException($"Expected failed completion after {name} proof: " + result.Output);
+
+        var rejection = "Certified library descriptor not found: " + descriptor;
+        var attempts = result.Stderr.AsSpan().Count(rejection.AsSpan());
+        if (attempts != 1)
+            throw new InvalidOperationException(
+                $"Expected one descriptor rejection on {name}, got {attempts}: " + result.Stderr);
+        if (result.Stderr.IndexOf(rejection, StringComparison.Ordinal) >= completing)
+            throw new InvalidOperationException($"Descriptor rejected during completion on {name}: " + result.Stderr);
+
+        var report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificate));
+        if (report.GetProperty("libraryBuild").GetString() != "closure-cache" ||
+            report.GetProperty("libraryKey").GetString() != key ||
+            !report.GetProperty("libraryModules").EnumerateArray().Select(module => module.GetString())
+                .SequenceEqual(modules))
+            throw new InvalidOperationException("The certificate does not identify the verified import closure.");
+        var requests = Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
+            .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
+            .Where(row => row.GetProperty("stage").GetString() == "Selecting certified library scope");
+        var request = requests.Single().GetProperty("command").EnumerateArray().Select(value => value.GetString());
+        if (!request.SequenceEqual(["closure", .. roots]))
+            throw new InvalidOperationException("The CLI did not request the imports of the proof and extraction.");
+    }
 }
 finally
 {

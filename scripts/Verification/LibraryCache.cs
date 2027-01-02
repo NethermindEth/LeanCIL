@@ -339,6 +339,8 @@ partial class Program
     string? incrementalDigest { get; init; }
     string? libraryKey;
     string? fullLibraryKey;
+    /// <summary>The full library whose release failed during this command, if any.</summary>
+    string? failedReleaseKey;
     string? libraryBuild;
 
     // This descriptor is distributed inside the installed CLI, not read from the downloaded archive.

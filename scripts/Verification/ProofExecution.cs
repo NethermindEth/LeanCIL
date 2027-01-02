@@ -1315,7 +1315,8 @@ partial class Program
             "modules the proof imports. Building the whole certified library for later runs.");
         try
         {
-            using var whole = new Program();
+            // Completion shares this command's failed download. A later command can retry.
+            using var whole = new Program { failedReleaseKey = failedReleaseKey };
             whole.Library(Inputs(At("CIL.lean")));
             var promotion = standaloneCachePromotion;
             standaloneCachePromotion = null;
