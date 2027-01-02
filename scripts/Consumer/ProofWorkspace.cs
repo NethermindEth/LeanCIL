@@ -356,11 +356,57 @@ partial class Program
         return ["Extracted." + key, "ExtractedSymbols." + key];
     }
 
-    /// <summary>Removes the editor modules of `key`, so a proof importing them fails at the import.</summary>
-    static void RemoveEditorModules(string editor, string key)
+    /// <summary>Invalidate generated modules while retaining the selections for a retry.</summary>
+    static void RemoveEditorModules(string root, IEnumerable<string> keys, Action<string>? warn = null)
     {
-        File.Delete(EditorModulePath(editor, "Extracted." + key));
-        File.Delete(EditorModulePath(editor, "ExtractedSymbols." + key));
+        void Delete(string path)
+        {
+            try { File.Delete(path); }
+            catch (Exception error) when (warn is not null && error is IOException or UnauthorizedAccessException)
+            {
+                warn($"Cannot remove stale editor file {CliPaths.Display(path)}: {error.Message}");
+            }
+        }
+
+        var editor = Path.Combine(root, EditorSourceDirectory);
+        var removed = keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var key in removed)
+        {
+            Delete(EditorModulePath(editor, "Extracted." + key));
+            Delete(EditorModulePath(editor, "ExtractedSymbols." + key));
+        }
+        foreach (var build in EditorBuildDirectories(root))
+        foreach (var parent in new[] { Path.Combine(build, "lib", "lean"), Path.Combine(build, "ir") })
+        foreach (var name in new[] { "Extracted", "ExtractedSymbols" })
+        {
+            var directory = Path.Combine(parent, name);
+            foreach (var output in EditorOutputs(directory, warn))
+            {
+                // Selection keys are single Lean identifiers. The first dot starts a suffix such as .olean.hash.
+                var file = Path.GetFileName(output);
+                var dot = file.IndexOf('.');
+                if (dot > 0 && removed.Contains(file[..dot])) Delete(output);
+            }
+        }
+    }
+
+    /// <summary>Lake outputs if present. Watch reports errors and continues in the other directories.</summary>
+    static string[] EditorOutputs(string directory, Action<string>? warn)
+    {
+        try
+        {
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return [];
+            return Directory.GetFiles(directory, "*", new EnumerationOptions
+            {
+                AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
+            });
+        }
+        catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException) { return []; }
+        catch (Exception error) when (warn is not null && error is IOException or UnauthorizedAccessException)
+        {
+            warn($"Cannot list stale editor files in {CliPaths.Display(directory)}: {error.Message}");
+            return [];
+        }
     }
 
     /// <summary>
@@ -398,12 +444,8 @@ partial class Program
                     selections.Select(pair => $"{pair.Key} ({pair.Value.Method}, {pair.Value.Profile})")) + "."));
         var key = matched[0];
         var selection = selections[key];
-        RemoveEditorModules(editor, key);
+        RemoveEditorModules(root, [key]);
         Directory.Delete(Path.Combine(editor, EditorSelectionsDirectory, key), true);
-        foreach (var build in EditorBuildDirectories(root).Where(Directory.Exists))
-            foreach (var output in Directory.EnumerateFiles(build, key + ".*", SearchOption.AllDirectories)
-                .Where(path => Path.GetFileName(Path.GetDirectoryName(path)) is "Extracted" or "ExtractedSymbols"))
-                File.Delete(output);
         Console.WriteLine($"Removed editor extraction {key}: {selection.Method} ({selection.Profile})");
         foreach (var proof in selection.Proofs.Select(proof => Path.Combine(root, proof.Proof)).Where(File.Exists))
             if (SourceImports(File.ReadAllText(proof)).Any(import =>
