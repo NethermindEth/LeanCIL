@@ -70,6 +70,14 @@ kernel prove a different statement. PDB bytes are not covered by the assembly ha
 Certified framework artifacts are read-only inputs to private proof sessions. Local receipts
 authenticate manifests; supplied manifests require independent trusted digests. Receivers also
 check source/toolchain identity and rely on authenticated transport for base-byte integrity.
+For a downloaded framework, [`InstallReleasedLibrary`](../scripts/Verification/LibraryCache.cs)
+requires the descriptor's library key to match the installed sources, platform and Lean tools.
+The tool accepts schema 2 downloads only from the [official workflow](CI.md#maintenance-and-releases)
+on a push to `main` or the matching `v*` tag. It checks the framework source key and Lean version.
+For both schemas, it checks the ZIP and manifest against the trusted descriptor in the tool package
+or a separate pin, then replays the modules before issuing a local receipt. An identical framework
+source key permits reuse across commits. Each ZIP still requires its own digest.
+
 Installed tools and certified base files are not continuously rehashed. A concurrent writer able
 to replace them, the driver or the checker is outside the model.
 

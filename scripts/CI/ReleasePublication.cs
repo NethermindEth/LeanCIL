@@ -2,32 +2,28 @@ using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 partial class Program
 {
-    [GeneratedRegex(@"\A[0-9a-f]{64}\z")]
-    private static partial Regex ReleaseKeyPattern { get; }
-
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z")]
     private static partial Regex ReleaseTagPattern { get; }
 
     [GeneratedRegex(@"\A[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*\z")]
     private static partial Regex ReleaseRepositoryPattern { get; }
 
-    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
-    private static partial Regex ReleaseCommitPattern { get; }
-
     static readonly string[] ReleaseRuntimes = ["linux-x64", "win-x64", "osx-arm64"];
+    const string PackageId = "Nethermind.LeanCIL";
 
     sealed record ReleasePlan(string Source, string Tag, string Version, bool MainPush, bool Publish)
     {
         public const string MarkerPrefix = "<!-- LeanCIL certified library ";
         public string Marker => MarkerPrefix + Source + " -->";
-        public string PackageName => $"Nethermind.LeanCIL.{Version}.nupkg";
+        public string PackageName => $"{PackageId}.{Version}.nupkg";
 
         public static ReleasePlan For(string key, string reference, string trigger, string? input)
         {
-            if (!ReleaseKeyPattern.IsMatch(key)) throw new InvalidDataException("Invalid source key.");
+            if (!Sha256Pattern.IsMatch(key)) throw new InvalidDataException("Invalid source key.");
             var tagged = reference.StartsWith("refs/tags/v", StringComparison.Ordinal);
             var main = reference == "refs/heads/main" && trigger == "push";
             var tag = tagged ? reference["refs/tags/".Length..] : main ? MainReleaseTag(key) :
@@ -46,8 +42,10 @@ partial class Program
         ];
 
         /// <summary>Keep the exact descriptor bytes validated against each archive before packing.</summary>
-        public CheckedLibraries CheckLibraries(string directory)
+        public CheckedLibraries CheckLibraries(string directory, ReleaseProvenance expected)
         {
+            if (expected.SourceKey != Source || !expected.ValidFor(Tag) || Publish && !expected.OfficialFor(Tag))
+                throw new InvalidDataException("Workflow provenance differs from the planned release.");
             var root = new DirectoryInfo(directory);
             var archives = new List<FileInfo>();
             var descriptors = new List<(FileInfo File, byte[] Bytes)>();
@@ -56,8 +54,8 @@ partial class Program
                 var descriptor = new FileInfo(Path.Combine(directory, ReleaseDescriptorName(runtime)));
                 var bytes = File.ReadAllBytes(descriptor.FullName);
                 var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(bytes, Json);
-                if (asset?.Tag != Tag || asset.LibraryKey == null ||
-                    !ReleaseKeyPattern.IsMatch(asset.LibraryKey) ||
+                if (asset?.Tag != Tag || asset.Schema != 2 || asset.Provenance != expected ||
+                    asset.LibraryKey == null || !Sha256Pattern.IsMatch(asset.LibraryKey) ||
                     !ValidReleaseAsset(asset, asset.LibraryKey, runtime))
                     throw new InvalidDataException("Invalid release descriptor for " + runtime);
                 var archive = new FileInfo(Path.Combine(directory, asset.Archive));
@@ -68,11 +66,12 @@ partial class Program
             }
             if (root.GetFileSystemInfos().Length != archives.Count + descriptors.Count)
                 throw new InvalidDataException("Unexpected files in the release directory.");
-            return new(archives, descriptors);
+            return new(archives, descriptors, expected, this);
         }
     }
 
-    sealed record CheckedLibraries(List<FileInfo> Archives, List<(FileInfo File, byte[] Bytes)> Descriptors)
+    sealed record CheckedLibraries(List<FileInfo> Archives, List<(FileInfo File, byte[] Bytes)> Descriptors,
+        ReleaseProvenance Provenance, ReleasePlan Plan)
     {
         public static string VerificationRoot(ZipArchive package)
         {
@@ -82,14 +81,48 @@ partial class Program
             return command.FullName[..^command.Name.Length] + "verification/";
         }
 
+        public static Stream Entry(ZipArchive package, string path)
+        {
+            var entries = package.Entries.Where(entry =>
+                entry.FullName.Replace('\\', '/').Equals(path, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (entries is not [var one] || one.FullName != path)
+                throw new InvalidDataException("Expected one package entry at " + path);
+            return one.Open();
+        }
+
+        // A main release can serve a later revision with the same library sources.
+        // The producing commit must agree with the tool's own package metadata.
+        public static string CheckPackage(ZipArchive package, string directory, ReleaseProvenance? provenance,
+            string version)
+        {
+            using var specification = Entry(package, PackageId + ".nuspec");
+            var root = XElement.Load(specification);
+            var ns = root.Name.Namespace;
+            if (root.Name.LocalName != "package" || root.Elements(ns + "metadata").ToArray() is not [var metadata] ||
+                metadata.Elements(ns + "id").ToArray() is not [var id] || id.Value != PackageId ||
+                metadata.Elements(ns + "version").ToArray() is not [var packageVersion] ||
+                packageVersion.Value != version)
+                throw new InvalidDataException("Package ID or version differs from the requested release.");
+            using var pin = new StreamReader(Entry(package, directory + "lean-toolchain"));
+            var toolchain = pin.ReadToEnd().Trim();
+            if (toolchain.Length == 0 || toolchain.IndexOfAny(['\r', '\n']) >= 0)
+                throw new InvalidDataException("Invalid packaged Lean toolchain.");
+            if (provenance != null && (provenance.LeanToolchain != toolchain ||
+                metadata.Elements(ns + "repository").ToArray() is not [var repository] ||
+                (string?)repository.Attribute("commit") != provenance.SourceRevision))
+                throw new InvalidDataException("Packaged toolchain or repository commit differs from the descriptor.");
+            return toolchain;
+        }
+
         /// <summary>The installed CLI reads its pinned descriptors from its own verification directory.</summary>
         public FileInfo[] WithTool(string packages)
         {
             var tools = new DirectoryInfo(packages).GetFiles("*.nupkg");
-            if (tools is not [var tool] || !tool.Name.StartsWith("Nethermind.LeanCIL.", StringComparison.Ordinal))
-                throw new InvalidDataException("Expected one LeanCIL tool package.");
+            if (tools is not [var tool] || tool.Name != Plan.PackageName)
+                throw new InvalidDataException("Expected one tool package named " + Plan.PackageName);
             using var package = ZipFile.OpenRead(tool.FullName);
             var root = VerificationRoot(package);
+            CheckPackage(package, root, Provenance, Plan.Version);
             var expected = Descriptors.ToDictionary(item => root + item.File.Name, item => item.Bytes,
                 StringComparer.Ordinal);
             foreach (var entry in package.Entries)
@@ -195,7 +228,7 @@ partial class Program
             // Each runtime has its own library key, distinct from the source key in the release tag.
             var stem = Path.GetFileNameWithoutExtension(name);
             var key = stem[(stem.LastIndexOf('-') + 1)..];
-            return ReleaseKeyPattern.IsMatch(key) && name == ReleaseAssetName(runtime, key);
+            return Sha256Pattern.IsMatch(key) && name == ReleaseAssetName(runtime, key);
         }
 
         /// <summary>Return null for a complete inventory. Keep a missing upload until last during repair
@@ -307,7 +340,7 @@ partial class Program
 
         public async Task Publish(ReleasePlan plan, string commit, FileInfo[] files)
         {
-            if (!plan.Publish || !ReleaseCommitPattern.IsMatch(commit))
+            if (!plan.Publish || !RevisionPattern.IsMatch(commit))
                 throw new InvalidDataException("Invalid release ref or commit.");
             if (plan.MainPush && !files.Any(file => file.Name == plan.PackageName))
                 throw new InvalidDataException("Missing planned main package " + plan.PackageName);

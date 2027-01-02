@@ -11,7 +11,6 @@ partial class Program
     /// <summary>Check a public package as a first-time user, without a producer or a preloaded library.</summary>
     static partial class PublishedRelease
     {
-        const string PackageId = "Nethermind.LeanCIL";
         const string DownloadRoot = "https://github.com/NethermindEth/LeanCIL/releases/download/";
 
         [GeneratedRegex(@"\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?\z")]
@@ -44,33 +43,15 @@ partial class Program
         static (CertifiedReleaseAsset Asset, string Toolchain) Inspect(byte[] bytes, string tag, string version)
         {
             using var package = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
-            Stream Entry(string path)
-            {
-                var entries = package.Entries.Where(entry =>
-                    entry.FullName.Equals(path, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (entries is not [var one] || one.FullName != path)
-                    throw new InvalidDataException("Expected one package entry at " + path);
-                return one.Open();
-            }
-            using var specification = Entry(PackageId + ".nuspec");
-            var root = XElement.Load(specification);
-            var ns = root.Name.Namespace;
-            var metadata = root.Element(ns + "metadata");
-            if ((string?)metadata?.Element(ns + "id") != PackageId ||
-                (string?)metadata?.Element(ns + "version") != version)
-                throw new InvalidDataException("Package ID or version differs from the requested release.");
-
             var directory = CheckedLibraries.VerificationRoot(package);
             var runtime = RuntimeInformation.RuntimeIdentifier;
-            using var descriptor = Entry(directory + ReleaseDescriptorName(runtime));
+            using var descriptor = CheckedLibraries.Entry(package, directory + ReleaseDescriptorName(runtime));
             var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(descriptor, Json);
-            if (asset?.Tag != tag || asset.LibraryKey is null || !ReleaseKeyPattern.IsMatch(asset.LibraryKey) ||
-                !ValidReleaseAsset(asset, asset.LibraryKey, runtime))
+            if (asset?.Tag != tag || asset.LibraryKey is null || !Sha256Pattern.IsMatch(asset.LibraryKey) ||
+                !ValidReleaseAsset(asset, asset.LibraryKey, runtime) ||
+                asset.Provenance is { } producer && !producer.OfficialFor(tag))
                 throw new InvalidDataException("Expected a descriptor for " + tag + " on " + runtime);
-            using var pin = new StreamReader(Entry(directory + "lean-toolchain"));
-            var toolchain = pin.ReadToEnd().Trim();
-            if (toolchain.Length == 0 || toolchain.IndexOfAny(['\r', '\n']) >= 0)
-                throw new InvalidDataException("Invalid packaged Lean toolchain.");
+            var toolchain = CheckedLibraries.CheckPackage(package, directory, asset.Provenance, version);
             if (toolchain != File.ReadAllText(At("lean-toolchain")).Trim())
                 throw new InvalidDataException("The package and checkout pin different Lean toolchains.");
             return (asset, toolchain);
@@ -127,7 +108,7 @@ partial class Program
             Action<ProcessStartInfo> execute)
         {
             var version = Version(tag);
-            if (!ReleaseKeyPattern.IsMatch(digest)) throw new InvalidDataException("Expected a trusted SHA-256.");
+            if (!Sha256Pattern.IsMatch(digest)) throw new InvalidDataException("Expected a trusted SHA-256.");
             var filename = $"{PackageId}.{version}.nupkg";
             var clock = Stopwatch.StartNew();
             var bytes = await download(new Uri(DownloadRoot + tag + "/" + filename));

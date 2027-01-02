@@ -17,6 +17,7 @@ using System.Xml.Linq;
 
 var key = new string('b', 64);
 var commit = new string('c', 40);
+var pin = File.ReadAllText(At("lean-toolchain")).Trim();
 var main = ReleasePlan.For(key, "refs/heads/main", "push", null);
 var tag = ReleasePlan.For(key, "refs/tags/v1.2.3", "push", "ignored");
 var manual = ReleasePlan.For(key, "refs/heads/main", "workflow_dispatch", "");
@@ -326,13 +327,34 @@ static void WriteTool(string path, (string Name, byte[] Bytes)[] entries)
     }
 }
 
+ReleaseProvenance Producer(ReleasePlan plan)
+{
+    var owner = plan.Publish ? "NethermindEth" : "fork";
+    var workflowPath = owner + "/LeanCIL/.github/workflows/release-library.yml@";
+    var reference = plan.Publish && !plan.MainPush ? "refs/tags/" + plan.Tag : "refs/heads/main";
+    return new(commit, plan.Source, pin, workflowPath + reference, commit, "1234567",
+        plan.Publish ? "push" : "workflow_dispatch");
+}
+
+static (string Name, byte[] Bytes) Specification(string version, string? revision, string id = PackageId)
+{
+    var repository = revision == null ? "" : $"<repository type=\"git\" commit=\"{revision}\" />";
+    return ("Nethermind.LeanCIL.nuspec", Encoding.UTF8.GetBytes($"""
+        <package xmlns="urn:fixture"><metadata>
+          <id>{id}</id><version>{version}</version>{repository}
+        </metadata></package>
+        """));
+}
+
 FileInfo[] CheckTool(ReleasePlan plan, string assets, string packages)
 {
     const string root = "tools/net11.0/any/";
     var command = (root + "Nethermind.LeanCIL.dll", Array.Empty<byte>());
     var pins = ReleaseRuntimes.Select(ReleaseDescriptorName).Select(name =>
         (Name: root + "verification/" + name, Bytes: File.ReadAllBytes(Path.Combine(assets, name)))).ToArray();
-    var libraries = plan.CheckLibraries(assets);
+    var libraries = plan.CheckLibraries(assets, Producer(plan));
+    var spec = Specification(plan.Version, commit);
+    var toolchain = (Name: root + "verification/lean-toolchain", Bytes: Encoding.UTF8.GetBytes(pin + "\r\n"));
     var tool = Path.Combine(packages, $"Nethermind.LeanCIL.{plan.Version}.nupkg");
     void RejectTool((string Name, byte[] Bytes)[] entries)
     {
@@ -346,16 +368,39 @@ FileInfo[] CheckTool(ReleasePlan plan, string assets, string packages)
     var rest = pins[1..];
     var changed = first.Bytes.ToArray();
     changed[0] ^= 1;
-    RejectTool(pins);
-    RejectTool([command, command, .. pins]);
-    RejectTool([command, .. rest]);
-    RejectTool([command, .. pins, first]);
-    RejectTool([command, .. pins, (first.Name.ToUpperInvariant(), first.Bytes)]);
-    RejectTool([command, .. pins, (root + "verification/" + ReleaseDescriptorName("linux-arm64"), first.Bytes)]);
-    RejectTool([command, (root + ReleaseDescriptorName(ReleaseRuntimes[0]), first.Bytes), .. rest]);
-    RejectTool([command, (first.Name, changed), .. rest]);
-    RejectTool([command, (first.Name, [.. first.Bytes, (byte)'\n']), .. rest]);
-    WriteTool(tool, [command, .. pins]);
+    RejectTool([spec, toolchain, .. pins]);
+    RejectTool([command, spec, .. pins]);
+    RejectTool([command, spec, (toolchain.Name, "other"u8.ToArray()), .. pins]);
+    RejectTool([command, toolchain, .. pins]);
+    RejectTool([command, toolchain, Specification("9.9.9", commit), .. pins]);
+    RejectTool([command, toolchain, Specification(plan.Version, commit, "Other"), .. pins]);
+    RejectTool([command, toolchain, Specification(plan.Version, null), .. pins]);
+    var alias = (toolchain.Name.Replace('/', '\\'), toolchain.Bytes);
+    RejectTool([command, spec, alias, .. pins]);
+    RejectTool([command, spec, alias, toolchain, .. pins]);
+    var xml = Encoding.UTF8.GetString(spec.Bytes);
+    void RejectMetadata(string text) =>
+        RejectTool([command, toolchain, (spec.Name, Encoding.UTF8.GetBytes(text)), .. pins]);
+    RejectMetadata(xml.Replace("package", "document"));
+    foreach (var field in new[] { "id", "version", "repository" })
+        RejectMetadata(xml.Replace("</metadata>", $"<{field}>duplicate</{field}></metadata>"));
+    RejectTool([command, toolchain, Specification(plan.Version, new string('d', 40)), .. pins]);
+    var contents = new[] { command, spec, toolchain };
+    RejectTool([.. contents, command, .. pins]);
+    RejectTool([.. contents, toolchain, .. pins]);
+    RejectTool([.. contents, spec, .. pins]);
+    RejectTool([.. contents, .. rest]);
+    RejectTool([.. contents, .. pins, first]);
+    RejectTool([.. contents, .. pins, (first.Name.ToUpperInvariant(), first.Bytes)]);
+    RejectTool([.. contents, .. pins, (root + "verification/" + ReleaseDescriptorName("linux-arm64"), first.Bytes)]);
+    RejectTool([.. contents, (root + ReleaseDescriptorName(ReleaseRuntimes[0]), first.Bytes), .. rest]);
+    RejectTool([.. contents, (first.Name, changed), .. rest]);
+    RejectTool([.. contents, (first.Name, [.. first.Bytes, (byte)'\n']), .. rest]);
+    WriteTool(tool, [.. contents, .. pins]);
+    var otherName = Path.Combine(packages, "Nethermind.LeanCIL.9.9.9.nupkg");
+    File.Move(tool, otherName);
+    Reject(() => libraries.WithTool(packages));
+    File.Move(otherName, tool);
     var files = libraries.WithTool(packages);
     Check(files.Length == 2 * pins.Length + 1 && files[pins.Length].FullName == tool &&
         files.TakeLast(pins.Length).All(file => file.Extension == ".json"), "Descriptor order");
@@ -363,26 +408,36 @@ FileInfo[] CheckTool(ReleasePlan plan, string assets, string packages)
 }
 
 // Simulate the download and every child command without installing the tool or invoking Lean.
-async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", int expectedCalls = 4)
+async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", int expectedCalls = 4,
+    bool legacy = false)
 {
     const string root = "tools/net11.0/any/";
-    var pin = File.ReadAllText(At("lean-toolchain")).Trim();
     var runtime = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
     var manifest = Path.Combine(directory, "cache-manifest.json");
     File.WriteAllText(manifest, "fixture manifest");
     var version = fault == "version" ? "2.0.0" : plan.Version;
-    var asset = new CertifiedReleaseAsset(1, fault == "tag" ? "v2.0.0" : plan.Tag, runtime, key,
-        ReleaseAssetName(runtime, key), 900, archiveKey, Sha(manifest));
+    var revision = legacy || fault == "missing commit" ? null : fault == "commit" ? new string('d', 40) : commit;
+    var producer = Producer(plan);
+    if (fault == "fork")
+        producer = producer with { WorkflowRef = producer.WorkflowRef.Replace("NethermindEth", "fork") };
+    if (fault == "missing source key") producer = producer with { SourceKey = null! };
+    if (fault is "descriptor toolchain" or "checkout toolchain") producer = producer with { LeanToolchain = "other" };
+    if (fault == "manual bundle")
+        producer = producer with { WorkflowRef = Producer(main).WorkflowRef, EventName = "workflow_dispatch" };
+    var libraryKey = new string('a', 64);
+    var schema = legacy || fault == "mixed schema" ? 1 : fault == "unknown schema" ? 3 : 2;
+    var asset = new CertifiedReleaseAsset(schema, fault == "tag" ? "v2.0.0" : plan.Tag, runtime, libraryKey,
+        ReleaseAssetName(runtime, libraryKey), 900, archiveKey, Sha(manifest))
+    {
+        Provenance = legacy || fault == "missing producer" ? null : producer
+    };
     var tool = Path.Combine(directory, "tool.nupkg");
+    var packagedPin = fault is "toolchain" or "checkout toolchain" ? "other" : pin + "\r\n";
     WriteTool(tool,
     [
-        ("Nethermind.LeanCIL.nuspec", Encoding.UTF8.GetBytes($"""
-            <package xmlns="urn:fixture"><metadata>
-              <id>Nethermind.LeanCIL</id><version>{version}</version>
-            </metadata></package>
-            """)),
+        Specification(version, revision),
         (root + "Nethermind.LeanCIL.dll", []),
-        (root + "verification/lean-toolchain", Encoding.UTF8.GetBytes(fault == "toolchain" ? "other" : pin + "\r\n")),
+        (root + "verification/lean-toolchain", Encoding.UTF8.GetBytes(packagedPin)),
         (root + "verification/" + ReleaseDescriptorName(runtime), JsonSerializer.SerializeToUtf8Bytes(asset, Json))
     ]);
     var bytes = File.ReadAllBytes(tool);
@@ -438,13 +493,13 @@ async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", 
                     args[3] == Path.Combine(start.WorkingDirectory, "Add.lean") &&
                     Sha(args[3]) == Sha(At("Examples/Proofs/Add.lean")) &&
                     !Directory.EnumerateFileSystemEntries(cache).Any(), "Expected a first verification");
-                var library = Directory.CreateDirectory(Path.Combine(cache, key)).FullName;
+                var library = Directory.CreateDirectory(Path.Combine(cache, libraryKey)).FullName;
                 var installed = Path.Combine(library, "cache-manifest.json");
                 File.Copy(manifest, installed);
                 if (fault == "manifest") File.AppendAllText(installed, "changed");
                 var report = new Report(CertificateSchema, Sha(assembly!), Sha(Path.Combine(args[1], "identity.json")),
                     fault == "theorem" ? "Other" : "ExampleProof.correctness", [], "audit",
-                    new() { ["proof:" + args[3]] = Sha(args[3]) }, BindingSection.Default, key,
+                    new() { ["proof:" + args[3]] = Sha(args[3]) }, BindingSection.Default, libraryKey,
                     fault == "fallback" ? "fresh" : "release", "extraction");
                 report = fault switch
                 {
@@ -497,7 +552,12 @@ try
     await CheckFirstUse(tag, scratch.FullName);
     await CheckFirstUse(ReleasePlan.For(key, "refs/tags/v1.2.3-rc.1", "push", null), scratch.FullName);
     await CheckFirstUse(main, scratch.FullName);
-    foreach (var fault in new[] { "tag", "version", "digest", "toolchain" })
+    await CheckFirstUse(main, scratch.FullName, legacy: true);
+    await CheckFirstUse(main, scratch.FullName, "toolchain", 0, legacy: true);
+    await CheckFirstUse(main, scratch.FullName, "manual bundle", 0);
+    foreach (var fault in new[] { "tag", "version", "digest", "toolchain", "missing producer",
+        "commit", "missing commit", "fork", "manual bundle", "descriptor toolchain", "checkout toolchain",
+        "mixed schema", "unknown schema", "missing source key" })
         await CheckFirstUse(tag, scratch.FullName, fault, 0);
     await CheckFirstUse(tag, scratch.FullName, "populated", 3);
     foreach (var fault in new[] { "fallback", "theorem", "manifest", "replay",
@@ -507,13 +567,14 @@ try
     foreach (var plan in new[] { manual, main, tag })
     {
         var packages = scratch.CreateSubdirectory("packages-" + plan.Version).FullName;
+        var producer = Producer(plan);
         foreach (var runtime in ReleaseRuntimes)
         {
-            var name = ReleaseAssetName(runtime, key);
+            var name = ReleaseAssetName(runtime, archiveKey);
             var archive = Path.Combine(assets, name);
             File.WriteAllText(archive, runtime);
-            var asset = new CertifiedReleaseAsset(1, plan.Tag, runtime, key, name, new FileInfo(archive).Length,
-                Sha(archive), key);
+            var asset = new CertifiedReleaseAsset(2, plan.Tag, runtime, archiveKey, name, new FileInfo(archive).Length,
+                Sha(archive), key) { Provenance = producer };
             var descriptor = Path.Combine(assets, ReleaseDescriptorName(runtime));
             File.WriteAllText(descriptor, JsonSerializer.Serialize(asset, Json));
         }
@@ -526,13 +587,39 @@ try
             await Recovery(plan, files, maintainer: !plan.MainPush);
         }
     }
-    Reject(() => main.CheckLibraries(assets));
+    var expected = Producer(tag);
+    Reject(() => tag.CheckLibraries(assets, expected with { WorkflowSha = new string('1', 40) }));
+    Reject(() => tag.CheckLibraries(assets, expected with { WorkflowRef = Producer(manual).WorkflowRef }));
+    Reject(() => main.CheckLibraries(assets, Producer(main)));
+    Reject(() => (tag with { Source = archiveKey }).CheckLibraries(assets, expected));
+    var path = Path.Combine(assets, ReleaseDescriptorName("win-x64"));
+    var original = File.ReadAllBytes(path);
+    var valid = JsonSerializer.Deserialize<CertifiedReleaseAsset>(original, Json)!;
+    CertifiedReleaseAsset[] invalidAssets =
+    [
+        valid with { Schema = 1, Provenance = null },
+        valid with { Schema = 3 },
+        valid with { Provenance = null },
+        valid with { Provenance = expected with { SourceRevision = new string('d', 40) } },
+        valid with { Provenance = expected with { SourceKey = archiveKey } },
+        valid with { Provenance = expected with { LeanToolchain = "leanprover/lean4:v4.0.0" } },
+        valid with { Provenance = expected with { WorkflowRef = Producer(main).WorkflowRef } },
+        valid with { Provenance = expected with { WorkflowSha = new string('d', 40) } },
+        valid with { Provenance = expected with { RunId = "7654321" } },
+        valid with { Provenance = expected with { EventName = "workflow_dispatch" } }
+    ];
+    foreach (var invalid in invalidAssets)
+    {
+        File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(invalid, Json));
+        Reject(() => tag.CheckLibraries(assets, expected));
+    }
+    File.WriteAllBytes(path, original);
     var extra = Path.Combine(assets, "extra");
     File.WriteAllText(extra, "extra");
-    Reject(() => tag.CheckLibraries(assets));
+    Reject(() => tag.CheckLibraries(assets, expected));
     File.Delete(extra);
-    File.WriteAllText(Path.Combine(assets, ReleaseAssetName("win-x64", key)), "win-arm");
-    Reject(() => tag.CheckLibraries(assets));
+    File.WriteAllText(Path.Combine(assets, ReleaseAssetName("win-x64", archiveKey)), "win-arm");
+    Reject(() => tag.CheckLibraries(assets, expected));
 }
 finally { scratch.Delete(recursive: true); }
 

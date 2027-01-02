@@ -82,7 +82,7 @@ partial class Program
     static void LogAuditFused(bool? fused, string[] modules) =>
         Console.WriteLine(JsonSerializer.Serialize(new { auditFused = fused, modules }));
 
-    bool DownloadReleasedLibrary(string cached, string key) => false;
+    bool DownloadReleasedLibrary(string cached, string key, SortedDictionary<string, string> sources) => false;
 
     const string FixtureManifestEnvironment = "LEANCIL_FIXTURE_MANIFEST";
     const string FixtureDigestEnvironment = "LEANCIL_FIXTURE_MANIFEST_SHA256";

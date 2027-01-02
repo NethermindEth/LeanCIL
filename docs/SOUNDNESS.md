@@ -41,6 +41,9 @@ every module, and its bytes match the manifest digest that run logged. It is rep
 GitHub metadata shows the producer ran reviewed code: a push on main, or a PR into main that left
 the workflow, scripts and build files as its base had them.
 A library built in the current run, or downloaded with a release, is replayed.
+A [release descriptor](CLI.md#library-cache) derives its authority from the trusted tool
+package or a separately trusted pin. Its source and workflow fields identify the producer.
+Matching fields and digests alone cannot authenticate a self-described release.
 
 The whole-library cache key identifies build inputs. It does not guarantee reproducible
 compiled bytes. Two builds can embed different absolute source paths in their `.olean` files.

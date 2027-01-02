@@ -693,12 +693,17 @@ leaves a missing or unfinished upload until last so a later push can detect an i
 
 When a build is needed, each platform installs the pinned Lean toolchain, certifies `CIL`
 and `StrictBinding`, packages the library and verifies the roundtrip with
-`Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each archive against its
-descriptor and packs one tool. After packing and again before
-publication, it checks that the tool contains exactly those three descriptors in the
-`verification` directory beside `Nethermind.LeanCIL.dll`. Each packaged descriptor must
-match its validated release file byte for byte. Manual runs apply the same check before
-uploading the workflow bundle.
+`Tests/LibraryRelease.cs`. For every platform, `PackageCertifiedLibrary.cs --workflow`
+checks the checkout against the triggering commit. Its schema 2 descriptor names the commit,
+framework source key, Lean toolchain, workflow ref, workflow commit, triggering event and
+run ID. A rerun retains the run ID, so it can include successful jobs from an earlier attempt.
+
+Before packing and again before publishing, `scripts/ReleaseWorkflow.cs` checks all three
+descriptors against the producing run and verifies the archive sizes and digests. After packing
+and again before publication, it checks the tool's filename, package ID and version against the
+plan. The NuGet repository commit and Lean pin must match the descriptors. The `verification`
+directory beside `Nethermind.LeanCIL.dll` must contain exactly those three descriptors, byte for
+byte. Manual runs also check the packed workflow bundle.
 
 A manual run on a branch uploads only the workflow bundle and platform artifacts. The release
 step uses a contents write token only on a release tag or a push to `main`. New releases stay in

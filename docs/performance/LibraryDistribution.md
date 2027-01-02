@@ -53,17 +53,20 @@ dotnet run --file scripts/PrepareLibrary.cs -- artifacts/release-library
 dotnet run --file scripts/PackageCertifiedLibrary.cs -- artifacts/release-library PRODUCER_SHA256 vVERSION artifacts/release-assets
 ```
 
-The packaging command checks the entire producer artifact, replays its modules and validates the
-bytes written to the archive. Collect the generated `certified-library-release.*.json` files of
-the supported runtimes into one directory and pass that directory when packing the CLI:
+The four-argument command produces a schema 1 descriptor for a local build. It checks the
+entire producer artifact, replays its modules and validates the bytes written to the archive.
+The [release workflow](../CI.md#maintenance-and-releases) uses `--workflow` and requires
+schema 2 descriptors bound to its checkout and run. For a local tool package, collect the
+generated `certified-library-release.*.json` files of the supported runtimes into one directory
+and pass that directory when packing the CLI.
 
 ```sh
 dotnet pack Extractor -c Release -p:CertifiedLibraryReleaseDirectory=/absolute/path/to/release-assets
 ```
 
-Publish the generated ZIP files as assets of the named release in `NethermindEth/LeanCIL` and
-distribute the CLI package through the normal trusted package channel. The descriptor is either
-part of the installed package or pinned explicitly by the consumer via
+A locally packed tool downloads ZIP files only from the named release in `NethermindEth/LeanCIL`.
+If that release lacks the exact archive in the descriptor, the tool builds the library from its
+packaged sources. The consumer trusts the descriptor through the installed tool or a pin via
 `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` (file or directory), so neither a mutable release asset
 nor a manifest inside its ZIP can authorize replacement bytes. On `main`,
 `.github/workflows/release-library.yml` computes the platform-independent library source key
@@ -71,10 +74,9 @@ nor a manifest inside its ZIP can authorize replacement bytes. On `main`,
 when the [release inventory](../CI.md#maintenance-and-releases) for
 `certified-library-<source-key-prefix>` lists the planned tool package and all three platforms'
 archives and descriptors as uploaded. Otherwise the workflow certifies `linux-x64`, `win-x64`
-and `osx-arm64` in parallel and publishes their archives,
-descriptors and a single cross-platform `.nupkg` tool package under that prerelease tag. These
-commands prepare files and neither publish a release nor upload a package. A build without
-descriptors builds the library locally.
+and `osx-arm64` in parallel and publishes their archives, descriptors and a single cross-platform
+`.nupkg` tool package under that prerelease tag. The local commands above produce files on disk.
+A tool with no descriptor builds the library locally.
 
 ## Check first use of a published package
 
@@ -91,8 +93,9 @@ dotnet run --file scripts/CheckPublishedRelease.cs -- RELEASE_TAG TRUSTED_PACKAG
 
 Before installation, the command checks the downloaded `.nupkg` against that digest, the
 requested package ID and version, the checkout's `lean-toolchain` and the release descriptor
-for the current runtime. It installs the package from a private local feed and builds the
-example assembly. The installed tool runs `extract` and `verify` for `Arithmetic.Add` in a
+for the current runtime. For schema 2 it also checks the producer workflow, repository commit
+and packaged toolchain against the descriptor. It installs the tool from a private feed and
+builds the example assembly. The installed tool runs `extract` and `verify` for `Arithmetic.Add` in a
 temporary directory with an empty LeanCIL cache. The check requires a certificate
 for `ExampleProof.correctness` bound to the example assembly, extraction and proof, a downloaded
 library matching the packaged key and manifest digest, and a successful kernel replay trace.
@@ -108,6 +111,123 @@ that interval. The verifier does not time the library transfer separately. `tota
 runs from the package request through the end of verification. Any toolchain acquisition by
 elan also counts toward that total. The command removes its temporary installation, NuGet
 packages, library cache, traces and example outputs on exit.
+
+## Windows first use
+
+The [release](https://github.com/NethermindEth/LeanCIL/releases/tag/certified-library-ce98f3e9eefd)
+contains `Nethermind.LeanCIL` version `0.1.0-main.ce98f3e9eefd` (3,835,327 bytes).
+The [producer run](https://github.com/NethermindEth/LeanCIL/actions/runs/53229496887)
+built it from `f86be60554c5211590d313a6038532ac3f989294`. Its schema 1 descriptors pin the
+library and digests. The schema 2 workflow checks are outside these measurements.
+
+Each row times one redirected `verify` command from the PowerShell session below. The shared
+Windows x64 machine had a 16-core Ryzen 9 9950X, 256 GiB of RAM, .NET SDK 11.0.100 and
+Lean 4.37.1. Lean used two threads. These single samples depend on machine load. Times exclude
+installation, compilation of the example and extraction. The separate `CheckPublishedRelease.cs`
+command includes those steps in its total.
+
+| Add verification | Elapsed | Certificate `libraryBuild` | Library work |
+| --- | ---: | --- | --- |
+| Empty cache | 90.31 s | `release` | 85.08 s to open, including 16.29 s to replay 500 modules |
+| Unchanged rerun | 3.04 s | `cache` | 0.48 s to open |
+| `--fresh` | 5.44 s | `cache` | 0.25 s to open, then proof and support checked again |
+| `--rebuild-library` | 531.66 s | `fresh` | 505.78 s to build from source and 16.77 s to replay |
+
+The Windows ZIP matched the GitHub digest and the packaged descriptor. The installed manifest
+matched the descriptor. Of the 85.08 s spent opening the library, 16.29 s went to replay.
+The remaining 68.79 s includes the download, authentication, unpacking and installation.
+The trace does not time authentication separately.
+
+Install .NET SDK 11.0.100, elan and GitHub CLI first. Start PowerShell 7.4 or later in a clean
+checkout of the producer commit. Use a local session with no CI flags or LeanCIL overrides.
+Prepare the Lean toolchain, private tool installation and extracted example before timing.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$work = (New-Item -ItemType Directory -Path .work/first-use).FullName
+$env:DOTNET_CLI_HOME = "$work/cli"
+$env:NUGET_PACKAGES = "$work/packages"
+$env:LEANCIL_CACHE_DIR = "$work/cache"
+$env:ELAN_TOOLCHAIN = 'leanprover/lean4:v4.37.1'
+$env:LEAN_NUM_THREADS = '2'
+elan toolchain install $env:ELAN_TOOLCHAIN
+$version = '0.1.0-main.ce98f3e9eefd'
+$package = "Nethermind.LeanCIL.$version.nupkg"
+$sha256 = '90abec075dbd3aeb9cf30cd523952367902764b0061162102d2e13796abbe54d'
+gh release download certified-library-ce98f3e9eefd --repo NethermindEth/LeanCIL `
+    --pattern $package --dir "$work/feed"
+if ((Get-FileHash "$work/feed/$package").Hash -ne $sha256) { throw 'Package digest mismatch' }
+'<configuration><packageSources><clear/></packageSources></configuration>' |
+    Set-Content "$work/nuget.config"
+dotnet tool install Nethermind.LeanCIL --version $version --tool-path "$work/tool" `
+    --configfile "$work/nuget.config" --add-source "$work/feed"
+$tool = "$work/tool/leancil.exe"
+dotnet build Examples/Assembly -c Release
+& $tool extract Examples/Assembly/bin/Examples.dll 'Arithmetic::Add(ulong,ulong)' "$work/Add"
+```
+
+To include the ZIP write interval, start the observer below in a second window now.
+Run these four commands in the setup session. The first two use the default text report.
+The last two request JSON to check machine-readable output during a fresh proof and a rebuild.
+
+```powershell
+function Measure-AddVerification([string]$name, [string[]]$options = @()) {
+    $env:LEANCIL_TRACE_DIRECTORY = "$work/trace-$name"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    & $tool verify "$work/Add" --proof Examples/Proofs/Add.lean @options `
+        > "$work/$name.out" 2> "$work/$name.err"
+    $clock.Stop()
+    Copy-Item "$work/Add/verified.json" "$work/$name.json"
+    $report = Get-Content "$work/$name.json" -Raw | ConvertFrom-Json
+    "$name $($clock.Elapsed.TotalSeconds) $($report.theorem) $($report.libraryBuild)"
+}
+Measure-AddVerification cold
+Measure-AddVerification warm
+Measure-AddVerification fresh @('--fresh', '--format', 'json')
+Measure-AddVerification rebuild @('--rebuild-library', '--format', 'json')
+```
+
+Use the `Opening certified Lean verification library`, `Joint kernel replay of reused Lean
+verification library` and `Building fresh Lean verification library` stages to check the
+breakdown. All four certificates agreed except for `libraryBuild`.
+
+```powershell
+Get-ChildItem "$work/trace-*" -Directory | ForEach-Object {
+    $run = $_.Name
+    Get-Content "$($_.FullName)/*.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } |
+        Select-Object @{ Name = 'run'; Expression = { $run } }, stage, durationSeconds, exitCode
+}
+foreach ($name in 'cold', 'warm', 'fresh', 'rebuild') {
+    $report = Get-Content "$work/$name.json" -Raw | ConvertFrom-Json
+    $report.PSObject.Properties.Remove('libraryBuild')
+    $report | ConvertTo-Json -Depth 100 -Compress
+}
+```
+
+The 333,550,599-byte ZIP took 62.94 s from creation to last write, excluding request setup.
+For that interval, start this observer at the checkout root in a second PowerShell window
+just before the cold run. Windows records the final write time when the tool closes the ZIP.
+
+```powershell
+$limit = [DateTime]::UtcNow.AddMinutes(4)
+$last = $null
+while ([DateTime]::UtcNow -lt $limit) {
+    $zip = Get-ChildItem .work/first-use/cache -Filter '*.download-*.zip' -ErrorAction Ignore
+    if ($zip) { $last = ($zip.LastWriteTimeUtc - $zip.CreationTimeUtc).TotalSeconds }
+    elseif ($null -ne $last) { break }
+    Start-Sleep -Milliseconds 100
+}
+$last
+```
+
+To check automatic fallback, point `LEANCIL_CACHE_DIR` at a new directory for each probe.
+Set `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` to a missing file or the package's
+`certified-library-release.linux-x64.json` under `$work/tool/.store`. Run the same
+`verify` command with stderr visible. To reproduce the probes, press Ctrl+C when the tool
+announces that it is building the 286 modules that Add imports. Left running, the tool checks
+the proof against that subset, then completes the full cache after a verified result.
+An explicit `--rebuild-library` builds the full library before checking the proof.
 
 ## Measuring
 
