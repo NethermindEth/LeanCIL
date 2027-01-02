@@ -146,8 +146,11 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
   inside a region, no `localloc` in a handler, control to enter a region only at the first
   instruction of a protected range and to leave one only by `leave`, `endfinally` only in a
   finally handler, no `leave` out of a finally handler and no instruction falling out of a
-  region. For a body with handlers, it sorts the clause ranges once and counts the instructions
-  once. After sorting, the check takes linear work in the ranges, instructions and branch targets.
+  region. In a body without clauses, both the [extractor](../Extractor/ExceptionClauses.cs)
+  and the decoder reject any `endfinally` instruction, including one after an unconditional
+  return. The check uses decoded opcodes, so an operand byte of `0xDC` is allowed. For a body
+  with handlers, the decoder sorts the clause ranges once and counts the instructions once.
+  After sorting, it takes linear work in the ranges, instructions and branch targets.
 - Every opcode of the ECMA-335 table has one operand encoding. The table is transcribed from the
   standard; `operand_kinds_agree_with_cecil` in `Tests/BodyDecoding.lean` compares it with a
   static list generated once from `Mono.Cecil.Cil.OpCodes`. An unknown opcode byte, a truncated

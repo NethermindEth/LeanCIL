@@ -517,6 +517,11 @@ RejectSignal("VolatileLocalMarker", (field, modifier) =>
     field.Module.Types.Add(marker);
     modifier.ModifierType = marker;
 });
+CheckPrefixBody("LiveStrayEndfinally", false, "IL_0000 endfinally outside a finally handler",
+    _ => [Instruction.Create(OpCodes.Endfinally)]);
+CheckPrefixBody("DeadStrayEndfinally", true, "IL_0007 endfinally outside a finally handler",
+    _ => [Instruction.Create(OpCodes.Ldc_I4, 0xDC), Instruction.Create(OpCodes.Pop),
+        Instruction.Create(OpCodes.Endfinally)]);
 CheckPrefixBody("PrefixHandlerEntry", true, "a boundary after a prefix", method =>
 {
     var access = Access(VolatilePrefix());

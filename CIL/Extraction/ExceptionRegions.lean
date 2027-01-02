@@ -4,7 +4,7 @@ import CIL.Extraction.Generics
 # Exception regions
 
 The protected ranges and handlers of a method's exception clauses, in instruction indices, and
-the structural rules a body with clauses must satisfy before it is admitted (ECMA-335 I.12.4.2
+the structural rules a body must satisfy before it is admitted (ECMA-335 I.12.4.2
 and II.19). `checkRegions` decides them on the decoded instructions: clauses are disjoint or
 properly nested with inner clauses listed first, no instruction that leaves the activation sits
 inside a region, control enters a region only at the first instruction of a protected range,
@@ -203,10 +203,13 @@ def regionTable (code : List RawInstruction) (handlers : List ExceptionClause) :
 
 /-- The structural rules for the exception clauses `handlers` of `code`, whose ranges are
     nonempty, disjoint within each clause, and bounded by the code. A body without clauses
-    passes. -/
+    cannot contain `endfinally`, even in unreachable code. -/
 def checkRegions (code : List RawInstruction) (handlers : List ExceptionClause) :
     Except RegionError Unit := do
-  if handlers.isEmpty then return ()
+  if handlers.isEmpty then
+    if let some pc := code.findIdx? (·.opcode == endFinallyOpcode) then
+      throw (.endsOutsideFinally pc)
+    return ()
   let regions := sortedRegions handlers
   unless regionsNest regions [] do
     throw .misnested

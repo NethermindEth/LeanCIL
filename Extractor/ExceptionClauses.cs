@@ -10,6 +10,8 @@ namespace Nethermind.LeanCIL;
 /// </summary>
 internal static class ExceptionClauses
 {
+    const string OutsideFinally = "endfinally outside a finally handler";
+
     /// <summary>The protected range or handler of one clause, as the half-open positions [Start, Stop).</summary>
     internal sealed record Region(int Start, int Stop, int Clause, bool Handler, bool Finally)
     {
@@ -42,7 +44,13 @@ internal static class ExceptionClauses
     internal static void Validate(MethodDefinition method)
     {
         var body = method.Body;
-        if (!body.HasExceptionHandlers) return;
+        if (!body.HasExceptionHandlers)
+        {
+            foreach (var instruction in body.Instructions)
+                if (instruction.OpCode.Code == Code.Endfinally)
+                    throw Refusal(method, $"IL_{instruction.Offset:x4} {OutsideFinally}");
+            return;
+        }
         foreach (var handler in body.ExceptionHandlers)
         {
             if (handler.HandlerType is ExceptionHandlerType.Filter or ExceptionHandlerType.Fault)
@@ -134,7 +142,7 @@ internal static class ExceptionClauses
         if (inner is not null && code is Code.Jmp or Code.Ret or Code.Tail || inHandler && code == Code.Localloc)
             return $"{instruction.OpCode.Name} inside an exception region";
         if (code == Code.Endfinally && inner is not { Handler: true, Finally: true })
-            return "endfinally outside a finally handler";
+            return OutsideFinally;
         var finallyHandler = regions.LastOrDefault(region => region.Handler && region.Finally && region.Holds(pc));
         if (leave && finallyHandler is not null && targets.Any(target => !finallyHandler.Holds(target)))
             return "leave out of a finally handler";
