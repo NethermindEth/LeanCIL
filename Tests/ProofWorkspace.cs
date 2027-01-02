@@ -64,7 +64,8 @@ File.WriteAllText(arith, """
     }
     """);
 // Compiled between the other two: editing the first body moves the later ones, whose evidence must not change.
-File.WriteAllText(Path.Combine(consumer, "Third.cs"), """
+var third = Path.Combine(consumer, "Third.cs");
+File.WriteAllText(third, """
     namespace Workspace;
 
     public static class Third
@@ -332,6 +333,25 @@ static void ExpectOnlyCode(string build, string id)
     if (!File.Exists(code) || Directory.EnumerateFiles(build, id + ".*", SearchOption.AllDirectories)
         .Any(path => Path.GetFileName(Path.GetDirectoryName(path)) == "ExtractedSymbols"))
         throw new InvalidOperationException($"Expected code and no symbol outputs for {id} in {build}");
+}
+
+void CheckEditorRepair(string packageRoot, string build)
+{
+    string[] once = [.. cli, "watch", packageRoot, "--once", "--format", "json"];
+    Run(once);
+    var selections = Path.Combine(packageRoot, ".lake", "leancil", "selections");
+    var certificates = Directory.EnumerateFiles(selections, "verified.json", SearchOption.AllDirectories)
+        .ToDictionary(path => path, path => (Sha(path), File.GetLastWriteTimeUtc(path)));
+    var compiled = Path.Combine(build, "lib", "lean", "Extracted", key + ".olean");
+    File.Delete(compiled);
+    var cycle = Execute(once);
+    if (cycle.Code != 0 || !File.Exists(compiled) || !File.Exists(Path.ChangeExtension(compiled, ".ilean")))
+        throw new InvalidOperationException($"Watch did not repair the editor import in {build}: {cycle.Output}");
+    var report = JsonSerializer.Deserialize<JsonElement>(cycle.Stdout);
+    if (!Refreshed(report).SequenceEqual(["Extracted." + key]) ||
+        report.GetProperty("results").EnumerateArray().Any(result => result.GetProperty("rechecked").GetBoolean()) ||
+        certificates.Any(pair => pair.Value != (Sha(pair.Key), File.GetLastWriteTimeUtc(pair.Key))))
+        throw new InvalidOperationException("Repair changed an unrelated module or verification: " + report);
 }
 
 WithoutPdb(() =>
@@ -663,6 +683,7 @@ void CheckCheckout(string checkout, string certified, Action<string> requireUnwr
         Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
         File.Copy(output, copy, overwrite: true);
     }
+    CheckEditorRepair(checkout, viewBuild);
     WithoutPdb(() =>
     {
         Run(open);
@@ -711,6 +732,7 @@ try
             !File.Exists(Path.Combine(standalone, "lakefile.toml")) || KeyOf(opened) != key)
             throw new InvalidOperationException("A standalone proof did not get a package beside it: " + opened);
         ExpectOnlyCode(Path.Combine(standalone, ".lake", "build"), key);
+        CheckEditorRepair(standalone, Path.Combine(standalone, ".lake", "build"));
         Run([.. cli, "workspace", "--remove", key, "--proof-root", standalone]);
     });
     Run(open);
@@ -873,6 +895,8 @@ JsonElement Outcome(JsonElement cycle, string file) => cycle.GetProperty("result
 void Expect(JsonElement cycle, string file, string status, bool rechecked)
 {
     var outcome = Outcome(cycle, file);
+    if ((rechecked || status != "failed") && outcome.GetProperty("cachedFailures").ValueKind != JsonValueKind.Null)
+        throw new InvalidOperationException("Watch retained diagnostics from an earlier failure: " + cycle);
     if (outcome.GetProperty("status").GetString() != status ||
         outcome.GetProperty("rechecked").GetBoolean() != rechecked)
         throw new InvalidOperationException($"Expected {file} {status} (rechecked {rechecked}): {cycle}");
@@ -930,20 +954,56 @@ var twiceModule = Path.Combine(editor, "Extracted", twiceKey + ".lean");
 var originalTwice = Sha(twiceModule);
 File.Copy(assembly, originalAssembly);
 File.Copy(pdb, originalSymbols);
+var twiceSymbols = Path.Combine(compiledModules, "ExtractedSymbols", twiceKey + ".olean");
+File.Delete(twiceSymbols);
 Edit(arith, twiceBody, changedTwiceBody);
 var (edited, editedTime) = WatchOnce(passes: false);
 // Exactly the edited method's extraction is refreshed and its proof rechecked; the other one is not touched.
-if (!Refreshed(edited).Contains("Extracted." + twiceKey) ||
+if (!File.Exists(twiceSymbols) || !Refreshed(edited).Contains("ExtractedSymbols." + twiceKey) ||
+    !Refreshed(edited).Contains("Extracted." + twiceKey) ||
     Refreshed(edited).Any(module => module.EndsWith("." + key, StringComparison.Ordinal) ||
         module.EndsWith("." + thriceKey, StringComparison.Ordinal)))
     throw new InvalidOperationException("The edit did not refresh exactly the edited method: " + edited);
 Expect(edited, "TwiceProof.lean", "failed", rechecked: true);
 Expect(edited, "Proof.lean", "verified", rechecked: false);
 Expect(edited, "ThriceProof.lean", "verified", rechecked: false);
-var located = Outcome(edited, "TwiceProof.lean").GetProperty("report").GetProperty("failures")[0].GetProperty("source");
+var failures = Outcome(edited, "TwiceProof.lean").GetProperty("report").GetProperty("failures");
+var located = failures[0].GetProperty("source");
 if (Path.GetFullPath(located.GetProperty("file").GetString()!) != Path.GetFullPath(twiceProof) ||
     located.GetProperty("line").GetInt32() != 3)
     throw new InvalidOperationException("The failure is not located at the proof's theorem: " + edited);
+var (repeated, _) = WatchOnce(passes: false);
+Expect(repeated, "TwiceProof.lean", "failed", rechecked: false);
+var unchangedFailure = Outcome(repeated, "TwiceProof.lean");
+if (unchangedFailure.GetProperty("report").ValueKind != JsonValueKind.Null ||
+    !JsonElement.DeepEquals(failures, unchangedFailure.GetProperty("cachedFailures")))
+    throw new InvalidOperationException("Watch lost or changed the unchanged proof's diagnostics: " + repeated);
+var repeatedText = Execute([.. cli, "watch", package, "--once"], environment: watchEnvironment);
+var location = $"TwiceProof.lean:3:{located.GetProperty("column")}: ";
+var firstLine = failures[0].GetProperty("message").GetString()!.Split('\n')[0];
+if (repeatedText.Code != 1 || !repeatedText.Stdout.Contains(location + firstLine, StringComparison.Ordinal))
+    throw new InvalidOperationException("Watch lost the unchanged proof's error: " + repeatedText.Output);
+// Simulate a failed state copied with the package. Diagnostic locations use absolute proof paths.
+var statePath = Directory.EnumerateFiles(Path.Combine(editor, "selections", twiceKey), "watch.json",
+    SearchOption.AllDirectories).Single();
+var oldState = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(statePath))!;
+oldState["FailureInputs"]!["Root"] = Path.Combine(root, "OldPackage");
+File.WriteAllText(statePath, oldState.ToJsonString());
+var (relocated, _) = WatchOnce(passes: false);
+Expect(relocated, "TwiceProof.lean", "failed", rechecked: true);
+var actual = Outcome(relocated, "TwiceProof.lean").GetProperty("report").GetProperty("failures")[0];
+if (!JsonElement.DeepEquals(located, actual.GetProperty("source")))
+    throw new InvalidOperationException("The failure did not name the current proof location: " + relocated);
+// A Lean error without a CIL position stays current when a different method changes in the same assembly.
+const string thriceBody = "x + x + x;";
+const string changedThriceBody = "x + x + x + 1;";
+Edit(third, thriceBody, changedThriceBody);
+var (unrelated, _) = WatchOnce(passes: false);
+Expect(unrelated, "TwiceProof.lean", "failed", rechecked: false);
+Expect(unrelated, "ThriceProof.lean", "failed", rechecked: true);
+if (!JsonElement.DeepEquals(failures, Outcome(unrelated, "TwiceProof.lean").GetProperty("cachedFailures")))
+    throw new InvalidOperationException("An unrelated edit dropped the Lean error: " + unrelated);
+Edit(third, changedThriceBody, thriceBody);
 var wideAfter = WideSnapshot();
 if (wideAfter.Count != wideBefore.Count || wideAfter.Any(entry =>
         !wideBefore.TryGetValue(entry.Key, out var before) || before != entry.Value))
@@ -952,6 +1012,7 @@ var changedTwice = CodeLength(twiceKey);
 WriteTwiceProof(changedTwice);
 var (fixedProof, fixTime) = WatchOnce(passes: true);
 Expect(fixedProof, "TwiceProof.lean", "verified", rechecked: true);
+Expect(fixedProof, "ThriceProof.lean", "verified", rechecked: true);
 Expect(fixedProof, "Proof.lean", "verified", rechecked: false);
 Console.WriteLine($"PASS a C# edit refreshes and rechecks exactly its method, located at TwiceProof.lean:3 " +
     $"({editedTime.TotalSeconds:F1}s edit to feedback); the other method's files are byte-identical with " +
@@ -966,10 +1027,15 @@ theorem length : Extracted.method0.code.length = {changedTwice} := by
   sorry
 #print axioms length
 end TwiceProof
+open CIL.Safety in
+example (frame : Frame) (memory : Memory) :
+    ∃ fuel result, run Extracted.program fuel 0 0 [] frame [] memory = .ok result := by
+  sorry
 """);
-JsonElement GoalsCycle()
+JsonElement GoalsCycle(bool build = false)
 {
-    var result = Execute([.. watch, "--once", "--goals"], environment: watchEnvironment);
+    string[] command = build ? watch : [.. cli, "watch", package, "--format", "json"];
+    var result = Execute([.. command, "--once", "--goals"], environment: watchEnvironment);
     var line = result.Stdout.Split('\n').LastOrDefault(text => text.StartsWith('{'))
         ?? throw new InvalidOperationException("watch --goals printed no cycle: " + result.Output);
     return JsonSerializer.Deserialize<JsonElement>(line);
@@ -977,14 +1043,26 @@ JsonElement GoalsCycle()
 var (withoutGoals, _) = WatchOnce(passes: false);
 if (Outcome(withoutGoals, "TwiceProof.lean").GetProperty("goals").ValueKind != JsonValueKind.Null)
     throw new InvalidOperationException("watch without --goals reported goals: " + withoutGoals);
+JsonElement checkedGoals = default;
+JsonElement goalFailures = default;
 foreach (var rechecked in new[] { true, false })
 {
     var goalsCycle = GoalsCycle();
     // A result recorded without goals does not answer a run that asks for them, so the first cycle rechecks.
     Expect(goalsCycle, "TwiceProof.lean", "failed", rechecked);
     Expect(goalsCycle, "Proof.lean", "verified", rechecked);
-    var open = Outcome(goalsCycle, "TwiceProof.lean").GetProperty("goals").EnumerateArray().ToArray();
-    if (open.Length != 1 || open[0].GetProperty("kind").GetString() != "sorry" ||
+    var failed = Outcome(goalsCycle, "TwiceProof.lean");
+    if (rechecked)
+    {
+        checkedGoals = failed.GetProperty("goals");
+        goalFailures = failed.GetProperty("report").GetProperty("failures");
+    }
+    else if (!JsonElement.DeepEquals(checkedGoals, failed.GetProperty("goals")) ||
+        !JsonElement.DeepEquals(goalFailures, failed.GetProperty("cachedFailures")))
+        throw new InvalidOperationException("Watch changed the diagnostics for a saved goal: " + goalsCycle);
+    var open = failed.GetProperty("goals").EnumerateArray().ToArray();
+    if (open.Length != 2 || open[1].GetProperty("cil").GetProperty("pc").GetInt32() != 0 ||
+        open[0].GetProperty("kind").GetString() != "sorry" ||
         open[0].GetProperty("line").GetInt32() != 4 || open[0].GetProperty("column").GetInt32() != 2 ||
         !open[0].GetProperty("goal").GetString()!.Contains(
             $"⊢ Extracted.method0.code.length = {changedTwice}", StringComparison.Ordinal) ||
@@ -998,6 +1076,50 @@ if (!goalsText.Contains("  FAILED (unchanged) TwiceProof.lean TwiceProof.length 
     !goalsText.Contains("TwiceProof.lean:4:2: sorry\n", StringComparison.Ordinal) ||
     !goalsText.Contains($"      ⊢ Extracted.method0.code.length = {changedTwice}\n", StringComparison.Ordinal))
     throw new InvalidOperationException("watch --goals did not print the hole's goal: " + goalsText);
+var hiddenGoals = WatchOnce(passes: false).Cycle;
+Expect(hiddenGoals, "TwiceProof.lean", "failed", rechecked: false);
+var hidden = Outcome(hiddenGoals, "TwiceProof.lean");
+if (hidden.GetProperty("goals").ValueKind != JsonValueKind.Null ||
+    !JsonElement.DeepEquals(goalFailures, hidden.GetProperty("cachedFailures")))
+    throw new InvalidOperationException("Omitting --goals lost the cached failure or printed a goal: " + hidden);
+
+void ExpectCurrentPosition(JsonElement cycle)
+{
+    Expect(cycle, "TwiceProof.lean", "failed", rechecked: true);
+    Expect(cycle, "Proof.lean", "verified", rechecked: false);
+    var fresh = Outcome(cycle, "TwiceProof.lean").GetProperty("report");
+    if (fresh.GetProperty("method").GetProperty("assemblySha256").GetString() != Sha(assembly) ||
+        fresh.GetProperty("failures").GetArrayLength() == 0)
+        throw new InvalidOperationException("Expected fresh diagnostics for the current assembly: " + cycle);
+}
+// The goal's CIL position binds diagnostics to the DLL and PDB produced by this cycle's build.
+Edit(third, thriceBody, changedThriceBody);
+var changedThird = GoalsCycle(build: true);
+ExpectCurrentPosition(changedThird);
+Expect(changedThird, "ThriceProof.lean", "failed", rechecked: true);
+Edit(third, changedThriceBody, thriceBody);
+var restoredThird = GoalsCycle(build: true);
+ExpectCurrentPosition(restoredThird);
+Expect(restoredThird, "ThriceProof.lean", "verified", rechecked: true);
+
+// Padding changes one input digest without changing the generated code or visible sequence points.
+var images = new[] { pdb, assembly }.ToDictionary(path => path, File.ReadAllBytes);
+try
+{
+    foreach (var (path, bytes) in images)
+    {
+        File.WriteAllBytes(path, [.. bytes, 0]);
+        var changedInput = GoalsCycle();
+        ExpectCurrentPosition(changedInput);
+        Expect(changedInput, "ThriceProof.lean", "verified", rechecked: false);
+        if (Refreshed(changedInput).Length != 0)
+            throw new InvalidOperationException($"Padding {path} rebuilt editor sources: {changedInput}");
+    }
+}
+finally
+{
+    foreach (var (path, bytes) in images) File.WriteAllBytes(path, bytes);
+}
 WriteTwiceProof(changedTwice);
 var (filled, _) = WatchOnce(passes: true);
 Expect(filled, "TwiceProof.lean", "verified", rechecked: true);
@@ -1050,7 +1172,8 @@ void ExpectEditorModules(string[] missing, string? heldOutput = null)
     foreach (var module in watchedModules)
     {
         var present = !missing.Contains(module.Key, StringComparer.Ordinal);
-        foreach (var path in new[] { module.Source, module.Compiled, module.Compiled + ".hash", module.Ir })
+        var index = Path.ChangeExtension(module.Compiled, ".ilean");
+        foreach (var path in new[] { module.Source, module.Compiled, index, module.Compiled + ".hash", module.Ir })
             if (path != heldOutput && File.Exists(path) != present)
                 throw new InvalidOperationException((present ? "Missing editor file: " : "Stale editor file: ") + path);
     }
@@ -1076,8 +1199,9 @@ void ExpectBuildFailure(JsonElement cycle, string? heldOutput = null)
     if (Refreshed(cycle).Length != 0)
         throw new InvalidOperationException("A failed build reported refreshed modules: " + cycle);
     var selections = Path.Combine(editor, "selections");
-    if (Directory.EnumerateFiles(selections, "verified.json", SearchOption.AllDirectories).Any())
-        throw new InvalidOperationException("A failed build left a certificate of an earlier build.");
+    if (Directory.EnumerateFiles(selections, "verified.json", SearchOption.AllDirectories).Any() ||
+        Directory.EnumerateFiles(selections, "watch.json", SearchOption.AllDirectories).Any())
+        throw new InvalidOperationException("A failed build left an earlier certificate or saved result.");
     ExpectEditorModules(watchedKeys, heldOutput);
 }
 
@@ -1093,6 +1217,37 @@ void ExpectBuildRecovery(JsonElement cycle)
 
 const string brokenBody = "x + x +;";
 ExpectEditorModules([]);
+var codeImport = watchedModules.Single(module => module.Name == "Extracted." + twiceKey);
+var symbolIndex = watchedModules.Single(module => module.Name == "ExtractedSymbols." + thriceKey);
+string[] missingOutputs = [codeImport.Name, symbolIndex.Name];
+var retained = watchedModules.Select(module => module.Source)
+    .Concat([proof, twiceProof, thriceProof])
+    .Concat(watchedModules.Where(module => !missingOutputs.Contains(module.Name))
+        .SelectMany(module => new[] { module.Compiled, Path.ChangeExtension(module.Compiled, ".ilean") }))
+    .Concat(Directory.EnumerateFiles(editor, "verified.json", SearchOption.AllDirectories))
+    .ToDictionary(path => path, path => (Sha(path), File.GetLastWriteTimeUtc(path)));
+File.Delete(codeImport.Compiled);
+// A directory in place of the output blocks Lake even on runners allowed to write read-only files.
+File.Delete(Path.ChangeExtension(codeImport.Compiled, ".ilean"));
+Directory.CreateDirectory(codeImport.Compiled);
+try
+{
+    var blocked = Execute([.. cli, "watch", package, "--once"], environment: watchEnvironment);
+    if (blocked.Code == 0 || !blocked.Output.Contains(twiceKey, StringComparison.Ordinal))
+        throw new InvalidOperationException("Watch did not report the blocked editor import: " + blocked.Output);
+}
+finally { Directory.Delete(codeImport.Compiled); }
+File.Delete(Path.ChangeExtension(symbolIndex.Compiled, ".ilean"));
+var (recoveredOutputs, _) = WatchOnce(passes: true);
+ExpectEditorModules([]);
+Expect(recoveredOutputs, "Proof.lean", "verified", rechecked: false);
+Expect(recoveredOutputs, "TwiceProof.lean", "verified", rechecked: false);
+Expect(recoveredOutputs, "ThriceProof.lean", "verified", rechecked: false);
+var rebuilt = Refreshed(recoveredOutputs).Order(StringComparer.Ordinal);
+if (!rebuilt.SequenceEqual(missingOutputs.Order(StringComparer.Ordinal)) ||
+    retained.Any(pair => pair.Value != (Sha(pair.Key), File.GetLastWriteTimeUtc(pair.Key))))
+    throw new InvalidOperationException("Repair changed other modules, sources or certificates: " + recoveredOutputs);
+Console.WriteLine("PASS watch repairs missing editor imports and indexes without rechecking proofs");
 Edit(arith, savedTwiceBody, brokenBody);
 if (OperatingSystem.IsWindows())
 {

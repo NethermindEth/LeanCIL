@@ -50,6 +50,9 @@ first overlapping save depends on scheduling.
   check for intervening edits.
 - `cycles.jsonl` contains the full cycle reports and progress. A certificate kept for
   an unchanged method retains its original assembly digest even after a rebuild.
+  A result with `cachedFailures` reuses diagnostics from an earlier check. The
+  `refreshed` list includes repaired editor outputs, so count rechecked proofs using
+  `rechecked`. See [watch results](../CONSUMERS.md#watch) for the reuse conditions.
 - `traces/` contains stage records and command transcripts. Count proof builds and
   consumer kernel replays separately from child verification processes. An in-process
   session can produce two certificates without starting a child `verify` command.

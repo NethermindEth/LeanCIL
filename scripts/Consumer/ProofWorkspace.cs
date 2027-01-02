@@ -211,12 +211,17 @@ partial class Program
         return package;
     }
 
+    /// <summary>Watch builds imports in the editor package unless the proof has a standalone package.</summary>
+    static string EditorBuildDirectory(string root) =>
+        Path.Combine(IsScratchPackage(root) ? root : Path.Combine(root, EditorPackageDirectory), ".lake", "build");
+
     /// <summary>Where Lake can build a selection, including a checkout's own `lake lean` builds.</summary>
     static IEnumerable<string> EditorBuildDirectories(string root)
     {
-        var scratch = IsScratchPackage(root);
-        if (scratch || IsCheckout(root)) yield return Path.Combine(root, ".lake", "build");
-        if (!scratch) yield return Path.Combine(root, EditorPackageDirectory, ".lake", "build");
+        var editor = EditorBuildDirectory(root);
+        var local = Path.Combine(root, ".lake", "build");
+        if (local != editor && IsCheckout(root)) yield return local;
+        yield return editor;
     }
 
     /// <summary>
@@ -328,9 +333,21 @@ partial class Program
             (extraction.Names is not null && File.ReadAllText(symbolsModule) != extraction.Names);
     }
 
+    /// <summary>Lake's compiled imports and reference indexes can disappear while sources stay current.</summary>
+    static IEnumerable<string> MissingEditorModules(string build, string key, bool symbols)
+    {
+        bool Missing(string name)
+        {
+            var path = Path.Combine(build, "lib", "lean", name, key);
+            return !File.Exists(path + ".olean") || !File.Exists(path + ".ilean");
+        }
+        if (Missing("Extracted")) yield return "Extracted." + key;
+        if (symbols && Missing("ExtractedSymbols")) yield return "ExtractedSymbols." + key;
+    }
+
     /// <summary>
-    /// Records `selection` and the extraction in `extraction` under `key` and returns its editor modules. Unchanged
-    /// bytes are not rewritten, which keeps Lake's traces, so an unchanged method rebuilds nothing.
+    /// Records the selection and returns all its current editor modules, even if only one source changed.
+    /// Unchanged bytes are not rewritten, which keeps Lake's traces.
     /// </summary>
     static string[] ApplyEditorExtraction(string editor, string key, EditorExtraction extraction,
         EditorSelection selection)

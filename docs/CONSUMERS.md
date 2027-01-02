@@ -978,11 +978,16 @@ unavailable, the watcher clears its saved results and certificates and exits. Re
 `leancil watch` with the installed tool.
 
 1. Watch runs `dotnet build` when a project input changes or a previous build failed.
-2. It checks the extraction for each method and rebuilds only changed editor modules.
+2. It checks each extraction and rebuilds changed editor modules and missing editor outputs.
 3. It verifies proofs whose extraction, imported package sources or Lake configuration changed.
    Each proof has a separate directory under `selections/KEY/proofs/`. The verifier checks a
    private copy of the generated sources and a manifest relative to that directory. The
    editable modules never supply verification inputs.
+
+If a compiled editor import (`.olean`) or reference index (`.ilean`) is missing, the
+next cycle asks Lake to rebuild that module and lists it in `refreshed`. This repair
+leaves current proof results and certificates intact. Deleting an output alone does
+not start a cycle. Run `watch --once` to repair it or wait for the next watched edit.
 
 For each `--project`, watch checks the project's `.csproj.user` file and three groups
 of build inputs.
@@ -1041,6 +1046,14 @@ With `--goals`, each verification runs as
 the goal at every `sorry`, before every failing tactic and left unsolved. The goals of a proof
 whose inputs did not change are printed again from its last run. Each result's `goals` holds
 them in the JSON line; without `--goals` it is `null`.
+
+For a failed verification, `report.failures` contains the diagnostics. On later cycles
+with the same failure, `rechecked` is false, `report` is null and `cachedFailures`
+contains those diagnostics in the same order. Each goal's `diagnostics` indexes the
+applicable array. Text output repeats the locations and first lines of unchanged errors.
+Moving the package or assembly invalidates a failed result. If a goal or error names a
+CIL position, watch also rechecks the failed proof when the DLL or portable PDB changes.
+The PDB document table can affect navigation even when sequence points stay the same.
 
 Each proof gets one status per cycle:
 
