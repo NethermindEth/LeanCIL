@@ -513,7 +513,11 @@ partial class Program
         // assembly without naming it, so only its extraction tells whether a changed import affects it.
         var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
             .ToHashSet(GatePathComparer);
+        // The SDK search starts in the project's directory. A deleted pin can expose a different SDK.
+        var sdkDirectories = changed.Where(path => GatePathComparer.Equals(Path.GetFileName(path), "global.json"))
+            .Select(path => Path.GetDirectoryName(path)!).ToArray();
         bool InputAffected(GateRow row) => changed.Contains(gates.Path) ||
+            (row.Build is { } build && sdkDirectories.Any(directory => Under(build.Project, directory))) ||
             (row.Assembly is { } assembly && changed.Contains(assembly)) || row.References.Any(changed.Contains) ||
             row.Generated.Any(generated => changed.Contains(generated.Template)) ||
             row.Inputs.Any(changed.Contains) || row.ImportFiles.Any(changed.Contains) ||
