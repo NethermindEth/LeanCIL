@@ -404,16 +404,58 @@ var emptyTree = Git("write-tree");
 string Commit(string label, params string[] parents) =>
     Git(["commit-tree", emptyTree, "-m", label, .. parents.SelectMany(parent => new[] { "-p", parent })]);
 var root = Commit("root");
-var side = Commit("side", root);
+var earlierMain = Commit("earlier main", root);
+var side = Commit("main", earlierMain);
 var nearest = Commit("nearest", root);
 var merge = Commit("merge", nearest, side);
-var candidates = ComparisonCommits(merge, historyDirectory);
+var candidates = ComparisonCommits(merge, historyDirectory, "main");
+var stackBase = Commit("stack", merge);
+var stacked = ComparisonCommits(stackBase, historyDirectory, "feature/parent");
+Require(stacked[0] == stackBase && stacked[1] == merge && stacked[^1] == root &&
+    stacked.Length == 6 && stacked.Contains(side) && stacked.Contains(nearest) &&
+    Array.IndexOf(stacked, side) < Array.IndexOf(stacked, earlierMain),
+    "a stack includes merged ancestors of its base before their parents");
+foreach (var branch in new string?[] { null, "" })
+    Require(ComparisonCommits(merge, historyDirectory, branch).SequenceEqual(candidates),
+        "a run without a PR base branch follows first parents");
 var tip = merge;
 for (var index = 0; index <= MaximumAncestors; index++)
     tip = Commit("newer", tip);
-var bounded = ComparisonCommits(tip, historyDirectory);
+var bounded = ComparisonCommits(tip, historyDirectory, "main");
 Require(bounded.Length == MaximumAncestors + 1 && bounded[0] == tip && !bounded.Contains(merge),
     "a long history stops at the configured number of ancestors");
+// Both parents extend beyond the checkout. The PR merge adds one generation above the base.
+var mainTip = Commit("diverged main", root);
+for (var index = 0; index < MaximumAncestors; index++)
+    mainTip = Commit("main update", mainTip);
+var wide = Commit("merge main into stack", tip, mainTip);
+var change = Commit("proposed change", wide);
+var prMerge = Commit("PR merge", wide, change);
+Git("update-ref", "HEAD", prMerge);
+var full = ComparisonCommits(wide, historyDirectory, "feature/parent");
+// Mark both depth-12 boundaries in this scratch repository. The fixture needs no remote.
+var boundaries = new[] { tip, mainTip }.Select(parent => Git("rev-parse", $"{parent}~{MaximumAncestors - 1}"));
+File.WriteAllText(Path.Combine(historyDirectory, ".git", "shallow"), string.Join('\n', boundaries) + "\n");
+var maximumCandidates = 2 * MaximumAncestors + 1;
+var originalDirectory = Directory.GetCurrentDirectory();
+string resolvedBase;
+try
+{
+    Directory.SetCurrentDirectory(historyDirectory);
+    resolvedBase = VerificationRuns.Revision("HEAD^1");
+}
+finally { Directory.SetCurrentDirectory(originalDirectory); }
+Require(Git("rev-parse", "--is-shallow-repository") == "true" && resolvedBase == wide &&
+    Git("rev-list", "--count", "HEAD^1") == maximumCandidates.ToString(),
+    "the PR checkout sees only the base and ten generations on both sides");
+var combined = ComparisonCommits(resolvedBase, historyDirectory, "feature/parent");
+var firstParents = ComparisonCommits(resolvedBase, historyDirectory, "main");
+Require(firstParents.Length == MaximumAncestors + 1 && !firstParents.Contains(mainTip) &&
+    combined.Length == maximumCandidates && combined.Distinct().Count() == combined.Length &&
+    combined[0] == wide && combined.Contains(mainTip) && firstParents.All(combined.Contains) &&
+    !combined.Contains(change) && !combined.Contains(prMerge) &&
+    combined.SequenceEqual(full),
+    "both histories fit the checkout depth without duplicate lookups or PR head commits");
 // Git makes loose objects read-only, which would prevent scratch cleanup on Windows.
 if (OperatingSystem.IsWindows())
     foreach (var file in Directory.EnumerateFiles(historyDirectory, "*", SearchOption.AllDirectories))
@@ -431,6 +473,14 @@ Require(candidates.SequenceEqual([merge, nearest, root]), "a sibling push cannot
 }
 var nearer = Bundle(nearest, "measurer", "core");
 var older = Bundle(root, "measurer", "core", "libraries");
+var mergedMain = Bundle(side, "measurer", "core");
+var earlierRows = Bundle(earlierMain, "measurer", "core");
+string StackBaseline((string Path, string Digest)? latest, (string Path, string Digest)? previous) =>
+    NearestRows(["core"], stacked, "measurer", commit => commit == side ? latest :
+        commit == earlierMain ? previous : commit == root ? older : null)["core"].Commit;
+Require(StackBaseline(mergedMain, earlierRows) == side && StackBaseline(null, null) == root &&
+    StackBaseline(Bundle(side, "different", "core"), earlierRows) == earlierMain,
+    "a stack uses the latest compatible main publication, including through a merge");
 var lookups = new List<string>();
 var selectedRows = NearestRows(["core", "libraries"], candidates, "measurer", commit =>
 {

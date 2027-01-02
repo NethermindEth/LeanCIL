@@ -805,11 +805,13 @@ Test("certified library binding, main republication and observability", () =>
             .Select(source => $"\"{source}\""))) &&
         !status.Contains("actions/checkout") && !status.Contains("download-artifact"),
         "The neutral check must recognize every proof source without checking out or downloading PR content");
-    var cleanup = File.ReadAllText(Path.Combine(root, ".github/workflows/cache-cleanup.yml"));
-    Require(cleanup.Contains("pull_request_target:") && cleanup.Contains("types: [closed]") &&
-        cleanup.Contains("actions: write") && cleanup.Contains("pull-requests: read") &&
-        cleanup.Contains("github.event.pull_request.number") && !cleanup.Contains("actions/checkout") &&
-        !cleanup.Contains("download-artifact"), "Only the trusted workflow may remove closed and expired PR caches");
+    var cleanup = File.ReadAllText(Path.Combine(root, ".github/workflows/cache-cleanup.yml")).ReplaceLineEndings("\n");
+    Require(cleanup.Contains("  push:\n    branches: [main]\n") && cleanup.Contains("  schedule:") &&
+        cleanup.Contains("  workflow_dispatch:") && !cleanup.Contains("pull_request"),
+        "Sweep PR caches on main pushes, on schedule and on demand without a PR trigger");
+    Require(cleanup.Contains("actions: write") && cleanup.Contains("pull-requests: read") &&
+        !cleanup.Contains("actions/checkout") && !cleanup.Contains("download-artifact"),
+        "Only the trusted workflow may remove closed and expired PR caches");
     // A run measures only its own tree: checking out and verifying a merge base cost a shared runner
     // most of an hour.
     Require(!workflow.Contains("git worktree", StringComparison.Ordinal), "A job checks out a second tree");

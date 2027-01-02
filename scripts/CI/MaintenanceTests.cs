@@ -33,7 +33,7 @@ internal static class MaintenanceTests
 
     static HttpResponseMessage Data(object result) => new(HttpStatusCode.OK) { Content = JsonContent.Create(result) };
 
-    static async Task Caches(bool closing)
+    static async Task Caches()
     {
         static object Row(int id, string branch, int seconds) =>
             new { id, @ref = branch, last_accessed_at = Cutoff.AddSeconds(seconds) };
@@ -58,20 +58,43 @@ internal static class MaintenanceTests
             {
                 pages++;
                 Require(url.Query.Contains("per_page=100") && url.Query.Contains("&page=" + pages) &&
-                    url.Query.Contains("&ref=") == closing, "Wrong cache query");
+                    !url.Query.Contains("&ref="), "Wrong cache query");
                 object[] rows = pages == 1 ? first :
                     [Row(6, closed, -1), Row(7, "refs/pull/42/head", -5), Row(8, open, 1)];
                 return Data(new { actions_caches = rows });
             }
-            Require(!closing && path is "pulls/42" or "pulls/420", "Unexpected PR lookup");
+            Require(path is "pulls/42" or "pulls/420", "Unexpected PR lookup");
             states++;
             return Data(new { state = path == "pulls/42" ? "closed" : "open" });
         });
-        await CacheCleanup.Clean(client, closing ? "42" : null, Cutoff);
-        Require(states == (closing ? 0 : 2), "Repeated or missing PR state lookup");
-        int[] expected = closing ? [4, 6] : [2, 4, 6];
+        await CacheCleanup.Clean(client, Cutoff);
+        Require(states == 2, "Repeated or missing PR state lookup");
+        int[] expected = [2, 4, 6];
         Require(removed.Order().SequenceEqual(expected.Select(id => "actions/caches/" + id)),
             "Deleted the wrong caches");
+    }
+
+    static async Task UnknownState()
+    {
+        using var client = Client(request =>
+        {
+            Require(request.Method == HttpMethod.Get, "Unexpected write for an unknown PR state");
+            return request.RequestUri!.AbsolutePath[Root.Length..] switch
+            {
+                "actions/caches" => Data(new { actions_caches = new[]
+                {
+                    new { id = 9, @ref = "refs/pull/42/merge", last_accessed_at = Cutoff.AddDays(-1) }
+                } }),
+                "pulls/42" => Data(new { state = "unknown" }),
+                _ => throw new Exception("Unexpected request")
+            };
+        });
+        try
+        {
+            await CacheCleanup.Clean(client, Cutoff);
+            throw new Exception("Accepted unknown PR state");
+        }
+        catch (InvalidDataException error) when (error.Message == "Unknown PR state.") { checks++; }
     }
 
     static async Task Status(bool missing)
@@ -108,17 +131,11 @@ internal static class MaintenanceTests
 
     public static async Task Main()
     {
-        await Caches(true);
-        await Caches(false);
+        await Caches();
+        await UnknownState();
         await Status(true);
         await Status(false);
         using var client = Client(_ => throw new Exception("Unexpected API call"));
-        try
-        {
-            await CacheCleanup.Clean(client, "", Cutoff);
-            throw new Exception("Accepted missing closed PR");
-        }
-        catch (InvalidDataException) { checks++; }
         try
         {
             await ProofCostStatus.Report(client, 85, 0, Head, Repository);
