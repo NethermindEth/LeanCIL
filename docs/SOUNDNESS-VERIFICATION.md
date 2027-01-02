@@ -81,6 +81,12 @@ source key permits reuse across commits. Each ZIP still requires its own digest.
 Installed tools and certified base files are not continuously rehashed. A concurrent writer able
 to replace them, the driver or the checker is outside the model.
 
+For a consumer refutation, the authenticated proof receipt retains the audited program and
+method index. On a cache hit, the verifier resolves that index in the current checked extraction.
+Both the certificate and the failure report name the assembly and digest of that method, including
+a callee in a referenced assembly. The verifier rechecks the extraction and inputs before reporting
+the result.
+
 Consumer support reuse requires authenticated receipts, matching source and compiled-import
 closures, file hashes and unchanged artifacts after building. Imports of `Extracted` and
 `ExtractedSymbols` do not gain extraction-independent reuse authority. Restored
