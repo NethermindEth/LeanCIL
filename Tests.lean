@@ -14,6 +14,7 @@ import Tests.BitModels
 import Tests.BodyDecoding
 import Tests.BodyEncoding
 import Tests.BodyLiteral
+import Tests.BoundCallerScaling
 import Tests.BufferContents
 import Tests.CallDecoding
 import Tests.CallIndexScaling

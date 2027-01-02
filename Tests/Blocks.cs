@@ -393,10 +393,15 @@ const string readonlyError = "Readonly prefix requires";
 CheckPrefixBody("DeadReadonlyAddresses", true, null, method =>
 {
     var address = ArrayAddress(method.Module.TypeSystem.Int32, 2);
-    return [.. AddressCall(address), .. AddressCall(address)];
+    var wide = method.Module.ImportReference(typeof(long[,,]).GetMethod("Address")!);
+    return [.. AddressCall(address), .. AddressCall(wide), .. AddressCall(address)];
 });
+CheckPrefixBody("DeadReadonlyMaxRank", true, null, method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Object, 32)));
 CheckPrefixBody("LiveReadonlyAddress", false, "Unsupported reachable readonly.", method =>
     AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 2)));
+CheckPrefixBody("LiveReadonlyWide", false, "Unsupported reachable readonly.", method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int64, 3)));
 CheckPrefixBody("ReadonlyAddressEntry", true, "Branch enters the instruction after a prefix", method =>
     AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 2), bypass: true));
 CheckPrefixBody("BareAddressReuse", true, "Unsupported metadata signature: general array", method =>
@@ -413,10 +418,12 @@ void RejectAddress(string name, Action<MethodReference, TypeSystem> edit, bool d
         edit(address, types);
         return AddressCall(address);
     });
-CheckPrefixBody("ReadonlyOtherRank", true, readonlyError, method =>
-    AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 3)));
-CheckPrefixBody("ReadonlyOtherElement", true, readonlyError, method =>
-    AddressCall(ArrayAddress(method.Module.TypeSystem.Int64, 2)));
+CheckPrefixBody("ReadonlyRankOne", true, readonlyError, method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 1)));
+CheckPrefixBody("ReadonlyRankTooHigh", true, readonlyError, method =>
+    AddressCall(ArrayAddress(method.Module.TypeSystem.Int32, 33)));
+CheckPrefixBody("ReadonlyNestedArray", true, readonlyError, method =>
+    AddressCall(ArrayAddress(new ArrayType(method.Module.TypeSystem.Int32), 2)));
 RejectAddress("Name", (address, _) => address.Name = "Get");
 RejectAddress("Static", (address, _) => address.HasThis = false);
 RejectAddress("VarArg", (address, _) => address.CallingConvention = MethodCallingConvention.VarArg);

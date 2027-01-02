@@ -609,9 +609,9 @@ internal sealed class MetadataSlices(PinnedAssemblies pinned)
             Text(member.Name);
             Signature(member.Signature,
                 member.GetKind() == MemberReferenceKind.Field ? Form.Field : Form.Method, true);
-            // The int32[,] Address method has no named element or dependencies. Keep the exact TypeSpec
+            // A primitive array's Address method has no named element or dependencies. Keep the exact TypeSpec
             // row and blob for the decoder without admitting general arrays in any other signature.
-            if (ArrayAddress.Matches(image, member))
+            if (ArrayAddress.Read(image, member) is not null)
             {
                 Row(TokenOf(member.Parent));
                 Blob(Reader.GetTypeSpecification((TypeSpecificationHandle)member.Parent).Signature);

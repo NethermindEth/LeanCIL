@@ -275,11 +275,12 @@ private def mixedNative (left right : ScalarKind) : Bool :=
 private def compatibleBinary (left right : ScalarKind) : Bool :=
   numeric left && numeric right && (left == right || mixedNative left right)
 
-/-- Value arrays support equality with null and a presence test, but no identity comparison. -/
-private def arrayNullComparison (opcode : Nat) (left right : ScalarKind) : Bool :=
+/-- Value arrays and opaque fields admit equality with null in either order. For `cgt.un`
+    the null literal must be on top of the stack. -/
+private def nullOnlyComparison (opcode : Nat) (left right : ScalarKind) : Bool :=
   match left, right with
-  | .array _, .nullObject => opcode ∈ [46, 51, 59, 64, 65025, 65027]
-  | .nullObject, .array _ => opcode ∈ [46, 51, 59, 64, 65025]
+  | .array _, .nullObject | .opaque, .nullObject => opcode ∈ [46, 51, 59, 64, 65025, 65027]
+  | .nullObject, .array _ | .nullObject, .opaque => opcode ∈ [46, 51, 59, 64, 65025]
   | _, _ => false
 
 /-- Object references and null support equality, and `cgt.un` against null tests presence;
@@ -291,11 +292,11 @@ private def referenceComparison (opcode : Nat) (left right : ScalarKind) : Bool 
     (opcode ∈ [46, 51, 59, 64, 65025] && left ∈ [.object, .nullObject] &&
       right ∈ [.object, .nullObject]) ||
     (opcode == 65027 && left == .object && right == .nullObject) ||
-    arrayNullComparison opcode left right
+    nullOnlyComparison opcode left right
 
 /-- The operand of a zero or null test in an emitted conditional branch. -/
 private def truthOperand (value : ScalarKind) : Bool :=
-  numeric value || value ∈ [.reference, .nullObject, .object] || (value matches .array _)
+  numeric value || value ∈ [.reference, .nullObject, .object, .opaque] || (value matches .array _)
 
 /-- The constant an `ldc` instruction must emit; an out-of-range operand has none. -/
 private def literal (instruction : RawInstruction) : Option Instruction :=
@@ -977,7 +978,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     if instruction.operand == .none then return .nullObject :: stack else none
   if opcode ∈ [44, 45, 57, 58] then
     let value :: tail := stack | none
-    if truthOperand value || value == .opaque then return tail
+    if truthOperand value then return tail
     else none
   if compareBranch opcode then
     let right :: left :: tail := stack | none

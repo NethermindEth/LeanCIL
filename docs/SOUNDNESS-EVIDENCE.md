@@ -172,12 +172,14 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
   A constrained static call requires a static virtual method on an interface. Lean binds that
   claim to the declaring type and method flags in the carried metadata. A tail transfer
   requires matching return types and an adjacent return.
-- The special operand `RawOperand.int32ArrayAddress` binds a MemberRef named `Address` with
-  a TypeSpec parent encoding `int32[,]`, no explicit sizes and at most two zero lower bounds.
-  The decoder checks the entire instance signature for two Int32 parameters and an Int32
-  byref result. It rejects a definition link, an unused token and any use outside a
-  `readonly. call` pair. Prefix validation requires an opcode-tagged hole for each site of
-  that pair. This operand supplies no executable array operation.
+- The operand `RawOperand.arrayAddress` records a non-void primitive element code and a
+  rank from 2 through 32. For each token Lean checks the MemberRef name `Address` and
+  the exact element and rank of its array TypeSpec. The shape has no explicit sizes
+  and at most one zero lower bound per dimension. The instance signature must take
+  one Int32 per dimension and return a byref to the same element. Lean rejects a
+  definition link, an unused token and any use outside a `readonly. call` pair.
+  Prefix validation requires an opcode-tagged hole for each site of that pair.
+  This operand supplies no executable array operation.
 - A token operand is read from the four bytes in the body, looked up in the table, and must
   belong to a metadata table the opcode accepts. A token has one entry, and a field access names
   a static or instance field as its opcode requires.

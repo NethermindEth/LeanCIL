@@ -1,4 +1,5 @@
 import CIL.Extraction.Generics
+import CIL.Extraction.Signatures
 
 /-!
 # Instruction prefixes and branch entry
@@ -158,7 +159,7 @@ private def deadPrefixTakes (modifier next : RawInstruction) (after : List RawIn
   | 0xFE19, .integer flags =>
     flags > 0 && (flags.toNat &&& suppressibleChecks next) == flags.toNat
   | 0xFE1E, .none => match next.opcode, next.operand with
-    | 0x28, .int32ArrayAddress => true
+    | 0x28, .arrayAddress element rank => arrayAddressShape element rank
     | _, _ => false
   | _, _ => false
 

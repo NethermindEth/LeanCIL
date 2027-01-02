@@ -9,8 +9,9 @@ type `ValueTuple<int, int>`, a generic parameter, a modified `object` and a `Fix
 `Holder` a static `object`. Binding admits each generic class instance as an `apply` chain over a
 class head and `object` as `System.Object` of the primitive assembly, and refuses a head of the
 other kind, a wrong argument, a claimed `string`, a parameter, a modifier and the static. A load
-of such a field pushes an opaque reference, which another such field stores, which a type test
-turns into an object, and which no receiver, catalog-typed field or array operation takes.
+of such a field pushes an opaque reference. A null test observes its presence, another such field
+stores it and a type test turns it into an object. No receiver, catalog-typed field or array
+operation takes it directly.
 -/
 
 namespace Tests.OpaqueClassFields
@@ -226,5 +227,35 @@ theorem opaque_references_not_read_through :
     stores 0 systemObject name!"O" .other = false ∧
     stores 1 (classOf listName [int32]) name!"L" .object = false := by decide +kernel
 #print axioms opaque_references_not_read_through
+
+/-- The emission and flow checks agree on the result stack of a null test. -/
+private def nullTest (instruction : RawInstruction) (stack : List ScalarKind)
+    (emitted : Instruction) (result : List ScalarKind) : Bool :=
+  scalarOpMatches none instruction stack emitted &&
+    scalarTransfer (method []) instruction stack == some result
+
+/-- Opaque fields support equality with null in either order, presence with null on top
+    of the stack and direct truth branches. -/
+theorem opaque_references_tested_for_null :
+    nullTest (i 65025) [.nullObject, .opaque] .ceq [.word32] = true ∧
+    nullTest (i 65025) [.opaque, .nullObject] .ceq [.word32] = true ∧
+    nullTest (i 65027) [.nullObject, .opaque] .cgt_un [.word32] = true ∧
+    nullTest (i 59 (.target 7)) [.nullObject, .opaque] (.beq 7) [] = true ∧
+    nullTest (i 64 (.target 7)) [.opaque, .nullObject] (.bne_un 7) [] = true ∧
+    nullTest (i 57 (.target 7)) [.opaque] (.brfalse 7) [] = true ∧
+    nullTest (i 58 (.target 7)) [.opaque] (.brtrue 7) [] = true := by decide +kernel
+#print axioms opaque_references_tested_for_null
+
+/-- Neither check admits identity, mixed comparisons or reversed unsigned ordering. -/
+theorem opaque_comparisons_refused :
+    (let refused := fun opcode stack emitted =>
+      !scalarOpMatches none (i opcode) stack emitted &&
+        (scalarTransfer (method []) (i opcode) stack).isNone
+     refused 65027 [.opaque, .nullObject] .cgt_un &&
+       [.opaque, .object, .reference, .word32, .native, .array .signed32].all fun neighbour =>
+         refused 65025 [neighbour, .opaque] .ceq &&
+         refused 65025 [.opaque, neighbour] .ceq &&
+         refused 65027 [neighbour, .opaque] .cgt_un) = true := by decide +kernel
+#print axioms opaque_comparisons_refused
 
 end Tests.OpaqueClassFields

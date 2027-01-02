@@ -543,11 +543,11 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 {
                     if (!reachable.Contains(admittedInstruction) &&
                         admittedInstruction.Previous is { } prefix && !reachable.Contains(prefix) &&
-                        ArrayAddress.ValidCall(original))
-                        return ".int32ArrayAddress";
+                        ArrayAddress.Read(original) is { } address)
+                        return $".arrayAddress {address.Element} {address.Rank}";
                     throw new UnboundOperand(admitted, admittedInstruction).Error(
                         "Unsupported metadata signature: general array. Only an unreachable readonly. call " +
-                        "to int32[,]::Address(int32,int32) is supported.");
+                        "to a rectangular primitive array's Address member is supported.");
                 }
                 bool monitor = imports?.MonitorOperand(admittedInstruction) == true;
                 return $".call {Call(callee, called, admittedInstruction, reachable, monitor)}";
