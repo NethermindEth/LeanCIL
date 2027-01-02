@@ -437,6 +437,76 @@ if (Selected("DepositFrom"))
             "normalizes it");
 }
 
+if (Selected("CheckedAdd"))
+{
+    // A literal on either side needs its own word width before the overflow test can project toNat or toInt.
+    foreach (var (name, method, argument, literal, operation, bound, result) in new[]
+    {
+        ("Increment", "Add", Code.Ldarg_1, Instruction.Create(OpCodes.Ldc_I4_1), OpCodes.Add_Ovf_Un,
+            "x.toNat + 1 < 2 ^ 32", "x + 1"),
+        ("IncrementSigned", "AddSigned", Code.Ldarg_1, Instruction.Create(OpCodes.Ldc_I4_1), OpCodes.Add_Ovf,
+            "-2 ^ 31 ≤ x.toInt + 1 ∧ x.toInt + 1 < 2 ^ 31", "x + 1"),
+        ("Literals", "AddSigned", Code.Ldarg_1, Instruction.Create(OpCodes.Ldc_I4_1), OpCodes.Add_Ovf,
+            "True", "0"),
+        ("HighBit", "Add", Code.Ldarg_1, Instruction.Create(OpCodes.Ldc_I4, -16), OpCodes.Add_Ovf_Un,
+            "x.toNat + 4294967280 < 2 ^ 32", "x + 4294967280"),
+        ("FromWide", "Add64", Code.Ldarg_0, Instruction.Create(OpCodes.Ldc_I8, 4294967296L), OpCodes.Sub_Ovf_Un,
+            "y.toNat ≤ 4294967296", "4294967296 - y"),
+        ("SignExtended", "Add64", Code.Ldarg_0, Instruction.Create(OpCodes.Ldc_I4_M1), OpCodes.Sub_Ovf,
+            "-2 ^ 63 ≤ -1 - y.toInt ∧ -1 - y.toInt < 2 ^ 63", "-1 - y"),
+        ("ZeroExtended", "Add64", Code.Ldarg_0, Instruction.Create(OpCodes.Ldc_I4_M1), OpCodes.Sub_Ovf_Un,
+            "y.toNat ≤ 4294967295", "4294967295 - y"),
+        ("FromNegative", "AddSigned", Code.Ldarg_0, Instruction.Create(OpCodes.Ldc_I4_M1), OpCodes.Sub_Ovf,
+            "-2 ^ 31 ≤ -1 - y.toInt ∧ -1 - y.toInt < 2 ^ 31", "-1 - y"),
+        ("Multiply", "AddSigned", Code.Ldarg_1, Instruction.Create(OpCodes.Ldc_I4_S, (sbyte)17), OpCodes.Mul_Ovf,
+            "-2 ^ 31 ≤ x.toInt * 17 ∧ x.toInt * 17 < 2 ^ 31", "x * 17")
+    })
+    {
+        var directory = Path.Combine(outlineRoot, "Checked" + name);
+        Directory.CreateDirectory(directory);
+        var dll = Path.Combine(directory, "Examples.dll");
+        string selector;
+        using (var image = ModuleDefinition.ReadModule(assembly))
+        {
+            var target = image.GetType("Examples.CheckedArithmetic").Methods.Single(item => item.Name == method);
+            var instructions = target.Body.Instructions;
+            var il = target.Body.GetILProcessor();
+            il.Replace(instructions.Single(site => site.OpCode.Code == argument), literal);
+            if (name == "Literals")
+                il.Replace(instructions.Single(site => site.OpCode.Code == Code.Ldarg_0),
+                    il.Create(OpCodes.Ldc_I4_M1));
+            if (name == "SignExtended")
+            {
+                target.ReturnType = image.TypeSystem.Int64;
+                foreach (var parameter in target.Parameters) parameter.ParameterType = image.TypeSystem.Int64;
+                il.InsertAfter(literal, il.Create(OpCodes.Conv_I8));
+            }
+            if (name == "ZeroExtended") il.InsertAfter(literal, il.Create(OpCodes.Conv_U8));
+            selector = target.FullName;
+            instructions.Single(site => site.OpCode.Code is Code.Add_Ovf or Code.Add_Ovf_Un).OpCode = operation;
+            image.Write(dll);
+        }
+        Run(Extract("extract", dll, "Examples", selector, directory));
+        var proof = Path.Combine(directory, "Proof.lean");
+        Run(Cli("new-proof", directory, proof));
+        var source = OutlinePrecondition.Replace(File.ReadAllText(proof), "$1\n  " + bound);
+        source = OutlinePostcondition.Replace(source, "$1 result = " + result);
+        source = source.Replace("sorry -- Postcondition of the returned value", "rfl", StringComparison.Ordinal);
+        File.WriteAllText(proof, source);
+        Run(Cli("verify", directory, "--proof", proof));
+        if (name == "Multiply")
+        {
+            var incomplete = Path.Combine(directory, "MissingLowerBound.lean");
+            File.WriteAllText(incomplete, source.Replace(bound, "x.toInt * 17 < 2 ^ 31", StringComparison.Ordinal));
+            var rejected = Execute(Cli("verify", directory, "--proof", incomplete));
+            if (rejected.Code == 0 || !rejected.Output.Contains("Stage: proof checking", StringComparison.Ordinal) ||
+                File.Exists(Path.Combine(directory, "verified.json")))
+                throw new InvalidOperationException("Missing signed lower bound was accepted:\n" + rejected.Output);
+        }
+    }
+    Console.WriteLine("PASS checked arithmetic on signed and unsigned literals in either operand");
+}
+
 if (Selected("IsIdle"))
 {
     // An object local changes its frame slot at each store, so the head must name the slot from the loop state, and its
@@ -600,21 +670,11 @@ if (Selected("Countdown"))
 
 // A span local over a span argument or a whole array folds as the argument itself does: the local's suffix is
 // the loop state, and the theorem names the source's elements.
-(string Hole, string Filled)[] SpanLocalSumSpecification(string source, int returnLine) => [
+(string Hole, string Filled)[] SpanSumSpecification(string source, int returnLine) => [
     ($"def Precondition (values1 : {source}) (values1Elements : List W64) (initial : Memory)\n    : Prop := sorry",
         $"def Precondition (_ : {source}) (_ : List W64) (_ : Memory) : Prop := True"),
     ("    (result : W64) : Prop := sorry", "    (result : W64) : Prop := result = values1Elements.sum"),
-    ("{memory : Memory} {home1 : Reference} (state : State memory home1) : Prop := sorry",
-        "{memory : Memory} {home1 : Reference} (state : State memory home1) : Prop :=\n" +
-        "  state.values.2 + state.values.1.values.sum = values1Elements.sum"),
-    ("(state : State memory home1) : Nat := sorry",
-        "(state : State memory home1) : Nat := state.values.1.values.length"),
-    ("case invariant => sorry -- invariant at the first loop head", "case invariant => simp [invariant]"),
-    ($"sorry -- Postcondition at the return at Loops.cs:{returnLine}",
-        "simpa [Postcondition, invariant] using holds"),
-    ("case invariant => sorry -- invariant again at the loop head",
-        "case invariant => simpa [invariant, BitVec.add_assoc] using holds"),
-    ("case measure => sorry -- measure decreases over this iteration", "case measure => simp [measure]")];
+    ($"sorry -- Postcondition at the return at Loops.cs:{returnLine}", "exact holds")];
 
 // Object outlines leave only their specification: once it is written, an instance method's field store, a
 // reference field store, a null test of an argument followed through a local, a split on a field value and a
@@ -1019,20 +1079,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "  -- `post2`, the helper's `post` of `output2`\n  exact nextValueEqual3.trans (nextValueEqual2.trans\n" +
             "    ((nextValue.frame framed1 (apart_of_entries rfl)).2.trans nextValueEntered.2))")]),
     // Each path stores the total before it loads the span again, and the loop tactics step on with no frame lemma.
-    ("SpanSum", [
-        ("def Precondition (values1 : SpanView) (values1Elements : List W64) (initial : Memory)\n    : Prop := sorry",
-            "def Precondition (_ : SpanView) (_ : List W64) (_ : Memory) : Prop := True"),
-        ("    (result : W64) : Prop := sorry", "    (result : W64) : Prop := result = values1Elements.sum"),
-        ("{memory : Memory} {home0 : Reference} (state : State memory home0) : Prop := sorry",
-            "{memory : Memory} {home0 : Reference} (state : State memory home0) : Prop :=\n" +
-            "  state.values.1 + state.values.2.values.sum = values1Elements.sum"),
-        ("(state : State memory home0) : Nat := sorry",
-            "(state : State memory home0) : Nat := state.values.2.values.length"),
-        ("case invariant => sorry -- invariant at the first loop head", "case invariant => simp [invariant]"),
-        ("sorry -- Postcondition at the return at Loops.cs:25", "simpa [Postcondition, invariant] using holds"),
-        ("case invariant => sorry -- invariant again at the loop head",
-            "case invariant => simpa [invariant, BitVec.add_assoc] using holds"),
-        ("case measure => sorry -- measure decreases over this iteration", "case measure => simp [measure]")]),
+    ("SpanSum", SpanSumSpecification("SpanView", 25)),
     // A test of a `bool` argument splits the run into one stepped side per value.
     ("Choose", [
         ("def Precondition (flag : Bool) (x y : W64) : Prop := sorry",
@@ -1876,54 +1923,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             def Postcondition (_ : ArrayView) (values1Elements : List W64) (_ _ : Memory)
                 (result : W64) : Prop := result = values1Elements.foldl (· + ·) 0
             """),
-        ("""
-        def invariant (values1 : ArrayView) (values1Elements : List W64)
-            {memory : Memory} {home0 home1 : Reference} (state : State memory home0 home1) : Prop := sorry
-        """,
-            """
-            def invariant (_ : ArrayView) (values1Elements : List W64)
-                {memory : Memory} {home0 home1 : Reference} (state : State memory home0 home1) : Prop :=
-              state.values.2.toNat ≤ values1Elements.length ∧
-                state.values.1 = (values1Elements.take state.values.2.toNat).foldl (· + ·) 0
-            """),
-        ("""
-        def measure (values1 : ArrayView) (values1Elements : List W64)
-            {memory : Memory} {home0 home1 : Reference} (state : State memory home0 home1) : Nat := sorry
-        """,
-            """
-            def measure (_ : ArrayView) (values1Elements : List W64)
-                {memory : Memory} {home0 home1 : Reference} (state : State memory home0 home1) : Nat :=
-              values1Elements.length - state.values.2.toNat
-            """),
-        ("    case invariant => sorry -- invariant at the first loop head", "    case invariant => simp [invariant]"),
-        ("""
-            case invariant => sorry -- invariant again at the loop head
-            case measure => sorry -- measure decreases over this iteration
-        """,
-            """
-                case invariant =>
-                  have next : (index + 1).toNat = index.toNat + 1 := by
-                    simp [BitVec.toNat_add]
-                    omega
-                  dsimp only [invariant] at holds ⊢
-                  refine ⟨by omega, ?_⟩
-                  rw [next, List.take_add_one, List.getElem?_eq_getElem values1Bound, List.foldl_append,
-                    ← holds.2]
-                  simp
-                case measure =>
-                  have next : (index + 1).toNat = index.toNat + 1 := by
-                    simp [BitVec.toNat_add]
-                    omega
-                  simp only [measure]
-                  omega
-            """),
-        ("      sorry -- Postcondition at the return at Loops.cs:188",
-            """
-                  dsimp only [invariant] at holds
-                  simp (disch := omega) only [BitVec.toInt_eq_toNat_of_lt, toInt_ofNat_of_lt] at guard
-                  simp only [Postcondition, holds.2]
-                  rw [List.take_of_length_le (by omega)]
-            """)]),
+        ("sorry -- Postcondition at the return at Loops.cs:188", "exact holds.2")]),
     // An indexed fill stores into the storage span by authority alone; the invariant states the filled prefix
     // from the array's own address.
     ("ArrayFill", [
@@ -1996,9 +1996,9 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
                   rw [done, Nat.sub_self] at filled
                   simpa using (filled.after_below exitBelow values1Below).complete
             """)]),
-    ("SpanLocalSum", SpanLocalSumSpecification("SpanView", 220)),
+    ("SpanLocalSum", SpanSumSpecification("SpanView", 220)),
     // A span over a whole array, null or not, holds the storage span's elements under the span's access mode.
-    ("ArraySpanSum", SpanLocalSumSpecification("ArrayView", 207)),
+    ("ArraySpanSum", SpanSumSpecification("ArrayView", 207)),
     // A fill through a writable span over the array has authority over its storage span, as an indexed fill does.
     ("ArraySpanFill", [
         ("def Precondition (values1 : ArrayView) (value : W32) (initial : Memory) : Prop := sorry",
@@ -2248,8 +2248,25 @@ if (Selected("ArraySum"))
             StringComparison.Ordinal))
         throw new InvalidOperationException("The ArraySum outline does not show its null exclusion or its renamed " +
             "parameter:\n" + sumOutline);
+    var completed = File.ReadAllText(Path.Combine(outlineRoot, "ArraySum", "Filled.lean"));
+    foreach (var (name, original, edit) in new[]
+    {
+        ("WrongSeed", "take state.values.2.toNat).foldl (· + ·) 0", "take state.values.2.toNat).foldl (· + ·) 1"),
+        ("FixedIndex", "state.values.2.toNat ≤ values1Elements.length", "state.values.2.toNat = 0"),
+        ("NoDecrease", "values1Elements.length - state.values.2.toNat", "values1Elements.length"),
+        ("WrongResult", "result = values1Elements.foldl", "result = 1 + values1Elements.foldl")
+    })
+    {
+        var candidate = Path.Combine(outlineRoot, "ArraySum", name + ".lean");
+        File.WriteAllText(candidate, completed.Replace(original, edit, StringComparison.Ordinal));
+        var rejected = Execute(Cli("verify", OutlineExtraction("ArraySum"), "--proof", candidate));
+        if (rejected.Code == 0 || !rejected.Output.Contains("Stage: proof checking", StringComparison.Ordinal) ||
+            File.Exists(Path.Combine(OutlineExtraction("ArraySum"), "verified.json")))
+            throw new InvalidOperationException($"The {name} sum must fail proof checking:\n{rejected.Output}");
+    }
+    Console.WriteLine("PASS indexed sums check the initial value, continuing index, decrease and final result");
     var nullable = Path.Combine(outlineRoot, "ArraySum", "Nullable.lean");
-    File.WriteAllText(nullable, File.ReadAllText(Path.Combine(outlineRoot, "ArraySum", "Filled.lean"))
+    File.WriteAllText(nullable, completed
         .Replace("  values1.reference ≠ .null ∧ True", "  True", StringComparison.Ordinal));
     var admitsNull = Execute(Cli("verify", OutlineExtraction("ArraySum"), "--proof", nullable));
     if (admitsNull.Code == 0 || !admitsNull.Output.Contains("Stage: proof checking") ||

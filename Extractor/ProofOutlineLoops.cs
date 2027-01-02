@@ -209,6 +209,9 @@ internal static partial class ProofOutline
         {
             Frame();
             Callees();
+            var entry = EntryState();
+            var entryProblem = AdvanceEntry(entry);
+            if (entryProblem is null) sum = DiscoverSum(entry);
             var imports = new List<string> { "CIL.Verification", "CIL.StructuralLabels" };
             if (callees.Count > 0) imports.Add("CIL.MethodIdentity");
             imports.Add("CIL.Safety.LoopScaffold");
@@ -222,14 +225,15 @@ internal static partial class ProofOutline
             if (spec.Parameters.Any(parameter => parameter.Writable)) imports.Add("CIL.Safety.SpanWrites");
             else if (SpanParameters.Any()) imports.Add("CIL.Safety.SpanContents");
             if (WordArrays.Any()) imports.Add("CIL.Safety.ArrayContents");
-            Header(lean, spec, imports, "`invariant`, `measure`, `postcondition` and `precondition` (at a call)");
+            Header(lean, spec, imports, sum is null
+                ? "`invariant`, `measure`, `postcondition` and `precondition` (at a call)" : "`postcondition`");
             foreach (var index in callees.Keys.Order()) Contract(lean, index);
             spec.NonNull = [.. Indexed];
             spec.Placeholders(lean);
             Entry(lean);
             StateAndHeader(lean);
             spec.Statement(lean);
-            Proof(lean);
+            Proof(lean, entry, entryProblem);
             Footer(lean);
             return lean.ToString();
         }
@@ -840,6 +844,131 @@ internal static partial class ProofOutline
             active = 0;
         }
 
+        /// <summary>A zero-based sum over a whole array or a span's unread suffix.</summary>
+        sealed record SumLoop(Parameter Source, Component Total, Component Position, string? Next = null)
+        {
+            internal bool Indexed => Position.Part == Part.Word;
+        }
+
+        SumLoop? sum;
+
+        /// <summary>Recognize a single read and a unit advance under the matching length test.
+        /// The same accumulator must start at zero, receive the sum and supply the return.</summary>
+        SumLoop? DiscoverSum(PathState entry)
+        {
+            if (loops.Count != 1 || components.Count != 2 || callees.Count != 0 ||
+                spec.Result is not { Boolean: false, Object: false, Array: false } result ||
+                spec.Parameters.Any(parameter => parameter.Writable || parameter.Shape is not
+                    (ParameterShape.WordArray or ParameterShape.Span or ParameterShape.Object or
+                        ParameterShape.Scalar)))
+                return null;
+            var emitted = body.Method;
+            var sites = StoreBodySites(extraction, 0).Where(op => op.Pc >= loop.Head).ToArray();
+            int? Load(Instruction site) => InstructionOperands.LoadSlot(method, site, homes);
+            int? Store(Instruction site) => InstructionOperands.StoreSlot(method, site, homes);
+            if (sites is not [(null, var first, _), .. var iteration, (null, _, var latch),
+                (null, var returned, _), (Code.Ret, _, _)] || latch != loop.Latch ||
+                Load(first) is not int slot || Load(returned) != slot ||
+                components.Any(component => component.Part is not (Part.Word or Part.Span) ||
+                    component.Part == Part.Word && slots[component.Slot].Argument) ||
+                components.SingleOrDefault(component => component.Slot == slot) is not { Part: Part.Word } total ||
+                total.Width != result.Width || entry.State[components.IndexOf(total)] is not Number { Value: 0 })
+                return null;
+            var position = components.Single(component => component.Slot != slot);
+            var initial = entry.State[components.IndexOf(position)];
+            var test = body.BlockStart(latch);
+            if (position is { Part: Part.Word, Width: 4 } && initial is Number { Value: 0 } &&
+                emitted.BranchAt(latch)?.Kind == ILOpCode.Blt &&
+                iteration is [var array, (null, var index, _), var read, (Code.Add, _, _), (null, var save, _),
+                    (null, var advance, _), var one, (Code.Add, _, _), (null, var increment, _),
+                    (null, var compare, var guard), var length, (Code.Ldlen, _, _), (Code.Conv_I4, _, _)] &&
+                test == guard && emitted.ArgumentAt(array.Pc) is int argument &&
+                emitted.ArgumentAt(length.Pc) == argument && Indexed.Contains(spec.Parameters[argument]) &&
+                spec.Parameters[argument].Width == total.Width &&
+                Arrays.Numeric(read.Op, method, read.Pc) is { Store: false, Signed: false } load &&
+                load.Width == total.Width && Store(save) == slot && emitted.ConstantAt(one.Pc) == (32, 1L, true) &&
+                Load(index) == position.Slot && Load(advance) == position.Slot &&
+                Store(increment) == position.Slot && Load(compare) == position.Slot)
+                return new(spec.Parameters[argument], total, position, names.Distinct(position.Name + "Next"));
+
+            bool Address(Instruction site) => InstructionOperands.AddressSlot(method, site, homes) == position.Slot;
+            var architecture = extraction.Architecture;
+            if (!Writes && position.Span is { } source && source.Width == total.Width &&
+                initial is SpanTerm span && span == EntrySpan(source) &&
+                emitted.BranchAt(latch)?.Kind == ILOpCode.Brtrue &&
+                iteration is [(null, var currentSpan, _), var zero, (null, var item, _), var element,
+                    (Code.Add, _, _), (null, var store, _), (null, var rest, _), var count, (null, var slice, _),
+                    (null, var update, _), (null, var remaining, var check), (null, var size, _)] &&
+                test == check && Address(currentSpan) && Address(rest) && Address(remaining) &&
+                Store(store) == slot && Store(update) == position.Slot &&
+                emitted.ConstantAt(zero.Pc) == (32, 0L, true) && emitted.ConstantAt(count.Pc) == (32, 1L, true) &&
+                Spans.MemberWidth(item, "get_Item", 1, architecture) == total.Width &&
+                ReadsWidth(emitted, element.Pc, element.Site, architecture, total.Width) &&
+                Spans.MemberWidth(slice, "Slice", 1, architecture) == total.Width &&
+                Spans.MemberWidth(size, "get_Length", 0, architecture) == total.Width)
+                return new(source, total, position);
+            return null;
+        }
+
+        /// <summary>The accumulator and remaining work at an inferred sum's cutpoint.</summary>
+        void SumDefinitions(Writer lean, SumLoop loopSum, List<string> binders)
+        {
+            var elements = loopSum.Source.ElementsName;
+            var total = Projection("state.values", components.IndexOf(loopSum.Total), components.Count);
+            var position = Projection("state.values", components.IndexOf(loopSum.Position), components.Count);
+            lean.Quiet();
+            lean.Doc(loopSum.Indexed ? "The index is in range and the accumulator sums the visited prefix."
+                : "The accumulator and the unread suffix add up to the original sum.");
+            lean.Wrapped("def invariant", binders, ": Prop :=");
+            if (loopSum.Indexed)
+            {
+                lean.Line($"  {position}.toNat ≤ {elements}.length ∧");
+                lean.Line($"    {total} = ({elements}.take {position}.toNat).foldl (· + ·) 0");
+            }
+            else lean.Line($"  {total} + {position}.values.sum = {elements}.sum");
+            lean.Line();
+            lean.Quiet();
+            lean.Doc("The number of elements left to read.");
+            lean.Wrapped("def measure", binders, ": Nat :=");
+            lean.Line(loopSum.Indexed ? $"  {elements}.length - {position}.toNat"
+                : $"  {position}.values.length");
+            lean.Line();
+        }
+
+        /// <summary>Extend the prefix by the element just loaded, or remove the span head.</summary>
+        static void SumStep(Writer lean, string indent, SumLoop loopSum)
+        {
+            if (!loopSum.Indexed)
+            {
+                lean.Line($"{indent}case invariant => simpa [invariant, BitVec.add_assoc] using holds");
+                lean.Line($"{indent}case measure => simp [measure]");
+                return;
+            }
+            var bound = loopSum.Source.Name + "Bound";
+            lean.Line($"{indent}case invariant =>");
+            lean.Line($"{indent}  dsimp only [invariant] at holds ⊢");
+            lean.Line($"{indent}  refine ⟨by omega, ?_⟩");
+            lean.Line($"{indent}  rw [{loopSum.Next}, List.take_add_one, List.getElem?_eq_getElem {bound},");
+            lean.Line($"{indent}    List.foldl_append, ← holds.2]");
+            lean.Line($"{indent}  simp");
+            lean.Line($"{indent}case measure =>");
+            lean.Line($"{indent}  simp only [measure]");
+            lean.Line($"{indent}  omega");
+        }
+
+        /// <summary>The exit test and invariant identify the returned sum independently of the user's goal.</summary>
+        static void SumExit(Writer lean, string indent, SumLoop loopSum)
+        {
+            if (!loopSum.Indexed)
+            {
+                lean.Line($"{indent}simp [invariant] at holds");
+                return;
+            }
+            lean.Line($"{indent}dsimp only [invariant] at holds");
+            lean.Line($"{indent}simp (disch := omega) only [BitVec.toInt_eq_toNat_of_lt, toInt_ofNat_of_lt] at guard");
+            lean.Line($"{indent}rw [List.take_of_length_le (by omega)] at holds");
+        }
+
         /// <summary>The cutpoint, invariant and measure of the active loop.</summary>
         void LoopHeader(Writer lean)
         {
@@ -891,6 +1020,11 @@ internal static partial class ProofOutline
             var explicitBinders = Grouped(spec.Binders).ToList();
             if (implicitBinders.Length > 0) explicitBinders.Add(implicitBinders);
             explicitBinders.Add($"(state : {StateType("memory")})");
+            if (sum is not null)
+            {
+                SumDefinitions(lean, sum, explicitBinders);
+                return;
+            }
             var ordinal = active + 1;
             lean.Quiet();
             lean.Doc(loops.Count == 1 ? "Replace with what holds at every loop head."
@@ -950,7 +1084,7 @@ internal static partial class ProofOutline
             return state.Stack;
         }
 
-        void Proof(Writer lean)
+        void Proof(Writer lean, PathState entry, string? entryProblem)
         {
             // A caller object's allocation lies below the frame's watermark, which carrying its facts needs.
             foreach (var instance in spec.Objects) lean.Line($"  have {instance.Name}Old := {instance.Name}Live.old");
@@ -1009,21 +1143,23 @@ internal static partial class ProofOutline
                 HeaderTerm(),
                 $"(invariant {Arguments})", $"(measure {Arguments})", "(fun start => ?_)", "?_"], "");
             lean.Wrapped("  · have entryFrame := entryFrame", [Writes ? $"(footprint {Arguments})" : "[]"], "");
-            var entry = new PathState
-            {
-                Pc = 0, GoalPc = 0, State = components.Select(component => component.Part switch
-                {
-                    Part.Span when slots[component.Slot].Argument => EntrySpan(component.Span!),
-                    Part.Span => new Unknown($"the span local `{component.Name}` before it is assigned"),
-                    Part.Object => new ObjectTerm(".null"),
-                    _ => (object)new Number("0", component.Width, Value: 0)
-                }).ToArray(),
-                // Each step reading an array's length checks the array, valid in the entry's memory.
-                Facts = [.. Indexed.Select(array => array.Name + "Valid")]
-            };
-            EntryPath(lean, entry);
+            if (entryProblem is null) EntryPath(lean, entry);
+            else lean.UnoutlinedPath("    ", entryProblem);
             Iteration(lean, "  ");
         }
+
+        PathState EntryState() => new()
+        {
+            Pc = 0, GoalPc = 0, State = components.Select(component => component.Part switch
+            {
+                Part.Span when slots[component.Slot].Argument => EntrySpan(component.Span!),
+                Part.Span => new Unknown($"the span local `{component.Name}` before it is assigned"),
+                Part.Object => new ObjectTerm(".null"),
+                _ => (object)new Number("0", component.Width, Value: 0)
+            }).ToArray(),
+            // Each step reading an array's length checks the array, valid in the entry's memory.
+            Facts = [.. Indexed.Select(array => array.Name + "Valid")]
+        };
 
         /// <summary>The suffix a span argument, or the span over a whole array argument, starts as: all of it, with
         /// the checked fact the proof states before the loop.</summary>
@@ -1124,7 +1260,8 @@ internal static partial class ProofOutline
             return parts.Length == 1 ? parts[0] : "⟨" + string.Join(", ", parts) + "⟩";
         }
 
-        void EntryPath(Writer lean, PathState state)
+        /// <summary>Evaluate the entry once for both invariant discovery and the emitted first head.</summary>
+        string? AdvanceEntry(PathState state)
         {
             while (state.Pc != loop.Latch)
             {
@@ -1132,10 +1269,13 @@ internal static partial class ProofOutline
                 var happened = Step(state);
                 if (happened == Event.Continue) continue;
                 var what = happened == Event.Stop ? stopReason : $"a branch or call at {Location(pc)}";
-                lean.UnoutlinedPath("    ",
-                    $"the entry path meets {what}; step it to the loop by hand");
-                return;
+                return $"the entry path meets {what}; step it to the loop by hand";
             }
+            return null;
+        }
+
+        void EntryPath(Writer lean, PathState state)
+        {
             if (Values(state) is not { } values)
             {
                 lean.UnoutlinedPath("    ",
@@ -1149,7 +1289,8 @@ internal static partial class ProofOutline
                     array.Name + "Type", $"(entryFrame.caller_array_valid wellFormed {array.Name}Valid)"], "");
             }
             lean.Line($"    cil_loop_recurse start {values}{Facts(state)}");
-            lean.Noted("    ", "case invariant => sorry", "invariant at the first loop head");
+            if (sum is not null) lean.Line("    case invariant => simp [invariant]");
+            else lean.Noted("    ", "case invariant => sorry", "invariant at the first loop head");
         }
 
         string? Values(PathState state)
@@ -1194,7 +1335,19 @@ internal static partial class ProofOutline
                         Hole(lean, indent, state, $"the next loop state holds {stopReason}");
                         return;
                     }
+                    if (sum is { Indexed: true })
+                    {
+                        lean.Line($"{indent}have {sum.Next} : ({sum.Position.Name} + 1).toNat = " +
+                            $"{sum.Position.Name}.toNat + 1 := by");
+                        lean.Line($"{indent}  simp [BitVec.toNat_add]");
+                        lean.Line($"{indent}  omega");
+                    }
                     lean.Line($"{indent}cil_loop_recurse recurse {values}{Facts(state)}");
+                    if (sum is not null)
+                    {
+                        SumStep(lean, indent, sum);
+                        return;
+                    }
                     lean.Noted(indent, "case invariant => sorry", $"invariant again at the loop head");
                     lean.Noted(indent, "case measure => sorry", $"measure decreases over this iteration");
                     return;
@@ -1218,6 +1371,7 @@ internal static partial class ProofOutline
                         return;
                     case Event.Return:
                         lean.Line($"{indent}cil_loop_finish{Facts(state)}");
+                        if (sum is not null) SumExit(lean, indent, sum);
                         spec.Postcondition(lean, indent, $"Postcondition at the return at {Location(pc)}");
                         return;
                     case Event.Call:
@@ -1794,7 +1948,8 @@ internal static partial class ProofOutline
             {
                 lean.Wrapped($"{indent}have {name}Apart :", [$"∀ entry ∈ footprint {Arguments},",
                     $"SpanApart (ArrayView.storage {Destructured(array)}) entry :="], "");
-                lean.Noted(indent + "    ", "sorry", $"`{name}` lies apart from the memory the loop writes");
+                if (sum is not null) lean.Line($"{indent}    by simp [footprint]");
+                else lean.Noted(indent + "    ", "sorry", $"`{name}` lies apart from the memory the loop writes");
                 apart = $" {name}Apart";
             }
             lean.Line($"{indent}obtain ⟨{name}Item, {name}Found, {name}Loaded⟩ :=");

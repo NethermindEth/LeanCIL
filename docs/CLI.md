@@ -659,8 +659,10 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   `TrailingZeroCount`), leaving only the postcondition. A signed or unsigned checked `+`, `-` or
   `*` is split with `by_cases fitsN` on whether its integer result fits. The fitting side steps
   with `checkedValues_add_unsigned_i32`, `checkedValues_add_signed_i32` or their siblings; the
-  overflowing side throws and is closed from the precondition by `cil_loop_obligation`. A
-  conditional branch on words the body computes from its arguments, signed or unsigned, is split
+  overflowing side throws and is closed from the precondition by `cil_loop_obligation`.
+  An integer literal can appear on either side. State bounds with ordinary integer literals,
+  such as `x.toNat + 1 < 2 ^ 32` or `-2 ^ 31 ≤ x.toInt * 17 ∧ x.toInt * 17 < 2 ^ 31`.
+  A conditional branch on words the body computes from its arguments, signed or unsigned, is split
   with `by_cases branchN` on its condition; a body splits into at most eight returns. A literal in
   a split's condition is in the form default `simp` leaves it, such as `count = 0#32` or, in a
   signed comparison, `value.toInt < (-1)`, so the split's fact rewrites a simplified goal without
@@ -691,13 +693,25 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   `cil_loop_obligation` from the author's definitions. A method storing into one of several arrays
   is refused.
 - A method with a loop gets its loop state, a cutpoint derived from its control flow, and
-  `invariant` and `measure` definitions to replace. A method that takes a reference also gets a
+  `invariant` and `measure` definitions. A method that takes a reference also gets a
   `footprint` to replace: the caller memory the loop may write, which the loop state carries. The
   proof applies `invoke_loop_satisfies`, steps the entry to the first loop head, splits the
   iteration where the body branches, and leaves the obligations the loop tactics tag: `invariant`
   and `measure` where an iteration continues, `postcondition` where it returns, and `precondition`
   at a call. A comment at the iteration names what its holes follow from: `holds`, the invariant
   at the loop head, `assumed`, the precondition, and the fact of each test taken, such as `guard`.
+- For a zero-based sum of 32- or 64-bit words, `new-proof` can fill both definitions and prove
+  the loop obligations. An indexed loop starts its index and accumulator at zero, tests
+  `index < values.Length`, adds `values[index]` with wrapping arithmetic and increments the
+  index by one. The invariant bounds the index and equates the accumulator to the visited
+  prefix folded with `(· + ·)` from zero. The measure counts the elements left. A loop that
+  adds the first element of a nonempty read-only span and advances by `Slice(1)` instead keeps
+  the accumulator plus the unread sum equal to the original sum. The span can be an argument,
+  a local copy or a view of a whole array. In both forms the loop returns the accumulator.
+  Lean checks the invariant on entry and on each step, the strict decrease and the result
+  at exit. Supply the precondition, postcondition and proof of the postcondition. At the
+  return, `holds.2` gives the full fold for an indexed loop and `holds` gives the span sum.
+  Other updates, tests and strides keep manual obligations.
 - An object local of a loop, such as a list walk's `node`, is a `ManagedReference` of the loop
   state, and the cutpoint's frame names its slot from the state. A null test of it splits the
   proof with `cases node`, leaving a hole for the liveness of the instance it holds. An identity
@@ -763,7 +777,10 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   not outlined.
 - A struct receiver loop over 64-bit fields with one conditional back edge and no local homes
   gets a `State` recording field values, contents, write authority and confinement. Its outline
-  steps each path and leaves the invariant, natural-number measure and postcondition to the author.
+  steps each path and leaves the invariant and postcondition to the author. When the loop tests
+  a field for nonzero before a straight-line iteration that writes it once as `field - 1`,
+  the outline uses the field's `toNat` as its measure and proves the decrease. Other receiver
+  loops leave the measure and decrease proof to the author.
   Scalar arguments and results must be 64-bit; void returns are also supported. Narrow fields and
   frame-owned locals in receiver loops are refused.
 - A struct value argument binds a fixed-size byte vector, including padding, and is passed as an

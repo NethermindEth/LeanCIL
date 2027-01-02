@@ -46,7 +46,6 @@ foreach (var methodName in new[] { "Drain", "Clear" })
             Contents initial (outlineCountdown.element 1 8) 8 [count] →
             state.count + state.remaining = count + remaining
         """);
-    source = FillCountdownMeasure(source);
     source = InvariantCase.Replace(source, """
         case invariant =>
               intro remaining count first second
@@ -99,6 +98,13 @@ foreach (var methodName in new[] { "Drain", "Clear" })
             module.Write(dll);
         }
         Run(Extract("extract", dll, "Examples", selector, output));
+        if (mutation == "nondecreasing")
+        {
+            var draft = Path.Combine(output, "Outline.lean");
+            File.Delete(draft);
+            Run(Cli("new-proof", output, draft));
+            RequireManualMeasure(mutation, draft);
+        }
         var rejected = Execute(Cli("verify", output, "--proof", proof));
         if (rejected.Code == 0 || !rejected.Output.Contains("Lean could not prove", StringComparison.Ordinal) ||
             File.Exists(Path.Combine(output, "verified.json")))
@@ -114,8 +120,7 @@ Run(Extract("extract", assembly, "Examples", "OutlineCountdown::DrainAtLeastOnce
 var doWhileProof = Path.Combine(doWhileRoot, "Outline.lean");
 File.Delete(doWhileProof);
 Run(["dotnet", ExtractorPath, "new-proof", doWhileRoot, doWhileProof]);
-if (File.ReadAllText(doWhileProof).Contains("-- not outlined:", StringComparison.Ordinal))
-    throw new InvalidOperationException("The do/while receiver loop left an execution hole");
+RequireManualMeasure("do/while", doWhileProof);
 var unfinished = Execute(["dotnet", ExtractorPath, "verify", doWhileRoot, "--proof", doWhileProof]);
 if (unfinished.Code == 0 || !unfinished.Output.Contains("Unapproved proof axioms: sorryAx", StringComparison.Ordinal))
     throw new InvalidOperationException("The do/while outline failed before its open obligations:\n" +
@@ -156,7 +161,6 @@ literalSource = OutlinePostcondition.Replace(literalSource, """
     """);
 literalSource = ReceiverInvariant.Replace(literalSource, "$1 True");
 literalSource = InvariantCase.Replace(literalSource, "case invariant => exact True.intro");
-literalSource = FillCountdownMeasure(literalSource);
 literalSource = literalSource.Replace("all_goals sorry -- Required postcondition at this return", """
     all_goals
             simp only [leaveFrame, List.foldl_nil]
@@ -166,22 +170,92 @@ File.WriteAllText(literalProof, literalSource);
 Run(["dotnet", ExtractorPath, "verify", literalRoot, "--proof", literalProof]);
 Console.WriteLine("PASS receiver loop stores sign-extended and zero-extended literals on exit");
 
-static string FillCountdownMeasure(string source)
+foreach (var shape in new[]
+    { "renamed", "widened", "widened-unsigned", "decoy", "other-source", "step-two", "overwritten", "skipped" })
 {
-    source = ReceiverMeasure.Replace(source, "$1 state.remaining.toNat");
-    return source.Replace("case measure => sorry -- The continuing iteration decreases", """
-        case measure =>
-                change (state.remaining - 1).toNat < state.remaining.toNat
-                have positive : 0 < state.remaining.toNat := by
-                  have nonzero : state.remaining.toNat ≠ 0 := by
-                    intro zero
-                    exact branch2 (BitVec.eq_of_toNat_eq zero)
-                  omega
-                rw [BitVec.toNat_sub_of_le]
-                · simp; omega
-                · change 1 ≤ state.remaining.toNat
-                  omega
+    var root = At("artifacts/ReceiverLoopOutlines/" + shape);
+    Directory.CreateDirectory(root);
+    var dll = Path.Combine(root, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var countdown = module.GetType("Examples.OutlineCountdown");
+        var other = countdown.Fields.Single(field => field.Name == "Remaining");
+        var counter = countdown.Fields.Single(field => field.Name == "Count");
+        counter.Name = "Credits";
+        var body = countdown.Methods.Single(method => method.Name == "Clear").Body;
+        body.Instructions.Clear();
+        var il = body.GetILProcessor();
+        var test = il.Create(OpCodes.Ldarg_0);
+        var start = il.Create(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Br_S, test);
+        il.Append(start);
+        if (shape == "skipped")
+        {
+            il.Emit(OpCodes.Ldfld, other);
+            il.Emit(OpCodes.Brtrue_S, test);
+            il.Emit(OpCodes.Ldarg_0);
+        }
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, shape == "other-source" ? other : counter);
+        if (shape is "widened" or "widened-unsigned")
+        {
+            il.Emit(OpCodes.Ldc_I4_1);
+            il.Emit(shape == "widened" ? OpCodes.Conv_I8 : OpCodes.Conv_U8);
+        }
+        else il.Emit(OpCodes.Ldc_I8, shape == "step-two" ? 2L : 1L);
+        il.Emit(OpCodes.Sub);
+        il.Emit(OpCodes.Stfld, counter);
+        if (shape == "overwritten")
+        {
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldc_I8, 1L);
+            il.Emit(OpCodes.Stfld, counter);
+        }
+        il.Append(test);
+        il.Emit(OpCodes.Ldfld, shape == "decoy" ? other : counter);
+        il.Emit(OpCodes.Brtrue_S, start);
+        il.Emit(OpCodes.Ret);
+        module.Write(dll);
+    }
+    Run(Extract("extract", dll, "Examples", "OutlineCountdown::Clear()", root));
+    var proof = Path.Combine(root, "Outline.lean");
+    File.Delete(proof);
+    Run(["dotnet", ExtractorPath, "new-proof", root, proof]);
+    if (shape is not ("renamed" or "widened" or "widened-unsigned"))
+    {
+        RequireManualMeasure(shape, proof);
+        continue;
+    }
+
+    // The counter is the second field. Prove its final value for every starting value.
+    var source = OutlinePrecondition.Replace(File.ReadAllText(proof), "$1 True");
+    source = OutlinePostcondition.Replace(source, "$1\n  Contents final (outlineCountdown.element 1 8) 8 [0]");
+    source = ReceiverInvariant.Replace(source, "$1 True");
+    source = InvariantCase.Replace(source, "case invariant => exact True.intro");
+    source = source.Replace("all_goals sorry -- Required postcondition at this return", """
+        all_goals
+              simp only [leaveFrame, List.foldl_nil]
+              simpa [Postcondition, branch2] using state.creditsRead
         """, StringComparison.Ordinal);
+    File.WriteAllText(proof, source);
+    Run(["dotnet", ExtractorPath, "verify", root, "--proof", proof]);
+
+    var constant = Path.Combine(root, "ConstantMeasure.lean");
+    var changed = source.Replace(": Nat := state.credits.toNat", ": Nat := 0", StringComparison.Ordinal);
+    File.WriteAllText(constant, changed);
+    var rejected = Execute(["dotnet", ExtractorPath, "verify", root, "--proof", constant]);
+    if (rejected.Code == 0 || !rejected.Output.Contains("Lean could not prove", StringComparison.Ordinal) ||
+        File.Exists(Path.Combine(root, "verified.json")))
+        throw new InvalidOperationException("The constant countdown measure escaped checking:\n" + rejected.Output);
+}
+Console.WriteLine("PASS receiver countdown measure and manual obligations for other updates");
+
+static void RequireManualMeasure(string shape, string proof)
+{
+    var source = File.ReadAllText(proof);
+    if (source.Contains("-- not outlined:", StringComparison.Ordinal) || !ReceiverMeasure.IsMatch(source) ||
+        !source.Contains("case measure => sorry", StringComparison.Ordinal))
+        throw new InvalidOperationException($"Expected an outlined {shape} loop with open measure obligations");
 }
 
 partial class Program

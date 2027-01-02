@@ -25,6 +25,7 @@ internal static partial class ProofOutline
         string receiver => spec.Parameters[0].Name;
         readonly List<ReceiverField> fields = [];
         readonly Names identifiers = new(naming);
+        ReceiverField? countdown;
         int header;
         int names;
 
@@ -86,8 +87,10 @@ internal static partial class ProofOutline
                 }
             }
             if (fields.Count == 0) throw Unsupported("A receiver loop has no scalar fields to bind");
+            countdown = CountdownField(loops[0].Head, loops[0].Latch);
             Header(lean, spec, ["CIL.Verification", "CIL.Safety.LoopScaffold", "CIL.Safety.BufferContents",
-                "CIL.Safety.LoopCallerFacts"], "`invariant`, `measure` and `postcondition`");
+                "CIL.Safety.LoopCallerFacts"], countdown is null
+                ? "`invariant`, `measure` and `postcondition`" : "`invariant` and `postcondition`");
             var binders = spec.Parameters.Select(parameter => (parameter.Name, parameter.Lean)).ToArray();
             lean.Quiet();
             lean.Doc("Caller assumptions beyond the stated field access and initialization facts.");
@@ -121,7 +124,7 @@ internal static partial class ProofOutline
             lean.Quiet();
             lean.Doc("A natural number strictly decreasing on each continuing iteration.");
             lean.Wrapped("def measure", Grouped(binders.Concat([("initial", "Memory"), ("state", StateType)])),
-                ": Nat := sorry");
+                countdown is null ? ": Nat := sorry" : $": Nat := state.{countdown.Name}.toNat");
             lean.Wrapped("theorem correctness", Grouped(binders), ": Ensures Extracted.program 0");
             lean.Conjunction("    (fun args initial => ", [$"args = {spec.ArgumentValues}",
                 $"∃ state : {StateType},\n        state.memory = initial ∧ Precondition {Parameters} initial"], ")");
@@ -163,6 +166,58 @@ internal static partial class ProofOutline
             Walk(Path("state"), header, "    ", "next", true);
             Footer(lean);
             return lean.ToString();
+        }
+
+        /// <summary>A field tested at the header and decremented once in a straight-line iteration.
+        /// The generated proof checks the decrease against the actual next state.</summary>
+        ReceiverField? CountdownField(int head, int latch)
+        {
+            var method = body.Method;
+            if (head >= header || latch != header + 2 || method.BranchAt(latch) is not { Kind: ILOpCode.Brtrue } ||
+                method.ArgumentAt(header) != 0 || method.StructFieldAt(header + 1) is not
+                    { Opcode: Code.Ldfld, Width: 8, IsAggregate: false } test) return null;
+
+            // Emit requires one back edge. Walk rejects every write except stfld on this receiver.
+            var tested = spec.Method.Body.Instructions[header + 1].Operand;
+            int? write = null;
+            for (var pc = head; pc < header; pc++)
+            {
+                if (method.BranchAt(pc) is not null) return null;
+                if (method.StructFieldAt(pc) is not { Opcode: Code.Stfld } store || store.Offset != test.Offset)
+                    continue;
+                if (write is not null || spec.Method.Body.Instructions[pc].Operand != tested) return null;
+                write = pc;
+            }
+            if (write is not int destination) return null;
+            // The subtraction consumes the tested field and either ldc.i8 1 or a widened ldc.i4.1.
+            var subtract = destination - 1;
+            var one = subtract - 1;
+            if (one < head || method.StackCodeAt(subtract) != Code.Sub) return null;
+            if (method.StackCodeAt(one) is Code.Conv_I8 or Code.Conv_U8) one--;
+            var load = one - 1;
+            if (load < head + 2 || method.ConstantAt(one) is not { Value: 1 } ||
+                method.StructFieldAt(load) is not { Opcode: Code.Ldfld } source || source.Offset != test.Offset ||
+                spec.Method.Body.Instructions[load].Operand != tested ||
+                method.ArgumentAt(load - 1) != 0 || method.ArgumentAt(load - 2) != 0) return null;
+            return fields.SingleOrDefault(field => field.Offset == test.Offset);
+        }
+
+        void Measure(string indent)
+        {
+            if (countdown is null)
+            {
+                lean.Noted(indent, "case measure => sorry", "The continuing iteration decreases");
+                return;
+            }
+            var value = $"state.{countdown.Name}";
+            Line($"{indent}case measure =>");
+            Line($"{indent}  change ({value} - 1).toNat < {value}.toNat");
+            Line($"{indent}  have nonzero : {value} ≠ 0#64 := by assumption");
+            Line($"{indent}  have positive : 0 < {value}.toNat :=");
+            Line($"{indent}    Nat.pos_of_ne_zero fun zero => nonzero (BitVec.eq_of_toNat_eq zero)");
+            Line($"{indent}  rw [BitVec.toNat_sub_of_le]");
+            Line($"{indent}  · exact Nat.sub_lt positive (by decide)");
+            Line($"{indent}  · exact positive");
         }
 
         sealed class ReceiverPath
@@ -218,7 +273,7 @@ internal static partial class ProofOutline
                         ($"({hypothesis} {State(path)} ?invariant" + (iteration ? " ?measure)" : ")")).Terms(), "");
                     lean.Wrapped(indent + "· cil_loop_steps", ("[" + string.Join(", ", path.Facts) + "]").Terms(), "");
                     lean.Noted(indent, "case invariant => sorry", "Establish the invariant at this loop head");
-                    if (iteration) lean.Noted(indent, "case measure => sorry", "The continuing iteration decreases");
+                    if (iteration) Measure(indent);
                     return;
                 }
                 if (!visited.Add(pc)) throw Unsupported("A receiver loop path cycles outside its cutpoint");
