@@ -75,6 +75,48 @@ internal static partial class ProofCostReport
         return growth > floor && growth * 100.0 > before * thresholdPercent;
     }
 
+    // The three fixture roots append a short or full GUID. Other hexadecimal names can be meaningful.
+    static string FixtureRoot(string directory)
+    {
+        var dash = directory.IndexOf('-');
+        if (dash < 0) return directory;
+        var fixture = directory[..dash];
+        var suffix = directory.AsSpan(dash + 1);
+        var runId = fixture switch
+        {
+            "CertificateReuse" => suffix.Length == 8,
+            "ConsumerSupportUnion" or "SupportExtractionCache" => suffix.Length == 32,
+            _ => false
+        };
+        return runId && !suffix.ContainsAnyExcept("0123456789abcdef") ? fixture : directory;
+    }
+
+    // Keep the run directories in the measurements. A comparison needs one run per fixture on each side.
+    static Measurement ComparisonGroups(Measurement data, string side, List<string> failures)
+    {
+        var directories = new HashSet<string>(StringComparer.Ordinal);
+        var roots = new Dictionary<string, string>(StringComparer.Ordinal);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var groups = data.Rows.Select(row => row.Group).Concat(data.Unmeasured.Select(lost => lost.Group));
+        foreach (var group in groups.Distinct(StringComparer.Ordinal))
+        {
+            var slash = group.IndexOf('/');
+            var directory = slash < 0 ? group : group[..slash];
+            var fixture = FixtureRoot(directory);
+            if (directories.Add(directory) && !roots.TryAdd(fixture, directory))
+                failures.Add($"{side} measurement has multiple runs of {fixture}: {roots[fixture]} and {directory}");
+            if (fixture != directory) names.Add(group, fixture + group[directory.Length..]);
+        }
+        if (names.Count == 0) return data;
+        return data with
+        {
+            Rows = [.. data.Rows.Select(row =>
+                names.TryGetValue(row.Group, out var name) ? row with { Group = name } : row)],
+            Unmeasured = [.. data.Unmeasured.Select(lost =>
+                names.TryGetValue(lost.Group, out var name) ? lost with { Group = name } : lost)]
+        };
+    }
+
     internal static Comparison Compare(Measurement before, Measurement after, IReadOnlyList<Accepted> accepted,
         double thresholdPercent = DefaultThresholdPercent)
     {
@@ -88,6 +130,8 @@ internal static partial class ProofCostReport
         }
 
         var failures = new List<string>();
+        before = ComparisonGroups(before, "base", failures);
+        after = ComparisonGroups(after, "head", failures);
         var baseRows = Index(before, failures, "base");
         var headRows = Index(after, failures, "head");
         var used = new HashSet<Accepted>();
@@ -135,7 +179,9 @@ internal static partial class ProofCostReport
         if (after.Rows.Count == 0) failures.Add("nothing was measured at the head");
         // A proof the base could measure must stay measurable, or its cost goes untracked.
         var baseGroups = before.Rows.Select(row => row.Group).ToHashSet(StringComparer.Ordinal);
-        foreach (var lost in after.Unmeasured.Where(lost => baseGroups.Contains(lost.Group)))
+        // A refused certificate loses the whole directory, including its required Extracted module.
+        foreach (var lost in after.Unmeasured.Where(lost =>
+            baseGroups.Contains(lost.Group) || baseGroups.Contains(lost.Group + "/Extracted")))
             failures.Add($"{lost.Group} was measured at the base but not at the head: {lost.Reason}");
         return new Comparison(changes, failures, accepted.Where(entry => !used.Contains(entry)).ToList(), before, after,
             thresholdPercent);

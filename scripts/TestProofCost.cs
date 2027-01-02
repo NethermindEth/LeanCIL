@@ -105,6 +105,76 @@ Require(report.Contains("**Failed:** 1 regressions") && report.Contains("| 10,00
     report.Contains("\"from\": 10000000") && report.Contains("\"to\": 12000000"),
     "the summary names the regression and the entry that would accept it");
 
+// Each fixture writes to a private run directory. Only that directory's suffix varies between runs.
+const string cache = "SupportExtractionCache";
+const string union = "ConsumerSupportUnion";
+const string reuse = "CertificateReuse";
+const string firstRun = "-917db7d109244f9fb780a23a436f105c";
+const string nextRun = "-82bf6b2e06dd4dccb2b7d9cebc77665f";
+const string proofPath = "/Extraction/Proof";
+var cacheBefore = Proof("cost", 1_000_000, group: cache + firstRun + proofPath);
+var cacheAfter = Proof("cost", 2_000_000, group: cache + nextRun + proofPath);
+var increased = Against(cacheBefore, cacheAfter);
+Require(increased.Failed && increased.Regressions.Single().Group == cache + proofPath &&
+    !Markdown(increased).Contains("have no rows at the base") && cacheBefore.Group == cache + firstRun + proofPath,
+    "different run identifiers cannot hide increased proof cost or change the original receipt");
+Require(!Against(cacheBefore, cacheAfter,
+    new Accepted(cache + proofPath, "cost", "heartbeats", 1_000_000, 2_000_000, "extra work")).Failed,
+    "a reviewed increase uses the stable proof name");
+
+const string otherProof = "/OtherExtraction/Proof";
+var reused = Against(Module(100_000, 90_000, reuse + "-1234abcd" + otherProof),
+    Module(100_000, 130_000, reuse + "-4867e61f" + otherProof));
+Require(reused.Regressions.Single() is { Group: reuse + otherProof, Measure: "oleanBytes" },
+    "certificate reuse module sizes compare across short run identifiers");
+const string helper = "/Extraction0/Client.Indirect";
+const string sibling = "/Extraction1/Client.Indirect";
+var paired = Compare(
+    Tree("base", Proof("read", 100_000, group: union + firstRun + helper),
+        Proof("read", 200_000, group: union + firstRun + sibling)),
+    Tree("head", Proof("read", 200_000, group: union + nextRun + sibling),
+        Proof("read", 100_000, group: union + nextRun + helper)), []);
+Require(!paired.Failed && paired.Changes.Count(change => change.Measure == "heartbeats") == 2 &&
+    paired.Changes.All(change => change.Status == Status.Unchanged),
+    "consumer helper modules stay distinct across extractions in either order");
+var missingProof = Compare(Tree("base", cacheBefore),
+    Tree("head", Proof("kept", 1)) with
+    {
+        Unmeasured = [new(cache + nextRun + proofPath, "proof changed")]
+    }, []);
+Require(missingProof.Failed && missingProof.Failures.Single().Contains(cache + proofPath),
+    "a changed run identifier cannot hide a proof that stopped being measurable");
+foreach (var (original, nextOutput) in new[]
+{
+    (cache + firstRun + "/Extraction", cache + nextRun + "/Extraction"),
+    (reuse + "-1234abcd", reuse + "-4867e61f")
+})
+{
+    var refused = Tree("head", Proof("kept", 1)) with { Unmeasured = [new(nextOutput, "refused certificate")] };
+    var outputLost = Compare(Tree("base", Module(1, 10, original + "/Extracted")), refused, []);
+    Require(outputLost.Failures.Single().Contains("refused certificate"),
+        "a refused certificate loses the original output across runs of " + original);
+    Require(!Compare(Tree("base", Module(1, 10, original + "/Nested/Extracted")), refused, []).Failed,
+        "an output's certificate does not cover nested outputs");
+}
+var ambiguous = Compare(Tree("base", cacheBefore),
+    Tree("head", cacheAfter, Proof("different", 10, group: cache + firstRun + proofPath)), []);
+Require(ambiguous.Failures.Any(error => error.Contains("head") && error.Contains(cache)),
+    "distinct runs in one measurement cannot supply different rows of one fixture");
+Require(Compare(Tree("base", cacheBefore, Proof("different", 10, group: cache + proofPath)),
+    Tree("head", cacheAfter), []).Failures.Any(error => error.Contains("base") && error.Contains(cache)),
+    "a stable directory and a suffixed directory cannot both claim a fixture at the base");
+var mixedRuns = Tree("head", cacheAfter) with { Unmeasured = [new(cache + firstRun + "/Other", "missing")] };
+Require(Compare(Tree("base", cacheBefore), mixedRuns, []).Failures.Single().Contains("multiple runs"),
+    "a second run with only unmeasured groups still makes the comparison ambiguous");
+foreach (var path in new[] { "Other" + firstRun, "Nested/" + cache + firstRun, cache + "-1234abcd",
+    reuse + firstRun, reuse + "-1234abcg", reuse + "-1234ABCD", "Add-1234abcd", union + firstRun + "-copy" })
+{
+    var unchanged = Against(Proof("name", 1, group: path + proofPath), Proof("name", 1, group: path + proofPath));
+    Require(unchanged.Changes.Count > 0 && unchanged.Changes.All(change => change.Group == path + proofPath),
+        "preserve " + path);
+}
+
 // Reruns of one tree differ by a few heartbeats; an unchanged proof must never fail on that.
 Require(!Against(Proof("same", 75_275_020), Proof("same", 75_275_026)).Failed,
     "run-to-run heartbeat jitter passes");
@@ -574,6 +644,10 @@ foreach (var (index, (name, _)) in refusedCertificates.Index())
         lost.Reason.StartsWith("the report is not a certificate verify accepts", StringComparison.Ordinal)),
         "a report with " + name + " is not measured");
 Require(refusedMeasurement.Rows.Count == 0, "no module of an output with a refused certificate is measured");
+var missingOutputCost = Compare(Tree("base", Module(1, 100, "case0/Extracted")),
+    refusedMeasurement with { Rows = [Proof("kept", 1)] }, []);
+Require(missingOutputCost.Failures.Single().Contains("case0"),
+    "a refused certificate cannot hide every measured module of an output");
 Directory.Delete(scratch, true);
 
 Console.WriteLine("All proof cost checks passed.");
