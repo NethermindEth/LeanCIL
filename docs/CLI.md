@@ -1685,7 +1685,8 @@ the pc. The verifier uses the sequence points from `Symbols.lean` that it checke
 the matching portable PDB for this request, even when the proof omits `ExtractedSymbols`.
 If the PDB is missing, stale, unreadable or ambiguous, a saved `Symbols.lean` can remain
 on disk. The report keeps the IL position, sets `cil.source` to `null` and explains the
-missing location in `unknown["cil.source"]`.
+missing location in `unknown["cil.source"]`. For methods in referenced assemblies, the
+report explains that the extraction reads symbols only for the selected assembly.
 `missing.shape` names the fact the step lacks, such as `unsafeAdd`, `spanValidity` or `targetState`.
 A `call` or `callvirt` that enters a callee can report `calleeContract`.
 An unlinked `call`, `callvirt` or `newobj` reports the shape of its runtime model's step, or `linkOrModel` when the lookup finds no model.
@@ -1827,11 +1828,15 @@ runs `verify` for each recorded proof whose extraction or sources changed.
 After a failed C# build, `watch` marks every proof stale and removes its generated extraction
 and symbol modules, including their Lake outputs. The proof files and selections stay in place.
 A fresh proof check fails at the missing import. If a locked file prevents cleanup, `watch`
-reports the path on standard error. A locked source can still supply the old extraction.
-An open editor can also display old goals until you restart the file.
+reports the path on standard error. A locked source or compiled module can still supply
+the old extraction. An open editor can display old goals until you restart the file.
 
 A successful rebuild restores the modules and rechecks every selected proof. If one method
 disappears or fails extraction, `watch` removes only that selection's generated modules.
+
+Without a matching portable PDB, `workspace` and `watch` keep the method's `Extracted.KEY`
+module and remove its `ExtractedSymbols.KEY` source and Lake outputs. Proofs that import
+the symbols need a matching PDB. Refreshing with that PDB restores the symbol module.
 
 | Option | Meaning |
 | --- | --- |
