@@ -449,10 +449,101 @@ async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", 
     }
     string? cli = null, assembly = null, cache = null;
     var calls = 0;
-    void ExecuteFirstUse(System.Diagnostics.ProcessStartInfo start)
+    var traces = new HashSet<string>();
+    var fallbackCaches = new HashSet<string>();
+    string? lastCache = null;
+    string ExecuteProbe(System.Diagnostics.ProcessStartInfo start, int call)
     {
         var args = start.ArgumentList;
         var env = start.Environment;
+        var probeCache = env["LEANCIL_CACHE_DIR"]!;
+        var trace = env["LEANCIL_TRACE_DIRECTORY"]!;
+        env.TryGetValue("LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR", out var descriptor);
+        var certificate = Path.Combine(args[1], "verified.json");
+        var check = call switch { 5 => "fresh", 6 => "rebuild", 7 => "missing", 9 => "incompatible",
+            11 => "digest", 8 or 10 or 12 => "reuse", _ => throw new Exception("Unexpected probe") };
+        Check(start.FileName == cli && start.RedirectStandardError &&
+            args is ["verify", _, "--proof", _, ..] && !File.Exists(certificate) && traces.Add(trace),
+            "Expected an independent Add verification");
+        var warm = check is "fresh" or "reuse";
+        var build = warm ? "cache" : check == "rebuild" ? "fresh" : "closure";
+        var messages = "";
+        if (check is "fresh" or "rebuild")
+            Check(probeCache == cache && descriptor is null, "Expected the populated download cache");
+        else if (warm)
+            Check(probeCache == lastCache && descriptor is null, "Expected the completed source cache");
+        else
+        {
+            Check(descriptor is not null && probeCache != cache && fallbackCaches.Add(probeCache) &&
+                !Directory.EnumerateFileSystemEntries(probeCache).Any(), "Expected a cold fallback cache");
+            lastCache = probeCache;
+            var candidate = File.Exists(descriptor)
+                ? JsonSerializer.Deserialize<CertifiedReleaseAsset>(File.ReadAllBytes(descriptor)) : null;
+            const string fallback = "Certified library download unavailable; building from sources. ";
+            switch (check)
+            {
+                case "missing":
+                    Check(candidate is { Schema: 1, Provenance: null } && candidate.Tag != asset.Tag &&
+                        ValidReleaseAsset(candidate, libraryKey), "Expected a local pin to a missing tag");
+                    messages = "Downloading certified Lean verification library\n" + fallback +
+                        "Response status code does not indicate success: 404 (Not Found).";
+                    break;
+                case "incompatible":
+                    Check(candidate is not null && candidate.Runtime != runtime &&
+                        ValidReleaseAsset(candidate, libraryKey, candidate.Runtime), "Expected another runtime");
+                    messages = fallback + "Certified library descriptor does not match the runtime";
+                    break;
+                case "digest":
+                    Check(candidate is not null && candidate.ArchiveSha256 != asset.ArchiveSha256 &&
+                        candidate with { ArchiveSha256 = asset.ArchiveSha256 } == asset, "Expected a digest mismatch");
+                    messages = "Downloading certified Lean verification library\n" + fallback +
+                        (fault == "network" ? "Timeout" : "Release archive identity or integrity mismatch");
+                    break;
+            }
+        }
+        Check(warm ? args is [_, _, _, _, "--fresh"] :
+            check == "rebuild" ? args is [_, _, _, _, "--rebuild-library"] : args.Count == 4, "Probe options");
+        if (check == "incompatible") build = "fresh";
+        if (check == "digest")
+            messages += "\n" + (fault == "second timeout" ? "Certified library download unavailable; " +
+                "building from sources. Timeout" : messages);
+        if (fault == "download" && check == "rebuild") messages = "Downloading certified Lean verification library";
+        if (fault == "warm fallback")
+            messages = "Certified library download unavailable; building from sources. Timeout";
+        if (fault == "no request" && check == "missing") messages = messages.Split('\n')[1];
+        if (fault == "wrong status" && check == "missing") messages = messages.Replace("404", "403");
+        if (fault == "ignored pin" && check == "missing") build = "release";
+        if (fault == "early request" && check == "incompatible")
+            messages = "Downloading certified Lean verification library\n" + messages;
+        if (fault == "stale" && check == "fresh") return messages;
+        if (fault == "no reuse" && check == "reuse") build = "fresh";
+        if (fault == "no rebuild" && check == "rebuild") build = "cache";
+        string[]? modules = build == "closure" ? ["CIL"] : null;
+        if (fault == "no modules" && check == "missing") modules = [];
+        var entry = modules is null || fault == "wrong closure" ? libraryKey : ClosureKey(libraryKey, modules);
+        var report = new Report(CertificateSchema, Sha(assembly!), Sha(Path.Combine(args[1], "identity.json")),
+            "ExampleProof.correctness", [], "audit", new() { ["proof:" + args[3]] = Sha(args[3]) },
+            BindingSection.Default, entry, build, "extraction", libraryModules: modules);
+        File.WriteAllText(certificate, JsonSerializer.Serialize(report));
+        List<string> stages = ["Checking Proof: Add"];
+        if (fault == "proof hit") stages.Clear();
+        if (!warm)
+        {
+            var what = modules is null ? "fresh Lean verification library" : "the framework modules the proof imports";
+            stages.Add("Building " + what);
+            var replay = modules is null ? "Kernel replay of " : "Joint kernel replay of ";
+            if (fault != "no replay") stages.Add(replay + what);
+        }
+        File.WriteAllLines(Path.Combine(trace, "trace.jsonl"),
+            stages.Select(stage => JsonSerializer.Serialize(new { stage, exitCode = 0 })));
+        return messages;
+    }
+
+    string ExecuteFirstUse(System.Diagnostics.ProcessStartInfo start)
+    {
+        var args = start.ArgumentList;
+        var env = start.Environment;
+        if (calls >= 4) return ExecuteProbe(start, ++calls);
         var localCache = env["LEANCIL_CACHE_DIR"]!;
         cache ??= localCache;
         var workingDirectory = start.FileName == "dotnet" ? Root : Path.GetDirectoryName(cache);
@@ -510,6 +601,7 @@ async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", 
                     _ => report
                 };
                 File.WriteAllText(Path.Combine(args[1], "verified.json"), JsonSerializer.Serialize(report));
+                Check(traces.Add(env["LEANCIL_TRACE_DIRECTORY"]!), "Expected a separate first-use trace");
                 File.WriteAllLines(Path.Combine(env["LEANCIL_TRACE_DIRECTORY"]!, "trace.jsonl"),
                 [
                     JsonSerializer.Serialize(new { stage = "Opening certified Lean verification library",
@@ -520,17 +612,25 @@ async Task CheckFirstUse(ReleasePlan plan, string directory, string fault = "", 
                 break;
             default: throw new Exception("Unexpected first-use command");
         }
+        return "";
     }
     try
     {
         var result = await PublishedRelease.Check(plan.Tag, fault == "digest" ? key : Sha(tool), Download,
-            ExecuteFirstUse);
+            ExecuteFirstUse, checkFallbacks: expectedCalls > 4);
+        Check(expectedCalls > 4
+            ? result.followUps?.Select(row => (row.check, row.libraryBuild)).SequenceEqual(
+                [("fresh", "cache"), ("rebuild", "fresh"), ("missing", "closure"), ("incompatible", "fresh"),
+                    ("digest", "closure")]) == true
+            : result.followUps is null &&
+                !JsonSerializer.Serialize(result).Contains("followUps", StringComparison.Ordinal),
+            "Unexpected follow-up measurements");
         Check(fault == "" && calls == expectedCalls && result.packageBytes == bytes.Length &&
             result.archiveBytes == 900 && result.libraryReplaySeconds == 3 && result.libraryOpenSeconds == 12,
             "Wrong first-use result for " + fault);
     }
     catch (InvalidDataException) when (fault != "" && calls == expectedCalls) { checks++; }
-    Check(!Directory.Exists(cache), "First-use workspace retained");
+    Check(!Directory.Exists(cache) && !fallbackCaches.Any(Directory.Exists), "First-use workspace retained");
 }
 
 await ChangedTag();
@@ -552,6 +652,13 @@ try
     await CheckFirstUse(tag, scratch.FullName);
     await CheckFirstUse(ReleasePlan.For(key, "refs/tags/v1.2.3-rc.1", "push", null), scratch.FullName);
     await CheckFirstUse(main, scratch.FullName);
+    await CheckFirstUse(main, scratch.FullName, expectedCalls: 12);
+    await CheckFirstUse(tag, scratch.FullName, expectedCalls: 12);
+    foreach (var (fault, calls) in new[] { ("stale", 5), ("proof hit", 5), ("no rebuild", 6),
+        ("download", 6), ("no replay", 6), ("warm fallback", 5), ("wrong closure", 7), ("no modules", 7),
+        ("no request", 7), ("wrong status", 7), ("ignored pin", 7), ("no reuse", 8), ("early request", 9),
+        ("network", 11), ("second timeout", 11) })
+        await CheckFirstUse(main, scratch.FullName, fault, calls);
     await CheckFirstUse(main, scratch.FullName, legacy: true);
     await CheckFirstUse(main, scratch.FullName, "toolchain", 0, legacy: true);
     await CheckFirstUse(main, scratch.FullName, "manual bundle", 0);
