@@ -237,11 +237,12 @@ internal static partial class ProofOutline
                 {
                     if (literal.Width == 8) path.Stack.Add(literal.Term);
                     else if (pc + 1 < body.Method.InstructionCount &&
-                        body.Method.StackCodeAt(pc + 1) is Code.Conv_U8 or Code.Conv_I8 or Code.Conv_I)
-                        path.Stack.Add($"({literal.Term})." +
-                            (body.Method.StackCodeAt(++pc) is Code.Conv_I8 or Code.Conv_I
-                                ? "signExtend" : "setWidth") +
-                            " 64");
+                        SizedConversion(body.Method.StackCodeAt(pc + 1)) is { Bytes: 8 } conversion)
+                    {
+                        var extension = conversion.Signed ? "signExtend" : "setWidth";
+                        path.Stack.Add($"({literal.Term}.{extension} 64)");
+                        pc++;
+                    }
                     else throw Unsupported("A receiver loop needs 64-bit arithmetic and comparisons");
                 }
                 else if (op is Code.Conv_U8 or Code.Conv_I8 or Code.Conv_I or Code.Nop) { }
