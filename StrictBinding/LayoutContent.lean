@@ -86,7 +86,7 @@ private def fieldStorage (images : List PreparedImage) (image : PreparedImage)
   let [(_, index)] := candidates | throw (.layoutMismatch owner)
   return some (.aggregate index)
 
-/-- A nongeneric value layout with optional readonly marker and inline array length blob.
+/-- A nongeneric value layout with optional readonly marker and validated inline array blob.
     Unmodeled attributes, interfaces, generics and unsupported fields leave coverage partial. -/
 def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
     (identity : String) (levels : List CIL.TypeLevel) :
@@ -118,7 +118,9 @@ def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
     | none => unsupported := true
     | some .inlineArray =>
       if inlineBlob.isSome then throw (.layoutMismatch identity)
-      inlineBlob := some (← image.layout.blobAt image.view (← cell 2))
+      let blob ← image.layout.blobAt image.view (← cell 2)
+      if (decodeInlineLength blob).isNone then throw (.layoutMismatch identity)
+      inlineBlob := some blob
     | some .readOnly =>
       -- The parameterless marker contains just the prolog and a zero named-argument count.
       let blob ← image.layout.blobAt image.view (← cell 2)
