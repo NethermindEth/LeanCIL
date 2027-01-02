@@ -471,14 +471,16 @@ paths select by file kind:
 - A `.lean` file selects the variants whose proof or refutation imports it, directly or not.
   A deleted or renamed source under the proof root selects every candidate because its old
   imports cannot be resolved in the current checkout.
+- A change to `lakefile.toml`, `lakefile.lean`, `lake-manifest.json` or `lean-toolchain` at
+  the proof root selects the proofs in that package, including when the file was deleted.
 - A template selects the variants instantiated from it, a profile file the variants extracted
   with it, a catalog or a catalog family's template the gates generated from it, and the
   manifest selects every variant.
 - A sidecar or implementation selects the variants that name it or whose extraction imported it,
   including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
-  A change to `global.json` in an ancestor directory also selects those variants. The SDK
-  search starts in the project directory, so deleting a pin can change the compiler too.
+  A change to `global.json` or `Directory.Build.rsp` in an ancestor directory also selects
+  those variants. Deleting either file can change the compiler or its build options.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant with missing debug information, unresolved source paths or referenced
   assemblies is selected. A deleted C# file selects every candidate.
@@ -489,7 +491,7 @@ paths select by file kind:
   count even in a comment. An unresolved source path in a neighboring assembly's portable PDB
   also counts as a match.
 - An assembly selects the variants extracted from it and those listing it in `references`.
-- A `.csproj`, `.props` or `.targets` file selects every candidate.
+- A `.csproj`, `.props` or `.targets` file selects every candidate regardless of extension casing.
 
 A variant whose program is compared still extracts the variant it compares with, and a variant
 whose statement is compared still verifies production for that gate and profile. Even when
