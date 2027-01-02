@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include OutlinePatterns.cs
+#:include LeanNumberFormats.cs
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -486,9 +487,11 @@ if (Selected("CheckedAdd"))
             instructions.Single(site => site.OpCode.Code is Code.Add_Ovf or Code.Add_Ovf_Un).OpCode = operation;
             image.Write(dll);
         }
-        Run(Extract("extract", dll, "Examples", selector, directory));
+        var extractionCommand = Extract("extract", dll, "Examples", selector, directory);
+        Run(extractionCommand);
         var proof = Path.Combine(directory, "Proof.lean");
         Run(Cli("new-proof", directory, proof));
+        if (name == "FromNegative") CheckNumberFormats(extractionCommand[2..], directory, proof);
         var source = OutlinePrecondition.Replace(File.ReadAllText(proof), "$1\n  " + bound);
         source = OutlinePostcondition.Replace(source, "$1 result = " + result);
         source = source.Replace("sorry -- Postcondition of the returned value", "rfl", StringComparison.Ordinal);

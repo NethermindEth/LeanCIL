@@ -47,8 +47,15 @@ internal static partial class ProofOutline
         internal string? CheckedOperand => StructLiteral(Constant)?.Term ?? (Term is null ? null : Operand(Term));
 
         internal string? SignedLiteral => Constant is { } literal
-            ? $"show {CheckedOperand}.toInt = {literal.Value.ToString(CultureInfo.InvariantCulture)} by decide"
+            ? $"show {CheckedOperand}.toInt = {LeanText.Integer(literal.Value)} by decide"
             : null;
+    }
+
+    /// <summary>Only bare numerals can appear without parentheses as scalar operands.</summary>
+    static string ScalarLiteral((int Width, long Value, bool Numeral) constant)
+    {
+        var text = LeanText.Integer(constant.Value);
+        return constant.Numeral ? text : $"({text})";
     }
 
     /// <summary>The paths of a body over word arguments that tests named words or checks arithmetic, with no
@@ -71,8 +78,7 @@ internal static partial class ProofOutline
                     stack = stack.Push(new(parameter.Name, 8 * parameter.Width));
                 }
                 else if (emitted.ConstantAt(pc) is { Width: 32 or 64 } constant)
-                    stack = stack.Push(new(constant.Numeral ? $"{constant.Value}" : $"({constant.Value})",
-                        constant.Width, constant));
+                    stack = stack.Push(new(ScalarLiteral(constant), constant.Width, constant));
                 else if (ArithmeticSymbol(op) is { } arithmeticSymbol)
                 {
                     if (stack.Count < 2) return null;

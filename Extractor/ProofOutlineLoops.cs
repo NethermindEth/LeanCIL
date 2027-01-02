@@ -84,7 +84,8 @@ internal static partial class ProofOutline
             var value = new System.Numerics.BigInteger(numeral) %
                 (System.Numerics.BigInteger.One << bits);
             if (value >= System.Numerics.BigInteger.One << (bits - 1)) value -= System.Numerics.BigInteger.One << bits;
-            return value.Sign < 0 ? $"({value})" : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var text = LeanText.Integer(value);
+            return value.Sign < 0 ? $"({text})" : text;
         }
 
         /// <summary>Each loop as its head and latch, the last pc branching back to it, in head order.</summary>
@@ -637,7 +638,7 @@ internal static partial class ProofOutline
 
         /// <summary>The term a constant's operand is written as: its digits, or its bit-vector conversion.</summary>
         static string ConstantTerm((int Width, long Value, bool Numeral) constant) => constant.Numeral
-            ? $"{constant.Value}" : $"(BitVec.ofInt {constant.Width} ({constant.Value}))";
+            ? LeanText.Integer(constant.Value) : $"({LeanText.BitVecOfInt(constant.Width, constant.Value)})";
 
         /// <summary>The byte stride of a signed reference addition.</summary>
         static int? ReferenceStride(Code? operation, (ulong Stride, bool Signed)? displacement) =>

@@ -9,6 +9,7 @@
 #:include ../scripts/Consumer/ConsumerVerification.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include PinnedMetadata.cs
+#:include LeanNumberFormats.cs
 #:include GenericImportIdentities.cs
 #:include ImportUseFixtures.cs
 #:include ../Extractor/ByteLiterals.cs
@@ -431,7 +432,9 @@ foreach ((string name, string selector, string proof) in new[]
 })
 {
     string artifact = Path.Combine(root, "App-" + name);
-    Run([.. cli, "extract", app, selector, artifact, .. Import(sidecar, interfaceDigest)]);
+    string[] extract = ["extract", app, selector, artifact, .. Import(sidecar, interfaceDigest)];
+    Run([.. cli, .. extract]);
+    if (name == "Forward") CheckNumberFormats(extract, artifact);
     string author = Path.Combine(callerPackage, proof + ".lean");
     string[] verify = [.. cli, "verify", artifact, "--proof", author, "--theorem", proof + ".correctness",
         "--proof-root", callerPackage];

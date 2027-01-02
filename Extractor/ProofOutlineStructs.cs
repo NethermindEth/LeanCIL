@@ -38,8 +38,8 @@ internal static partial class ProofOutline
     /// <summary>A scalar literal with its stack width in bytes; conversions preserve this source width.</summary>
     static (string Term, int Width)? StructLiteral((int Width, long Value, bool Numeral)? literal) =>
         literal is { } constant
-        ? (constant.Numeral ? $"({constant.Value} : W{constant.Width})"
-            : $"(BitVec.ofInt {constant.Width} ({constant.Value}))",
+        ? (constant.Numeral ? $"({LeanText.Integer(constant.Value)} : W{constant.Width})"
+            : $"({LeanText.BitVecOfInt(constant.Width, constant.Value)})",
             constant.Width == 64 ? 8 : 4) : null;
 
     /// <summary>The result width in bytes and signedness of a `conv.i1` to `conv.u8` or of `conv.i`, which
