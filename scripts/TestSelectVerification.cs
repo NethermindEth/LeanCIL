@@ -163,6 +163,37 @@ Test("short groups preserve selection, isolation and bounded duration", () =>
         ["unknown", "contracts"]);
     Require(VerificationSelection.Groups([]).Length == 0, "Empty selection gained suites");
 });
+Test("a job only reserves time for a library measurement it runs", () =>
+{
+    var scratch = Directory.CreateTempSubdirectory("leancil-schedule-");
+    try
+    {
+        string directory = Path.Combine(scratch.FullName, "scripts", "CI");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "verification-durations.json");
+        const string timings = """
+            {"workflowRun":"sample","setupSeconds":60,"librarySeconds":900,"seconds":{"core":600}}
+            """;
+        File.WriteAllText(path, timings);
+        var measured = VerificationSelection.Groups(["core"], scratch.FullName).Single();
+        var skipped = VerificationSelection.Groups(["core"], scratch.FullName, planLibraries: false).Single();
+        Require(measured.Libraries && measured.Timeout == 50, "Missing library measurement budget");
+        Require(!skipped.Libraries && skipped.Timeout == 30, "Budget includes an unselected library measurement");
+        var jobs = VerificationSelection.Groups(allSuites, planLibraries: false);
+        Require(!jobs.Any(job => job.Libraries), "A group reserved a skipped library measurement");
+        Equal(jobs.SelectMany(job => job.Suites).Order(StringComparer.Ordinal), allSuites);
+        foreach (var job in jobs)
+            Require(job.Proof == job.Suites.Any(VerificationSuites.ProofSuites.Contains),
+                "Skipping the library changed proof measurement for " + job.Suite);
+        File.WriteAllText(path, timings.Replace("900", "0", StringComparison.Ordinal));
+        var sample = VerificationSelection.ReadTimings(path, planLibraries: false);
+        Require(sample.LibrarySeconds == 0, "Expected zero seconds for a skipped measurement");
+        try { VerificationSelection.ReadDurations(scratch.FullName); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidOperationException("The repository table needs a positive library estimate");
+    }
+    finally { scratch.Delete(recursive: true); }
+});
 Test("docs only", () =>
 {
     Equal(Select(["README.md", "docs/design.md"]), ["docs"]);

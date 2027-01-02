@@ -45,7 +45,7 @@ internal static partial class VerificationSelection
         ReadTimings(Path.Combine(root ?? Root, "scripts/CI/verification-durations.json"));
 
     /// <summary>Per-suite and shared costs from one timing table.</summary>
-    internal static RunDurations ReadTimings(string path)
+    internal static RunDurations ReadTimings(string path, bool planLibraries = true)
     {
         using var data = JsonDocument.Parse(File.ReadAllText(path));
         var durations = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -58,8 +58,10 @@ internal static partial class VerificationSelection
         }
         if (durations.Count == 0) throw new InvalidDataException("Suite durations must be positive numbers");
         var setup = data.RootElement.GetProperty("setupSeconds").GetInt32();
-        var library = data.RootElement.GetProperty("librarySeconds").GetInt32();
-        if (setup <= 0 || library <= 0) throw new InvalidDataException("Job and library durations must be positive");
+        var measurement = data.RootElement.GetProperty("librarySeconds");
+        if (setup <= 0 || measurement.ValueKind != JsonValueKind.Number ||
+            !measurement.TryGetInt32(out var library) || library < 0 || (planLibraries && library == 0))
+            throw new InvalidDataException("Setup and selected library measurements need positive durations");
         return new(data.RootElement.GetProperty("workflowRun").GetString()!, durations, setup, library);
     }
 
@@ -144,7 +146,7 @@ internal static partial class VerificationSelection
         return groups.OrderByDescending(group => group.Sum(Work))
             .Select(group => group.OrderByDescending(Seconds).ToList()).Select(group =>
             {
-                var libraries = group.Contains(carrier);
+                var libraries = planLibraries && group.Contains(carrier);
                 var budget = group.Sum(Seconds) + (libraries ? run.LibrarySeconds : 0);
                 return new Group(Name(group), group.ToArray(), Timeout(group, budget),
                     planProofs && group.Any(VerificationSuites.ProofSuites.Contains), libraries);

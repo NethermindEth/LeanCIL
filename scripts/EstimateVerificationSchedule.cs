@@ -29,23 +29,27 @@ double Elapsed(IEnumerable<string> order, int workers)
     return available.UnorderedItems.Max(item => item.Element);
 }
 
-if (args.Contains("--jobs"))
+if (args.Length > 0)
 {
     // Keep the grouping fixed when comparing timings from different hosted runs.
-    var sample = args switch
+    var (planLibraries, sample) = args switch
     {
-        ["--jobs"] => measured,
-        ["--jobs", "--timings", var path] => VerificationSelection.ReadTimings(path),
-        _ => throw new ArgumentException("Usage: EstimateVerificationSchedule.cs --jobs [--timings <file>]")
+        ["--jobs"] => (true, measured),
+        ["--jobs", "--no-libraries"] => (false, measured),
+        ["--jobs", "--timings", var path] => (true, VerificationSelection.ReadTimings(path)),
+        ["--jobs", "--no-libraries", "--timings", var path] =>
+            (false, VerificationSelection.ReadTimings(path, planLibraries: false)),
+        _ => throw new ArgumentException(
+            "Usage: EstimateVerificationSchedule.cs [--jobs [--no-libraries] [--timings <file>]]")
     };
     var names = sample.Suites.Keys.Except(manual).Order(StringComparer.Ordinal);
     if (!names.SequenceEqual(alphabetical))
         throw new InvalidDataException("Sample timings must cover exactly the current automatic suites");
-    if (args.Length > 1)
+    if (args is [.., "--timings", _])
         Console.WriteLine($"Current groups with timings from run {sample.WorkflowRun}");
     var setupSeconds = sample.SetupSeconds;
     const int runners = VerificationSelection.Runners;
-    var jobs = VerificationSelection.Groups(alphabetical).Select(group =>
+    var jobs = VerificationSelection.Groups(alphabetical, planLibraries: planLibraries).Select(group =>
         (group.Suite, group.Suites, Seconds: group.Suites.Sum(suite => sample.Suites[suite]) + setupSeconds +
             (group.Libraries ? sample.LibrarySeconds : 0))).ToArray();
     string Minutes(double seconds) => (seconds / 60).ToString("F1", CultureInfo.InvariantCulture);
@@ -60,10 +64,14 @@ if (args.Contains("--jobs"))
         free.Enqueue(finish, finish);
     }
     var wall = free.UnorderedItems.Max(item => item.Element);
+    var library = planLibraries ? "Includes library measurement." : "Skips library measurement.";
     Console.WriteLine($"\n{jobs.Length} jobs for {durations.Count} suites: " +
         $"{Minutes(jobs.Sum(job => job.Seconds))} job-minutes, of which {Minutes(jobs.Length * setupSeconds)} " +
-        $"setup; {Minutes(wall)} minutes on {runners} runners. One job per suite would spend " +
-        $"{Minutes(durations.Count * setupSeconds)} on setup. Includes library and per-suite proof measurements.");
+        $"setup. Mean job {Minutes(jobs.Average(job => job.Seconds))} minutes, " +
+        $"longest job {Minutes(jobs.Max(job => job.Seconds))} minutes. " +
+        $"Estimated wall time {Minutes(wall)} minutes on {runners} runners. " +
+        $"One job per suite would spend {Minutes(durations.Count * setupSeconds)} on setup. {library} " +
+        "Suite times include any proof measurements in the timing table.");
     return;
 }
 var estimates = new Dictionary<string, double> { ["alphabetical4"] = Elapsed(alphabetical, 4) };
