@@ -1820,6 +1820,15 @@ the assembly, then restart the file in the editor.
 `watch` rebuilds the C# on change, refreshes the extractions whose generated modules changed and
 runs `verify` for each recorded proof whose extraction or sources changed.
 
+After a failed C# build, `watch` marks every proof stale and removes its generated extraction
+and symbol modules, including their Lake outputs. The proof files and selections stay in place.
+A fresh proof check fails at the missing import. If a locked file prevents cleanup, `watch`
+reports the path on standard error. A locked source can still supply the old extraction.
+An open editor can also display old goals until you restart the file.
+
+A successful rebuild restores the modules and rechecks every selected proof. If one method
+disappears or fails extraction, `watch` removes only that selection's generated modules.
+
 | Option | Meaning |
 | --- | --- |
 | `package` | The Lake package `workspace` used. The default is the current directory. |

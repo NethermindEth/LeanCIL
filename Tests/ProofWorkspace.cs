@@ -92,7 +92,8 @@ Run(["lake", "update"], package);
 var framework = Path.Combine(package, ".lake", "packages", "leancil");
 // The editor library is the package's own; Lake resolves the pinned framework to the cached certified library.
 var editor = Path.Combine(package, ".lake", "leancil");
-var compiledModules = Path.Combine(package, ".lake", "leancil-editor", ".lake", "build", "lib", "lean");
+var editorBuild = Path.Combine(package, ".lake", "leancil-editor", ".lake", "build");
+var compiledModules = Path.Combine(editorBuild, "lib", "lean");
 string[] command = [.. cli, "workspace", assembly, method, "--profile", "scalar", "--proof", proof,
     "--theorem", "WorkspaceProof.selectedMethod", "--assume-initialized", initializedType];
 
@@ -631,8 +632,18 @@ void CheckCheckout(string checkout, string certified, Action<string> requireUnwr
     CheckEditor(certified);
     CheckCheckoutTheorem(checkout, checkoutProof, open);
     requireUnwritten("returning to the certified library");
+    // A previous `lake lean` in the checkout can leave its own copy outside the editor package.
+    var viewBuild = Path.Combine(view, ".lake", "build");
+    var checkoutBuild = Path.Combine(checkout, ".lake", "build");
+    foreach (var output in Directory.EnumerateFiles(viewBuild, key + ".*", SearchOption.AllDirectories))
+    {
+        var copy = Path.Combine(checkoutBuild, Path.GetRelativePath(viewBuild, output));
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.Copy(output, copy, overwrite: true);
+    }
     Run([.. cli, "workspace", "--remove", key, "--proof-root", checkout]);
-    if (Directory.EnumerateFiles(view, key + ".*", SearchOption.AllDirectories).Any() ||
+    if (Directory.EnumerateFiles(checkoutBuild, key + ".*", SearchOption.AllDirectories).Any() ||
+        Directory.EnumerateFiles(view, key + ".*", SearchOption.AllDirectories).Any() ||
         new[] { "lakefile.toml", "lake-manifest.json", "lean-toolchain" }.Any(name =>
             Sha(At(name)) != Sha(Path.Combine(checkout, name))))
         throw new InvalidOperationException("Removing a checkout selection left outputs or changed package inputs.");
@@ -808,10 +819,12 @@ var watchEnvironment = new Dictionary<string, string>
 {
     ["TMP"] = watchTemp, ["TEMP"] = watchTemp, ["TMPDIR"] = watchTemp
 };
-(JsonElement Cycle, TimeSpan Elapsed) WatchOnce(bool passes)
+(JsonElement Cycle, TimeSpan Elapsed) WatchOnce(bool passes, string? lockedFile = null)
 {
     var started = Stopwatch.StartNew();
     var result = Execute([.. watch, "--once"], environment: watchEnvironment);
+    if (lockedFile is not null && !result.Stderr.Contains(Path.GetFileName(lockedFile), StringComparison.Ordinal))
+        throw new InvalidOperationException("Watch did not report the locked file: " + result.Stderr);
     var line = result.Stdout.Split('\n').LastOrDefault(text => text.StartsWith('{'))
         ?? throw new InvalidOperationException("watch printed no cycle: " + result.Output);
     var cycle = JsonSerializer.Deserialize<JsonElement>(line);
@@ -985,7 +998,36 @@ if (!Refreshed(settled).Contains("Extracted." + twiceKey))
     throw new InvalidOperationException("The next build missed the saved method: " + settled);
 Console.WriteLine("PASS watch --once rejects a save during the build and verifies the next build");
 
-void ExpectBuildFailure(JsonElement cycle)
+// All three methods have symbols. Check the modules before Lake can rebuild an import.
+string[] watchedKeys = [key, twiceKey, thriceKey];
+var selectionHashes = watchedKeys.Select(id => Path.Combine(editor, "selections", id, "selection.json"))
+    .ToDictionary(path => path, path => Sha(path));
+var watchedModules = watchedKeys.SelectMany(id => new[] { "Extracted", "ExtractedSymbols" }
+    .Select(name => (Key: id, Name: name + "." + id, Source: Path.Combine(editor, name, id + ".lean"),
+        Compiled: Path.Combine(compiledModules, name, id + ".olean"),
+        Ir: Path.Combine(editorBuild, "ir", name, id + ".c")))).ToArray();
+void ExpectEditorModules(string[] missing, string? heldOutput = null)
+{
+    foreach (var (path, hash) in selectionHashes)
+        if (!File.Exists(path) || Sha(path) != hash)
+            throw new InvalidOperationException("Watch lost or changed a selection: " + path);
+    foreach (var module in watchedModules)
+    {
+        var present = !missing.Contains(module.Key, StringComparer.Ordinal);
+        foreach (var path in new[] { module.Source, module.Compiled, module.Compiled + ".hash", module.Ir })
+            if (path != heldOutput && File.Exists(path) != present)
+                throw new InvalidOperationException((present ? "Missing editor file: " : "Stale editor file: ") + path);
+    }
+    // Include Lake's traces, hashes, .ilean files and IR, even when the .olean has gone.
+    if (!Directory.Exists(editorBuild)) return;
+    foreach (var id in missing)
+        foreach (var path in Directory.EnumerateFiles(editorBuild, id + ".*", SearchOption.AllDirectories))
+            if (path != heldOutput &&
+                Path.GetFileName(Path.GetDirectoryName(path)) is "Extracted" or "ExtractedSymbols")
+                throw new InvalidOperationException("Stale Lake output: " + path);
+}
+
+void ExpectBuildFailure(JsonElement cycle, string? heldOutput = null)
 {
     var errors = cycle.GetProperty("build").EnumerateArray().ToArray();
     if (cycle.GetProperty("passed").GetBoolean() || errors.Length == 0 ||
@@ -995,27 +1037,51 @@ void ExpectBuildFailure(JsonElement cycle)
     Expect(cycle, "Proof.lean", "stale", rechecked: true);
     Expect(cycle, "TwiceProof.lean", "stale", rechecked: true);
     Expect(cycle, "ThriceProof.lean", "stale", rechecked: true);
+    if (Refreshed(cycle).Length != 0)
+        throw new InvalidOperationException("A failed build reported refreshed modules: " + cycle);
     var selections = Path.Combine(editor, "selections");
     if (Directory.EnumerateFiles(selections, "verified.json", SearchOption.AllDirectories).Any())
         throw new InvalidOperationException("A failed build left a certificate of an earlier build.");
+    ExpectEditorModules(watchedKeys, heldOutput);
+}
+
+void ExpectBuildRecovery(JsonElement cycle)
+{
+    Expect(cycle, "Proof.lean", "verified", rechecked: true);
+    Expect(cycle, "TwiceProof.lean", "verified", rechecked: true);
+    Expect(cycle, "ThriceProof.lean", "verified", rechecked: true);
+    ExpectEditorModules([]);
+    if (!Refreshed(cycle).ToHashSet(StringComparer.Ordinal).SetEquals(watchedModules.Select(module => module.Name)))
+        throw new InvalidOperationException("Recovery did not refresh all watched modules: " + cycle);
 }
 
 const string brokenBody = "x + x +;";
+ExpectEditorModules([]);
 Edit(arith, savedTwiceBody, brokenBody);
+if (OperatingSystem.IsWindows())
+{
+    // The editor's open file must not prevent invalidation of any other output.
+    var heldOutput = Path.Combine(compiledModules, "Extracted", twiceKey + ".olean");
+    using var held = File.Open(heldOutput, FileMode.Open, FileAccess.Read, FileShare.Read);
+    ExpectBuildFailure(WatchOnce(passes: false, lockedFile: heldOutput).Cycle, heldOutput);
+}
 var (broken, _) = WatchOnce(passes: false);
 ExpectBuildFailure(broken);
+var staleEditor = CheckProof(twiceProof);
+if (staleEditor.Code == 0 || !staleEditor.Output.Contains(twiceKey, StringComparison.Ordinal))
+    throw new InvalidOperationException("Expected a missing editor import after build failure: " + staleEditor.Output);
 Edit(arith, brokenBody, changedTwiceBody);
 var (restored, _) = WatchOnce(passes: true);
-Expect(restored, "Proof.lean", "verified", rechecked: true);
-Expect(restored, "TwiceProof.lean", "verified", rechecked: true);
-Console.WriteLine("PASS a failed C# build is located at Arith.cs:5, makes every proof stale and deletes its " +
-    "certificate; the next good build verifies both again");
+ExpectBuildRecovery(restored);
+Console.WriteLine("PASS a failed C# build at Arith.cs:5 invalidates certificates and editor imports while " +
+    "keeping all three selections for recovery");
 
 // A proof whose method is renamed away reports it, and its editor module is removed so the editor fails too.
 Edit(arith, "Twice(ulong x)", "Doubled(ulong x)");
 var (renamed, _) = WatchOnce(passes: false);
 Expect(renamed, "TwiceProof.lean", "missing", rechecked: true);
 Expect(renamed, "Proof.lean", "verified", rechecked: false);
+ExpectEditorModules([twiceKey]);
 if (!Outcome(renamed, "TwiceProof.lean").GetProperty("message").GetString()!.Contains("no longer in the assembly",
         StringComparison.Ordinal) ||
     File.Exists(Path.Combine(editor, "Extracted", twiceKey + ".lean")) || CheckProof(twiceProof).Code == 0)
@@ -1066,9 +1132,7 @@ try
 
     Edit(arith, brokenBody, changedTwiceBody);
     var recovered = Next();
-    Expect(recovered, "Proof.lean", "verified", rechecked: true);
-    Expect(recovered, "TwiceProof.lean", "verified", rechecked: true);
-    Expect(recovered, "ThriceProof.lean", "verified", rechecked: true);
+    ExpectBuildRecovery(recovered);
     var recoveredBuilds = BuildCount();
     if (recoveredBuilds != retriedBuilds + 1)
         throw new InvalidOperationException("Verification resumed without a successful rebuild.");

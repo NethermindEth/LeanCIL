@@ -424,15 +424,13 @@ partial class Program
         void DiscardPendingModules()
         {
             if (pendingBuild.Count == 0) return;
-            foreach (var key in pendingBuild) RemoveEditorModules(editor, key);
+            RemoveEditorModules(root, pendingBuild, Console.Error.WriteLine);
             pendingBuild.Clear();
             refreshed.Clear();
         }
 
         (bool, bool) Stale(bool superseded)
         {
-            DiscardPendingModules();
-            if (!superseded) preparations.Clear();
             var message = superseded
                 ? "inputs changed during this cycle; check the latest inputs again"
                 : "the C# build failed; the proof was not checked against the last good build";
@@ -443,6 +441,13 @@ partial class Program
                     ForgetVerification(WatchDirectory(editor, key, proof));
                     results.Add(WatchOutcome(key, selection, proof, "stale", true, message, null));
                 }
+            if (superseded) DiscardPendingModules();
+            else
+            {
+                // A failed project build leaves the previous DLL on disk. No selection can use it.
+                preparations.Clear();
+                RemoveEditorModules(root, selections.Keys, Console.Error.WriteLine);
+            }
             PrintWatchCycle(settings, cycle, clock.Elapsed, buildErrors, refreshed, results);
             return (false, superseded);
         }
@@ -469,8 +474,6 @@ partial class Program
                     or ArgumentException or IOException or JsonException)
                 {
                     if (Superseded() || LockedWatchInput(error)) return Stale(true);
-                    // A proof of a method that no longer extracts must fail at its import.
-                    RemoveEditorModules(editor, key);
                     var missing = Rejections.Of(error) == Rejection.Selector;
                     foreach (var proof in selection.Proofs)
                     {
@@ -479,6 +482,7 @@ partial class Program
                             (missing ? "the method is no longer in the assembly: " : "extraction failed: ") +
                             error.Message, null));
                     }
+                    RemoveEditorModules(root, [key], Console.Error.WriteLine);
                     continue;
                 }
                 if (EditorModulesDiffer(editor, key, extraction))
