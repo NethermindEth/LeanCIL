@@ -62,6 +62,11 @@ Each worker starts in a clean checkout. Once it authenticates the library, it ru
 `lake env lean --version` in `proof-root` to resolve the package's pinned Git dependencies.
 The catalog's `build` entries build the assemblies. This setup needs no C# hook.
 
+Within a worker's group of rows, entries with the same project path and MSBuild properties
+share one build. LeanCIL clears only the requested assemblies from its private output directory
+before building. Each row uses the `assembly` filename from its project entry. If the build omits
+a file, only the rows requesting that file fail. A failed build fails all rows that share it.
+
 Set `proof-root` relative to the checkout. Use `.` for a package at the checkout root.
 The catalog's `proofRoot` is relative to the catalog file. For example, with a manifest in
 `verification/leancil.gates.json` and `"proofRoot": "Proofs"`, set
