@@ -907,21 +907,30 @@ internal static partial class ProofCostReport
         return rows.Schema == Schema && rows.Measurer == measurer && rows.Commit == commit ? rows.Sources : none;
     }
 
-    // The checkout includes the synthetic merge commit, the merge base and ten earlier main commits.
+    // The checkout includes the synthetic merge commit, its base and ten generations of ancestors.
     internal const int MaximumAncestors = 10;
 
-    internal static string[] ComparisonCommits(string mergeBase, string directory)
+    internal static string[] ComparisonCommits(string mergeBase, string directory, string? baseBranch)
     {
         if (!CommitPattern.IsMatch(mergeBase))
             throw new ArgumentException("Expected a full merge base commit");
-        var history = Execute(["git", "rev-list", "--first-parent", $"--max-count={MaximumAncestors + 1}",
-            mergeBase], directory);
-        var commits = history.Output.Split('\n',
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (history.Code != 0 || commits.FirstOrDefault() != mergeBase ||
-            commits.Any(commit => !CommitPattern.IsMatch(commit)))
-            throw new InvalidOperationException("Could not read the first-parent history of " + mergeBase);
-        return commits;
+        string[] History(string order)
+        {
+            var history = Execute(["git", "rev-list", order, $"--max-count={MaximumAncestors + 1}", mergeBase],
+                directory);
+            var commits = history.Output.Split('\n',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (history.Code != 0 || commits.FirstOrDefault() != mergeBase ||
+                commits.Any(commit => !CommitPattern.IsMatch(commit)))
+                throw new InvalidOperationException("Could not read the history of " + mergeBase);
+            return commits;
+        }
+
+        var firstParents = History("--first-parent");
+        if (baseBranch is null or "" or "main") return firstParents;
+        // A stack can merge main through a second parent. Visit descendants before their ancestors
+        // and keep any first-parent candidates displaced by the merged history.
+        return History("--topo-order").Union(firstParents, StringComparer.Ordinal).ToArray();
     }
 
     // Each source keeps the first compatible publication. A partial bundle can fill gaps
@@ -1088,7 +1097,8 @@ internal static partial class ProofCostReport
                 Func<string, (string Path, string Digest)?> download;
                 if (One("--repository") is { } repository)
                 {
-                    commits = ComparisonCommits(mergeBase, Directory.GetCurrentDirectory());
+                    commits = ComparisonCommits(mergeBase, Directory.GetCurrentDirectory(),
+                        Environment.GetEnvironmentVariable("GITHUB_BASE_REF"));
                     var runs = new VerificationRuns(repository, Required("--workflow"),
                         message => Console.WriteLine("::warning::" + message));
                     var directory = Required("--downloads");
@@ -1111,7 +1121,7 @@ internal static partial class ProofCostReport
                     var report = comparison is null
                         ? $"## Proof cost of {Cell(source)} (not compared)\n\n" +
                             $"No compatible rows found starting at merge base `{mergeBase}`. " +
-                            $"Checked {commits.Length} commit(s) in first-parent order.\n\n"
+                            $"Checked {commits.Length} commit(s).\n\n"
                         : Markdown(comparison, source, mergeBase, bases[source].Commit);
                     Write(Path.Combine(output, source + ".md"), report);
                     if (comparison is not null) Write(SourceFile(output, source), ComparisonJson(comparison));

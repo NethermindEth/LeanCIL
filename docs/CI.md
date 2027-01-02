@@ -350,10 +350,16 @@ avoided, the cost of producing and sharing them, and the commands that reproduce
 
 On a pull request the `Proof cost report` job compares the head's measurements with rows published by
 `main`. Each source has its own table in the job summary. The preferred baseline is the first
-parent of the PR's merge commit. If that commit lacks compatible rows for a source, the job
-checks up to ten earlier commits along the first-parent history, nearest first. It stops when
-it has rows for every selected source. Each table names the commit used. An ancestor comparison
-also names the merge base because it includes intervening changes on the base branch.
+parent of the PR's merge commit. For a PR into `main` the job checks up to ten earlier commits
+along the first-parent history, nearest first.
+
+For a PR into another branch, the job checks up to ten ancestors of the base in topological
+order. This includes commits merged into the stack, with descendants before their ancestors.
+It then checks any of the ten first-parent ancestors it missed. Each commit is checked once.
+Only pushes to `main` can supply rows. The job keeps the first compatible rows for each source
+and stops when it has rows for every selected source. Each table names the commit used. An
+ancestor comparison also names the merge base because it includes intervening changes on the
+base branch. For a stacked PR the difference includes earlier PRs in the stack.
 
 ### Measures
 
@@ -664,9 +670,11 @@ checkout or artifact download. In that directory, `dotnet` can select a newer in
 The jobs need the Actions token, HTTPS access to GitHub and, when the SDK is missing, access to
 Microsoft's .NET download hosts.
 
-- `cache-cleanup.yml` has Actions write and pull request read access. Closing a PR removes
-  caches for its merge ref. The hourly sweep and manual runs also catch late writes to closed PRs
-  and remove caches for open PRs after 24 hours without access.
+- `cache-cleanup.yml` has Actions write and pull request read access. It runs after pushes to
+  `main`, hourly and on manual dispatch. Each sweep checks the current state of each PR with
+  merge-ref caches. It removes all of a closed PR's caches for that ref and any open PR cache
+  unused for more than 24 hours. PRs closed without a push to `main`, including merges
+  into another branch, wait for the next sweep.
 - `proof-cost-status.yml` has Actions read and checks write access. It uses the triggering
   verification run and attempt to post the [neutral check](#proof-cost) on the PR head.
 

@@ -1,8 +1,8 @@
 name: PR cache cleanup
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -29,7 +29,6 @@ jobs:
         shell: dotnet run --file "{0}"
         env:
           GH_TOKEN: ${{ github.token }}
-          CLOSED_PR: ${{ github.event.pull_request.number }}
         run: |
           #!/usr/bin/env dotnet
           #:property PublishAot=false
@@ -57,21 +56,17 @@ jobs:
               public static async Task Main()
               {
                   using var client = Repository();
-                  var number = Input("GITHUB_EVENT_NAME") == "pull_request_target" ? Input("CLOSED_PR") : null;
-                  await Clean(client, number, DateTimeOffset.UtcNow.AddDays(-1));
+                  await Clean(client, DateTimeOffset.UtcNow.AddDays(-1));
               }
 
-              internal static async Task Clean(HttpClient client, string? closed, DateTimeOffset cutoff)
+              internal static async Task Clean(HttpClient client, DateTimeOffset cutoff)
               {
-                  if (closed != null && !Regex.IsMatch(closed, @"\A[1-9][0-9]*\z"))
-                      throw new InvalidDataException("Missing closed pull request number.");
-                  var filter = closed == null ? "" : "&ref=" + Uri.EscapeDataString($"refs/pull/{closed}/merge");
                   var caches = new List<(string Number, long Id, DateTimeOffset Accessed)>();
                   // Finish paging before deleting any entries, since deletes shift later pages.
                   const int pageSize = 100;
                   for (int page = 1; ; page++)
                   {
-                      var path = $"actions/caches?per_page={pageSize}&page={page}&sort=created_at&direction=asc{filter}";
+                      var path = $"actions/caches?per_page={pageSize}&page={page}&sort=created_at&direction=asc";
                       var response = await client.GetFromJsonAsync<JsonElement>(path);
                       var items = response.GetProperty("actions_caches");
                       foreach (var cache in items.EnumerateArray())
@@ -80,7 +75,6 @@ jobs:
                               @"\Arefs/pull/([1-9][0-9]*)/merge\z");
                           if (!match.Success) continue;
                           var number = match.Groups[1].Value;
-                          if (closed != null && number != closed) continue;
                           caches.Add((number, cache.GetProperty("id").GetInt64(),
                               cache.GetProperty("last_accessed_at").GetDateTimeOffset()));
                       }
@@ -88,8 +82,8 @@ jobs:
                   }
                   foreach (var group in caches.GroupBy(cache => cache.Number))
                   {
-                      var state = closed != null ? "closed" :
-                          (await client.GetFromJsonAsync<JsonElement>($"pulls/{group.Key}")).GetProperty("state").GetString();
+                      var pull = await client.GetFromJsonAsync<JsonElement>($"pulls/{group.Key}");
+                      var state = pull.GetProperty("state").GetString();
                       if (state is not ("open" or "closed")) throw new InvalidDataException("Unknown PR state.");
                       foreach (var cache in group)
                       {

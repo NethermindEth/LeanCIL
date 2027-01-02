@@ -428,8 +428,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # A main push publishes its rows. Other runs compare each source with the nearest main
-  # publication on the base's first-parent history, without measuring a second tree.
+  # A main push publishes its rows. Other runs compare each source with compatible main
+  # rows from the base or its ancestors, including main merges into a stack.
   proof-cost:
     name: ${{ github.event_name == 'push' && 'Proof cost' || 'Proof cost report' }}
     needs: [select, suites]
@@ -451,7 +451,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Merge commit, base and ten first-parent ancestors.
+          # Merge commit, base and ten generations of ancestors.
           fetch-depth: 12
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
