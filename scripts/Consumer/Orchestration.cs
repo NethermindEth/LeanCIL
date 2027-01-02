@@ -21,8 +21,9 @@ partial class Program
         public string? Detail;
         // Proof modules of other requests in the workspace, omitted from this request's diagnostics.
         public string[]? Hidden;
-        // Display only, never read by a check: the proof's Lean messages and its printed statement.
+        // The proof's messages, source locations and statement are for display only.
         public ProofMessage[]? Messages;
+        public DiagnosticSymbols? Symbols;
         public StatementView? Statement;
         // The developer's files the request's workspace copied, which its diagnostics cite.
         public SourceCopies? Sources;
@@ -43,10 +44,12 @@ partial class Program
         string? settings, Action<string>? stage, DeepCheckInputs? deepChecks = null, DeepCheckRun? deepRun = null)
     {
         ProofMessages = null;
+        proofSymbols = null;
         VerifiedStatement = null;
         var outcome = VerifyConsumerRequests(root, [new(assembly, output, proof, theorem, settings)],
             (_, value) => stage?.Invoke(value), batch: false, deepChecks: deepChecks, deepRun: deepRun)[0];
         ProofMessages = outcome.ProofMessages(proof);
+        proofSymbols = outcome.Symbols;
         VerifiedStatement = outcome.Statement;
         if (outcome.Located() is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
         return outcome.Report!;
@@ -317,12 +320,16 @@ partial class Program
             {
                 try
                 {
-                    var digest = CheckManifest(["dotnet", ExtractorPath, "check", outputs[group.First()]], receiveDigest);
+                    var output = outputs[group.First()];
+                    var result = CheckExtraction(["dotnet", ExtractorPath, "check", output], receiveDigest);
                     foreach (var member in group)
-                        if (extractions[member] is null) identities[member] = digest;
-                        else if (identities[member] != digest)
+                    {
+                        if (structuredFailures) outcomes[member].Symbols = result.Symbols;
+                        if (extractions[member] is null) identities[member] = result.Digest;
+                        else if (identities[member] != result.Digest)
                             Fail([member],
                                 new InvalidDataException("Extraction identity changed during verification."));
+                    }
                 }
                 catch (Exception error)
                 {

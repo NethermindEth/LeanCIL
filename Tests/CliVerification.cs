@@ -882,7 +882,7 @@ static JsonObject GoalReport()
     var digest = new string('a', 64);
     var instruction = new
     {
-        file = "Proof.lean", line = 12, column = 4, kind = "sorry", goal = "x : Nat\n⊢ x = x",
+        file = "Proof.lean", line = 12, column = 0, kind = "sorry", goal = "x : Nat\n⊢ x = x",
         method = new { index = 0, signature = "Example::Run()" },
         cil = new { pc = 2, ilOffset = 5, source = new { file = "Example.cs", line = 7, column = 8 } }
     };
@@ -904,9 +904,15 @@ static JsonNode RevisedGoalReport(JsonObject report)
 {
     var revised = report.DeepClone();
     // An edited record with malformed optional evidence must still be inspectable by both transports.
-    revised["failures"] = JsonSerializer.SerializeToNode(new[]
+    revised["failures"] = JsonSerializer.SerializeToNode(new object[]
     {
-        new { kind = 5, missing = "x", source = new { file = "Proof.lean", line = 12, column = 4 } }
+        new { source = "Proof.lean" },
+        new { kind = 5, missing = "x", source = new { file = "Proof.lean", line = 12, column = 0 } },
+        new { source = new { file = false, line = 12, column = 0 } },
+        new { source = new { file = "Proof.lean", line = "12", column = 0 } },
+        new { source = new { file = "Proof.lean", line = 0, column = 0 } },
+        new { source = new { file = "Proof.lean", line = 12, column = "0" } },
+        new { source = new { file = "Proof.lean", line = 12, column = -1 } }
     });
     revised["revision"]!["proofSha256"] = new string('b', 64);
     JsonNode Changed(Action<JsonNode> change)
@@ -964,8 +970,10 @@ void CheckGoalComparison()
     });
     var selected = InspectGoals(current, "--id", after[3], "--compare", earlier);
     var action = selected["obligations"]![0]!;
-    if (action["nextAction"]?.GetValue<string>() != "review-diagnostics" ||
-        !JsonNode.DeepEquals(action["diagnostics"], new JsonArray(0)))
+    if (!JsonNode.DeepEquals(result["diagnostics"], revised["failures"]) ||
+        !JsonNode.DeepEquals(selected["diagnostics"], revised["failures"]) ||
+        action["nextAction"]?.GetValue<string>() != "review-diagnostics" ||
+        !JsonNode.DeepEquals(action["diagnostics"], new JsonArray(1)))
         throw new InvalidOperationException("Malformed evidence hid a diagnostic or suggested a missing fact.");
     if (!JsonNode.DeepEquals(result["goalComparison"], expected) ||
         !JsonNode.DeepEquals(selected["goalComparison"], expected))
@@ -1007,6 +1015,12 @@ void CheckGoalEvidence()
 
 void CheckUnavailableGoals(string earlier, string[] before)
 {
+    var invalid = GoalReport();
+    invalid["goals"]![1]!["line"] = 0;
+    var pathWithInvalidGoal = SaveGoalReport("invalid-position", invalid);
+    var rejected = Execute([.. cli, "obligations", pathWithInvalidGoal, "--id", before[0]]);
+    if (rejected.Code == 0 || !rejected.Output.Contains("An open goal requires its proof position"))
+        throw new InvalidOperationException("Inspection accepted an invalid goal position: " + rejected.Output);
     var report = GoalReport();
     report["goals"] = new JsonArray();
     var empty = SaveGoalReport("empty", report);

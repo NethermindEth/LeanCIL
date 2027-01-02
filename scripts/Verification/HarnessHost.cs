@@ -71,9 +71,9 @@ partial class Program
             ("scripts", [".cs"])]);
     }
 
-    static bool TryRunExtractorInProcess(string[] command, out Sha256Digest? digest)
+    static bool TryRunExtractorInProcess(string[] command, out ManifestCheck? check)
     {
-        digest = null;
+        check = null;
         return false;
     }
 

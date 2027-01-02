@@ -1446,9 +1446,11 @@ instruction or source location from the manifest.
 
 Each goal's `diagnostics` lists zero-based indexes into `failures` for `verify` and into
 `diagnostics` for `obligations`. They select every diagnostic at the same proof file, line
-and column. One tactic can leave several goals. Inspection recomputes the ID and links from
-the saved observations and gives the following advice in `nextAction`. Treat unfamiliar
-values as `review-diagnostics`.
+and column. A diagnostic without a usable location stays in the list without a link.
+Locations use a nonempty file name, a line starting at one and a column starting at zero.
+One tactic can leave several goals. Inspection recomputes the ID and links from the saved
+observations and gives the following advice in `nextAction`. Treat unfamiliar values as
+`review-diagnostics`.
 
 | Value | Suggested action |
 | --- | --- |
@@ -1679,9 +1681,11 @@ one left that Lean reports as unsolved, with `stopped` true (see
 goals` error with several such goals gives one failure per goal. `ilOffset` and
 `instruction` are read from the manifest at that method and pc. `cil.source` is
 the C# file, line and column of the last visible PDB sequence point at or before
-the pc, read from the extraction's `Symbols.lean` whether or not the proof
-imports `ExtractedSymbols`; an extraction without a matching PDB has no
-`Symbols.lean`, and `unknown` says so.
+the pc. The verifier uses the sequence points from `Symbols.lean` that it checked against
+the matching portable PDB for this request, even when the proof omits `ExtractedSymbols`.
+If the PDB is missing, stale, unreadable or ambiguous, a saved `Symbols.lean` can remain
+on disk. The report keeps the IL position, sets `cil.source` to `null` and explains the
+missing location in `unknown["cil.source"]`.
 `missing.shape` names the fact the step lacks, such as `unsafeAdd`, `spanValidity` or `targetState`.
 A `call` or `callvirt` that enters a callee can report `calleeContract`.
 An unlinked `call`, `callvirt` or `newobj` reports the shape of its runtime model's step, or `linkOrModel` when the lookup finds no model.

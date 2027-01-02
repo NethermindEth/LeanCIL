@@ -21,14 +21,14 @@ partial class Program
     static void AddHarnessCommonInputs(List<(string Name, string Path)> files,
         List<(string Folder, string[] Extensions)> folders, bool libraryOnly) { }
 
-    static bool TryRunExtractorInProcess(string[] command, out Sha256Digest? digest)
+    static bool TryRunExtractorInProcess(string[] command, out ManifestCheck? check)
     {
         if (command is ["dotnet", var path, .. var arguments] && path == ExtractorPath)
         {
-            digest = Nethermind.LeanCIL.Program.RunQuietly(arguments);
+            check = Nethermind.LeanCIL.Program.RunQuietly(arguments);
             return true;
         }
-        digest = null;
+        check = null;
         return false;
     }
 

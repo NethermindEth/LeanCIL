@@ -374,12 +374,12 @@ File.WriteAllText(Path.Combine(output, "identity.json"), """
     {"methods":[{"signature":"Entry","instructions":["IL_0000: ret"]},
       {"signature":"Helper","instructions":["IL_0000: ldarg.0","IL_000a: ret"]}]}
     """);
-File.WriteAllText(Path.Combine(output, "Symbols.lean"), """
+const string symbols = """
     def points := [
       [],
       [(0, "Helper.cs", 42, 5)]
     ]
-    """);
+    """;
 const string display = "x : Nat\n⊢ run Extracted.program fuel 0 31337";
 var observedGoal = Program.GoalMarker + """sorry {"method":1,"pc":1,"instruction":"CIL.Instruction.ret"}""" +
     "\n" + display;
@@ -393,7 +393,8 @@ var malformed = Program.GoalMarker + """unsolved {"method":1,"pc":"?"}""" + "\n"
 var goalReport = VerifyReports.Result("failed", unsolved, unsolved.theorem, proof, output, package,
     "proof checking", null, null, [("info", 7, 1, observedGoal), ("info", 8, 2, invoked),
         ("info", 9, 3, unlocated), ("info", 10, 4, pastEnd), ("info", 11, 5, oversized),
-        ("info", 12, 6, hugeMethod), ("info", 13, 7, hugeBoth), ("info", 14, 8, malformed)], goalsRequested: true);
+        ("info", 12, 6, hugeMethod), ("info", 13, 7, hugeBoth), ("info", 14, 8, malformed)],
+    goalsRequested: true, symbols: new("matched", symbols.ReplaceLineEndings("\r\n")));
 var locatedGoals = goalReport["goals"]!.AsArray();
 var firstGoal = locatedGoals[0]!;
 Require(locatedGoals.Count == 8 && goalReport["messages"]!.AsArray().Count == 0 &&

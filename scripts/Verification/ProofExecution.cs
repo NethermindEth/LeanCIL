@@ -47,6 +47,8 @@ partial class Program
     /// </summary>
     bool structuredFailures { get; init; }
 
+    DiagnosticSymbols? proofSymbols;
+
     /// <summary>The Lean option `cil.diagnostics`, which `CIL.Observe` reads.</summary>
     internal const string DiagnosticsOption = "-Dweak.cil.diagnostics=true";
 
@@ -666,7 +668,13 @@ partial class Program
         DeepCheckRun? deepRun = null, Func<Sha256Digest, Sha256Digest>? receiveDigest = null,
         StatementRequest? statement = null, Action<string>? onCleanExtractionCompiled = null)
     {
-        Sha256Digest RunCheck(string[] command) => CheckManifest(command, receiveDigest);
+        proofSymbols = null;
+        Sha256Digest RunCheck(string[] command)
+        {
+            var result = CheckExtraction(command, receiveDigest);
+            if (structuredFailures) proofSymbols = result.Symbols;
+            return result.Digest;
+        }
         deepRun = DeepCheckRun.Claim(deepChecks, deepRun);
         assembly = Path.GetFullPath(assembly);
         proof = Path.GetFullPath(proof);

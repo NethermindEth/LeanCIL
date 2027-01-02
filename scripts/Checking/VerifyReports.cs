@@ -45,11 +45,11 @@ internal static partial class VerifyReports
     /// A method of the manifest: its signature, its instructions by pc, as `IL_0002: add`, and its sequence points
     /// in pc order, null when the extraction has no symbols.
     /// </summary>
-    internal sealed record ManifestMethod(string Signature, string[] Instructions, SourcePoint[]? Points = null);
+    internal sealed record ManifestMethod(string Signature, string[] Instructions, SourcePoint[]? Points = null,
+        string? SourceUnavailable = null);
 
     /// <summary>Why a record carries no C# location when the extraction has no symbols.</summary>
-    internal const string NoSymbols =
-        "the extraction has no Symbols.lean: the assembly was extracted without a matching portable PDB";
+    internal const string NoSymbols = "no checked Symbols.lean is available for this extraction";
 
     /// <summary>A failure record of `text`, a message `CIL.Observe` logged, or null for any other message.</summary>
     internal static JsonObject? Record(string text)
@@ -141,16 +141,24 @@ internal static partial class VerifyReports
             .Where(tag => ObligationTags.Contains(tag.Split('.')[0], StringComparer.Ordinal)).ToArray();
 
     /// <summary>The manifest's methods, in program order, with the sequence points of Symbols.lean.</summary>
-    internal static ManifestMethod[] Methods(string output)
+    internal static ManifestMethod[] Methods(string output, Program.DiagnosticSymbols? symbols)
     {
         try
         {
             var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "identity.json")));
-            var points = Points(output);
+            var points = symbols is { Status: "matched", Source: { } source } ? Points(source) : null;
+            var unavailable = symbols?.Status switch
+            {
+                "matched" => "the extraction has no Symbols.lean",
+                { } status => $"the assembly's portable PDB is {status}",
+                null => NoSymbols
+            };
             return identity?["methods"]?.AsArray().Select((method, index) => new ManifestMethod(
                 method?["signature"]?.GetValue<string>() ?? "",
                 method?["instructions"]?.AsArray().Select(line => line?.GetValue<string>() ?? "").ToArray() ?? [],
-                points is null ? null : index < points.Length ? points[index] : []))
+                points is null ? null : index < points.Length ? points[index] : [],
+                method?["assembly"]?.GetValue<int>() > 0
+                    ? "the extraction reads symbols only for the selected assembly" : unavailable))
                 .ToArray() ?? [];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
@@ -160,12 +168,16 @@ internal static partial class VerifyReports
         }
     }
 
-    // `ExtractedSymbols.points` of the extraction, one line per method in program order; null without symbols.
-    static SourcePoint[][]? Points(string output)
+    // `ExtractedSymbols.points` of the checked snapshot, one line per method in program order.
+    static SourcePoint[][] Points(string source)
     {
-        var path = Path.Combine(output, "Symbols.lean");
-        if (!File.Exists(path)) return null;
-        return File.ReadAllLines(path).SkipWhile(line => !line.StartsWith("def points ", StringComparison.Ordinal))
+        static IEnumerable<string> Lines(string source)
+        {
+            using var reader = new StringReader(source);
+            while (reader.ReadLine() is { } line) yield return line;
+        }
+
+        return Lines(source).SkipWhile(line => !line.StartsWith("def points ", StringComparison.Ordinal))
             .Skip(1).TakeWhile(line => line.StartsWith("  [", StringComparison.Ordinal))
             .Select(line => SymbolPoint.Matches(line).Select(point => new SourcePoint(
                 int.Parse(point.Groups["pc"].Value),
@@ -310,7 +322,7 @@ internal static partial class VerifyReports
         if (pc is not null && point is null)
             unknown["cil.source"] = known is null || line is not { Success: true }
                 ? unbound ?? "no manifest instruction was located for this pc"
-                : known.Points is null ? NoSymbols
+                : known.Points is null ? known.SourceUnavailable ?? NoSymbols
                 : "the PDB has no visible sequence point at or before this pc in the method";
         if (pc is null)
         {
@@ -337,16 +349,18 @@ internal static partial class VerifyReports
     /// <param name="goalsRequested">Whether `--goals` asked for the goal at each `sorry` and failing tactic.</param>
     /// <param name="specification">The proof module's definitions the statement is stated with, when read.</param>
     /// <param name="binding">Successful certificate binding; failed attempts use failure.binding instead.</param>
+    /// <param name="symbols">The selected module's PDB result from this request's extraction check.</param>
     internal static JsonObject Result(string result, FailureReports.Report? failure, string theorem, string proof,
         string output, string? proofRoot, string? stage, string[]? axioms, string? statement,
         IEnumerable<(string Severity, int Line, int Column, string Text)> messages, bool traceRequested = false,
         bool proofChecked = true, bool goalsRequested = false,
-        IEnumerable<(string Name, string Text)>? specification = null, Program.BindingSection? binding = null)
+        IEnumerable<(string Name, string Text)>? specification = null, Program.BindingSection? binding = null,
+        Program.DiagnosticSymbols? symbols = null)
     {
         if (binding is not null && failure?.binding is not null)
             throw new ArgumentException("A report cannot contain successful and failed binding together.");
         var all = messages.ToArray();
-        var methods = Methods(output);
+        var methods = Methods(output, symbols);
         var records = Records(all);
         var failures = new JsonArray();
         if (failure is not null)

@@ -104,8 +104,8 @@ partial class Program
             string symbols = Symbols.Emit([method], "embedded");
             File.WriteAllText(Path.Combine(directory, "Symbols.lean"), symbols);
             File.WriteAllText(Path.Combine(directory, "identity.json"), """{"methods":[{"signature":"Read"}]}""");
-            if (IdentityExtractor::VerifyReports.Methods(directory) is not [{ Points: [{ File: document, Pc: 0,
-                    Line: 2, Column: 3 }] }])
+            var reported = IdentityExtractor::VerifyReports.Methods(directory, new("matched", symbols));
+            if (reported is not [{ Points: [{ File: document, Pc: 0, Line: 2, Column: 3 }] }])
                 throw new InvalidOperationException("The reported sequence point differs from the PDB.");
             Elaborate("SymbolValues", $"""
                 {symbols}
