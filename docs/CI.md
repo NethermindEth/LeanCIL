@@ -51,6 +51,8 @@ the Lean modules those import.
 | --- | --- |
 | `README.md`, Markdown under `docs/` or `skills/` | `docs` only |
 | Other Markdown, `LICENSE` | none |
+| `scripts/CheckPublishedRelease.cs`, `scripts/CI/PublishedRelease.cs` | `core-replay` for the generated Lean reader checks, plus any other owners |
+| `scripts/TestReleasePublication.cs` | its owners, if any |
 | A workflow file other than `verification.yml` or `consumer.yml` | none; that workflow runs its own jobs |
 | Opt-in `CIL/` modules not reachable from `CIL.lean`, extracted imports, the auditor or observation hooks (such as `CIL/Embedding/`, `CIL/Safety/Embedding/`, `CIL/Safety/AllocationRefinement.lean` and its renaming helpers, and `CIL/Safety/LoopScaffold.lean`) | suites that transitively import them, plus `docs` (falls back to all if unowned) |
 | Pure ISA-model SIMD leaf modules (`CIL/SIMD/{AES,AVX,AVX2,AVX512,AVX512DQ,AdvSimd,ArmBase,BMI1,BMI2,SSE,Sha3,X86Base}.lean`) | `core*`, `dispatch`, `divrem`, `docs`, `evidence*`, `exportsprofiles`, `gates`, `intrinsics*`, `templates`, `unsafe*` |
@@ -59,6 +61,11 @@ the Lean modules those import.
 | Other `CIL/`, `CIL.lean`, `Extractor/`, `Examples/Assembly/`, `Examples/FSharp/`, `Tests/Support.lean`, `scripts/CI/ExportVerificationSuites.cs`, a script compiled into the extractor | all |
 | A file some suite owns | its owners |
 | Any other path, including `verification.yml` and build configuration | all |
+
+The `Select verification suites` job builds `scripts/CheckPublishedRelease.cs` and runs
+`scripts/TestReleasePublication.cs` with simulated releases. Both checks run even when the
+pull request selects no suites. The [live release check](performance/LibraryDistribution.md)
+requires a published package and runs outside CI.
 
 The `docs` suite also owns each example file that a `sh run` block names. Selection includes
 exactly the selected suites: grouping them into jobs adds no suite. Test the selection rules and

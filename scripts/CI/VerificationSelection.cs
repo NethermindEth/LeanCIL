@@ -247,6 +247,9 @@ internal static partial class VerificationSelection
                     if (paths.Add(reference)) pending.Push(reference);
             }
         }
+        // InstructionIndexes scans these files as text, so their includes add no dependencies to the scan.
+        inputs[VerificationSuites.Replay].UnionWith(
+            ["scripts/CheckPublishedRelease.cs", "scripts/CI/PublishedRelease.cs"]);
         return inputs;
     }
 
@@ -525,6 +528,8 @@ internal static partial class VerificationSelection
                 path.StartsWith("scripts/", StringComparison.Ordinal) && inputs["blockers"].Contains(path))
                 return all;
             var owners = inputs.Where(pair => pair.Value.Contains(path)).Select(pair => pair.Key).ToArray();
+            // The selection job always runs the release publication tests, even when no suite owns them.
+            if (owners.Length == 0 && path == "scripts/TestReleasePublication.cs") continue;
             if (owners.Length == 0) return all;
             selected.UnionWith(owners.Where(name => !manual.Contains(name)));
         }

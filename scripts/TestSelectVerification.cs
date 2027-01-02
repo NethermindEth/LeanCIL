@@ -292,6 +292,34 @@ Test("test entry points", () =>
             "scripts/Consumer/ProofWatch.cs", "scripts/Checking/VerifyReports.cs" })
         Equal(Select([script]), allSuites);
 });
+Test("published release checks keep the source scan and all other suite owners", () =>
+{
+    const string checker = "scripts/CheckPublishedRelease.cs";
+    const string helper = "scripts/CI/PublishedRelease.cs";
+    const string tests = "scripts/TestReleasePublication.cs";
+    string[] release = [checker, helper, tests, "docs/performance/LibraryDistribution.md"];
+    Equal(Select([checker]), ["core-replay"]);
+    Equal(Select([helper]), ["core-replay"]);
+    Equal(Select([tests]), []);
+    Equal(Select(release), ["core-replay", "docs"]);
+    Equal(Select([tests, "Tests/DeepVerify.cs"]), ["audit"]);
+    Equal(Select([checker, "scripts/CI/ReleasePublication.cs"]), allSuites);
+    Equal(Select([tests, "scripts/TestReleaseOther.cs"]), allSuites);
+    Equal(Select([helper, "scripts/Checking/VerifyReports.cs"]), allSuites);
+    Equal(Select(release, "push"), allSuites);
+    Equal(Select(release, "workflow_dispatch"), allSuites);
+
+    var additional = new Dictionary<string, HashSet<string>>(suiteInputs, StringComparer.Ordinal)
+    {
+        ["audit"] = new(suiteInputs["audit"], StringComparer.Ordinal) { checker, helper, tests }
+    };
+    Equal(VerificationSelection.Select(additional, [tests]), ["audit"]);
+    foreach (var script in new[] { checker, helper })
+        Equal(VerificationSelection.Select(additional, [script]), ["audit", "core-replay"]);
+    additional["blockers"] = new(suiteInputs["blockers"], StringComparer.Ordinal) { checker, helper, tests };
+    foreach (var script in new[] { checker, helper, tests })
+        Equal(VerificationSelection.Select(additional, [script]), allSuites);
+});
 Test("proof and transitive imports", () =>
 {
     Equal(Select(["Examples/Proofs/Countdown.lean"]), ["cli", "cli-binding", "contracts", "fsharp", "loops"]);
