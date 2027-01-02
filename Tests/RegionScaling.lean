@@ -3,12 +3,30 @@ import CIL.Safety.RegionRun
 /-!
 Sequential region closure for long methods. The kernel reduces both checkers at 128 and 512
 instructions. At 2048 it reduces the indexed checker and checks the proof of equivalence.
+The handler check runs on 16,384 protected methods at the default recursion limit.
 -/
 
 namespace Tests.RegionScaling
 open CIL CIL.Safety
-set_option maxRecDepth 65536
 set_option maxHeartbeats 0
+
+/-- A method that leaves its protected instruction through a finally handler. -/
+private def cleanup : CIL.Method :=
+  { code := [.leave 2, .endfinally, .ret], locals := [], returnsValue := false,
+    handlers := [⟨0, 1, 1, 2, .finally⟩] }
+
+/-- The earlier of duplicate starts covers the last handler in a large program. -/
+theorem handlers16384 :
+    regionHandlersCheck (List.replicate 16384 cleanup) [(16383, 1), (16383, 0)] = true := by
+  decide +kernel
+#print axioms handlers16384
+
+/-- Two positive suffix starts leave the handler's method partially covered. -/
+theorem partialHandler :
+    regionHandlersCheck [cleanup] [(0, 2), (0, 1)] = false := by decide
+#print axioms partialHandler
+
+set_option maxRecDepth 65536
 
 /-- Reference implementation with repeated instruction, link and region list scans. -/
 def baselineRegionClosedCheck (program : CIL.Program) (starts : List (Nat × Nat)) : Bool :=

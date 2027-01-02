@@ -29,15 +29,14 @@ theorem MethodRenaming.instruction {source target : CIL.Method}
   rfl
 #print axioms MethodRenaming.instruction
 
-/-- The target program has no exception clauses, and every source method has a corresponding
-    target at the same callable index. -/
+/-- Every source method corresponds to a target at the same callable index. Only these
+    pairs must be free of exception clauses. Additional target methods are unrestricted. -/
 structure ProgramRenaming (source target : CIL.Program) : Prop where
-  targetFree : HandlerFree target
   methods : ∀ (method : Nat) (sourceBody : CIL.Method), source[method]? = some sourceBody →
     ∃ targetBody, target[method]? = some targetBody ∧
       Nonempty (MethodRenaming sourceBody targetBody)
 
-/-- Every source method is related to a target, so the source has no exception clauses either. -/
+/-- Each source method belongs to a related pair, so it has no exception clauses. -/
 theorem ProgramRenaming.sourceFree {source target : CIL.Program}
     (programs : ProgramRenaming source target) : HandlerFree source := by
   intro body member

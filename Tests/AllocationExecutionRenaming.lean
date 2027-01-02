@@ -129,14 +129,22 @@ def throwingCode : List CIL.Instruction := allocationPrefix ++ [.throw (some .in
 def sourceProgram (code : List CIL.Instruction) : CIL.Program :=
   [sourceBody code callerLinks, sourceBody childCode []]
 
-/-- The actual program relocates every local operand in both caller and child. -/
+/-- An independent method returns the value stored by its finally handler on normal exit. -/
+def withCleanup : CIL.Method := {
+  returnsValue := true
+  locals := [.i32 0]
+  localKinds := [.word32]
+  code := [.leave 4, .ldc_i4 1, .stloc 0, .endfinally, .ldloc 0, .ret]
+  handlers := [⟨0, 1, 1, 4, .finally⟩] }
+
+/-- The target relocates the caller and child and also contains a protected method. -/
 def targetProgram (code : List CIL.Instruction) : CIL.Program :=
-  [targetBody code callerLinks, targetBody childCode []]
+  [targetBody code callerLinks, targetBody childCode [], withCleanup]
 
 /-- The complete program satisfies the checked method correspondence, including its child. -/
 theorem programs_related (code : List CIL.Instruction) :
     ProgramRenaming (sourceProgram code) (targetProgram code) := by
-  refine ⟨by handler_free, ?_⟩
+  constructor
   intro method body found
   cases method with
   | zero =>
@@ -150,8 +158,23 @@ theorem programs_related (code : List CIL.Instruction) :
     | succ method => cases found
 #print axioms programs_related
 
+/-- The protected target method cannot correspond to any third source method. -/
+theorem mapped_handler_rejected (code : List CIL.Instruction) (body : CIL.Method) :
+    ¬ ProgramRenaming (sourceProgram code ++ [body]) (targetProgram code) := by
+  intro programs
+  obtain ⟨_, found, ⟨methods⟩⟩ := programs.methods 2 body rfl
+  cases found
+  cases methods.metadata.targetHandlers
+#print axioms mapped_handler_rejected
+
 /-- The fixture reserves enough interpreter fuel for the caller and its child. -/
 def fuel : Nat := 24
+
+/-- Calling the unmatched target method executes its finally handler before the return. -/
+theorem unmatched_finally_runs :
+    (invoke (targetProgram returningCode) fuel 2 [] initial).map Prod.snd =
+      .ok [.scalar (.i32 1)] := by rfl
+#print axioms unmatched_finally_runs
 
 /-- The source result memory is named from its independently evaluated invocation. -/
 def sourceFinal : Memory :=
@@ -324,7 +347,7 @@ theorem inserted_ready (kind : CIL.LocalKind) (initial : CIL.Value)
 theorem inserted_related (kind : CIL.LocalKind) (initial : CIL.Value)
     (fits : InitializerFits kind initial) :
     ProgramRenaming [compact] [inserted kind initial] := by
-  refine ⟨by handler_free, ?_⟩
+  constructor
   intro method body found
   cases method with
   | zero =>

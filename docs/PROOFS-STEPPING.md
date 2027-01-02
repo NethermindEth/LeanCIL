@@ -583,8 +583,9 @@ state need not be an observed execution state, and any promised state invariant 
 postcondition. `SegmentContract.Holds.wp` requires a successful continuation or return to prove
 success; `SegmentContract.Holds.raises` consumes a named exception or a raising continuation.
 `Segment.contract` converts an exact segment between increasing pcs when its postcondition
-justifies the footprint. `ReachesRun.congr_region` transports reaching through the existing
-closed-region agreement rule.
+justifies the footprint. `ReachesRun.congr_region` and `SegmentContract.Holds.congr_region`
+transport reaching and segment contracts under
+[region closure, handler coverage and agreement](PROOFS-BINDING.md#move-a-run-that-starts-inside-a-region).
 
 `SegmentExit.diverges_of_recurrent` proves divergence when each state satisfying a loop invariant
 reaches another such state at a positive fuel cost. The counter, frame, stack and memory may
@@ -598,7 +599,10 @@ method and the methods that method reaches call
 Its `holds` field gives the segment contract, with its original frame, stack, footprint and
 exits, once those models resolve. Use `DecodedSegmentSummary.congr_region` with the source's
 `ModelsResolve` premise, a checked binding and `ModelsListed` fact for the destination,
-agreement on the closed region and a proof that every permitted continuation lies inside it. A consumer can reuse compiled summaries of both arms when a conditional branch
+agreement on the closed region and a proof that every permitted continuation lies inside it.
+Supply `RegionCoversHandlers` for a program with exception clauses. Each included method
+with a handler must belong to the region in full.
+A consumer can reuse compiled summaries of both arms when a conditional branch
 changes before them. Apply `SegmentContract.branch_seq` to the new branch's step equation and
 the two destination contracts. Reversing `brtrue` to `brfalse` selects the opposite result while
 each load-and-return region preserves the same caller memory. The agreement includes method metadata,

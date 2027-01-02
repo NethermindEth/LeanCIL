@@ -4,9 +4,9 @@ import Std.Data.TreeMap.Lemmas
 /-!
 # Runs confined to a code region
 
-A run that starts inside a region closed under control flow never reads code outside it, so
-two programs that agree on that region run identically from it (`run_congr_region`).
-`regionClosedCheck` decides closure for regions given as method suffixes.
+Programs agreeing on a region run identically from it when ordinary control flow stays inside
+and the region includes every pc of each method with exception clauses it touches.
+`regionClosedCheck` and `regionHandlersCheck` check these conditions for method suffixes.
 -/
 
 namespace CIL.Safety
@@ -19,6 +19,20 @@ def RegionClosed (program : CIL.Program) (region : Nat → Nat → Prop) : Prop 
     (op.continues = true → region method (pc + 1)) ∧ ∀ target ∈ op.targets, region method target) ∧
   ∀ method body, program[method]? = some body → ∀ entry ∈ body.links, region method entry.1 →
     ∀ callee ∈ entry.2.callees, region callee 0
+
+/-- A region that meets a method with exception clauses covers it in full. A handler may
+    start outside the ordinary control flow, and `endfinally` may resume a pending leave
+    whose destination comes from the input frame. -/
+def RegionCoversHandlers (program : CIL.Program) (region : Nat → Nat → Prop) : Prop :=
+  ∀ method pc body, region method pc → program[method]? = some body →
+    body.handlers = [] ∨ ∀ target, region method target
+
+/-- Any region of a program without exception clauses covers its handlers. -/
+theorem RegionCoversHandlers.of_free {program : CIL.Program} {region : Nat → Nat → Prop}
+    (free : HandlerFree program) : RegionCoversHandlers program region :=
+  fun _ _ body _ found => .inl (free body (List.mem_of_getElem? found))
+
+#print axioms RegionCoversHandlers.of_free
 
 /-- `other` has `program`'s methods with the same metadata and the same instruction at every
     region pc. -/
@@ -53,133 +67,152 @@ private theorem AgreesOn.found {program other : CIL.Program} {region : Nat → N
     obtain ⟨body', other', same, code⟩ := agrees.2 method pc body inside found
     exact .inr ⟨body, body', rfl, other', same, code⟩
 
-/-- Programs that agree on a closed region run identically from any of its pcs, faults
-    included. -/
-theorem run_congr_region {program other : CIL.Program} {region : Nat → Nat → Prop}
+/-- Agreement on a closed region covering handlers preserves the full execution result,
+    including the stopped and unwound memories and the object supplied to a calling handler. -/
+theorem runFaulting_congr_region {program other : CIL.Program} {region : Nat → Nat → Prop}
     (closed : RegionClosed program region) (agrees : AgreesOn program other region)
-    (fuel method pc : Nat) (args : List Value) (frame : Frame) (stack : List Value) (m : Memory)
-    (inside : region method pc) (free : HandlerFree program := by handler_free) :
-    run other fuel method pc args frame stack m =
-      run program fuel method pc args frame stack m := by
-  induction fuel generalizing method pc args frame stack m with
+    (fuel method pc : Nat) (args : List Value) (frame : Frame) (stack : List Value)
+    (memory : Memory) (inside : region method pc)
+    (coverage : RegionCoversHandlers program region := by
+      first | assumption | exact RegionCoversHandlers.of_free (by handler_free)) :
+    runFaulting (other[·]?) fuel method pc args frame stack memory =
+      runFaulting (program[·]?) fuel method pc args frame stack memory := by
+  induction fuel generalizing method pc args frame stack memory with
   | zero => rfl
   | succ fuel ih =>
+    rw [runFaulting_succ, runFaulting_succ]
     rcases agrees.found inside with ⟨hb, hb'⟩ | ⟨body, body', hb, hb', same, code⟩
-    · simp only [run_succ _ _ _ _ _ _ _ _ (unprotected_of_none hb pc),
-        run_succ _ _ _ _ _ _ _ _ (unprotected_of_none hb' pc), hb, hb']
-    have freeBody : body.handlers = [] := free body (List.mem_of_getElem? hb)
-    rw [same] at hb'
-    rw [run_succ _ _ _ _ _ _ _ _ (unprotected_of_handlers_nil hb freeBody pc),
-      run_succ _ _ _ _ _ _ _ _ (unprotected_of_handlers_nil hb' freeBody pc)]
-    cases ho : body.code[pc]? with
-    | none => simp only [hb, hb', ← same, code, ho]
+    · simp only [hb, hb']
+    have covered := coverage method pc body inside hb
+    have recovering (active : Frame) (current : Memory) (state : FaultState) :
+        (do
+          let (target, values, next, updated) ← recover method body pc active current state
+          runFaulting (other[·]?) fuel method target args next values updated) =
+        (do
+          let (target, values, next, updated) ← recover method body pc active current state
+          runFaulting (program[·]?) fuel method target args next values updated) := by
+      cases resumed : recover method body pc active current state with
+      | error => rfl
+      | ok result =>
+        obtain ⟨target, values, next, updated⟩ := result
+        rcases covered with empty | full
+        · have clear : body.unprotectedAt pc = true := by
+            simp [CIL.Method.unprotectedAt, empty]
+          rw [recover_of_unprotected clear] at resumed
+          cases resumed
+        exact ih method target args next values updated (full target)
+    cases fetched : body.code[pc]? with
+    | none => simp only [hb, hb', code, fetched]
     | some op =>
-      obtain ⟨continues, targets⟩ := closed.1 method pc body op inside hb ho
-      -- A method the step enters is listed by a link entry at this region pc.
+      obtain ⟨continues, targets⟩ := closed.1 method pc body op inside hb fetched
       have callees : ∀ callee ∈ body.calleesAt pc, region callee 0 := fun callee member => by
         obtain ⟨entry, listed, located, member⟩ := CIL.Method.calleesAt_mem member
         exact closed.2 method body hb entry listed (located ▸ inside) callee member
-      simp only [hb, hb', ← same, code, ho]
-      rw [same, show step { body with code := body'.code } op pc args frame stack m =
-        step body op pc args frame stack m from rfl]
-      cases hs : step body op pc args frame stack m with
-      | error fault => simp only [Bind.bind, Except.bind, Except.mapError]
+      have resumes {action : FrameAction} (stepped : step body op pc args frame stack memory =
+          .ok action) (linked : op.readsLink = true)
+          (notTail : ∀ callee arguments updated, action ≠ .tailCall callee arguments updated) :
+          region method (pc + 1) := by
+        apply continues
+        apply Instruction.continues_of_linked linked
+        · intro called prefixes equal
+          subst op
+          rcases step_call_action stepped with
+            ⟨_, _, chosen⟩ | ⟨_, untailed, _⟩ | ⟨_, _, untailed, _⟩
+          · cases tail : prefixes.tail
+            · rfl
+            · simp only [tail, ite_true] at chosen
+              obtain ⟨_, _, impossible⟩ := chosen
+              exact (notTail _ _ _ impossible).elim
+          · exact untailed
+          · exact untailed
+        · intro signature equal
+          subst op
+          obtain ⟨_, _, _, impossible⟩ := step_managed_tail_action stepped
+          exact notTail _ _ _ impossible
+      simp only [hb, hb', code, fetched]
+      rw [same, show step { body with code := body'.code } op pc args frame stack memory =
+        step body op pc args frame stack memory from rfl]
+      cases stepped : step body op pc args frame stack memory with
+      | error fault =>
+        exact recovering frame memory ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory,
+          raisedException body pc op stack fault (thrownReference memory op stack)⟩
       | ok action =>
-        simp only [Bind.bind, Except.bind, Except.mapError]
         cases action with
-        | next target stack' frame' m' =>
-          rcases step_next_target hs (fun _ => freeBody) with ⟨go, rfl⟩ | member
-          · exact ih method _ args frame' stack' m' (continues go)
-          · exact ih method _ args frame' stack' m' (targets target member)
-        | returned result m' => rfl
-        | raise _ _ _ _ => exact (step_ne_raise freeBody hs).elim
-        | call callee arguments rest m' =>
-          obtain ⟨linked, entered⟩ := step_callee hs rfl
+        | next target values nextFrame updated =>
+          apply ih method target args nextFrame values updated
+          rcases covered with empty | full
+          · rcases step_next_target stepped (fun _ => empty) with ⟨go, rfl⟩ | member
+            · exact continues go
+            · exact targets target member
+          exact full target
+        | returned => rfl
+        | raise location object raised after =>
+          exact recovering raised after ⟨location, after, leaveFrame raised after,
+            raisedException body pc op stack location.fault object⟩
+        | call callee arguments rest updated =>
+          obtain ⟨linked, entered⟩ := step_callee stepped rfl
           have child := callees callee entered
-          have resume := continues (Instruction.continues_of_linked linked (by
-            intro method prefixes equal
-            subst op
-            rcases step_call_action hs with
-              ⟨_, _, chosen⟩ | ⟨_, _, _, _, _, impossible, _⟩ | ⟨_, _, untailed, _⟩
-            · cases tail : prefixes.tail
-              · rfl
-              · simp only [tail, ite_true] at chosen
-                obtain ⟨_, _, impossible⟩ := chosen
-                cases impossible
-            · cases impossible
-            · exact untailed) (by
-            intro signature equal
-            subst op
-            obtain ⟨_, _, _, impossible⟩ := step_managed_tail_action hs
-            cases impossible))
+          have resume := resumes stepped linked (by intro _ _ _ impossible; cases impossible)
           rcases agrees.found child with ⟨cb, cb'⟩ | ⟨cbody, cbody', cb, cb', csame, _⟩
           · simp only [cb, cb']
           rw [csame] at cb'
-          simp only [cb, cb', show enterFrame { cbody with code := cbody'.code } arguments m' =
-            enterFrame cbody arguments m' from rfl]
-          cases he : enterFrame cbody arguments m' with
-          | error fault => rfl
-          | ok entered' =>
-            simp only [ih callee 0 _ _ _ _ child]
-            cases run program fuel callee 0 arguments entered'.1 [] entered'.2 with
-            | error fault => rfl
-            | ok result => exact ih method (pc + 1) args frame _ _ resume
+          simp only [cb, cb', show enterFrame { cbody with code := cbody'.code } arguments
+            updated = enterFrame cbody arguments updated from rfl]
+          cases enterFrame cbody arguments updated with
+          | error => rfl
+          | ok setup =>
+            simp only [Except.mapError, Bind.bind, Except.bind, ih callee 0 _ _ _ _ child]
+            cases runFaulting (program[·]?) fuel callee 0 arguments setup.1 [] setup.2 with
+            | error state => exact recovering frame state.unwoundMemory (state.unwind frame)
+            | ok result =>
+              exact ih method (pc + 1) args frame (result.2 ++ rest) result.1 resume
         | tailCall callee arguments updated =>
-          have entered := (step_callee hs rfl).2
-          have child := callees callee entered
+          have child := callees callee (step_callee stepped rfl).2
           rcases agrees.found child with ⟨cb, cb'⟩ | ⟨cbody, cbody', cb, cb', csame, _⟩
           · simp only [cb, cb']
           rw [csame] at cb'
-          simp only [cb, cb']
-          split <;> try rfl
-          cases checked : arguments.mapM (checkedValue (leaveFrame frame updated)) with
-          | error fault => rfl
-          | ok values =>
-            simp only [Except.mapError, Bind.bind, Except.bind]
-            change (show Except LocatedFault (Memory × List Value) from do
-              let (childFrame, childMemory) ← (enterFrame cbody values
-                (leaveFrame frame updated)).mapError (fun fault => ⟨method, pc, fault⟩)
-              run other fuel callee 0 values childFrame [] childMemory) = _
-            cases enterFrame cbody values (leaveFrame frame updated) with
-            | error fault => rfl
-            | ok result => exact ih callee 0 values result.1 [] result.2 child
-        | construct callee arguments rest frame' temporary kind m' =>
-          obtain ⟨linked, entered⟩ := step_callee hs rfl
+          simp only [cb, cb', ih callee 0 _ _ _ _ child]
+          rfl
+        | construct callee arguments rest nextFrame temporary kind updated =>
+          obtain ⟨linked, entered⟩ := step_callee stepped rfl
           have child := callees callee entered
-          have resume := continues (Instruction.continues_of_linked linked (by
-            intro method prefixes equal
-            subst op
-            rcases step_call_action hs with
-              ⟨_, _, chosen⟩ | ⟨_, _, _, _, _, impossible, _⟩ | ⟨_, _, untailed, _⟩
-            · cases tail : prefixes.tail
-              · rfl
-              · simp only [tail, ite_true] at chosen
-                obtain ⟨_, _, impossible⟩ := chosen
-                cases impossible
-            · cases impossible
-            · exact untailed) (by
-            intro signature equal
-            subst op
-            obtain ⟨_, _, _, impossible⟩ := step_managed_tail_action hs
-            cases impossible))
+          have resume := resumes stepped linked (by intro _ _ _ impossible; cases impossible)
           rcases agrees.found child with ⟨cb, cb'⟩ | ⟨cbody, cbody', cb, cb', csame, _⟩
           · simp only [cb, cb']
           rw [csame] at cb'
-          simp only [cb, cb', show enterFrame { cbody with code := cbody'.code } arguments m' =
-            enterFrame cbody arguments m' from rfl]
-          cases he : enterFrame cbody arguments m' with
-          | error fault => rfl
-          | ok entered' =>
-            simp only [ih callee 0 _ _ _ _ child]
-            cases run program fuel callee 0 arguments entered'.1 [] entered'.2 with
-            | error fault => rfl
+          simp only [cb, cb', show enterFrame { cbody with code := cbody'.code } arguments
+            updated = enterFrame cbody arguments updated from rfl]
+          cases enterFrame cbody arguments updated with
+          | error => rfl
+          | ok setup =>
+            simp only [Except.mapError, Bind.bind, Except.bind, ih callee 0 _ _ _ _ child]
+            cases runFaulting (program[·]?) fuel callee 0 arguments setup.1 [] setup.2 with
+            | error state =>
+              exact recovering nextFrame state.unwoundMemory (state.unwind nextFrame)
             | ok result =>
               simp only
               split
               · rfl
               · cases loadLocal result.1 (constructorSlot kind temporary) with
-                | error fault => rfl
-                | ok value => exact ih method (pc + 1) args frame' _ _ resume
+                | error => rfl
+                | ok value => exact ih method (pc + 1) args nextFrame (value :: rest) _ resume
+
+#print axioms runFaulting_congr_region
+
+/-- Programs that agree on a closed region covering handlers run identically from any of its
+    pcs, including the location of a fault. -/
+theorem run_congr_region {program other : CIL.Program} {region : Nat → Nat → Prop}
+    (closed : RegionClosed program region) (agrees : AgreesOn program other region)
+    (fuel method pc : Nat) (args : List Value) (frame : Frame) (stack : List Value) (m : Memory)
+    (inside : region method pc)
+    (coverage : RegionCoversHandlers program region := by
+      first | assumption | exact RegionCoversHandlers.of_free (by handler_free)) :
+    run other fuel method pc args frame stack m =
+      run program fuel method pc args frame stack m := by
+  unfold run runWith
+  rw [runFaulting_congr_region closed agrees fuel method pc args frame stack m inside coverage]
+
+#print axioms run_congr_region
 
 /-- Replacing one method's code keeps agreement where the new code matches the old. -/
 theorem AgreesOn.set {program : CIL.Program} {region : Nat → Nat → Prop} {index : Nat}
@@ -246,6 +279,32 @@ theorem indexedInStarts_eq (starts : List (Nat × Nat)) (method pc : Nat) :
     · simpa [same, beq_eq_false_iff_ne.mpr same] using ih
 
 #print axioms indexedInStarts_eq
+
+/-- Each method with exception clauses is either absent from the suffixes or included
+    from pc zero. Duplicate starts contribute their minimum. -/
+def regionHandlersCheck (program : CIL.Program) (starts : List (Nat × Nat)) : Bool :=
+  let index := regionStartsIndex starts
+  program.zipIdx.all fun (body, method) =>
+    body.handlers.isEmpty || index[method]?.all (· == 0)
+
+/-- A successful suffix check covers every possible handler entry and resumption. -/
+theorem RegionCoversHandlers.of_check {program : CIL.Program} {starts : List (Nat × Nat)}
+    (checked : regionHandlersCheck program starts = true) :
+    RegionCoversHandlers program fun method pc => inStarts starts method pc = true := by
+  intro method pc body inside found
+  simp only [regionHandlersCheck, List.all_eq_true, Bool.or_eq_true] at checked
+  rcases checked (body, method) (List.mk_mem_zipIdx_iff_getElem?.mpr found) with empty | full
+  · exact .inl (List.isEmpty_iff.mp empty)
+  right
+  intro target
+  rw [← indexedInStarts_eq] at inside ⊢
+  cases lower : (regionStartsIndex starts)[method]? with
+  | none => simp [indexedInStarts, lower] at inside
+  | some start =>
+    have zero : start = 0 := by simpa [lower] using full
+    simp [indexedInStarts, lower, zero]
+
+#print axioms RegionCoversHandlers.of_check
 
 /-- Skip absent methods; check each instruction and each link entry against the earliest included
     pc. -/

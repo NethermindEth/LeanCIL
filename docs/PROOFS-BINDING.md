@@ -203,13 +203,26 @@ contracts](PROOFS-BUFFERS.md) describes its memory preconditions.
 
 ## Move a run that starts inside a region
 
-Embedding relates whole bodies. When only a suffix is shared, `CIL.Safety.RegionRun` removes the
-rest first. `RegionClosed program region` says fallthroughs and targets of region instructions,
-and the callee entries of every link-table entry at a region pc, stay in the region; `regionClosedCheck` decides it for a region listed as `(method,
-lower)` suffixes (`inStarts`). `AgreesOn program other region` says `other` has the same methods and
-metadata, link table included, and the same instruction at every region pc; `AgreesOn.set` and
-`code_agrees_of_drop` build it for one replaced body. Then `run_congr_region` gives equal runs from any region pc, faults
-included. Masking the code outside the region with holes (`.unadmitted`) makes it dead for `Embeds`, so
+Use `CIL.Safety.RegionRun` when two bodies share a suffix. For a list of `(method, lower)`
+pairs, `inStarts` includes each method from its lowest listed pc. Prove three facts.
+
+- `RegionClosed program region` keeps fallthroughs, branch targets and linked callee entries
+  inside the region. For suffixes, use `RegionClosed.of_check` with `regionClosedCheck`.
+- `RegionCoversHandlers program region` requires each method with exception clauses that
+  the region touches to belong to it in full. For suffixes, use
+  `RegionCoversHandlers.of_check` with `regionHandlersCheck`. A protected method can be
+  absent or included from pc zero. The default proof handles programs without clauses.
+- `AgreesOn program other region` requires equal program lengths, matching metadata and links
+  for each included method and equal instructions at every region pc. `AgreesOn.set` and
+  `code_agrees_of_drop` build it for one replaced body.
+
+`run_congr_region` gives equal runs from any region pc, including faults.
+`runFaulting_congr_region` also preserves the fault's memory, the memory after unwinding
+and the exception object for a calling handler. A caller suffix can therefore include a call
+to a whole method that catches an exception. A suffix starting inside a protected method
+can miss the destination of a pending `leave` when `endfinally` resumes it.
+
+Masking the code outside a region with holes (`.unadmitted`) makes it dead for `Embeds`, so
 `run_refines` carries the suffix run on to a body with a different prefix, for example a suffix
 after inline code to the same suffix after a helper call, one pc earlier.
 
@@ -597,9 +610,9 @@ homes are written outside the entire mapped allocation image, preserving caller 
 permissions. `MethodRenaming` checks the target code's relocated local operands, and a home on the stack
 names the relocated slot (`LocalIndexMap.value`); method indices,
 call targets, profiles, return metadata, layout environments and static sites stay exact.
-`ProgramRenaming` supplies this
-correspondence for every source method. The target is the extraction with the additional dead
-declarations.
+`ProgramRenaming` pairs every source method with the target method at the same index.
+Both methods in each pair must have empty exception tables. The target extraction can include
+additional methods with `catch` or `finally` clauses beyond the source program's last index.
 
 This entry route requires `OrdinaryFrame` on both sides: `opaqueVectorLocals` and
 `parameterHomes` are empty. Retained initializers stay exact, including initialized numeric helpers;
