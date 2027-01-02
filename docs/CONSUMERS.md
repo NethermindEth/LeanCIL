@@ -994,9 +994,10 @@ not start a cycle. Run `watch --once` to repair it or wait for the next watched 
 For each `--project`, watch checks the project's `.csproj.user` file and three groups
 of build inputs.
 
-- Under the project directory it checks `.cs`, `.csproj`, `.props`, `.targets`,
-  `.editorconfig` and `.globalconfig` files. It skips directories named `bin`, `obj`,
-  `.git`, `.lake` and `.vs`.
+- Under the project directory it checks `.cs`, `.csproj`, `.props` and `.targets` files regardless
+  of extension casing. It also checks `.editorconfig`, `.globalconfig` and the source analyzer's
+  [`LeanCIL.methods.txt` selection](#c-source-diagnostics). It skips directories named
+  `bin`, `obj`, `.git`, `.lake` and `.vs`.
 - In the project directory and each ancestor up to the filesystem root it checks
   `global.json`, `Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`
   and `Directory.Packages.props`.
@@ -1006,9 +1007,13 @@ of build inputs.
 Adding, deleting or changing a candidate triggers a rebuild even when a nearer file
 takes precedence. Replacing a file with identical contents leaves the build current.
 Watch does not follow arbitrary imports or linked files outside the project tree.
-Restart it after changes to untracked inputs such as resources, `AdditionalFiles`,
-`packages.lock.json`, generated imports in `obj`, SDK installations, user-level restore
-settings or build environment variables.
+Restart it after changes to untracked inputs such as resources, other `AdditionalFiles`,
+analyzer assemblies, `packages.lock.json`, generated imports in `obj`, SDK installations,
+user-level restore settings or build environment variables.
+
+For each project, the JSON `build` array reports each distinct located error with its full
+source path, starting line and column, code and message. If a project fails without a located
+error, watch reports `MSB` against its project file with line and column zero.
 
 A live watcher retains one extraction per selection within a 32 MiB budget for source,
 symbol and manifest text. A proof save can reuse it when the assembly and PDB hashes,

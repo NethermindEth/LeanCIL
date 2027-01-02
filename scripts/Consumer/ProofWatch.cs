@@ -266,9 +266,13 @@ partial class Program
         return stamps;
     }
 
-    static bool ProjectSource(string path) =>
-        Path.GetExtension(path) is ".cs" or ".csproj" or ".props" or ".targets" ||
-        Path.GetFileName(path) is EditorConfig or GlobalConfig;
+    static bool ProjectSource(string path)
+    {
+        if (CSharpSource(path) || BuildFile(path)) return true;
+        var name = Path.GetFileName(path);
+        return name is EditorConfig or GlobalConfig ||
+            name.Equals("LeanCIL.methods.txt", StringComparison.OrdinalIgnoreCase);
+    }
 
     static IEnumerable<string> ProjectSources(string directory)
     {
@@ -279,9 +283,9 @@ partial class Program
                 foreach (var path in ProjectSources(child)) yield return path;
     }
 
-    // `path(line,column): error CODE: message [project]`, as MSBuild prints compiler errors.
-    [GeneratedRegex(@"^\s*(?<file>[^\s(][^(]*)\((?<line>\d+),(?<column>\d+)\): error (?<code>[A-Za-z]+\d+): " +
-        @"(?<message>.*?)(?: \[[^\]]+\])?\s*$", RegexOptions.Multiline)]
+    // A path can contain parentheses. Only the location and error code delimit it on a compiler output line.
+    [GeneratedRegex(@"^\s*(?<file>\S.*?)\((?<line>\d+),(?<column>\d+)(?:,\d+,\d+)?\): error " +
+        @"(?<code>[A-Za-z]+\d+): (?<message>.*?)(?: \[[^\]]+\])?\s*$")]
     private static partial Regex BuildError { get; }
 
     /// <summary>Builds each project; the errors of the builds that failed, none when every build succeeded.</summary>
@@ -293,7 +297,9 @@ partial class Program
             var build = Execute(["dotnet", "build", project, "-c", settings.Configuration],
                 Path.GetDirectoryName(project));
             if (build.Code == 0) continue;
-            var errors = BuildError.Matches(build.Stdout).Select(match => new BuildDiagnostic(
+            var errors = build.Stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => BuildError.Match(line)).Where(match => match.Success)
+                .Select(match => new BuildDiagnostic(
                     Path.GetFullPath(match.Groups["file"].Value.Trim(), Path.GetDirectoryName(project)!),
                     int.Parse(match.Groups["line"].Value), int.Parse(match.Groups["column"].Value),
                     match.Groups["code"].Value, match.Groups["message"].Value)).Distinct().ToArray();
