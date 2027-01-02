@@ -8,12 +8,15 @@
 Value-only instructions delegate to `CIL.step`. Memory operations and frame transitions use
 checked rules; unknown instructions cannot fall through to unchecked accesses.
 
-Successful execution excludes model faults on its path. An `unsupported` fault marks a run the
-model does not cover: stepping stops at it, and the refutation lemmas take only settled outcomes
-(`Settled`), so none of them refutes a contract from it. Under their stated initial premises,
-the library proves well-formedness, allocation extension, live values, frame ownership and expiry,
-caller-memory preservation and static-world consistency. `InvocationCertificate` packages these
-properties with execution. Valid initial storage, references and authority are caller obligations.
+A successful run can catch a runtime exception and return normally. An `unsupported` fault
+without a raised exception stops execution even inside a protected region. Refutation requires
+a settled outcome (`Settled`), so this fault cannot refute a contract. When the fault carries
+a raised object, `recover` checks for a matching handler even if the fault tag is `unsupported`.
+
+Under the stated initial premises, the library proves well-formedness, allocation extension,
+live values, frame ownership and expiry, caller-memory preservation and static-world consistency.
+`InvocationCertificate` packages these properties with execution. Valid initial storage,
+references and authority are caller obligations.
 
 | Claim | Required evidence | Limit |
 | --- | --- | --- |
@@ -35,6 +38,14 @@ construction bound to its CoreLib constructor is not folded, so its `throw` rais
 constructor builds; see [bound constructors](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns).
 Outcome loop rules require preservation and decrease only for continuing iterations; exits must
 establish the specified normal or exceptional outcome from the initial state.
+
+[`RunVisits`](PROOFS-CONTRACTS.md#reuse-framework-contracts) includes memory observed on entry to
+a handler, even if the run later faults or exhausts fuel. After a call or construction faults, the
+caller handles the exception in the memory left after the child's frame unwinds. A typed catch
+can allocate an exception object there. The proofs of well-formedness,
+[caller allocation preservation](../CIL/Safety/ExecutionLifetime.lean) and
+[static world validity](../CIL/Safety/ExecutionStaticWorld.lean) apply at these observations under
+their respective initial conditions.
 
 [Relocating a closed library](PROOFS-CONTRACTS.md#link-separately-extracted-libraries) preserves
 checked execution through typed catches and finally handlers. The proof requires every call target

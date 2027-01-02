@@ -319,6 +319,33 @@ theorem runVisits_preserves_caller_allocations {program : CIL.Program} {fuel met
       (fun id member => Nat.le_trans (Nat.le_trans bound first.next) (fresh.2 id member).1) finish
     have prior := (setup.below watermark bound).trans child
     exact prior.trans (ih (Nat.le_trans bound prior.next) (programStep_ownedAbove step bound owned))
+  | caught _ _ _ recovered _ ih =>
+    have kept := recover_ok_frame recovered
+    have entered := (recover_ok_effect recovered).allocations
+    refine (entered.below watermark bound).trans (ih (Nat.le_trans bound entered.next) ?_)
+    rw [Frame.OwnedAbove, kept.2.2.1]
+    exact owned
+  | raiseCaught _ _ stepped recovered _ ih =>
+    have first := (step_extends_allocations _ _ _ _ _ _ _ _ stepped).trans
+      (recover_ok_effect recovered).allocations
+    have raisedOwned := step_ownedAbove _ _ _ _ _ _ _ _ _ owned bound stepped
+    have kept := recover_ok_frame recovered
+    refine (first.below watermark bound).trans (ih (Nat.le_trans bound first.next) ?_)
+    rw [Frame.OwnedAbove, kept.2.2.1]
+    exact raisedOwned
+  | callCaught _ _ stepped _ enter childTrace recovered _ ih
+  | constructCaught _ _ stepped _ enter childTrace recovered _ ih =>
+    have first := step_extends_allocations _ _ _ _ _ _ _ _ stepped
+    have fresh := enterFrame_fresh _ _ _ _ _ enter
+    have setup := first.trans fresh.1
+    have child := childTrace.callerAllocations watermark (Nat.le_trans bound setup.next)
+      (fun id member => Nat.le_trans (Nat.le_trans bound first.next) (fresh.2 id member).1)
+    have unwound := (setup.below watermark bound).trans child.2
+    have prior := unwound.trans ((recover_ok_effect recovered).allocations.below watermark
+      (Nat.le_trans bound unwound.next))
+    refine prior.trans (ih (Nat.le_trans bound prior.next) ?_)
+    rw [Frame.OwnedAbove, (recover_ok_frame recovered).2.2.1]
+    first | exact owned | exact step_ownedAbove _ _ _ _ _ _ _ _ _ owned bound stepped
   | expired step =>
     have first := (programStep_extends_allocations step).below watermark bound
     exact first.trans ⟨by rw [leaveFrame_nextIdentity]; exact Nat.le_refl _,

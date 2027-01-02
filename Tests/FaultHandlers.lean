@@ -1,6 +1,7 @@
 import Tests.Support
 import CIL.Safety.Linking
 import CIL.Safety.ExecutionClasses
+import CIL.Safety.ExecutionPrefixes
 
 /-!
 # Typed handlers of faulting instructions
@@ -451,6 +452,141 @@ theorem caught_object_class :
   exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms caught_object_class
 
+/-- The catch receives a fresh object before throwing it again in the same run. -/
+theorem catch_entry_visited :
+    let start := Tests.caller.enterActivation
+    let frame : Frame := ⟨1, [], [], 0, []⟩
+    let stack := [number 0, number 5]
+    let received := ((allocateFaultException start .divideByZero).toOption.map Prod.snd).getD start
+    received.nextIdentity = start.nextIdentity + 1 ∧
+      Safety.run [handled [.throw]] 2 0 2 [] frame stack start =
+        .error ⟨0, 8, .thrown .divideByZero⟩ ∧
+      RunVisits [handled [.throw]] 2 0 2 [] frame stack start received := by
+  intro start frame stack received
+  refine ⟨by dsimp only [received, start]; cil_kernel_rfl, ?_, ?_⟩
+  · dsimp only [start, frame, stack]
+    cil_kernel_rfl
+  refine RunVisits.caught (body := handled [.throw]) (op := .div)
+    (fault := .arithmetic .divideByZero) (target := 8)
+    (values := [.object (.address ⟨start.nextIdentity, 0⟩)]) (resumed := frame)
+    rfl rfl ?_ ?_ .initial
+  · dsimp only [stack]
+    cil_kernel_rfl
+  · dsimp only [received, start, frame, stack]
+    cil_kernel_rfl
+#print axioms catch_entry_visited
+
+/-- A failing call crosses an empty finally before the outer catch takes its exception. -/
+private def protectedCall : Method :=
+  { code := [.ldarg 0, .ldarg 1, .call (Tests.callee 2), .pop, .leave 8, .endfinally,
+      .pop, .leave 8, .ldc_i4 0, .ret]
+    links := [(2, .direct 1)], locals := [], returnsValue := true
+    handlers := [⟨0, 5, 5, 6, .finally⟩, ⟨0, 6, 6, 8, .catch divideByZero⟩] }
+
+/-- The divider's local is live at entry and expired at the caller's finally. Its pending
+    exception allocates an object only when `endfinally` transfers control to the catch. -/
+theorem child_unwind_visited :
+    let child := { divider with locals := [.i32 0], localKinds := [.word32] }
+    let program : Program := [protectedCall, child]
+    let args := [number 5, number 0]
+    let frame : Frame := ⟨1, [], [], 0, []⟩
+    let start := Tests.caller.enterActivation
+    let entered := (enterFrame child args start).toOption.getD (frame, start)
+    let unwound := leaveFrame entered.1 entered.2
+    let received := ((allocateFaultException unwound .divideByZero).toOption.map Prod.snd).getD
+      unwound
+    let visits := RunVisits program 4 0 2 args frame [number 0, number 5] start
+    let home := start.nextIdentity + 1
+    (entered.1.owned, (entered.2.allocations home).map Allocation.live,
+      (unwound.allocations home).map Allocation.live, unwound.nextIdentity,
+      received.nextIdentity) = ([home], some true, some false, home + 1, home + 2) ∧
+      visits unwound ∧ visits received := by
+  intro child program args frame start entered unwound received visits home
+  let fault : LocatedFault := ⟨1, 2, .arithmetic .divideByZero⟩
+  let state : FaultState := ⟨fault, entered.2, unwound, some (.runtime .divideByZero)⟩
+  let pending := { frame with resumptions := [(0, .raise fault none)] }
+  have failed : runFaulting (program[·]?) 3 1 0 args entered.1 [] entered.2 = .error state := by
+    dsimp only [state, fault, unwound, entered, program, child, args, frame, start]
+    cil_kernel_rfl
+  have trace := runFaulting_trace program 3 1 0 args entered.1 [] entered.2
+  rw [failed] at trace
+  have visit (observed : Safety.Memory)
+      (later : RunVisits program 3 0 5 args pending [] unwound observed) : visits observed := by
+    refine RunVisits.callCaught (body := protectedCall) (op := .call (Tests.callee 2))
+      (rest := []) (updated := start) rfl rfl ?_ rfl ?_ trace ?_ later
+    · dsimp only [args, frame, start]
+      cil_kernel_rfl
+    · dsimp only [entered, child, args, frame, start]
+      cil_kernel_rfl
+    · dsimp only [pending, state, fault, frame]
+      cil_kernel_rfl
+  refine ⟨?_, visit _ .initial, visit _ ?_⟩
+  · dsimp only [home, received, unwound, entered, child, args, frame, start]
+    cil_kernel_rfl
+  refine RunVisits.raiseCaught (body := protectedCall) (op := .endfinally)
+    (location := fault) (object := none) (raisedFrame := frame) (updated := unwound)
+    (target := 6) (values := [.object (.address ⟨unwound.nextIdentity, 0⟩)]) (resumed := frame)
+    rfl rfl ?_ ?_ .initial
+  · dsimp only [pending, frame, fault]
+    cil_kernel_rfl
+  · dsimp only [received, unwound, entered, child, args, frame, start, fault]
+    cil_kernel_rfl
+#print axioms child_unwind_visited
+
+/-- The checked increment in `Examples.CheckedConstructor(ulong)` overflows before writing
+    the struct's one field. The caller owns the temporary through its catch and expires it on
+    return. -/
+theorem constructor_catch_visited :
+    let body : Method := {
+      code := [.ldarg 0, .newobj (.arity 1), .pop, .leave 6, .pop, .leave 6, .ret]
+      handlers := [⟨0, 4, 4, 6, .catch overflow⟩]
+      links := [(1, .aggregate 1 8)], locals := [], returnsValue := false }
+    let child : Method := {
+      code := [.ldarg 0, .ldarg 1, .ldc_i8 1, .add_ovf_un, .stind .i8, .ret]
+      locals := [], returnsValue := false }
+    let value := Safety.Value.scalar (.i64 0xffffffffffffffff)
+    let frame : Frame := ⟨1, [], [], 0, []⟩
+    let start := Tests.caller.enterActivation
+    let prepared := ((constructAggregate 1 1 8 frame [value] start).toOption.map
+      FrameAction.memory).getD start
+    let received := ((allocateFaultException prepared.enterActivation .overflow).toOption.map
+      Prod.snd).getD start
+    let resumed := { frame with owned := [start.nextIdentity] }
+    let final := leaveFrame resumed received
+    ((received.allocations start.nextIdentity).map Allocation.live,
+      (final.allocations start.nextIdentity).map Allocation.live) = (some true, some false) ∧
+      Safety.run [body, child] 6 0 1 [value] frame [value] start = .ok (final, []) ∧
+      RunVisits [body, child] 6 0 1 [value] frame [value] start received := by
+  intro body child value frame start prepared received resumed final
+  refine ⟨?_, ?_, ?_⟩
+  · dsimp only [final, resumed, received, prepared, start, frame, value]
+    cil_kernel_rfl
+  · dsimp only [final, resumed, received, prepared, start, frame, value, child, body]
+    cil_kernel_rfl
+  let temporary : Reference := ⟨start.nextIdentity, 0⟩
+  let arguments := [Safety.Value.reference (.address temporary), value]
+  let callee : Frame := ⟨prepared.nextIdentity, [], [], 0, []⟩
+  let memory := prepared.enterActivation
+  let state : FaultState :=
+    ⟨⟨1, 3, .arithmetic .overflow⟩, memory, memory, some (.runtime .overflow)⟩
+  have failed : runFaulting ([body, child][·]?) 5 1 0 arguments callee [] memory =
+      .error state := by
+    dsimp only [state, memory, callee, arguments, temporary, prepared, start, frame, value, child]
+    cil_kernel_rfl
+  have trace := runFaulting_trace [body, child] 5 1 0 arguments callee [] memory
+  rw [failed] at trace
+  refine RunVisits.constructCaught (body := body) (op := .newobj (.arity 1)) (rest := [])
+    (nextFrame := resumed) (temporary := temporary) (kind := .aggregate 8) (updated := prepared)
+    (target := 4) (values := [.object (.address ⟨memory.nextIdentity, 0⟩)]) (resumed := resumed)
+    rfl rfl ?_ rfl ?_ trace ?_ .initial
+  · dsimp only [arguments, temporary, resumed, prepared, start, frame, value, body]
+    cil_kernel_rfl
+  · dsimp only [child, callee, memory]
+    cil_kernel_rfl
+  · dsimp only [state, memory, received, prepared, resumed, start, frame, value, body]
+    cil_kernel_rfl
+#print axioms constructor_catch_visited
+
 /-- The object a catch receives is fresh, has the exception's class, and gives no access to its
     fields. -/
 theorem caught_object_opaque :
@@ -511,6 +647,30 @@ theorem linked_division :
   · exact (congrArg (Except.map Prod.snd) (moved invalidOperation)).trans (by cil_kernel_rfl)
 
 #print axioms linked_division
+
+/-- After recovery, `run_success_visits` gives a final observation for the run that
+    returned the value written during cleanup. -/
+theorem cleanup_return_visited :
+    let entry := (divisionLibrary divideByZero).entry
+    let args := [number 5, number 0]
+    let start := (enterFrame entry args Tests.caller).toOption.getD
+      (⟨1, [], [], 0, []⟩, Tests.caller)
+    ∃ final, Safety.run [entry, divider] 32 0 0 args start.1 [] start.2 = .ok (final, [number 1]) ∧
+      RunVisits [entry, divider] 32 0 0 args start.1 [] start.2 final := by
+  intro entry args start
+  have returned :
+      (Safety.run [entry, divider] 32 0 0 args start.1 [] start.2).map Prod.snd =
+        .ok [number 1] := by
+    dsimp only [start, args, entry]
+    cil_kernel_rfl
+  cases result : Safety.run [entry, divider] 32 0 0 args start.1 [] start.2 with
+  | error fault => rw [result] at returned; cases returned
+  | ok pair =>
+    obtain ⟨final, values⟩ := pair
+    rw [result] at returned
+    cases returned
+    exact ⟨final, rfl, run_success_visits _ _ _ _ _ _ _ _ _ _ result⟩
+#print axioms cleanup_return_visited
 
 /-- Resuming in the middle of cleanup moves a pending callee fault. Leaving its old index
     in the frame would report method 1, the linked caller. -/
