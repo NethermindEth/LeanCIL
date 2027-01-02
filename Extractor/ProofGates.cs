@@ -1817,10 +1817,9 @@ partial class Program
             report.localContractDigests?.GetValueOrDefault(named.constant) is not { } digest ||
             identity.GetProperty("entryTypeArguments").GetArrayLength() != 0)
             return null;
-        // Local composition accepts only closed programs without exception handlers.
-        if (ImportSlots(identity).Length != 0 ||
-            !identity.GetProperty("assumedContractsFile").GetProperty("handlerFree").GetBoolean())
-            return null;
+        // Without import slots the checked links stay inside the callee. Typed catches and
+        // finally clauses admitted by ExceptionClauses.Validate preserve that closure.
+        if (ImportSlots(identity).Length != 0) return null;
         var entry = identity.GetProperty("methods")[0];
         return new(identity.GetProperty("assemblyIdentity").GetString() + "::" +
             identity.GetProperty("entryDefinition").GetString(), identity.GetProperty("assemblySha256").GetString()!,
