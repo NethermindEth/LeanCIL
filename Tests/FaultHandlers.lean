@@ -1,6 +1,7 @@
 import Tests.Support
 import CIL.Safety.Linking
 import CIL.Safety.ExecutionClasses
+import CIL.Safety.ExecutionEquivalence
 import CIL.Safety.ExecutionPrefixes
 
 /-!
@@ -692,5 +693,55 @@ theorem pending_raise_relocated :
     cil_kernel_rfl
 
 #print axioms pending_raise_relocated
+
+/-- Equivalent outcomes agree on the located fault or the returned values. -/
+private theorem result_agrees
+    {left right : Except LocatedFault (Safety.Memory × List Safety.Value)}
+    (same : ResultEquivalent MemoryFirstEquivalent left right) :
+    left.map Prod.snd = right.map Prod.snd := by
+  cases same with
+  | error => rfl
+  | ok pair => exact congrArg Except.ok pair.2
+#print axioms result_agrees
+
+/-- Duplicating a view changes neither a caught division result nor a fault after cleanup. -/
+theorem equivalent_handler_invocations :
+    let memory := { Tests.caller with views := Tests.caller.views ++ Tests.caller.views }
+    let run := fun caught =>
+      (invoke (link [reader] [divisionLibrary caught]) 32 1 [number 5, number 0] memory).map
+        Prod.snd
+    run divideByZero = .ok [number 1] ∧
+    run invalidOperation = .error ⟨2, 2, .arithmetic .divideByZero⟩ ∧
+    Tests.caller.views.length < memory.views.length := by
+  intro memory run
+  have same : Tests.caller.Equivalent memory := by
+    refine ⟨rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    intro writing reference
+    simp only [permitted, memory, List.any_append, Bool.or_self]
+  have agrees (caught : TypeExpr) := result_agrees (same.invoke
+    (link [reader] [divisionLibrary caught]) 32 1 [number 5, number 0])
+  exact ⟨(agrees divideByZero).symm.trans linked_division.1,
+    (agrees invalidOperation).symm.trans linked_division.2, by decide⟩
+#print axioms equivalent_handler_invocations
+
+/-- Either store representation lets endfinally raise the pending callee fault again. -/
+theorem pending_fault_after_write :
+    let program := link [reader] [divisionLibrary invalidOperation]
+    let pending : Frame := ⟨1, [], [], 0, [(0, .raise ⟨2, 2, .arithmetic .divideByZero⟩ none)]⟩
+    let locate := fun fault => LocatedFault.mk 0 0 (.memory fault (.address ⟨0, 0⟩) 1)
+    let resume := Safety.run program 1 1 7 [] pending []
+    let reused := write Tests.caller ⟨0, 0⟩ [1] 1
+    let prepended := writeAlwaysPrepend Tests.caller ⟨0, 0⟩ [1] 1
+    let result := fun written : Checked Safety.Memory =>
+      ((written.mapError locate).bind resume).map Prod.snd
+    reused.map (·.views.length) = .ok 1 ∧ prepended.map (·.views.length) = .ok 2 ∧
+    result reused = .error ⟨2, 2, .arithmetic .divideByZero⟩ ∧
+    result prepended = result reused := by
+  intro program pending locate resume reused prepended result
+  refine ⟨rfl, rfl, ?_, (result_agrees
+    (write_run_equivalent Tests.caller ⟨0, 0⟩ [1] 1 locate program 1 1 7 [] pending [])).symm⟩
+  dsimp only [result, reused, resume, program, pending, locate]
+  cil_kernel_rfl
+#print axioms pending_fault_after_write
 
 end Tests.FaultHandlers

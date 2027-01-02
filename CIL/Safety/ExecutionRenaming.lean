@@ -98,8 +98,6 @@ theorem RunTrace.rename (transport : StepTransport)
     SuccessfulRenaming mapping scopes final values
       (run targetProgram fuel method pc (arguments.map mapping.value) targetFrame
         (stack.map (methods.indices.value mapping)) target) := by
-  have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   induction trace generalizing sourceBody targetBody mapping scopes target targetFrame with
   | @next fuel method pc arguments sourceFrame stack source nextPc nextStack nextFrame
       updated final values actual following induction =>
@@ -122,7 +120,8 @@ theorem RunTrace.rename (transport : StepTransport)
       have argumentBounds : ∀ value ∈ arguments, value.Below mapping.sourceLimit := by
         rw [memory.sourceLimit]
         exact argumentValues.below sourceFormed
-      simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+      simp only [run_succ _ _ _ _ _ _ _ _
+        (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
         targetFound, methods.instruction fetched, targetStepped,
         Except.mapError, Bind.bind, Except.bind]
       rw [← extension.values arguments argumentBounds]
@@ -147,7 +146,8 @@ theorem RunTrace.rename (transport : StepTransport)
       obtain ⟨result, targetChecked, equal⟩ := checks.success
       subst result
       refine ⟨middle, scopes, _, extension, fun _ _ scope => scope, departed, ?_⟩
-      simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+      simp only [run_succ _ _ _ _ _ _ _ _
+        (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
         targetFound, methods.instruction fetched, targetStepped, targetChecked,
         Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   | @call fuel method pc arguments sourceFrame stack source callee childArguments rest updated
@@ -220,7 +220,8 @@ theorem RunTrace.rename (transport : StepTransport)
       have restBounds : ∀ value ∈ rest, value.Below middle.sourceLimit := by
         rw [renamed.sourceLimit]
         exact live.2.below sourceReady
-      simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+      simp only [run_succ _ _ _ _ _ _ _ _
+        (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
         targetFound, methods.instruction fetched, targetStepped,
         targetChildFound, targetEntry, targetFinished, Except.mapError, Bind.bind, Except.bind]
       have resultFree := run_result_not_spanHome _ _ _ _ _ _ _ _ _ _ childFinished
@@ -279,7 +280,8 @@ theorem RunTrace.rename (transport : StepTransport)
         (by intro value member; cases member)
       simp only [List.map_nil] at continued
       rw [entryExtension.values checked checkedBounds] at continued
-      simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+      simp only [run_succ _ _ _ _ _ _ _ _
+        (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
         targetFound, methods.instruction fetched, targetStepped,
         targetChildFound, childMethods.metadata.returnsValue, methods.metadata.returnsValue,
         returns, Bool.false_eq_true, ite_false, targetCheck, targetEntry, Except.mapError,
@@ -366,7 +368,8 @@ theorem RunTrace.rename (transport : StepTransport)
       have restBounds : ∀ value ∈ rest, value.Below middle.sourceLimit := by
         rw [renamed.sourceLimit]
         exact live.2.below sourceReady
-      simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+      simp only [run_succ _ _ _ _ _ _ _ _
+        (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
         targetFound, methods.instruction fetched, targetStepped,
         targetChildFound, targetEntry, targetFinished, List.isEmpty_nil,
         Bool.not_true, Bool.false_eq_true, ite_false, targetLoaded, Except.mapError,
@@ -390,7 +393,6 @@ theorem invoke_rename (transport : StepTransport)
     SuccessfulRenaming mapping scopes final values
       (invoke targetProgram fuel method (arguments.map mapping.value) target) := by
   have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   obtain ⟨body, checkedArguments, frame, entered, found, checked, entry, finished⟩ :=
     invoke_success_setup success
   obtain ⟨same, argumentValues⟩ := checkedValues_valid _ _ _ checked
@@ -440,8 +442,6 @@ theorem invoke_rename_below (transport : StepTransport)
       Memory.RenamedBelow watermark later after final targetFinal ∧
       invoke targetProgram fuel method (arguments.map mapping.value) target =
         .ok (targetFinal, values.map later.value) := by
-  have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   obtain ⟨later, after, targetFinal, extension, scopeExtension, renamed, targetSuccess⟩ :=
     invoke_rename transport programs memory.toRenamed sourceFormed targetFormed statics success
   refine ⟨later, after, targetFinal, extension, scopeExtension, ?_, targetSuccess⟩
@@ -528,7 +528,6 @@ theorem run_throw_rename (transport : StepTransport)
     run targetProgram fuel method pc (arguments.map mapping.value) targetFrame
       (stack.map (methods.indices.value mapping)) target = .error fault := by
   have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   induction fuel generalizing method pc arguments stack sourceFrame source sourceBody targetBody
       mapping scopes target targetFrame with
   | zero => cases failed; cases thrown
@@ -550,7 +549,8 @@ theorem run_throw_rename (transport : StepTransport)
         subst reason
         have targetStepped := methods.step_throw transport memory frames sourceFormed
           targetFormed statics argumentValues stackValues stepped
-        simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+        simp only [run_succ _ _ _ _ _ _ _ _
+          (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
           targetFound, methods.instruction fetched, targetStepped,
           Except.mapError, Bind.bind, Except.bind]
       | ok action =>
@@ -569,7 +569,8 @@ theorem run_throw_rename (transport : StepTransport)
         simp only [run_succ _ _ _ _ _ _ _ _ (sourceFree.unprotected _ _),
           sourceFound, fetched, stepped, Except.mapError, Bind.bind,
           Except.bind] at failed
-        simp only [run_succ _ _ _ _ _ _ _ _ (targetFree.unprotected _ _),
+        simp only [run_succ _ _ _ _ _ _ _ _
+          (unprotected_of_handlers_nil targetFound methods.metadata.targetHandlers pc),
           targetFound, methods.instruction fetched, targetStepped,
           Except.mapError, Bind.bind, Except.bind]
         cases actions with
@@ -908,8 +909,6 @@ theorem invoke_throw_rename (transport : StepTransport)
     (failed : invoke sourceProgram fuel method arguments source = .error fault)
     (thrown : fault.fault = .thrown exception) :
     invoke targetProgram fuel method (arguments.map mapping.value) target = .error fault := by
-  have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   cases found : sourceProgram[method]? with
   | none =>
     simp only [invoke_eq, found] at failed
@@ -991,8 +990,6 @@ theorem invoke_rename_scalars (transport : StepTransport)
       .ok (targetFinal, values.map Value.scalar) ∧
       BytesBelow initial.nextIdentity final targetFinal ∧
       SlotsAgreeBelow initial.nextIdentity final targetFinal := by
-  have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   obtain ⟨later, after, targetFinal, _, _, memory, targetSuccess⟩ :=
     invoke_rename_below transport programs
       (Memory.RenamedBelow.refl initial Eq literals formed.pools formed.frameLabels)
@@ -1012,8 +1009,6 @@ theorem Raises.rename (transport : StepTransport)
     {exception : ExceptionType}
     (raised : Raises sourceProgram method arguments initial (.runtime exception)) :
     Raises targetProgram method arguments initial (.runtime exception) := by
-  have sourceFree := programs.sourceFree
-  have targetFree := programs.targetFree
   obtain ⟨fuel, fault, failed, thrown⟩ := raised
   have targetFailed := invoke_throw_rename transport programs
     (Memory.Renamed.refl initial Eq literals formed.pools formed.frameLabels) formed formed

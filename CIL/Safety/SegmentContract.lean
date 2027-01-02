@@ -154,31 +154,33 @@ theorem ReachesRun.call {program : CIL.Program} {method pc callee : Nat}
 
 #print axioms ReachesRun.call
 
-/-- Agreement on a closed region transports reaching between two positions inside it. -/
+/-- Agreement on a closed region covering handlers transports reaching between two positions
+    inside it, even when either frame carries a pending resumption. -/
 theorem ReachesRun.congr_region {program other : CIL.Program}
     {region : Nat -> Nat -> Prop} {method start finish cost : Nat}
     {arguments : List Value} {before after : SegmentState}
     (closed : RegionClosed program region) (agrees : AgreesOn program other region)
     (entry : region method start) (continuation : region method finish)
     (reached : ReachesRun program method start finish cost arguments before after)
-    (free : HandlerFree program := by handler_free) :
+    (coverage : RegionCoversHandlers program region := by
+      first | assumption | exact RegionCoversHandlers.of_free (by handler_free)) :
     ReachesRun other method start finish cost arguments before after := by
   constructor
   next =>
     intro fuel outcome settled ran
-    rw [run_congr_region closed agrees _ _ _ _ _ _ _ entry] at ran
+    rw [run_congr_region closed agrees _ _ _ _ _ _ _ entry coverage] at ran
     cases reached.spends fuel outcome settled ran
     rename_i bound continued
     exact And.intro bound (by
-      rw [run_congr_region closed agrees _ _ _ _ _ _ _ continuation]
+      rw [run_congr_region closed agrees _ _ _ _ _ _ _ continuation coverage]
       exact continued)
   next =>
     intro fuel outcome settled ran
-    rw [run_congr_region closed agrees _ _ _ _ _ _ _ continuation] at ran
+    rw [run_congr_region closed agrees _ _ _ _ _ _ _ continuation coverage] at ran
     cases reached.continues fuel outcome settled ran
     rename_i more continued
     exact Exists.intro more (by
-      rw [run_congr_region closed agrees _ _ _ _ _ _ _ entry]
+      rw [run_congr_region closed agrees _ _ _ _ _ _ _ entry coverage]
       exact continued)
 
 #print axioms ReachesRun.congr_region

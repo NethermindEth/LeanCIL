@@ -47,6 +47,14 @@ can allocate an exception object there. The proofs of well-formedness,
 [static world validity](../CIL/Safety/ExecutionStaticWorld.lean) apply at these observations under
 their respective initial conditions.
 
+[`Memory.Equivalent`](../CIL/Safety/MemoryEquivalence.lean) permits different lists of views
+when they give identical read and write permissions and all other memory fields agree.
+With the same program, fuel and frame inputs, `Memory.Equivalent.run` and
+`Memory.Equivalent.invoke` give the same located fault or the same values with equivalent
+final memory. The proof follows `OutcomeTrace` through a child's unwinding, exception object
+allocation, handler entry and any pending raise at `endfinally`.
+See [store view reuse](VALIDATION-PROOFS.md#store-view-reuse).
+
 [Relocating a closed library](PROOFS-CONTRACTS.md#link-separately-extracted-libraries) preserves
 checked execution through typed catches and finally handlers. The proof requires every call target
 to stay in the library and each method to appear at its relocated index with the corresponding
@@ -130,6 +138,13 @@ occur on a successful expected path. Even a live inserted `nop` is outside this 
 transfer named throws with relocated PCs, preserving method and exception. They do not transfer
 fuel exhaustion, unsupported-operation, invalid-state, memory or arithmetic faults.
 
+[Region reuse](PROOFS-BINDING.md#move-a-run-that-starts-inside-a-region) requires program
+agreement and closure under ordinary control flow and calls. `regionHandlersCheck` checks
+a separate condition for suffixes. Each method with exception clauses must be absent or
+included from pc zero. A pending `leave` in the input frame can resume outside a partial
+suffix. Under these conditions, `runFaulting_congr_region` preserves the full fault state
+used by the caller's recovery, including the memory after unwinding.
+
 ### Dead locals
 
 | Relation | Preconditions | Guarantee and limit |
@@ -138,7 +153,9 @@ fuel exhaustion, unsupported-operation, invalid-state, memory or arithmetic faul
 | `AllocationRefinement` | Checked local renaming/initializers; ordinary frames without opaque vector locals or parameter homes; well-formed memory and bounded statics | Scalar results and caller-prefix preservation of allocations, bytes and authority (`BytesBelow`); caller collection states agree exactly and caller fields agree wherever the source holds null or a caller reference (`SlotsAgreeBelow`); named throws require valid arguments. Fresh identities/counters, caller fields holding fresh objects and arbitrary reference-valued postconditions need not match. |
 
 Allocation refinement proves the complete dispatcher simulation with injective retained-allocation
-and activation mappings. Extra private homes lie outside the mapped image. Contract transport also
+and activation mappings. `ProgramRenaming` requires empty exception tables on both sides
+of each method pair. Target methods beyond the source program can have exception handlers.
+Extra private homes lie outside the mapped image. Contract transport also
 requires scalar result encoding and postcondition stability under the caller-prefix relation;
 confinement follows from execution. See [binding and transport](PROOFS-BINDING.md).
 

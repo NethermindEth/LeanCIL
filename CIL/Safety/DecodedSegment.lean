@@ -9,6 +9,7 @@ method that contains it, and lists the runtime models of that method and the met
 Its contract holds given that the runtime table gives each listed call its listed model. Reuse in
 another extraction requires a binding and a listing for the destination, the source's runtime
 premise, and agreement on a closed region covering the sequence and its possible continuations.
+The region must include every pc of each method with exception clauses that it touches.
 -/
 
 namespace CIL.Safety
@@ -16,25 +17,26 @@ namespace CIL.Safety
 open CIL.Extraction
 
 /-- A segment contract retains its exits and footprint in a program that agrees on a closed
-    region containing the entry and every continuation permitted by the contract. -/
+    region covering handlers, the entry and every continuation permitted by the contract. -/
 theorem SegmentContract.Holds.congr_region {contract : SegmentContract} {program other : Program}
     {region : Nat → Nat → Prop} {method start : Nat} (holds : contract.Holds program method start)
     (closed : RegionClosed program region) (agrees : AgreesOn program other region)
     (entry : region method start)
     (continues : ∀ args before pc after, contract.pre args before →
       contract.post args before (.reaches pc after) → region method pc)
-    (free : HandlerFree program := by handler_free) :
+    (coverage : RegionCoversHandlers program region := by
+      first | assumption | exact RegionCoversHandlers.of_free (by handler_free)) :
     contract.Holds other method start := by
   intro args before permitted
   obtain ⟨exit, ran, framed, post⟩ := holds args before permitted
   refine ⟨exit, ?_, framed, post⟩
   have same := fun fuel => run_congr_region closed agrees fuel method start args before.frame
-    before.stack before.memory entry
+    before.stack before.memory entry coverage
   cases exit with
   | reaches pc after =>
     obtain ⟨cost, positive, reached⟩ := ran
     exact ⟨cost, positive, reached.congr_region closed agrees entry
-      (continues args before pc after permitted post)⟩
+      (continues args before pc after permitted post) coverage⟩
   | returns memory values =>
     obtain ⟨fuel, returned⟩ := ran
     exact ⟨fuel, (same fuel).trans returned⟩
@@ -83,14 +85,15 @@ theorem DecodedSegmentSummary.congr_region {program other : Program} {method sta
     (inside : ∀ i, i < (first :: rest).length → region method (start + i))
     (continues : ∀ args before pc after, contract.pre args before →
       contract.post args before (.reaches pc after) → region method pc)
-    (free : HandlerFree program := by handler_free) :
+    (coverage : RegionCoversHandlers program region := by
+      first | assumption | exact RegionCoversHandlers.of_free (by handler_free)) :
     DecodedSegmentSummary other otherEvidence otherProfile otherEnvironment method start
       otherPin otherToken otherArguments first rest models contract := by
   have entry : region method start := by simpa using inside 0 (by simp)
   obtain ⟨body, found, placed⟩ := summary.placed
   obtain ⟨destination, present, _, _⟩ := agrees.2 method start body entry found
   refine ⟨target, ⟨destination, present, CodeAt.iff_lookup.mpr ?_⟩,
-    fun _ => (summary.holds resolved).congr_region closed agrees entry continues, listed⟩
+    fun _ => (summary.holds resolved).congr_region closed agrees entry continues coverage, listed⟩
   intro i bound
   obtain ⟨same, lookup, _, instruction⟩ := agrees.2 method (start + i) body (inside i bound) found
   cases present.symm.trans lookup

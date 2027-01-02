@@ -77,6 +77,12 @@ library and tactic regressions kernel-check the resulting proofs.
 
 ### Embedding and allocation renaming
 
+- `Tests.RegionRun` changes the caller prefix and checks that a callee still catches division
+  by zero. It also checks a caller that catches its child's fault after an unrelated method
+  changes. Two methods agree on the final `endfinally` instruction and return
+  different values when a pending `leave` resumes outside the suffix. `regionHandlersCheck`
+  rejects that suffix. `Tests.RegionScaling` checks duplicate starts for a program with
+  16,384 methods at the default recursion limit.
 - `Tests.MethodEmbedding` checks transport of checked executions to actual method bodies with
   mapped program counters, with trailing dead reference and span locals dropped, and beside kept
   opaque vector locals. It checks empty and unmodeled span slots, both mutabilities and every
@@ -102,7 +108,9 @@ library and tactic regressions kernel-check the resulting proofs.
   It checks different source/target allocation counters and rejects changed retained
   initializers, wrong initializer kinds, overflowing bytes, aggregate lengths, unspecified
   vectors, invalid spans, unchanged local operands, changed call targets and an exhausted stack
-  quota. Its proofs reuse checked step equations;
+  quota. The target has an extra method whose finally handler writes the returned value.
+  The test invokes that method and rejects pairing it with any source method.
+  Its proofs reuse checked step equations;
   [proof work measurements](performance/ProofWork.md) shows how to time a module and gives
   reference figures.
 
@@ -343,9 +351,13 @@ These checks cover the behavior that [binding and transport](PROOFS-BINDING.md) 
 
 A store reuses existing read permissions when they already cover the written range, including
 coverage spread across multiple views. `write_run_equivalent` proves that this write and one that
-always prepends a view give the same subsequent checked execution: returned values, exact faults,
-allocation state, bytes and permissions. `Memory.Equivalent.run` and `.invoke` cover branches,
-calls, constructors and frame cleanup.
+always prepends a view give the same returned values or exact fault. Successful executions also
+agree on allocation state, bytes and permissions. `Memory.Equivalent.run` and `.invoke` cover
+branches, calls, constructors, catch and finally handlers and frame cleanup.
+
+`Tests.FaultHandlers` duplicates a permission view and checks both a caught division by zero
+and a fault that escapes the caller after cleanup. It also compares the two writes just before
+`endfinally` resumes a fault and checks the original method, instruction and fault.
 
 `dotnet run --file scripts/BenchmarkViews.cs -- --stores 128 --repetitions 3` compares kernel
 reduction of the two writes. The defaults are 64 stores and 3 repetitions; results and per-run

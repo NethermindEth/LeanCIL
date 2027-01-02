@@ -1,6 +1,6 @@
 import CIL.Safety.StaticMemoryEquivalence
 import CIL.Safety.NativeMethodTableEquivalence
-import CIL.Safety.HandlerSteps
+import CIL.Safety.OutcomeTrace
 import CIL.Safety.OperandSteps
 import CIL.Safety.StackAllocationEquivalence
 import CIL.Safety.ArrayPoolLemmas
@@ -1118,83 +1118,391 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
 
 #print axioms Memory.Equivalent.step
 
-/-- Equivalent memories give a program without exception clauses the same run outcome: the same
-    fault, or equivalent final memory with the same returned values. -/
+/-- The same fault and exception object, with equivalent memory at the fault and on exit. -/
+private inductive FaultEquivalent : FaultState → FaultState → Prop where
+  | same {before after left right : Memory} (current : before.Equivalent after)
+      (exited : left.Equivalent right) (location : LocatedFault)
+      (raised : Option RaisedException) :
+      FaultEquivalent ⟨location, before, left, raised⟩ ⟨location, after, right, raised⟩
+
+/-- Failure retains both memories until the caller has had a chance to catch the exception. -/
+private inductive OutcomeEquivalent (relation : α → α → Prop) :
+    Except FaultState α → Except FaultState α → Prop where
+  | error {left right} (same : FaultEquivalent left right) :
+      OutcomeEquivalent relation (.error left) (.error right)
+  | ok {left right} (same : relation left right) :
+      OutcomeEquivalent relation (.ok left) (.ok right)
+
+/-- The handler resumes at the same pc with the same stack and pending resumptions. -/
+private inductive ResumeEquivalent :
+    Nat × List Value × Frame × Memory → Nat × List Value × Frame × Memory → Prop where
+  | same {left right : Memory} (memory : left.Equivalent right) (pc stack frame) :
+      ResumeEquivalent (pc, stack, frame, left) (pc, stack, frame, right)
+
+/-- The object of a stack throw depends only on the live allocation. -/
+private theorem Memory.Equivalent.thrownReference {left right : Memory}
+    (same : left.Equivalent right) (op : CIL.Instruction) (stack : List Value) :
+    thrownReference left op stack = thrownReference right op stack := by
+  unfold CIL.Safety.thrownReference
+  simp only [runtimeTypeOf, liveAllocation, same.allocations]
+#print axioms Memory.Equivalent.thrownReference
+
+/-- Equivalent allocation tables give each catch the same runtime type test. -/
+private theorem Memory.Equivalent.handlerFor {left right : Memory}
+    (same : left.Equivalent right) (raised : Option RaisedException) (pc index : Nat)
+    (clauses : List CIL.ExceptionClause) :
+    handlerFor left raised pc index clauses = handlerFor right raised pc index clauses := by
+  have caught (type : CIL.Extraction.TypeExpr) (exception : RaisedException) :
+      exception.caughtBy left type = exception.caughtBy right type := by
+    cases exception <;> simp only [RaisedException.caughtBy, catchesObject, runtimeTypeOf,
+      liveAllocation, same.allocations]
+  induction clauses generalizing index with
+  | nil => rfl
+  | cons clause clauses later =>
+    unfold CIL.Safety.handlerFor
+    simp only [caught, later]
+#print axioms Memory.Equivalent.handlerFor
+
+/-- A catch receives the same object, including when the runtime allocates it on entry. -/
+private theorem Memory.Equivalent.receive {left right : Memory}
+    (same : left.Equivalent right) (raised : RaisedException) :
+    ResultEquivalent MemoryLastEquivalent (raised.receive left) (raised.receive right) := by
+  cases raised with
+  | object => exact .ok ⟨rfl, same⟩
+  | runtime exception =>
+    simp only [RaisedException.receive, allocateFaultException]
+    apply ResultEquivalent.bind (same.allocateObject _ _)
+    rintro ⟨object, memory⟩ ⟨other, updated⟩ ⟨rfl, equivalent⟩
+    exact .ok ⟨rfl, equivalent.limitAuthority _ _ _⟩
+#print axioms Memory.Equivalent.receive
+
+/-- Recovery either preserves equivalent fault states or enters matching handlers. -/
+private theorem Memory.Equivalent.recover {left right : Memory} (same : left.Equivalent right)
+    (method : Nat) (body : CIL.Method) (pc : Nat) (frame : Frame)
+    {source target : FaultState} (states : FaultEquivalent source target) :
+    OutcomeEquivalent ResumeEquivalent (recover method body pc frame left source)
+      (recover method body pc frame right target) := by
+  cases states with
+  | same current exited location raised =>
+    unfold CIL.Safety.recover
+    simp only [same.handlerFor, FaultState.exceptionObject]
+    repeat' first
+      | exact OutcomeEquivalent.error (FaultEquivalent.same current exited _ _)
+      | exact OutcomeEquivalent.error (FaultEquivalent.same same (same.leaveFrame _) _ _)
+      | exact OutcomeEquivalent.ok (ResumeEquivalent.same same _ _ _)
+      | (rename_i _ exception _
+         have objects := same.receive exception
+         generalize RaisedException.receive left exception = first at objects ⊢
+         generalize RaisedException.receive right exception = second at objects ⊢
+         cases objects with
+         | error =>
+           exact OutcomeEquivalent.error (FaultEquivalent.same same (same.leaveFrame _) _ _)
+         | @ok lhs rhs related =>
+           obtain ⟨object, memory⟩ := lhs
+           obtain ⟨other, updated⟩ := rhs
+           obtain ⟨rfl, paired⟩ := related
+           exact OutcomeEquivalent.ok (ResumeEquivalent.same paired _ _ _))
+      | split
+#print axioms Memory.Equivalent.recover
+
+/-- A child fault reaches both callers with matching unwound memory. -/
+private theorem FaultEquivalent.recover {left right : FaultState}
+    (same : FaultEquivalent left right) (method : Nat) (body : CIL.Method) (pc : Nat)
+    (frame : Frame) :
+    OutcomeEquivalent ResumeEquivalent
+      (recover method body pc frame left.unwoundMemory (left.unwind frame))
+      (recover method body pc frame right.unwoundMemory (right.unwind frame)) := by
+  cases same with
+  | same current exited location raised =>
+    exact exited.recover _ _ _ _ (.same current (exited.leaveFrame frame) _ _)
+#print axioms FaultEquivalent.recover
+
+/-- An equivalent step or frame entry cannot turn an error into a success. -/
+private theorem ResultEquivalent.failed {relation : α → β → Prop} {left : Except ε α}
+    {right : Except ε β} {fault : ε} (same : ResultEquivalent relation left right)
+    (failed : left = .error fault) : right = .error fault := by
+  rw [failed] at same
+  cases same
+  rfl
+#print axioms ResultEquivalent.failed
+
+/-- A successful step or frame entry supplies a corresponding result on the other side. -/
+private theorem ResultEquivalent.succeeded {relation : α → β → Prop} {left : Except ε α}
+    {right : Except ε β} {value : α} (same : ResultEquivalent relation left right)
+    (done : left = .ok value) : ∃ other, right = .ok other ∧ relation value other := by
+  rw [done] at same
+  cases same with
+  | ok paired => exact ⟨_, rfl, paired⟩
+#print axioms ResultEquivalent.succeeded
+
+/-- A stopped recovery supplies an equivalent state on the other side. -/
+private theorem OutcomeEquivalent.stopped {relation : α → α → Prop}
+    {left right : Except FaultState α} {state : FaultState}
+    (same : OutcomeEquivalent relation left right) (stopped : left = .error state) :
+    ∃ other, right = .error other ∧ FaultEquivalent state other := by
+  rw [stopped] at same
+  cases same with
+  | error states => exact ⟨_, rfl, states⟩
+#print axioms OutcomeEquivalent.stopped
+
+/-- Recovery on both sides resumes with the same handler inputs. -/
+private theorem OutcomeEquivalent.resumed
+    {left right : Except FaultState (Nat × List Value × Frame × Memory)}
+    {pc : Nat} {stack : List Value} {frame : Frame} {memory : Memory}
+    (same : OutcomeEquivalent ResumeEquivalent left right)
+    (entered : left = .ok (pc, stack, frame, memory)) :
+    ∃ other, right = .ok (pc, stack, frame, other) ∧ memory.Equivalent other := by
+  rw [entered] at same
+  cases same with
+  | ok pair =>
+    cases pair with
+    | same memory => exact ⟨_, rfl, memory⟩
+#print axioms OutcomeEquivalent.resumed
+
+/-- The two child frames agree, even if their allocated storage has different view lists. -/
+private theorem Memory.Equivalent.entered {left right : Memory} (same : left.Equivalent right)
+    {body : CIL.Method} {args : List Value} {frame : Frame} {memory : Memory}
+    (enter : CIL.Safety.enterFrame body args left = .ok (frame, memory)) :
+    ∃ other, CIL.Safety.enterFrame body args right = .ok (frame, other) ∧
+      memory.Equivalent other := by
+  obtain ⟨⟨otherFrame, other⟩, found, related⟩ := (same.enterFrame _ _).succeeded enter
+  obtain ⟨rfl, paired⟩ := related
+  exact ⟨_, found, paired⟩
+#print axioms Memory.Equivalent.entered
+
+/-- Equivalent memories follow the same trace through catches and pending finally handlers. -/
+private theorem OutcomeTrace.equivalent {program : CIL.Program} {fuel method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {memory other : Memory}
+    {outcome : Except FaultState (Memory × List Value)}
+    (trace : OutcomeTrace program fuel method pc args frame stack memory outcome)
+    (same : memory.Equivalent other) :
+    ∃ result, OutcomeTrace program fuel method pc args frame stack other result ∧
+      OutcomeEquivalent MemoryFirstEquivalent outcome result := by
+  induction trace generalizing other with
+  | exhausted => exact ⟨_, .exhausted, .error (.same same (same.leaveFrame _) _ _)⟩
+  | missing absent => exact ⟨_, .missing absent, .error (.same same (same.leaveFrame _) _ _)⟩
+  | faulted found fetched failed recovered =>
+    have fault := (same.step _ _ _ _ _ _).failed failed
+    rw [same.thrownReference] at recovered
+    obtain ⟨_, stopped, pair⟩ :=
+      (same.recover _ _ _ _ (.same same (same.leaveFrame _) _ _)).stopped recovered
+    exact ⟨_, .faulted found fetched fault stopped, .error pair⟩
+  | caught found fetched failed recovered _ ih =>
+    have fault := (same.step _ _ _ _ _ _).failed failed
+    rw [same.thrownReference] at recovered
+    obtain ⟨_, resumed, pair⟩ :=
+      (same.recover _ _ _ _ (.same same (same.leaveFrame _) _ _)).resumed recovered
+    obtain ⟨_, later, result⟩ := ih pair
+    exact ⟨_, .caught found fetched fault resumed later, result⟩
+  | next found fetched stepped _ ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | next pair =>
+      obtain ⟨_, later, result⟩ := ih pair
+      exact ⟨_, .next found fetched action later, result⟩
+  | raised found fetched stepped recovered =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | raise pair =>
+      obtain ⟨_, stopped, states⟩ :=
+        (pair.recover _ _ _ _ (.same pair (pair.leaveFrame _) _ _)).stopped recovered
+      exact ⟨_, .raised found fetched action stopped, .error states⟩
+  | raiseCaught found fetched stepped recovered _ ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | raise pair =>
+      obtain ⟨_, resumed, ready⟩ :=
+        (pair.recover _ _ _ _ (.same pair (pair.leaveFrame _) _ _)).resumed recovered
+      obtain ⟨_, later, result⟩ := ih ready
+      exact ⟨_, .raiseCaught found fetched action resumed later, result⟩
+  | callMissing found fetched stepped absent =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | call pair =>
+      exact ⟨_, .callMissing found fetched action absent,
+        .error (.same pair (pair.leaveFrame _) _ _)⟩
+  | callUnentered found fetched stepped lookup refused =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | call pair =>
+      have rejected := (pair.enterFrame _ _).failed refused
+      exact ⟨_, .callUnentered found fetched action lookup rejected,
+        .error (.same pair (pair.leaveFrame _) _ _)⟩
+  | called found fetched stepped lookup enter _ _ child ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | call pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | @ok _ value related =>
+        obtain ⟨returned, values⟩ := value
+        obtain ⟨finished, rfl⟩ := related
+        obtain ⟨_, later, result⟩ := ih finished
+        exact ⟨_, .called found fetched action lookup entered trace later, result⟩
+  | callFaulted found fetched stepped lookup enter _ recovered child =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | call pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | error states =>
+        obtain ⟨_, stopped, matched⟩ := (states.recover _ _ _ _).stopped recovered
+        exact ⟨_, .callFaulted found fetched action lookup entered trace stopped,
+          .error matched⟩
+  | callCaught found fetched stepped lookup enter _ recovered _ child ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | call pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | error states =>
+        obtain ⟨_, resumed, caught⟩ := (states.recover _ _ _ _).resumed recovered
+        obtain ⟨_, later, result⟩ := ih caught
+        exact ⟨_, .callCaught found fetched action lookup entered trace resumed later, result⟩
+  | tailMissing found fetched stepped absent =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | tailCall pair =>
+      exact ⟨_, .tailMissing found fetched action absent,
+        .error (.same pair (pair.leaveFrame _) _ _)⟩
+  | tailMismatched found fetched stepped lookup mismatch =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | tailCall pair =>
+      exact ⟨_, .tailMismatched found fetched action lookup mismatch,
+        .error (.same pair (pair.leaveFrame _) _ _)⟩
+  | tailUnchecked found fetched stepped lookup returns refused =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | tailCall pair =>
+      rw [(pair.leaveFrame _).checkedValues] at refused
+      exact ⟨_, .tailUnchecked found fetched action lookup returns refused,
+        .error (.same (pair.leaveFrame _) (pair.leaveFrame _) _ _)⟩
+  | tailUnentered found fetched stepped lookup returns check refused =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | tailCall pair =>
+      rw [(pair.leaveFrame _).checkedValues] at check
+      have rejected := ((pair.leaveFrame _).enterFrame _ _).failed refused
+      exact ⟨_, .tailUnentered found fetched action lookup returns check rejected,
+        .error (.same (pair.leaveFrame _) (pair.leaveFrame _) _ _)⟩
+  | tailed found fetched stepped lookup returns check enter _ ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | tailCall pair =>
+      rw [(pair.leaveFrame _).checkedValues] at check
+      obtain ⟨_, entered, ready⟩ := (pair.leaveFrame _).entered enter
+      obtain ⟨_, trace, result⟩ := ih ready
+      exact ⟨_, .tailed found fetched action lookup returns check entered trace, result⟩
+  | constructMissing found fetched stepped absent =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      exact ⟨_, .constructMissing found fetched action absent,
+        .error (.same pair (pair.leaveFrame _) _ _)⟩
+  | constructUnentered found fetched stepped lookup refused =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      have rejected := (pair.enterFrame _ _).failed refused
+      exact ⟨_, .constructUnentered found fetched action lookup rejected,
+        .error (.same pair (pair.leaveFrame _) _ _)⟩
+  | constructFaulted found fetched stepped lookup enter _ recovered child =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | error states =>
+        obtain ⟨_, stopped, matched⟩ := (states.recover _ _ _ _).stopped recovered
+        exact ⟨_, .constructFaulted found fetched action lookup entered trace stopped,
+          .error matched⟩
+  | constructCaught found fetched stepped lookup enter _ recovered _ child ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | error states =>
+        obtain ⟨_, resumed, caught⟩ := (states.recover _ _ _ _).resumed recovered
+        obtain ⟨_, later, result⟩ := ih caught
+        exact ⟨_, .constructCaught found fetched action lookup entered trace resumed later, result⟩
+  | constructValued found fetched stepped lookup enter _ nonempty child =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | @ok _ value related =>
+        obtain ⟨returned, values⟩ := value
+        obtain ⟨finished, rfl⟩ := related
+        exact ⟨_, .constructValued found fetched action lookup entered trace nonempty,
+          .error (.same finished (finished.leaveFrame _) _ _)⟩
+  | constructUnloaded found fetched stepped lookup enter _ refused child =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | @ok _ value related =>
+        obtain ⟨returned, values⟩ := value
+        obtain ⟨finished, rfl⟩ := related
+        rw [finished.loadLocal] at refused
+        exact ⟨_, .constructUnloaded found fetched action lookup entered trace refused,
+          .error (.same finished (finished.leaveFrame _) _ _)⟩
+  | constructed found fetched stepped lookup enter _ load _ child ih =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | construct pair =>
+      obtain ⟨_, entered, ready⟩ := pair.entered enter
+      obtain ⟨_, trace, result⟩ := child ready
+      cases result with
+      | @ok _ value related =>
+        obtain ⟨returned, values⟩ := value
+        obtain ⟨finished, rfl⟩ := related
+        rw [finished.loadLocal] at load
+        obtain ⟨_, later, outcome⟩ := ih finished
+        exact ⟨_, .constructed found fetched action lookup entered trace load later, outcome⟩
+  | returnUnchecked found fetched stepped refused =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | returned pair =>
+      rw [(pair.leaveFrame _).checkedValues] at refused
+      exact ⟨_, .returnUnchecked found fetched action refused,
+        .error (.same (pair.leaveFrame _) (pair.leaveFrame _) _ _)⟩
+  | returned found fetched stepped checked =>
+    obtain ⟨_, action, related⟩ := (same.step _ _ _ _ _ _).succeeded stepped
+    cases related with
+    | returned pair =>
+      rw [(pair.leaveFrame _).checkedValues] at checked
+      exact ⟨_, .returned found fetched action checked, .ok ⟨pair.leaveFrame _, rfl⟩⟩
+#print axioms OutcomeTrace.equivalent
+
+/-- Equivalent initial memories have identical faults or values and equivalent final memory. -/
 theorem Memory.Equivalent.run {m n : Memory} (same : m.Equivalent n)
     (program : CIL.Program) (fuel method pc : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) (free : HandlerFree program := by handler_free) :
+    (frame : Frame) (stack : List Value) :
     ResultEquivalent MemoryFirstEquivalent (run program fuel method pc args frame stack m)
       (run program fuel method pc args frame stack n) := by
-  induction fuel generalizing m n method pc args frame stack with
-  | zero => exact .error _
-  | succ fuel ih =>
-    simp only [CIL.Safety.run_succ _ _ _ _ _ _ _ _ (free.unprotected _ _)]
-    split <;> try exact .error _
-    split <;> try exact .error _
-    apply ResultEquivalent.bind ((same.step _ _ _ _ _ _).mapError _)
-    intro left right related
-    cases related with
-    | next equivalent target values nextFrame => exact ih equivalent _ _ _ _ _
-    | raise equivalent location object raised => exact .error _
-    | returned equivalent values =>
-      have leftFrame := equivalent.leaveFrame frame
-      simp only [leftFrame.checkedValues]
-      apply ResultEquivalent.bind_same
-      intro result
-      exact .ok ⟨leftFrame, rfl⟩
-    | call equivalent callee arguments rest =>
-      dsimp only
-      split <;> try exact .error _
-      apply ResultEquivalent.bind ((equivalent.enterFrame _ _).mapError _)
-      intro left right related
-      obtain ⟨childFrame, memory⟩ := left
-      obtain ⟨otherFrame, otherMemory⟩ := right
-      obtain ⟨rfl, entered⟩ := related
-      apply ResultEquivalent.bind (ih entered _ _ _ _ _)
-      intro left right related
-      obtain ⟨memory, result⟩ := left
-      obtain ⟨otherMemory, otherResult⟩ := right
-      obtain ⟨finished, rfl⟩ := related
-      exact ih finished _ _ _ _ _
-    | tailCall equivalent callee arguments =>
-      dsimp only
-      split <;> try exact .error _
-      split <;> try exact .error _
-      have retired := equivalent.leaveFrame frame
-      simp only [retired.checkedValues]
-      apply ResultEquivalent.bind_same
-      intro checked
-      apply ResultEquivalent.bind ((retired.enterFrame _ _).mapError _)
-      intro left right related
-      obtain ⟨childFrame, memory⟩ := left
-      obtain ⟨otherFrame, otherMemory⟩ := right
-      obtain ⟨rfl, entered⟩ := related
-      exact ih entered _ _ _ _ _
-    | construct equivalent callee arguments rest nextFrame temporary kind =>
-      dsimp only
-      split <;> try exact .error _
-      apply ResultEquivalent.bind ((equivalent.enterFrame _ _).mapError _)
-      intro left right related
-      obtain ⟨childFrame, memory⟩ := left
-      obtain ⟨otherFrame, otherMemory⟩ := right
-      obtain ⟨rfl, entered⟩ := related
-      apply ResultEquivalent.bind (ih entered _ _ _ _ _)
-      intro left right related
-      obtain ⟨memory, result⟩ := left
-      obtain ⟨otherMemory, otherResult⟩ := right
-      obtain ⟨finished, rfl⟩ := related
-      split
-      · exact .error _
-      · simp only [finished.loadLocal]
-        apply ResultEquivalent.bind_same
-        intro value
-        exact ih finished _ _ _ _ _
+  have trace := runFaulting_trace program fuel method pc args frame stack m
+  obtain ⟨_, other, results⟩ := trace.equivalent same
+  simp only [CIL.Safety.run, runWith, other.runFaulting_eq]
+  generalize runFaulting _ _ _ _ _ _ _ _ = outcome at results ⊢
+  cases results with
+  | ok pair => exact .ok pair
+  | error pair => cases pair <;> exact .error _
+#print axioms Memory.Equivalent.run
 
-/-- Equivalent memories give an invocation of a program without exception clauses the same
-    outcome. -/
+/-- Equivalent memories give an invocation the same values or the same located fault. -/
 theorem Memory.Equivalent.invoke {m n : Memory} (same : m.Equivalent n)
-    (program : CIL.Program) (fuel method : Nat) (args : List Value)
-    (free : HandlerFree program := by handler_free) :
+    (program : CIL.Program) (fuel method : Nat) (args : List Value) :
     ResultEquivalent MemoryFirstEquivalent (invoke program fuel method args m)
       (invoke program fuel method args n) := by
   rw [CIL.Safety.invoke_eq, CIL.Safety.invoke_eq]
@@ -1208,14 +1516,14 @@ theorem Memory.Equivalent.invoke {m n : Memory} (same : m.Equivalent n)
   obtain ⟨otherFrame, otherMemory⟩ := right
   obtain ⟨rfl, entered⟩ := related
   exact entered.run _ _ _ _ _ _ _
+#print axioms Memory.Equivalent.invoke
 
 /-- Replacing the reference `writeAlwaysPrepend` by `write` preserves every subsequent
-    checked execution of a program without exception clauses, including its exact located
-    failure or returned values. -/
+    checked execution, including recovery, the exact located failure and returned values. -/
 theorem write_run_equivalent (memory : Memory) (reference : Reference)
     (bytes : List (BitVec 8)) (alignment : Nat) (locate : Fault → LocatedFault)
     (program : CIL.Program) (fuel method pc : Nat) (args : List Value)
-    (frame : Frame) (stack : List Value) (free : HandlerFree program := by handler_free) :
+    (frame : Frame) (stack : List Value) :
     ResultEquivalent MemoryFirstEquivalent
       (((write memory reference bytes alignment).mapError locate).bind fun updated =>
         run program fuel method pc args frame stack updated)
@@ -1227,9 +1535,6 @@ theorem write_run_equivalent (memory : Memory) (reference : Reference)
   exact same.run program fuel method pc args frame stack
 
 #print axioms write_run_equivalent
-#print axioms Memory.Equivalent.run
-#print axioms Memory.Equivalent.invoke
-#print axioms Memory.Equivalent.step
 #print axioms Memory.Equivalent.checkedValues
 
 end CIL.Safety

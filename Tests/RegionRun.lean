@@ -3,7 +3,12 @@ import CIL.Safety.Embedding.Simulation
 import CIL.Safety.Embedding.Suffix
 import Tests.Support
 
-/-! A suffix run moves to a body whose prefix is a call instead of inline code. -/
+/-!
+# Runs in method suffixes
+
+Changing a prefix preserves runs confined to a suffix and its callees. A pending leave
+can resume outside a suffix that omits part of a method with a finally handler.
+-/
 namespace Tests.RegionRun
 
 open CIL (Method Instruction Embeds)
@@ -60,6 +65,88 @@ theorem calling_run (fuel : Nat) (args stack : List Value) (frame : Frame) (m : 
   run_congr_region (program := [caller, helper]) (region := calling) (RegionClosed.of_check (by decide))
     (AgreesOn.set (program := [caller, helper]) (index := 0) rfl rewritten.code fun _ inside =>
       code_agrees_of_drop (lower := 2) rfl (by simpa [calling, inStarts] using inside)) _ _ _ _ _ _ _ (by decide)
+
+/-- The callee returns seven only when it catches division by zero. -/
+private def guardedDivide : Method :=
+  { code := [.ldc_i4 5, .ldarg 0, .div, .pop, .leave 7, .pop, .leave 9, .ldc_i4 0,
+      .ret, .ldc_i4 7, .ret]
+    locals := [], returnsValue := true
+    handlers := [⟨0, 5, 5, 7, .catch
+      (.atom CIL.Extraction.runtimeScope "System.DivideByZeroException" .classType)⟩] }
+
+/-- The finally handler resumes a leave to the return sequence at pc zero. -/
+private def resumeReturn (value : CIL.W32) : Method :=
+  { code := [.ldc_i4 value, .ret, .leave 0, .endfinally]
+    locals := [], returnsValue := true
+    handlers := [⟨2, 3, 3, 4, .finally⟩] }
+
+/-- The caller suffix includes the whole protected callee but omits an unrelated handler. -/
+theorem suffix_calls_handler :
+    let args : List Value := [.scalar (.i32 0)]
+    let frame : Frame := ⟨1, [], [], 0, []⟩
+    (run [rewritten, guardedDivide, resumeReturn 0] 16 0 2 args frame [] Tests.caller).map
+      Prod.snd = .ok [.scalar (.i32 7)] := by
+  intro args frame
+  have closed : RegionClosed [caller, guardedDivide, resumeReturn 0] calling :=
+    RegionClosed.of_check (by decide)
+  have covered : RegionCoversHandlers [caller, guardedDivide, resumeReturn 0] calling :=
+    RegionCoversHandlers.of_check (by decide)
+  have agrees : AgreesOn [caller, guardedDivide, resumeReturn 0]
+      [rewritten, guardedDivide, resumeReturn 0] calling :=
+    AgreesOn.set (program := [caller, guardedDivide, resumeReturn 0]) (index := 0) rfl
+      rewritten.code fun _ inside =>
+        code_agrees_of_drop (lower := 2) rfl (by simpa [calling, inStarts] using inside)
+  rw [run_congr_region closed agrees 16 0 2 args frame [] Tests.caller (by decide) covered]
+  dsimp only [args, frame]
+  cil_kernel_rfl
+
+#print axioms suffix_calls_handler
+
+/-- Closure and agreement on the final instruction miss the leave target in the input frame. -/
+theorem finally_escapes_suffix :
+    let resume := fun value =>
+      (run [resumeReturn value] 3 0 3 [] ⟨1, [], [], 0, [(0, .leave 0)]⟩ [] Tests.caller).map
+        Prod.snd
+    RegionClosed [resumeReturn 1] suffix ∧
+    AgreesOn [resumeReturn 1] [resumeReturn 2] suffix ∧
+    regionHandlersCheck [resumeReturn 1] [(0, 3)] = false ∧
+    resume 1 = .ok [.scalar (.i32 1)] ∧ resume 2 = .ok [.scalar (.i32 2)] := by
+  refine ⟨RegionClosed.of_check (by decide), ?_, by decide, by cil_kernel_rfl, by cil_kernel_rfl⟩
+  exact AgreesOn.set (program := [resumeReturn 1]) (index := 0) rfl (resumeReturn 2).code
+    fun _ inside => code_agrees_of_drop (lower := 3) rfl (by simpa [suffix, inStarts] using inside)
+
+#print axioms finally_escapes_suffix
+
+/-- A caller handles its child's division fault despite an edit to a different method. -/
+theorem region_catches_child :
+    let child : Method := { guardedDivide with handlers := [] }
+    let parent : Method :=
+      { guardedDivide with
+        code := [.ldarg 0, .call (Tests.callee 1) {}, .pop, .nop, .leave 7, .pop, .leave 9,
+          .ldc_i4 0, .ret, .ldc_i4 7, .ret]
+        links := [(1, .direct 1)] }
+    let args : List Value := [.scalar (.i32 0)]
+    let frame : Frame := ⟨1, [], [], 0, []⟩
+    let source := [parent, child, resumeReturn 1]
+    let target := [parent, child, resumeReturn 2]
+    let check := fun program : CIL.Program =>
+      runFaulting (program[·]?) 16 0 0 args frame [] Tests.caller
+    check target = check source ∧ (check target).map Prod.snd = .ok [.scalar (.i32 7)] := by
+  intro child parent args frame source target check
+  let region := fun method pc => inStarts [(0, 0), (1, 0)] method pc = true
+  have closed : RegionClosed source region := RegionClosed.of_check (by decide)
+  have covered : RegionCoversHandlers source region := RegionCoversHandlers.of_check (by decide)
+  have agrees : AgreesOn source target region :=
+    AgreesOn.set (program := source) (index := 2) rfl (resumeReturn 2).code fun pc inside =>
+      by simp [region, inStarts] at inside
+  have equal : check target = check source :=
+    runFaulting_congr_region closed agrees 16 0 0 args frame [] Tests.caller (by decide)
+  refine ⟨equal, ?_⟩
+  rw [equal]
+  dsimp only [check, source, parent, child, args, frame]
+  cil_kernel_rfl
+
+#print axioms region_catches_child
 
 /-- A branch back into the prefix leaves the region. -/
 example : regionClosedCheck [caller.withCode [.ldc_i4 0, .ret, .br 0]] [(0, 2)] = false := by
