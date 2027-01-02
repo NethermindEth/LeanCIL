@@ -34,10 +34,13 @@ partial class Program
             Run(Extract("extract", input, "Examples", selector, extraction));
             var outline = Path.Combine(root, variant + ".lean");
             File.Delete(outline);
-            Run(["dotnet", At("Extractor/bin/Nethermind.LeanCIL.dll"), "new-proof", extraction, outline]);
+            Run(["dotnet", ExtractorPath, "new-proof", extraction, outline]);
             var source = File.ReadAllText(outline);
             if (source.Contains("-- not outlined:", StringComparison.Ordinal))
                 throw new InvalidOperationException($"The {name} word-array composition was not outlined:\n{source}");
+            if (name == "Sum" && (source.Contains("case invariant => sorry", StringComparison.Ordinal) ||
+                source.Contains("case measure => sorry", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Expected an inferred sum and termination measure:\n" + source);
             if (name is "RefillRead" or "ReadAfterAllocation" &&
                 source.Contains("SpanApart", StringComparison.Ordinal))
                 throw new InvalidOperationException($"The {name} outline requires unnecessary byte separation");
@@ -54,42 +57,7 @@ partial class Program
                     "Account.Limit.Holds final account index"
                 : "result = BitVec.ofNat 32 values1.length");
             if (name == "Sum")
-            {
-                source = FillWordArrayDefinition(source, ArrayInvariant,
-                    "state.values.2.toNat ≤ values1Elements.length ∧\n" +
-                    "    state.values.1 = (values1Elements.take state.values.2.toNat).foldl (· + ·) 0");
-                source = FillWordArrayDefinition(source, ArrayMeasure, "values1Elements.length - state.values.2.toNat");
-                source = source.Replace("sorry -- `values1` lies apart from the memory the loop writes",
-                    "by simp [footprint]", StringComparison.Ordinal);
-                source = source.Replace("case invariant => sorry -- invariant at the first loop head",
-                    "case invariant => simp [invariant]", StringComparison.Ordinal);
-                source = source.Replace("case invariant => sorry -- invariant again at the loop head", """
-                    case invariant =>
-                      have small : values1Elements.length < 2 ^ 32 := by omega
-                      have next := toNat_succ (count := BitVec.ofNat 32 values1Elements.length)
-                        (by simpa only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt small] using values1Bound)
-                      dsimp only [invariant] at holds ⊢
-                      refine ⟨by omega, ?_⟩
-                      rw [next, List.take_add_one, List.getElem?_eq_getElem values1Bound, List.foldl_append,
-                        ← holds.2]
-                      simp
-                    """.Replace("\n", "\n    ", StringComparison.Ordinal), StringComparison.Ordinal);
-                source = source.Replace("case measure => sorry -- measure decreases over this iteration", """
-                    case measure =>
-                      have small : values1Elements.length < 2 ^ 32 := by omega
-                      have next := toNat_succ (count := BitVec.ofNat 32 values1Elements.length)
-                        (by simpa only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt small] using values1Bound)
-                      simp only [measure]
-                      omega
-                    """.Replace("\n", "\n    ", StringComparison.Ordinal), StringComparison.Ordinal);
-                source = ArrayReturnGoal.Replace(source, """
-                    dsimp only [invariant] at holds
-                          simp (disch := omega) only [BitVec.toInt_eq_toNat_of_lt, toInt_ofNat_of_lt] at guard
-                          simp only [Postcondition, holds.2]
-                          rw [List.take_of_length_le (by omega)]
-                          exact ⟨exitConfined, rfl⟩
-                    """);
-            }
+                source = ArrayReturnGoal.Replace(source, "exact ⟨exitConfined, holds.2⟩");
             else if (name == "RefillRead")
                 source = source.Replace("sorry -- Postcondition of the returned value, with `held1` the stored fields",
                     "exact ⟨values1Reference ▸ held1, by simp⟩",
@@ -138,9 +106,41 @@ partial class Program
             var rejected = Path.Combine(root, name + "Changed");
             Run(Extract("extract", changed, "Examples", selector, rejected));
             VerifyWordArrayOutline(rejected, proof, expected: false);
+            if (name == "Sum")
+            {
+                RequireManualSum(rejected);
+                foreach (var edit in new[] { "Nonzero", "Stride", "Inclusive" })
+                {
+                    using var module = ModuleDefinition.ReadModule(assembly);
+                    var method = module.GetType("Examples.SampleArrays").Methods.Single(target => target.Name == name);
+                    var code = method.Body.Instructions;
+                    if (edit == "Nonzero")
+                        code.First(site => site.OpCode == OpCodes.Ldc_I4_0).OpCode = OpCodes.Ldc_I4_1;
+                    if (edit == "Stride")
+                        code.Single(site => site.OpCode == OpCodes.Ldc_I4_1).OpCode = OpCodes.Ldc_I4_2;
+                    if (edit == "Inclusive")
+                        code.Single(site => site.OpCode == OpCodes.Blt_S).OpCode = OpCodes.Ble_S;
+                    var output = Path.Combine(root, edit);
+                    module.Write(output + ".dll");
+                    Run(Extract("extract", output + ".dll", "Examples", selector, output));
+                    RequireManualSum(output);
+                }
+            }
         }
         Console.WriteLine("PASS class/word-array outlines verify indexed sums, slot-store reads and allocation " +
             "followed by element reads; changed addition and changed indexes are rejected");
+    }
+
+    static void RequireManualSum(string extraction)
+    {
+        var outline = extraction + ".lean";
+        File.Delete(outline);
+        Run(["dotnet", ExtractorPath, "new-proof", extraction, outline]);
+        var draft = File.ReadAllText(outline);
+        if (draft.Contains("-- not outlined:", StringComparison.Ordinal) ||
+            !draft.Contains("case invariant => sorry", StringComparison.Ordinal) ||
+            !draft.Contains("case measure => sorry", StringComparison.Ordinal))
+            throw new InvalidOperationException($"Expected manual obligations for {extraction}:\n{draft}");
     }
 
     const string ArrayDefinitionHole = @"\b[\s\S]*?: (?:Prop|Nat) := )sorry";
@@ -150,12 +150,6 @@ partial class Program
 
     [GeneratedRegex(@"(def Postcondition" + ArrayDefinitionHole)]
     private static partial Regex ArrayPostcondition { get; }
-
-    [GeneratedRegex(@"(def invariant" + ArrayDefinitionHole)]
-    private static partial Regex ArrayInvariant { get; }
-
-    [GeneratedRegex(@"(def measure" + ArrayDefinitionHole)]
-    private static partial Regex ArrayMeasure { get; }
 
     [GeneratedRegex(@"sorry -- Postcondition at the return at [^\n]+")]
     private static partial Regex ArrayReturnGoal { get; }
@@ -168,7 +162,7 @@ partial class Program
 
     static void VerifyWordArrayOutline(string extraction, string proof, bool expected)
     {
-        var result = Execute(["dotnet", At("Extractor/bin/Nethermind.LeanCIL.dll"), "verify", extraction,
+        var result = Execute(["dotnet", ExtractorPath, "verify", extraction,
             "--proof", proof]);
         if ((result.Code == 0) != expected ||
             expected && !result.Stdout.StartsWith("Verified:", StringComparison.Ordinal) ||

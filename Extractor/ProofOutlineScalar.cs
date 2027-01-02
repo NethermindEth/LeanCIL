@@ -31,14 +31,25 @@ internal static partial class ProofOutline
 
     /// <summary>An overflow-checked operation: the body continues where `Fits` holds and throws where it fails,
     /// a side the precondition must rule out; `Lemma` steps it given `Fits`.</summary>
-    sealed record ScalarCheck(string Fits, string Lemma, string Operation, int Pc, ScalarStep Next) : ScalarStep;
+    sealed record ScalarCheck(string Fits, string Lemma, string Operation, int Pc, string[] SignedLiterals,
+        ScalarStep Next) : ScalarStep;
 
     /// <summary>A conditional branch on `Condition` of named words, with the pc and steps of each side.</summary>
     sealed record ScalarSplit(string Condition, int Pc, int HoldsPc, ScalarStep Holds, int FailsPc,
         ScalarStep Fails) : ScalarStep;
 
     /// <summary>A word on the walked stack: its term, or null when the outline does not name it.</summary>
-    sealed record ScalarWord(string? Term, int Bits, long? Numeral = null);
+    sealed record ScalarWord(string? Term, int Bits, (int Width, long Value, bool Numeral)? Constant = null)
+    {
+        internal long? NumeralValue => Constant is { Numeral: true } literal ? literal.Value : null;
+
+        // Overflow bounds project toNat or toInt directly from a literal, with no other operand to fix its width.
+        internal string? CheckedOperand => StructLiteral(Constant)?.Term ?? (Term is null ? null : Operand(Term));
+
+        internal string? SignedLiteral => Constant is { } literal
+            ? $"show {CheckedOperand}.toInt = {literal.Value.ToString(CultureInfo.InvariantCulture)} by decide"
+            : null;
+    }
 
     /// <summary>The paths of a body over word arguments that tests named words or checks arithmetic, with no
     /// backward jump; null when it does neither, has another operation or splits into too many paths.</summary>
@@ -59,9 +70,9 @@ internal static partial class ProofOutline
                     var parameter = spec.Parameters[argument];
                     stack = stack.Push(new(parameter.Name, 8 * parameter.Width));
                 }
-                else if (emitted.ConstantAt(pc) is { } constant)
+                else if (emitted.ConstantAt(pc) is { Width: 32 or 64 } constant)
                     stack = stack.Push(new(constant.Numeral ? $"{constant.Value}" : $"({constant.Value})",
-                        constant.Width == 32 ? 32 : 64, constant.Numeral ? constant.Value : null));
+                        constant.Width, constant));
                 else if (ArithmeticSymbol(op) is { } arithmeticSymbol)
                 {
                     if (stack.Count < 2) return null;
@@ -73,15 +84,20 @@ internal static partial class ProofOutline
                 {
                     if (stack.Count < 2) return null;
                     stack = stack.Pop(out var right).Pop(out var left);
-                    if (left.Term is null || right.Term is null || left.Bits != right.Bits) return null;
+                    if (left.Bits != right.Bits || left.CheckedOperand is not { } first ||
+                        right.CheckedOperand is not { } second) return null;
                     var (operation, symbol, signed) = checkedWord;
-                    var fits = Fits(operation, signed, Operand(left.Term), Operand(right.Term), symbol, left.Bits);
-                    stack = stack.Push(new($"{Operand(left.Term)} {symbol} {Operand(right.Term)}", left.Bits));
+                    var fits = Fits(operation, signed, first, second, symbol, left.Bits);
+                    stack = stack.Push(new(left.Term is null || right.Term is null ? null
+                        : $"{Operand(left.Term)} {symbol} {Operand(right.Term)}", left.Bits));
                     decided = true;
                     if (Walk(pc + 1, stack) is not { } next) return null;
                     var reading = signed ? "signed" : "unsigned";
+                    string[] literals = signed
+                        ? [.. new[] { left.SignedLiteral, right.SignedLiteral }.OfType<string>().Distinct()]
+                        : [];
                     return new ScalarCheck(fits, $"CIL.checkedValues_{operation}_{reading}_i{left.Bits}",
-                        operation, pc, next);
+                        operation, pc, literals, next);
                 }
                 else if (emitted.BranchAt(pc) is { } jump)
                 {
@@ -95,15 +111,15 @@ internal static partial class ProofOutline
                     if (operands.Any(operand => operand.Term is null || operand.Bits != operands[0].Bits))
                         return null;
                     // A test of literals is decided here; a split on it leaves an infeasible side no step closes.
-                    if (operands.All(operand => operand.Numeral is not null))
+                    if (operands.All(operand => operand.NumeralValue is not null))
                     {
                         decided = true;
-                        long[] literals = [.. operands.Select(operand => operand.Numeral!.Value)];
+                        long[] literals = [.. operands.Select(operand => operand.NumeralValue!.Value)];
                         if (Taken(jump.Kind, literals, operands[0].Bits)) pc = target - 1;
                         continue;
                     }
                     var (condition, takenWhenTrue) = Body.Test(jump.Kind, [.. operands.Select(operand =>
-                        new Body.Operand(Operand(operand.Term!), operand.Numeral))], operands[0].Bits);
+                        new Body.Operand(Operand(operand.Term!), operand.NumeralValue))], operands[0].Bits);
                     var (holds, fails) = takenWhenTrue ? (target, pc + 1) : (pc + 1, target);
                     decided = true;
                     if (Walk(holds, stack) is not { } holdsStep || Walk(fails, stack) is not { } failsStep)
@@ -115,9 +131,16 @@ internal static partial class ProofOutline
                 else if (op == Code.Nop) { }
                 else if (emitted.PureAt(pc, plainReturn))
                 {
-                    // Conversions and bit counts compute a word the outline does not name; it may be returned.
                     if (stack.Count == 0) return null;
-                    stack = stack.Pop(out var word).Push(new(null,
+                    stack = stack.Pop(out var word);
+                    // A widened literal can supply an overflow bound. Other conversions remain unnamed.
+                    if (op is Code.Conv_I8 or Code.Conv_U8 && word.Constant is { Width: 32 } input)
+                    {
+                        long value = op == Code.Conv_I8 ? (int)input.Value : (uint)input.Value;
+                        stack = stack.Push(new(null, 64, (64, value, false)));
+                        continue;
+                    }
+                    stack = stack.Push(new(null,
                         op is Code.Conv_U8 or Code.Conv_I8 or Code.Conv_I
                             ? 64
                         : op is Code.Conv_U4 or Code.Conv_I4 ||
@@ -202,6 +225,9 @@ internal static partial class ProofOutline
                     Emit(check.Next, indent + "  ", [.. facts, $"checked{index}"], where);
                     lean.Noted(indent, "·", $"it overflows and throws at {location}, which Precondition must rule out");
                     lean.Line($"{indent}  exfalso");
+                    // The precondition can state the signed bound with an ordinary integer literal.
+                    foreach (var literal in check.SignedLiterals)
+                        lean.Line($"{indent}  rw [{literal}] at fits{index}");
                     lean.Line($"{indent}  cil_loop_obligation [Precondition]");
                     break;
                 case ScalarSplit split:
