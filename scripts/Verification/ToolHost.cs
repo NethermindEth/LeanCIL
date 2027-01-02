@@ -45,6 +45,7 @@ partial class Program
     // manifest and full kernel replay authorize local reuse.
     bool DownloadReleasedLibrary(string cached, string key, SortedDictionary<string, string> sources)
     {
+        if (key == failedReleaseKey) return false;
         var (descriptor, explicitDescriptor) = ResolveReleaseDescriptor(Root,
             RuntimeInformation.RuntimeIdentifier,
             Environment.GetEnvironmentVariable("LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR"));
@@ -84,6 +85,7 @@ partial class Program
             JsonException or InvalidOperationException or System.Net.Http.HttpRequestException or
             OperationCanceledException)
         {
+            failedReleaseKey = key;
             Console.Error.WriteLine("Certified library download unavailable; building from sources. " +
                 error.Message);
             return false;

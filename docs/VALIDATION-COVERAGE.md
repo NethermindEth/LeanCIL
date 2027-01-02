@@ -712,6 +712,9 @@ These tests cover preparation:
   from an empty cache, reuses it, keeps it while a process reads it, reports a whole library that
   cannot be built, completes the whole library, which replaces the entry and is preferred, and
   rejects an import outside a closure from the compiled import header in three spellings.
+- `Tests/LibraryFirstVerification.cs` runs two commands with the same cached closure. Each command
+  rejects a missing release descriptor once before library completion. Both commands retain a
+  certificate for the checked closure when building the full library fails.
 - `Tests/LibraryCache.cs` also covers the publication of a built library: it is renamed into
   place, copied where an open file or another volume refuses the rename, and neither merged with
   nor put in place of a directory that exists. A copy that fails half way leaves the build whole.
