@@ -130,26 +130,47 @@ private def mismatch (bytes : ImageBytes) : Option Bool := do
     (physicalLayout [image] [buffer] buffer.identity buffer.declaration)
     (.layoutMismatch buffer.identity)
 
-/-- Give the second real InlineArray row the same parent as the first. -/
-private def duplicateAttribute : Option Bool := do
+/-- Move another type's attribute onto Buffer, keeping its constructor and payload. -/
+private def moveAttribute (owner : String) : Option ImageBytes := do
   let image ← (prepareOne pinned).toOption
   let first ← attributeToken image "Buffer"
-  let second ← attributeToken image "Pair"
+  let second ← attributeToken image owner
   let parent ← (image.layout.cell image.view first 0).toOption
   let (offset, width) ← (image.layout.cellAt second 0).toOption
-  mismatch (Tests.StrictBinding.writeImageBytes pinned.image offset (littleBytes width parent))
+  return Tests.StrictBinding.writeImageBytes pinned.image offset (littleBytes width parent)
 
 /-- Two candidate lengths for one TypeDef cannot give complete coverage. -/
-theorem duplicateRejected : duplicateAttribute = some true := by decide +kernel
+theorem duplicateRejected : (moveAttribute "Pair").bind mismatch = some true := by
+  decide +kernel
 #print axioms duplicateRejected
 
 /-- Replace the complete argument blob, retaining the assembly identity and attribute row. -/
-private def replaceBlob (blob : List Nat) : Option Bool := do
-  let image ← (prepareOne pinned).toOption
+private def withBlob (bytes : ImageBytes) (blob : List Nat) : Option ImageBytes := do
+  let image ← (prepareOne { pinned with image := bytes }).toOption
   let token ← attributeToken image "Buffer"
   let key ← (image.layout.cell image.view token 2).toOption
   let start := image.layout.pe.blobs.start + key
-  mismatch (Tests.StrictBinding.writeImageBytes pinned.image start (blob.length :: blob))
+  return Tests.StrictBinding.writeImageBytes bytes start (blob.length :: blob)
+
+/-- Whether the changed argument blob causes a physical layout mismatch. -/
+private def replaceBlob (blob : List Nat) : Option Bool :=
+  (withBlob pinned.image blob).bind mismatch
+
+/-- An unrelated attribute leaves a valid layout uncovered but cannot hide an invalid count. -/
+private def mixedAttributes : Option Bool := do
+  let valid ← moveAttribute "Other"
+  let invalid ← withBlob valid [1, 0, 0, 0, 0, 0, 0, 0]
+  let direct := fun bytes => checkLayoutContent [{ pinned with image := bytes }] [buffer] []
+  let imported := fun bytes =>
+    checkImportedLayouts [{ pinned with image := bytes }] [slot [buffer]]
+  let rejects := fun (result : Except AuditError Bool) =>
+    Tests.StrictBinding.failsWith result (.layoutMismatch buffer.identity)
+  return (direct valid).toOption == some false && (imported valid).toOption == some false &&
+    rejects (direct invalid) && rejects (imported invalid)
+
+/-- Direct and imported rows both reject a malformed InlineArray beside Obsolete. -/
+theorem mixedAttributesChecked : mixedAttributes = some true := by decide +kernel
+#print axioms mixedAttributesChecked
 
 /-- Neither zero nor a negative signed count can be used as a repeat count. -/
 theorem nonpositiveRejected :

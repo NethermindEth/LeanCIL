@@ -583,7 +583,8 @@ For each, Lean follows the CustomAttribute row through MemberRef and TypeRef to 
 System.Runtime AssemblyRef and checks the instance constructor signature. The inline array
 constructor takes one Int32. Its positive value must match the emitted repeat count.
 The readonly marker takes no parameters. Its blob must contain exactly the prolog and a
-zero count of named arguments. Duplicate markers and malformed payloads fail the audit.
+zero count of named arguments. Duplicate markers and malformed payloads fail the audit
+even when an unrelated attribute on the struct leaves coverage partial.
 The same field and layout checks apply with or without the marker. This covers physical
 layout only and makes no claim about writes to fields. An attribute from another assembly
 or runtime version, or any other type attribute, leaves the layout uncovered.
