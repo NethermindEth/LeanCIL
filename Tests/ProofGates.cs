@@ -343,7 +343,7 @@ void CheckProofPaths()
     }
     Console.WriteLine("PASS invalid proof paths preserve each gate's failure and the valid nested proof");
 }
-if (args is not (["--project-only"] or ["--candidates-only"])) CheckProofPaths();
+if (args is not (["--project-only"] or ["--candidates-only"] or ["--configuration-only"])) CheckProofPaths();
 if (args is ["--proof-paths-only"]) return;
 
 var manifest = Path.Combine(directory, "gates.json");
@@ -482,11 +482,11 @@ void Expect(bool holds, string message, JsonElement? row = null)
 {
     if (!holds) throw new Exception(message + (row is { } shown ? ":\n" + shown : ""));
 }
-void ExpectSdkPlan(string catalog, string changed, params string[] expected)
+void ExpectChangedPlan(string catalog, string changed, params string[] expected)
 {
     var result = Execute([.. cli, "gates", catalog, "--only", "first/scalar/production",
         "--only", "second/scalar/production", "--changed", changed, "--plan", "1", "--format", "json"]);
-    Expect(result.Code == 0, "Planning after a global.json change failed:\n" + result.Output);
+    Expect(result.Code == 0, $"Planning after a change to {changed} failed:\n" + result.Output);
     var plan = JsonSerializer.Deserialize<JsonElement>(result.Stdout);
     var selected = plan.GetProperty("selected").EnumerateArray().Select(row => row.GetString()!);
     Expect(selected.SequenceEqual(expected), "Unexpected selection for " + changed, plan);
@@ -685,6 +685,52 @@ void CheckCandidate(JsonElement row)
         "The implementation or hardware assumptions differed from the checked extraction", row);
 }
 
+void CheckConfigurationSelection(string assembly)
+{
+    // The manifest builds First from Fixture/Gates.csproj but uses a prebuilt Second.dll.
+    const string first = "first/scalar/production", other = "second/scalar/production";
+    var sdkPin = Path.Combine(directory, "global.json");
+    File.Copy(At("global.json"), sdkPin);
+    ExpectChangedPlan(manifest, sdkPin, first);
+    File.Delete(sdkPin);
+    ExpectChangedPlan(manifest, sdkPin, first);
+    ExpectChangedPlan(manifest, Path.Combine(second, "global.json"));
+
+    void ExpectInstruction(Code code)
+    {
+        using var module = ModuleDefinition.ReadModule(assembly);
+        var method = module.GetType("Methods").Methods.Single(method => method.Name == "First");
+        Expect(method.Body.Instructions.Any(instruction => instruction.OpCode.Code == code),
+            "Expected the project response file to select the implementation with " + code);
+    }
+    var response = Path.Combine(directory, "Directory.Build.rsp");
+    File.WriteAllText(response, "-p:DefineConstants=WrongXor");
+    ExpectChangedPlan(manifest, response, first);
+    ExpectInstruction(Code.Xor);
+    File.Delete(response);
+    ExpectChangedPlan(manifest, response, first);
+    ExpectInstruction(Code.Add);
+    ExpectChangedPlan(manifest, Path.Combine(second, "Directory.Build.rsp"));
+
+    foreach (var file in new[] { "Shared.PROPS", "Shared.Targets", "Shared.CSPROJ" })
+        ExpectChangedPlan(manifest, Path.Combine(directory, file), first, other);
+    foreach (var name in new[] { "lean-toolchain", "lake-manifest.json", "lakefile.toml" })
+    {
+        var file = Path.Combine(package, name);
+        var contents = File.ReadAllBytes(file);
+        File.Delete(file);
+        try { ExpectChangedPlan(manifest, file, first, other); }
+        finally { File.WriteAllBytes(file, contents); }
+    }
+    Console.WriteLine("PASS changed and removed build and Lake configuration select the affected proofs");
+}
+
+if (args is ["--configuration-only"])
+{
+    Manifest(controls: false);
+    CheckConfigurationSelection(Assembly(Gates(0, "--only", "first/scalar/production", "--check").Single()));
+    return;
+}
 if (args is not ["--project-only"]) CheckCandidateContracts();
 if (args is ["--candidates-only"]) return;
 
@@ -1049,7 +1095,7 @@ void CheckProjectGate()
         var full = JsonSerializer.Deserialize<JsonElement>(Run([.. cli, "gates", declared, "--plan", "2",
             "--format", "json"]));
         Expect(full.GetProperty("groups").GetArrayLength() == 2, "Expected both project proofs", full);
-        ExpectSdkPlan(declared, At("global.json"), "first/scalar/production", "second/scalar/production");
+        ExpectChangedPlan(declared, At("global.json"), "first/scalar/production", "second/scalar/production");
         var plans = Path.Combine(directory, "plans");
         var downloads = Path.Combine(directory, "downloads");
         var merged = Path.Combine(directory, "merged");
@@ -1200,13 +1246,7 @@ foreach (var (variant, profile, witness) in
         "A template was not instantiated with its witness: " + variant);
 }
 
-// The manifest builds First from Fixture/Gates.csproj but uses a prebuilt Second.dll.
-var sdkPin = Path.Combine(directory, "global.json");
-File.Copy(At("global.json"), sdkPin);
-ExpectSdkPlan(manifest, sdkPin, "first/scalar/production");
-File.Delete(sdkPin);
-ExpectSdkPlan(manifest, sdkPin, "first/scalar/production");
-ExpectSdkPlan(manifest, Path.Combine(second, "global.json"));
+CheckConfigurationSelection(Assembly(Row(all, "production")));
 
 var proofChanged = Gates(0, "--changed", Path.Combine(package, "FirstSupport.lean"), "--profile", "scalar");
 Expect(proofChanged.Length == 7 && proofChanged.All(row => Text(row, "gate") == "first"),

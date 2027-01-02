@@ -542,11 +542,12 @@ partial class Program
         // assembly without naming it, so only its extraction tells whether a changed import affects it.
         var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
             .ToHashSet(GatePathComparer);
-        // The SDK search starts in the project's directory. A deleted pin can expose a different SDK.
-        var sdkDirectories = changed.Where(path => GatePathComparer.Equals(Path.GetFileName(path), "global.json"))
+        // Removing a closer SDK pin or MSBuild response file can expose one higher up.
+        var buildDirectories = changed.Where(path => GatePathComparer.Equals(Path.GetFileName(path), "global.json") ||
+                GatePathComparer.Equals(Path.GetFileName(path), "Directory.Build.rsp"))
             .Select(path => Path.GetDirectoryName(path)!).ToArray();
         bool InputAffected(GateRow row) => changed.Contains(gates.Path) ||
-            (row.Build is { } build && sdkDirectories.Any(directory => Under(build.Project, directory))) ||
+            (row.Build is { } build && buildDirectories.Any(directory => Under(build.Project, directory))) ||
             (row.Assembly is { } assembly && changed.Contains(assembly)) || row.References.Any(changed.Contains) ||
             row.Generated.Any(generated => changed.Contains(generated.Template)) ||
             row.Inputs.Any(changed.Contains) || row.ImportFiles.Any(changed.Contains) ||
@@ -577,8 +578,7 @@ partial class Program
     {
         var pending = new Queue<string>(proofs);
         var modules = new PackageModules(root);
-        var configuration = LakeConfigurationFiles.Select(name => Path.Combine(root, name)).Where(File.Exists)
-            .ToHashSet(StringComparer.Ordinal);
+        var configuration = LakeConfigurationFiles.Select(name => Path.Combine(root, name)).ToHashSet(GatePathComparer);
         if (configuration.Any(changed.Contains)) return [.. pending];
 
         var importers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -2062,13 +2062,21 @@ partial class Program
 
     static bool CSharpSource(string path) => Path.GetExtension(path).Equals(".cs", StringComparison.OrdinalIgnoreCase);
 
+    static bool BuildFile(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".props", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".targets", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// The extracted rows whose methods a changed path can affect. PDBs only select work, so missing source
     /// information selects the row. Each assembly is read once and closed before the next one.
     /// </summary>
     static HashSet<GateRow> RowsWithChangedMethods(GateRow[] rows, HashSet<string> changed)
     {
-        if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return [.. rows];
+        if (changed.Any(BuildFile)) return [.. rows];
         var changesSource = changed.Any(CSharpSource);
         var affected = new HashSet<GateRow>();
         var extracted = new List<(GateRow Row, bool HasReferences, int[] Tokens)>();
