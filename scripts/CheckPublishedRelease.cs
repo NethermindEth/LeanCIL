@@ -10,23 +10,42 @@
 #:include CI/PublishedRelease.cs
 
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
-if (args is not [var tag, var digest])
-    throw new ArgumentException("Usage: CheckPublishedRelease.cs <public-release-tag> <trusted-package-sha256>");
+if (args is not [_, _] and not [_, _, "--check-fallbacks"])
+    throw new ArgumentException(
+        "Usage: CheckPublishedRelease.cs <public-release-tag> <trusted-package-sha256> [--check-fallbacks]");
 PublishedRelease.RequireLocal(Environment.GetEnvironmentVariable("CI"),
     Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
 using var client = new HttpClient { MaxResponseContentBufferSize = 64 << 20 };
-var result = await PublishedRelease.Check(tag, digest, client.GetByteArrayAsync, RunCommand);
+var result = await PublishedRelease.Check(args[0], args[1], client.GetByteArrayAsync, RunCommand,
+    checkFallbacks: args.Length == 3);
 Console.WriteLine(JsonSerializer.Serialize(result, Json));
 
-static void RunCommand(ProcessStartInfo start)
+static string RunCommand(ProcessStartInfo start)
 {
     start.RedirectStandardOutput = true;
     using var process = Process.Start(start) ?? throw new IOException("Could not start " + start.FileName);
-    process.StandardOutput.BaseStream.CopyTo(Console.OpenStandardError());
+    var stdout = ForwardOutput(process.StandardOutput);
+    var diagnostics = new StringBuilder();
+    // The tool reports download attempts and fallback reasons on stderr, even with a JSON report.
+    if (start.RedirectStandardError)
+        while (process.StandardError.ReadLine() is { } line)
+        {
+            Console.Error.WriteLine(line);
+            diagnostics.Append(line).Append('\n');
+        }
+    stdout.GetAwaiter().GetResult();
     process.WaitForExit();
     if (process.ExitCode != 0)
         throw new InvalidOperationException(
             $"{start.FileName} {start.ArgumentList[0]} exited with {process.ExitCode}.");
+    return diagnostics.ToString();
+}
+
+static async Task ForwardOutput(StreamReader output)
+{
+    while (await output.ReadLineAsync() is { } line)
+        Console.Error.WriteLine(line);
 }

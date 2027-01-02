@@ -112,35 +112,74 @@ runs from the package request through the end of verification. Any toolchain acq
 elan also counts toward that total. The command removes its temporary installation, NuGet
 packages, library cache, traces and example outputs on exit.
 
+### Check cache reuse and fallback
+
+Append `--check-fallbacks` to keep the private installation for five more checks. The
+report adds a `followUps` array with `check`, `libraryBuild` and `verifySeconds` for
+each of the five checks. The first-use times exclude these checks. Allow time and disk space for
+four source builds and network access to the release.
+
+| Check | Input | Expected `libraryBuild` | Required result |
+| --- | --- | --- | --- |
+| `fresh` | `--fresh` on the populated cache | `cache` | Reuse the library and check the proof again |
+| `rebuild` | `--rebuild-library` on that cache | `fresh` | Build and replay the full library before checking the proof, with no download |
+| `missing` | Local pin for a missing tag | `closure` or `fresh` | HTTP 404 and a source build |
+| `incompatible` | Pin for another runtime | `closure` or `fresh` | Reject the pin before making a request and build from source |
+| `digest` | Published ZIP with a changed expected SHA-256 | `closure` or `fresh` | Reject the archive and build from source |
+
+Each of the three pin checks starts with an empty cache and supplies a temporary descriptor
+through `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR`. The package and published assets stay intact.
+The `missing` check uses a local schema 1 descriptor so it can request a nonexistent tag
+without claiming the producer published it. On Linux x64, `incompatible` sets the runtime
+and archive name to Windows x64. On Windows x64 and macOS Arm64, it sets both to Linux x64.
+The `digest` check changes one hexadecimal character of the expected digest. A timeout
+cannot stand in for a missing release or a digest mismatch.
+If the network fails, restore access and repeat the check.
+
+In these three cases, `closure` means the verifier checked the proof against just the
+framework modules it imports, and `fresh` means it built the full library before checking
+the proof. The elapsed time includes completing the full library after a `closure` result.
+The script then runs `--fresh` against each resulting cache with the override removed.
+These runs must check the proof and reuse the full library without downloading it. They
+have no separate entries in `followUps`. The verifier must replay every source build.
+
 ## Windows first use
 
-The [release](https://github.com/NethermindEth/LeanCIL/releases/tag/certified-library-ce98f3e9eefd)
-contains `Nethermind.LeanCIL` version `0.1.0-main.ce98f3e9eefd` (3,835,327 bytes).
-The [producer run](https://github.com/NethermindEth/LeanCIL/actions/runs/53229496887)
-built it from `f86be60554c5211590d313a6038532ac3f989294`. Its schema 1 descriptors pin the
-library and digests. The schema 2 workflow checks are outside these measurements.
+The [published tool](https://github.com/NethermindEth/LeanCIL/releases/tag/certified-library-decb2026b200)
+is `Nethermind.LeanCIL` version `0.1.0-main.decb2026b200` (3,849,208 bytes).
+[Run 53293506170](https://github.com/NethermindEth/LeanCIL/actions/runs/53293506170)
+built it from `603c2ef48a306889baae6b6e47b67570ec8c8489`. The schema 2 descriptors in
+the package match the published descriptors for Windows x64, Linux x64 and macOS Arm64.
+Each identifies the source revision, workflow run, toolchain and runtime, and pins one
+archive and manifest. Independent builds of the same sources can produce
+[different compiled bytes](../CONSUMERS.md#compiled-library-identity).
 
-Each row times one redirected `verify` command from the PowerShell session below. The shared
-Windows x64 machine had a 16-core Ryzen 9 9950X, 256 GiB of RAM, .NET SDK 11.0.100 and
-Lean 4.37.1. Lean used two threads. These single samples depend on machine load. Times exclude
-installation, compilation of the example and extraction. The separate `CheckPublishedRelease.cs`
-command includes those steps in its total.
+These single samples used a shared Windows x64 machine with a Ryzen 9 9950X, 256 GiB RAM,
+.NET SDK 11.0.100, Lean 4.37.1, four Lean threads and `DOTNET_PROCESSOR_COUNT=4`.
+Network and CPU load varied.
+Each row times one `verify --format json` command after installation, example compilation
+and extraction.
 
 | Add verification | Elapsed | Certificate `libraryBuild` | Library work |
 | --- | ---: | --- | --- |
-| Empty cache | 90.31 s | `release` | 85.08 s to open, including 16.29 s to replay 500 modules |
-| Unchanged rerun | 3.04 s | `cache` | 0.48 s to open |
-| `--fresh` | 5.44 s | `cache` | 0.25 s to open, then proof and support checked again |
-| `--rebuild-library` | 531.66 s | `fresh` | 505.78 s to build from source and 16.77 s to replay |
+| Empty cache | 88.73 s | `release` | 81.46 s to open, including 24.22 s to replay 500 modules |
+| Unchanged rerun | 4.99 s | `cache` | 0.48 s to open |
+| `--fresh` | 10.38 s | `cache` | 0.48 s to open, then the verifier checked the proof again |
 
-The Windows ZIP matched the GitHub digest and the packaged descriptor. The installed manifest
-matched the descriptor. Of the 85.08 s spent opening the library, 16.29 s went to replay.
-The remaining 68.79 s includes the download, authentication, unpacking and installation.
-The trace does not time authentication separately.
+All three certificates agreed except for `libraryBuild`. During cold verification, the
+terminal showed the start and end of library replay and progress every 10 s. Redirecting
+stderr sets a 20 s interval. The fresh check finished each stage within that interval
+and wrote no progress messages. Each stdout stream contained one JSON result.
 
-Install .NET SDK 11.0.100, elan and GitHub CLI first. Start PowerShell 7.4 or later in a clean
-checkout of the producer commit. Use a local session with no CI flags or LeanCIL overrides.
-Prepare the Lean toolchain, private tool installation and extracted example before timing.
+The trace stages are `Opening certified Lean verification library` and
+`Joint kernel replay of reused Lean verification library`. The opening time includes replay.
+
+Install the SDK, elan, PowerShell 7.4 or later and GitHub CLI. Sign in with
+`gh auth login` if needed. For both measurements use a clean checkout containing this
+page and the `--check-fallbacks` option in `scripts/CheckPublishedRelease.cs`. Run each
+command from its root without CI flags or LeanCIL overrides. The release tag and digest
+select the tool built at `603c2ef4`. The digest comes from the matching tool in the
+producer's `certified-library-release-bundle` artifact.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -150,84 +189,126 @@ $env:DOTNET_CLI_HOME = "$work/cli"
 $env:NUGET_PACKAGES = "$work/packages"
 $env:LEANCIL_CACHE_DIR = "$work/cache"
 $env:ELAN_TOOLCHAIN = 'leanprover/lean4:v4.37.1'
-$env:LEAN_NUM_THREADS = '2'
+$env:LEAN_NUM_THREADS = '4'
+$env:DOTNET_PROCESSOR_COUNT = '4'
 elan toolchain install $env:ELAN_TOOLCHAIN
-$version = '0.1.0-main.ce98f3e9eefd'
+$tag = 'certified-library-decb2026b200'
+$version = '0.1.0-main.decb2026b200'
 $package = "Nethermind.LeanCIL.$version.nupkg"
-$sha256 = '90abec075dbd3aeb9cf30cd523952367902764b0061162102d2e13796abbe54d'
-gh release download certified-library-ce98f3e9eefd --repo NethermindEth/LeanCIL `
-    --pattern $package --dir "$work/feed"
+$sha256 = '65ad0326e38eb8850ce19a8ee1fbc8c8fada82504bbd6ee5d4e87ebf59e3a095'
+gh release download $tag --repo NethermindEth/LeanCIL --pattern $package --dir "$work/feed"
 if ((Get-FileHash "$work/feed/$package").Hash -ne $sha256) { throw 'Package digest mismatch' }
 '<configuration><packageSources><clear/></packageSources></configuration>' |
     Set-Content "$work/nuget.config"
 dotnet tool install Nethermind.LeanCIL --version $version --tool-path "$work/tool" `
     --configfile "$work/nuget.config" --add-source "$work/feed"
 $tool = "$work/tool/leancil.exe"
-dotnet build Examples/Assembly -c Release
-& $tool extract Examples/Assembly/bin/Examples.dll 'Arithmetic::Add(ulong,ulong)' "$work/Add"
-```
-
-To include the ZIP write interval, start the observer below in a second window now.
-Run these four commands in the setup session. The first two use the default text report.
-The last two request JSON to check machine-readable output during a fresh proof and a rebuild.
-
-```powershell
-function Measure-AddVerification([string]$name, [string[]]$options = @()) {
-    $env:LEANCIL_TRACE_DIRECTORY = "$work/trace-$name"
+dotnet build Examples/Assembly -c Release --disable-build-servers --artifacts-path "$work/build" `
+    --output "$work/example" "-p:RestoreConfigFile=$work/nuget.config"
+Copy-Item -LiteralPath Examples/Proofs/Add.lean -Destination "$work/Add.lean"
+& $tool extract "$work/example/Examples.dll" 'Arithmetic::Add(ulong,ulong)' "$work/Add"
+foreach ($run in 'cold', 'warm', 'fresh') {
+    $env:LEANCIL_TRACE_DIRECTORY = "$work/trace-$run"
+    $certificate = "$work/Add/verified.json"
+    if (Test-Path -LiteralPath $certificate) { Remove-Item -LiteralPath $certificate }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    & $tool verify "$work/Add" --proof Examples/Proofs/Add.lean @options `
-        > "$work/$name.out" 2> "$work/$name.err"
+    if ($run -eq 'fresh') {
+        & $tool verify "$work/Add" --proof "$work/Add.lean" --format json --fresh `
+            > "$work/$run.out" 2> "$work/$run.err"
+    } else {
+        & $tool verify "$work/Add" --proof "$work/Add.lean" --format json > "$work/$run.out"
+    }
     $clock.Stop()
-    Copy-Item "$work/Add/verified.json" "$work/$name.json"
-    $report = Get-Content "$work/$name.json" -Raw | ConvertFrom-Json
-    "$name $($clock.Elapsed.TotalSeconds) $($report.theorem) $($report.libraryBuild)"
-}
-Measure-AddVerification cold
-Measure-AddVerification warm
-Measure-AddVerification fresh @('--fresh', '--format', 'json')
-Measure-AddVerification rebuild @('--rebuild-library', '--format', 'json')
-```
-
-Use the `Opening certified Lean verification library`, `Joint kernel replay of reused Lean
-verification library` and `Building fresh Lean verification library` stages to check the
-breakdown. All four certificates agreed except for `libraryBuild`.
-
-```powershell
-Get-ChildItem "$work/trace-*" -Directory | ForEach-Object {
-    $run = $_.Name
-    Get-Content "$($_.FullName)/*.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } |
-        Select-Object @{ Name = 'run'; Expression = { $run } }, stage, durationSeconds, exitCode
-}
-foreach ($name in 'cold', 'warm', 'fresh', 'rebuild') {
-    $report = Get-Content "$work/$name.json" -Raw | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "verify $run failed with $LASTEXITCODE" }
+    Copy-Item -LiteralPath $certificate -Destination "$work/$run.json"
+    $report = Get-Content "$work/$run.json" -Raw | ConvertFrom-Json
+    $result = Get-Content "$work/$run.out" -Raw | ConvertFrom-Json -NoEnumerate
+    $expected = if ($run -eq 'cold') { 'release' } else { 'cache' }
+    if ($result -is [array] -or $result.result -cne 'verified' -or
+        $result.theorem -cne 'ExampleProof.correctness' -or $report.theorem -cne $result.theorem -or
+        $report.libraryBuild -cne $expected) { throw "Unexpected result for $run" }
+    "$run $($clock.Elapsed.TotalSeconds) $($report.theorem) $($report.libraryBuild)"
     $report.PSObject.Properties.Remove('libraryBuild')
-    $report | ConvertTo-Json -Depth 100 -Compress
+    $comparable = $report | ConvertTo-Json -Compress -Depth 100
+    if ($run -eq 'cold') { $first = $comparable }
+    elseif ($first -cne $comparable) { throw "Certificate mismatch for $run" }
+    Get-Content "$work/trace-$run/*.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } |
+        Select-Object stage, durationSeconds, exitCode
 }
 ```
 
-The 333,550,599-byte ZIP took 62.94 s from creation to last write, excluding request setup.
-For that interval, start this observer at the checkout root in a second PowerShell window
-just before the cold run. Windows records the final write time when the tool closes the ZIP.
+### Library transfer, validation and source build
+
+A separate `CheckPublishedRelease.cs --check-fallbacks` run on the same machine opened
+the Windows library in 111.58 s, including 11.47 s to replay the 500 modules. The
+334,295,043-byte ZIP took 94.39 s from creation to last write, excluding request setup.
+Another 0.22 s elapsed before the tool created the
+staging directory. That interval includes checking the archive length and SHA-256 and
+reading the ZIP directory. It excludes the checks of the extracted files and manifest.
+The installed manifest matched the package pin. The `--rebuild-library` check spent
+434.46 s building the library from packaged source and 21.17 s replaying it.
+
+Open two new PowerShell sessions at the root of that same checkout, with the SDK and Lean
+toolchain above. Start the ZIP observer below in the second session before running this
+command in the first. Both sessions should initially use the same short system temp path.
+The first session creates a private subdirectory for `TEMP` and `TMP`. You can remove it
+after closing that session.
 
 ```powershell
-$limit = [DateTime]::UtcNow.AddMinutes(4)
-$last = $null
-while ([DateTime]::UtcNow -lt $limit) {
-    $zip = Get-ChildItem .work/first-use/cache -Filter '*.download-*.zip' -ErrorAction Ignore
-    if ($zip) { $last = ($zip.LastWriteTimeUtc - $zip.CreationTimeUtc).TotalSeconds }
-    elseif ($null -ne $last) { break }
-    Start-Sleep -Milliseconds 100
-}
-$last
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$scratch = [IO.Directory]::CreateTempSubdirectory('rt-').FullName
+Write-Host "Temporary directory $scratch"
+$env:TEMP = $env:TMP = $scratch
+$env:LEAN_NUM_THREADS = '4'
+$env:DOTNET_PROCESSOR_COUNT = '4'
+$tag = 'certified-library-decb2026b200'
+$sha256 = '65ad0326e38eb8850ce19a8ee1fbc8c8fada82504bbd6ee5d4e87ebf59e3a095'
+dotnet run --file scripts/CheckPublishedRelease.cs -c Release -- $tag $sha256 --check-fallbacks
 ```
 
-To check automatic fallback, point `LEANCIL_CACHE_DIR` at a new directory for each probe.
-Set `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` to a missing file or the package's
-`certified-library-release.linux-x64.json` under `$work/tool/.store`. Run the same
-`verify` command with stderr visible. To reproduce the probes, press Ctrl+C when the tool
-announces that it is building the 286 modules that Add imports. Left running, the tool checks
-the proof against that subset, then completes the full cache after a verified result.
-An explicit `--rebuild-library` builds the full library before checking the proof.
+The observer measures the initial ZIP write. Windows records the final write time
+when the tool closes the ZIP. The verifier creates the staging directory after checking
+the archive. The observer reports nothing if it misses that interval.
+
+```powershell
+$pattern = Join-Path ([IO.Path]::GetTempPath()) 'rt-*/lc-*/cache/*.download-*.zip'
+$start = [DateTime]::UtcNow
+$limit = $start.AddMinutes(10)
+$root = $null
+while ([DateTime]::UtcNow -lt $limit) {
+    $zip = Get-ChildItem $pattern -ErrorAction Ignore |
+        Where-Object { $_.CreationTimeUtc -ge $start } | Select-Object -First 1
+    if ($zip -and $zip.Length -eq 334295043) {
+        $staging = Get-Item -LiteralPath ($zip.FullName -replace '\.zip$', '') -ErrorAction Ignore
+        if ($staging) {
+            $root = $zip.Directory.Parent.FullName
+            ($zip.LastWriteTimeUtc - $zip.CreationTimeUtc).TotalSeconds
+            ($staging.CreationTimeUtc - $zip.LastWriteTimeUtc).TotalSeconds
+            break
+        }
+    }
+    Start-Sleep -Milliseconds 75
+}
+```
+
+Read `libraryOpenSeconds` and `libraryReplaySeconds` from the JSON report for the initial
+open and replay. For the two source rebuild stages, run this in the observer window as
+soon as it prints the ZIP times. The next check creates `trace-missing` when the rebuild
+is complete. The script removes the temporary traces when it exits.
+
+```powershell
+if (!$root) { throw 'Repeat the check with the ZIP observer running' }
+$limit = [DateTime]::UtcNow.AddMinutes(45)
+while (!(Test-Path -LiteralPath "$root/trace-missing")) {
+    if (!(Test-Path -LiteralPath $root)) { throw 'Check exited before the rebuild finished' }
+    if ([DateTime]::UtcNow -ge $limit) { throw 'Timed out waiting for the rebuild' }
+    Start-Sleep -Seconds 2
+}
+Get-Content "$root/trace-rebuild/*.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } |
+    Where-Object { $_.stage -like '*fresh Lean verification library' -and $_.exitCode -eq 0 } |
+    Select-Object stage, durationSeconds
+```
 
 ## Measuring
 
