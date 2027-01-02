@@ -166,9 +166,9 @@ internal static partial class Symbols
     }
 
     internal static string? Read(ModuleDefinition module, string assemblyPath, out string? notice,
-        Func<string, PdbFile?>? pdbFile = null, byte[]? assembly = null)
+        Func<string, PdbFile?>? pdbFile = null)
     {
-        using var selection = Select(assembly, assemblyPath, pdbFile ?? PdbFile.Load);
+        using var selection = Select(null, assemblyPath, pdbFile ?? PdbFile.Load);
         return selection.Attach(module, assemblyPath, out notice);
     }
 

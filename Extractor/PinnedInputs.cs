@@ -29,7 +29,9 @@ internal sealed class OperandRewrites
 internal sealed class PinnedInputs(string assemblyPath, Program.ExtractionBatch.AssemblySnapshot image,
     IReadOnlyList<PinnedAssemblies.Source> references, Program.ExtractionBatch? batch) : IDisposable
 {
-    (string? Origin, string? Notice)? symbols;
+    (string? Origin, string? Notice, string Status)? symbols;
+
+    internal string? SymbolStatus => symbols?.Status;
 
     internal PinnedAssemblies Pins { get; } = new(image, references, batch);
 
@@ -46,9 +48,11 @@ internal sealed class PinnedInputs(string assemblyPath, Program.ExtractionBatch.
     {
         if (symbols is not { } read)
         {
-            var origin = Symbols.Read(Pins.Selected, assemblyPath, out var reason,
-                batch is null ? null : batch.ReadPdb, image.Bytes);
-            symbols = read = (origin, reason);
+            using var selection = Symbols.Select(image.Bytes, assemblyPath,
+                batch is null ? Symbols.PdbFile.Load : batch.ReadPdb);
+            var origin = selection.Attach(Pins.Selected, assemblyPath, out var reason);
+            var status = origin is null && selection.Status == "matched" ? "unreadable" : selection.Status;
+            symbols = read = (origin, reason, status);
         }
         notice = read.Notice;
         return read.Origin;

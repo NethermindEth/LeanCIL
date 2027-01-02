@@ -410,7 +410,7 @@ partial class Program
             var report = VerifyReports.Result(verified ? "verified" : "failed", failure, theorem, proof, output,
                 proofRoot, verified ? null : outcome.Stage, outcome.Report?.axioms,
                 outcome.Report is { } checkedReport ? StatementOf(checkedReport) : null, JsonMessages(messages), trace,
-                messages is not null, binding: verified ? outcome.Report!.binding : null);
+                messages is not null, binding: verified ? outcome.Report!.binding : null, symbols: outcome.Symbols);
             if (verified)
             {
                 var graph = DependenciesOf(outcome.Report!, includeInputs: options.Dependencies);
@@ -478,7 +478,8 @@ partial class Program
     }
 
     static JsonObject VerifiedJson(Report report, StatementView? view, ProofMessage[]? messages, string theorem,
-        string proof, string output, string? proofRoot, bool trace, bool goals, bool dependencies = false)
+        string proof, string output, string? proofRoot, bool trace, bool goals, DiagnosticSymbols? symbols,
+        bool dependencies = false)
     {
         var refutation = FailureReports.Refuted(report.refutation, report.theoremAudit, theorem, proof,
             output, proofRoot);
@@ -486,7 +487,7 @@ partial class Program
         ProofMessagesReport(Observed(messages, trace, goals).Messages, proof, output);
         var result = VerifyReports.Result("verified", refutation, report.theorem,
             proof, output, proofRoot, null, report.axioms, view?.statement ?? StatementOf(report),
-            JsonMessages(messages), trace, messages is not null, goals, Specification(view), report.binding);
+            JsonMessages(messages), trace, messages is not null, goals, Specification(view), report.binding, symbols);
         if (report.assumedContracts is not null)
             result["assumedContracts"] = JsonSerializer.SerializeToNode(report.assumedContracts);
         result["proofGraph"] = JsonSerializer.SerializeToNode(DependenciesOf(report, view, dependencies), Json);
@@ -558,7 +559,7 @@ partial class Program
                 {
                     RecordSpecification(reportPath, report, outcome.Statement);
                     reports[index] = VerifiedJson(report, outcome.Statement, messages, theorem, proof, output,
-                        root, trace: false, goals: false);
+                        root, trace: false, goals: false, symbols: outcome.Symbols);
                 }
                 catch (Exception rejected) { error = rejected; }
             }
@@ -570,7 +571,8 @@ partial class Program
                 FailureReports.Write(output, failed);
                 ProofMessagesReport(Observed(messages, false, false).Messages, proof, output);
                 reports[index] = VerifyReports.Result("failed", failed, failed.theorem, failed.proof, output,
-                    root, outcome.Stage, null, null, JsonMessages(messages), proofChecked: messages is not null);
+                    root, outcome.Stage, null, null, JsonMessages(messages), proofChecked: messages is not null,
+                    symbols: outcome.Symbols);
             }
             progress(index, error is null);
         }
@@ -785,7 +787,7 @@ partial class Program
             if (json)
             {
                 var result = VerifiedJson(report, view, verification.ProofMessages, theorem, proof, output,
-                    proofRoot, trace, goals, dependencies);
+                    proofRoot, trace, goals, verification.proofSymbols, dependencies);
                 if (revision is not null)
                     ProofInspection.AttachRevision(result, revision);
                 Console.Write(VerifyReports.Serialize(result));
@@ -881,7 +883,7 @@ partial class Program
             {
                 var result = VerifyReports.Result("failed", failed, failed.theorem,
                     failed.proof, output, proofRoot, stage, null, null, JsonMessages(verification?.ProofMessages),
-                    trace, verification?.ProofMessages is not null, goals);
+                    trace, verification?.ProofMessages is not null, goals, symbols: verification?.proofSymbols);
                 if (revision is not null)
                     ProofInspection.AttachRevision(result, revision);
                 Console.Write(VerifyReports.Serialize(result));

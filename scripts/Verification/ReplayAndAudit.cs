@@ -457,26 +457,25 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             "  Method: " + identity.GetProperty("entry").GetString();
     }
 
+    // Only the matching, checked Symbols.lean snapshot can locate a proof diagnostic.
+    internal sealed record DiagnosticSymbols(string? Status, string? Source);
+
+    internal sealed record ManifestCheck(Sha256Digest Digest, DiagnosticSymbols? Symbols = null);
+
     // Inside the extractor, its own commands run in this process instead of starting another runtime.
-    static Sha256Digest? RunExtractor(string[] command, Func<Sha256Digest, Sha256Digest>? receiveDigest = null)
+    static ManifestCheck CheckExtraction(string[] command, Func<Sha256Digest, Sha256Digest>? receiveDigest)
     {
-        if (TryRunExtractorInProcess(command, out var inProcessDigest)) return inProcessDigest;
-        if (command is ["dotnet", _, "check", ..])
-        {
-            var result = Execute([.. command, "--format", "json"]);
-            if (result.Code != 0)
-                throw new InvalidOperationException($"Command failed ({result.Code}): {result.Output}");
-            var json = JsonSerializer.Deserialize<JsonElement>(result.Stdout);
-            var digest = Sha256Digest.Parse(json.GetProperty("identitySha256").GetString(), "extractor check result");
-            return receiveDigest?.Invoke(digest) ?? digest;
-        }
-        Run(command);
-        return null;
+        if (TryRunExtractorInProcess(command, out var check))
+            return check ?? throw new InvalidDataException("Extraction check returned no manifest digest.");
+        var result = Execute([.. command, "--format", "json"]);
+        if (result.Code != 0)
+            throw new InvalidOperationException($"Command failed ({result.Code}): {result.Output}");
+        var json = JsonSerializer.Deserialize<JsonElement>(result.Stdout);
+        var digest = Sha256Digest.Parse(json.GetProperty("identitySha256").GetString(), "extractor check result");
+        return new(receiveDigest?.Invoke(digest) ?? digest);
     }
 
-    static Sha256Digest CheckManifest(string[] command, Func<Sha256Digest, Sha256Digest>? receiveDigest = null) =>
-        RunExtractor(command, receiveDigest)
-        ?? throw new InvalidDataException("Extraction check returned no manifest digest.");
+    static Sha256Digest CheckManifest(string[] command) => CheckExtraction(command, null).Digest;
 
     static string[] Extract(string mode, string assembly, string? identity, string entry, string output, string profile = "scalar") =>
         ["dotnet", ExtractorPath, mode, assembly, entry, output, profile,

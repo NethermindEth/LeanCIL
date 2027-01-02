@@ -245,3 +245,43 @@ try
 }
 finally { Environment.SetEnvironmentVariable("LEANCIL_DISABLE_SUCCESS_CACHE", previousCache); }
 Console.WriteLine("PASS batch verification checks each PDB's names in its own workspace and fails only the request without a PDB");
+
+// The extraction keeps Symbols.lean when only the PDB changes. A goal must use this check's symbols.
+var inspect = Path.Combine(package, "Inspect.lean");
+File.WriteAllText(inspect, """
+    import CIL
+    import Extracted
+    open CIL.Safety
+    theorem ExampleProof.correctness (frame : Frame) (memory : Memory) :
+        ∃ fuel result, run Extracted.program fuel 0 0 [] frame [] memory = .ok result := by
+      sorry
+    """);
+void CheckSource(string? unavailable, params string[] options)
+{
+    var result = Execute([.. cli, "verify", named, "--proof", inspect, "--goals", "--format", "json", .. options]);
+    var goal = JsonSerializer.Deserialize<JsonElement>(result.Stdout).GetProperty("goals")[0];
+    var cil = goal.GetProperty("cil");
+    var source = cil.GetProperty("source");
+    var unknown = goal.GetProperty("unknown");
+    var located = unavailable is null
+        ? source.GetProperty("file").GetString() == "Names.cs" && !unknown.TryGetProperty("cil.source", out _)
+        : source.ValueKind == JsonValueKind.Null &&
+            unknown.GetProperty("cil.source").GetString()!.Contains(unavailable);
+    if (result.Code != 1 || cil.GetProperty("ilOffset").GetInt32() != 0 || !located ||
+        File.ReadAllText(Names(named)) != saved)
+        throw new InvalidOperationException("Incorrect C# location for an open goal: " + result.Output);
+}
+try
+{
+    File.Move(pdb, pdb + ".aside");
+    CheckSource("missing");
+    File.Copy(Path.ChangeExtension(renamed, ".pdb"), pdb);
+    CheckSource("stale", "--proof-root", package);
+}
+finally
+{
+    if (File.Exists(pdb + ".aside")) File.Move(pdb + ".aside", pdb, true);
+}
+CheckSource(null);
+File.Delete(inspect);
+Console.WriteLine("PASS goals retain IL offsets and use source locations only while the PDB matches");

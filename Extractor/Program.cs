@@ -65,13 +65,13 @@ internal static partial class Program
     /// <summary>Runs <c>extract</c> or <c>check</c> in this process without printing its report;
     /// a rejection throws instead of returning an exit code.
     /// </summary>
-    internal static Sha256Digest? RunQuietly(string[] args, ExtractionBatch? batch = null,
+    internal static global::Program.ManifestCheck? RunQuietly(string[] args, ExtractionBatch? batch = null,
         Blockers.EntryExtraction? admission = null)
     {
         if (args is not ["extract" or "check", ..]) throw new ArgumentException(Usage);
-        Sha256Digest? accepted = null;
+        global::Program.ManifestCheck? accepted = null;
         Run(args, batch, report: TextWriter.Null, rethrow: true, admission: admission,
-            checkedManifest: digest => accepted = digest);
+            checkedManifest: result => accepted = result);
         return accepted;
     }
 
@@ -92,7 +92,7 @@ internal static partial class Program
     static int Run(string[] args, ExtractionBatch? batch = null,
         Action<TemplateEmitter.Variant>? checkedTemplate = null, TextWriter? report = null, bool rethrow = false,
         Action<ProofOutline.Extraction>? inspect = null, bool refresh = false,
-        Blockers.EntryExtraction? admission = null, Action<Sha256Digest>? checkedManifest = null,
+        Blockers.EntryExtraction? admission = null, Action<global::Program.ManifestCheck>? checkedManifest = null,
         bool gateInput = false, Action<string, Exception>? rejected = null)
     {
         report ??= Console.Out;
@@ -231,7 +231,7 @@ internal static partial class Program
     static void Extract(string[] args, ref string stage, ExtractionBatch? batch,
         Action<TemplateEmitter.Variant>? checkedTemplate, TextWriter report,
         Action<ProofOutline.Extraction>? inspect, bool refresh, Blockers.EntryExtraction? admission,
-        Action<Sha256Digest>? checkedManifest, bool gateInput)
+        Action<global::Program.ManifestCheck>? checkedManifest, bool gateInput)
     {
         var positional = new List<string>();
         string? expectedAssembly = null;
@@ -624,6 +624,7 @@ internal static partial class Program
         string leanPath = Path.Combine(output, "Extracted.lean");
         string symbolPath = Path.Combine(output, "Symbols.lean");
         string? symbolSource = symbols is null ? null : Symbols.Emit(methods, symbols);
+        bool hasSymbolFile = false;
         if (args[0] == "check" && !refresh)
         {
             stage = "extraction integrity";
@@ -634,7 +635,8 @@ internal static partial class Program
                     throw new InvalidDataException("Stale or mismatched contract interface source: " + name);
             if (!identityBytes.AsSpan().SequenceEqual(manifest))
                 throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(identityPath)} differs from regenerated assembly, extractor or configuration metadata.");
-            if (symbolSource is not null && File.Exists(symbolPath) && File.ReadAllText(symbolPath) != symbolSource)
+            hasSymbolFile = File.Exists(symbolPath);
+            if (symbolSource is not null && hasSymbolFile && File.ReadAllText(symbolPath) != symbolSource)
                 throw new InvalidDataException($"Stale or mismatched verification artifact: {CliPaths.Display(symbolPath)} differs from the regenerated PDB names and locations.\n  Assembly: {CliPaths.Display(assemblyPath)}\n  Method: {methods[0].FullName}");
             report.WriteLine("Valid: extraction artifacts match the assembly and recorded settings.");
             report.WriteLine($"  Assembly: {assemblyIdentity}");
@@ -645,7 +647,7 @@ internal static partial class Program
             report.WriteLine($"  CIL: {CliPaths.Display(leanPath)}");
             report.WriteLine($"  Manifest: {CliPaths.Display(identityPath)}");
             report.WriteLine("  Matched: assembly identity and SHA-256, extractor SHA-256, configuration, metadata and regenerated CIL.");
-            if (File.Exists(symbolPath))
+            if (hasSymbolFile)
                 report.WriteLine(symbolSource is null ? "  Symbols: not checked (no matching PDB)" : "  Symbols: matched the PDB");
         }
         else if (admission is null)
@@ -709,7 +711,7 @@ internal static partial class Program
                 emitted.ClassFields.ToDictionary(access => (access.Method, access.Pc), access => access.Operation),
                 profile.Architecture, emitted.Layouts));
             var digest = Sha256Digest.Of(identityBytes);
-            checkedManifest?.Invoke(digest);
+            checkedManifest?.Invoke(new(digest, new(inputs?.SymbolStatus, hasSymbolFile ? symbolSource : null)));
             if (jsonResult)
                 Console.WriteLine(JsonSerializer.Serialize(new { identitySha256 = digest.ToString() }));
         }

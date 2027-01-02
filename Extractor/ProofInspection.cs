@@ -124,9 +124,13 @@ internal static class ProofInspection
     readonly record struct Location(string File, int Line, int Column);
     readonly record struct Observation(JsonObject Goal, Location At, string Kind, string Text, string Id);
 
+    // Lean counts lines from one and columns from zero. An unusable diagnostic location links to no goal.
     static Location? Position(JsonNode? source) =>
-        source?["file"]?.GetValue<string>() is { } file && source["line"]?.GetValue<int>() is { } line &&
-        source["column"]?.GetValue<int>() is { } column ? new(file, line, column) : null;
+        source is JsonObject fields && fields["file"] is JsonValue path &&
+        path.TryGetValue<string>(out var file) && !string.IsNullOrWhiteSpace(file) &&
+        fields["line"] is JsonValue row && row.TryGetValue<int>(out var line) && line > 0 &&
+        fields["column"] is JsonValue offset && offset.TryGetValue<int>(out var column) && column >= 0
+            ? new(file, line, column) : null;
 
     /// <summary>Identify a goal within one proof and semantic revision, independently of checkout paths.</summary>
     static List<Observation>? Observations(JsonObject report, JsonObject fingerprints)
