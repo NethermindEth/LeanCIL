@@ -1202,10 +1202,17 @@ A release package can include certified-library descriptors for each supported r
 `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` at a pinned `certified-library-release.<runtime>.json`
 file or at a directory containing those files (one per runtime). On the first cache miss, the tool
 downloads that exact release asset from the official LeanCIL GitHub repository. The descriptor pins
-its archive hash, producer manifest hash, runtime and source/toolchain key. The download is
-validated and independently kernel-replayed before it receives a local cache receipt. A missing
-descriptor, incompatible library or unavailable download falls back to building the packaged
-sources. `--rebuild-library` bypasses this download and the local library cache.
+its archive hash, producer manifest hash, runtime and source/toolchain key. Schema 2 also pins
+the [release workflow and run](CI.md#maintenance-and-releases), source commit, framework
+source key and Lean version. The tool accepts schema 2 downloads from a push to `main` or a
+matching `v*` tag in the official workflow. Manual dispatches on any branch, including `main`,
+can pack test bundles. The tool rejects their schema 2 descriptors and those from forks.
+A different CLI revision can reuse the library when its framework inputs match. A schema 1
+descriptor still requires the same archive, manifest, runtime and library identity checks.
+
+The tool validates and independently kernel-replays the download before issuing a local cache
+receipt. For a missing descriptor, an incompatible library or an unavailable download, the tool
+builds from the packaged sources. `--rebuild-library` bypasses the download and local cache.
 
 To obtain or refresh pinned descriptors when bumping a LeanCIL commit pin (no Lean installation
 required), run `--release-tag` from the pinned LeanCIL checkout to get the platform-independent
@@ -1216,6 +1223,9 @@ dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag
 gh release download "$RELEASE_TAG" --repo NethermindEth/LeanCIL \
   --pattern 'certified-library-release.*.json' --dir path/to/pinned-descriptors --clobber
 ```
+
+Before pinning a descriptor, verify its digest against a separately trusted value or compare it
+byte for byte with the copy under `verification` in a tool package whose digest you trust.
 
 Set `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR=path/to/pinned-descriptors` so Linux CI, Windows and
 macOS runs each pick their own runtime's descriptor automatically, or install the `.nupkg` tool

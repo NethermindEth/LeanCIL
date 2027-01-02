@@ -7,6 +7,7 @@
 #:include Checking/BindingImage.cs
 #:include Checking/DeepCheckInputs.cs
 #:include CI/ReleasePublication.cs
+#:include CI/ReleaseProducer.cs
 
 using System.Diagnostics;
 
@@ -36,13 +37,14 @@ switch (args)
     case ["pack"]:
         if (plan.Tag != Input("RELEASE_TAG") || plan.Version != Input("PACKAGE_VERSION"))
             throw new InvalidDataException("Package identity differs from the planned release.");
-        var libraries = plan.CheckLibraries(assets);
+        var libraries = plan.CheckLibraries(assets, WorkflowProvenance(source));
         using (var pack = Process.Start(new ProcessStartInfo("dotnet")
         {
             ArgumentList =
             {
                 "pack", "Extractor/Extractor.csproj", "-c", "Release",
                 "-p:CertifiedLibraryReleaseDirectory=" + Path.GetFullPath(assets),
+                "-p:RepositoryCommit=" + libraries.Provenance.SourceRevision,
                 "-p:PackageVersion=" + plan.Version, "--output", packages
             }
         })!)
@@ -55,8 +57,9 @@ switch (args)
     case ["publish"]:
         if (!plan.Publish || plan.Tag != Input("RELEASE_TAG") || source != Input("SOURCE_KEY"))
             throw new InvalidDataException("Publication requires the planned main push or release tag.");
+        var release = plan.CheckLibraries(assets, WorkflowProvenance(source));
         using (var releases = Releases())
-            await releases.Publish(plan, Input("GITHUB_SHA"), plan.CheckLibraries(assets).WithTool(packages));
+            await releases.Publish(plan, release.Provenance.SourceRevision, release.WithTool(packages));
         return 0;
     default:
         throw new ArgumentException("Expected plan, pack or publish.");

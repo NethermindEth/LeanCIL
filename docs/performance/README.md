@@ -12,6 +12,7 @@ Use these commands to measure LeanCIL's proofs, library modules, extractor and C
 | The extractor | CPU time, allocated bytes and gen2 collections per workload | [Extraction](Extraction.md) |
 | How `leancil verify` runs `lean` on an edited proof, or whether it loads Lean's snapshots | Elaboration time with and without a snapshot, and what a snapshot costs | [Incremental snapshots](IncrementalSnapshots.md) |
 | `leancil watch`, or what it reuses between edits | Time from a save to its certificates, per edit | [Watch](Watch.md) |
+| First use of a published tool | Add verification time excluding installation, with an empty cache, on reuse and with a rebuild | [Windows first use](LibraryDistribution.md#windows-first-use) |
 | Packing or restoring the certified library | Archive bytes, pack and restore time | [Library distribution](LibraryDistribution.md) |
 | Packing or restoring the Lean toolchain in CI | Archive bytes, compression and restore time | [Toolchain distribution](ToolchainDistribution.md) |
 | The programs that `scripts/PrepareFixtures.cs` shares between suite jobs | Builds avoided, and the seconds to produce and authenticate them | [Shared fixture builds](FixtureBuilds.md) |

@@ -6,6 +6,7 @@
 #:include Checking/LeanDiagnostics.cs
 #:include Checking/BindingImage.cs
 #:include Checking/DeepCheckInputs.cs
+#:include CI/ReleaseProducer.cs
 
 using System.IO.Compression;
 using System.Text.Json;
@@ -29,7 +30,8 @@ if (args is ["--release-tag"] or ["--key"])
     }
     return;
 }
-if (args is ["--workflow"])
+var workflow = args is ["--workflow"];
+if (workflow)
     args = ["artifacts/certified-library", Environment.GetEnvironmentVariable("MANIFEST_SHA256") ?? "",
         Environment.GetEnvironmentVariable("RELEASE_TAG") ?? "", "artifacts/release"];
 if (args is not [_, _, _, _])
@@ -43,8 +45,12 @@ using var verifier = new Program();
 var (key, sources) = verifier.LibraryIdentity(CommonInputs(libraryOnly: true));
 var runtime = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
 var archiveName = ReleaseAssetName(runtime, key);
-var asset = new CertifiedReleaseAsset(1, tag, runtime, key, archiveName, 1, new string('0', 64), digest);
-if (!ValidReleaseAsset(asset, key)) throw new ArgumentException("Invalid release tag or producer digest");
+var asset = new CertifiedReleaseAsset(workflow ? 2 : 1, tag, runtime, key, archiveName, 1, new string('0', 64), digest)
+{
+    Provenance = workflow ? WorkflowProvenance(LibrarySourceKey(sources)) : null
+};
+if (!ValidReleaseAsset(asset, key))
+    throw new ArgumentException("Invalid release tag, producer digest or workflow provenance");
 if (verifier.ReplayPreparedLibrary(directory, digest) is null)
     throw new InvalidDataException("Release input does not match the authenticated producer or current sources");
 Directory.CreateDirectory(output);

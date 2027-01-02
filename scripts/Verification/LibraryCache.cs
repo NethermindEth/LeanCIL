@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 // Certified Lean library cache, pinning, retention, eviction and session setup.
@@ -342,7 +343,51 @@ partial class Program
 
     // This descriptor is distributed inside the installed CLI, not read from the downloaded archive.
     sealed record CertifiedReleaseAsset(int Schema, string Tag, string Runtime, string LibraryKey,
-        string Archive, long ArchiveBytes, string ArchiveSha256, string ManifestSha256);
+        string Archive, long ArchiveBytes, string ArchiveSha256, string ManifestSha256)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ReleaseProvenance? Provenance { get; init; }
+    }
+
+    const string ReleaseWorkflowPath = "/.github/workflows/release-library.yml@";
+
+    /// <summary>The sources and producing run pinned by a trusted release descriptor.</summary>
+    sealed record ReleaseProvenance(string SourceRevision, string SourceKey, string LeanToolchain,
+        string WorkflowRef, string WorkflowSha, string RunId, string EventName)
+    {
+        const string Upstream = "NethermindEth/LeanCIL" + ReleaseWorkflowPath;
+
+        /// <summary>Only main pushes and version tags publish to the official release channel.</summary>
+        public bool OfficialFor(string tag) => ValidFor(tag) &&
+            (EventName == "push" && WorkflowRef == Upstream + "refs/heads/main" ||
+             tag.StartsWith('v') && WorkflowRef == Upstream + "refs/tags/" + tag);
+
+        /// <summary>Check the source and workflow identity, including local-only dispatch bundles.</summary>
+        public bool ValidFor(string tag)
+        {
+            if (SourceRevision is null || !RevisionPattern.IsMatch(SourceRevision) || WorkflowSha != SourceRevision ||
+                SourceKey is null || !Sha256Pattern.IsMatch(SourceKey)) return false;
+            if (string.IsNullOrWhiteSpace(LeanToolchain) || LeanToolchain != LeanToolchain.Trim() ||
+                LeanToolchain.IndexOfAny(['\r', '\n']) >= 0) return false;
+            if (RunId is not { Length: > 0 and <= 20 } || RunId[0] == '0' ||
+                RunId.AsSpan().ContainsAnyExceptInRange('0', '9') || EventName is not ("push" or "workflow_dispatch"))
+                return false;
+            if (WorkflowRef is null || WorkflowPattern.Match(WorkflowRef) is not { Success: true } workflow)
+                return false;
+            var reference = workflow.Groups[1].Value;
+            if (reference.StartsWith("refs/tags/v", StringComparison.Ordinal))
+                return reference == "refs/tags/" + tag;
+            return EventName == "workflow_dispatch" ||
+                reference == "refs/heads/main" && tag == MainReleaseTag(SourceKey);
+        }
+    }
+
+    [GeneratedRegex(@"\A[0-9a-f]{40}\z")]
+    private static partial Regex RevisionPattern { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/\.github/workflows/release-library\.yml@" +
+        @"(refs/(?:heads|tags)/\S+)\z")]
+    private static partial Regex WorkflowPattern { get; }
 
     static string ReleaseAssetName(string runtime, string key) => $"leancil-library-{runtime}-{key}.zip";
 
@@ -365,19 +410,38 @@ partial class Program
     static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key) =>
         ValidReleaseAsset(asset, key, RuntimeInformation.RuntimeIdentifier);
 
-    static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key, string runtime) => asset.Schema == 1 &&
+    static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key, string runtime) =>
         asset.Runtime == runtime && asset.LibraryKey == key &&
         asset.Tag is not null && LibraryTagPattern.IsMatch(asset.Tag) &&
+        (asset.Schema == 1 && asset.Provenance is null ||
+         asset.Schema == 2 && asset.Provenance is { } producer && producer.ValidFor(asset.Tag)) &&
         asset.Archive == ReleaseAssetName(asset.Runtime, key) &&
         asset.ArchiveBytes is > 0 and <= 4L * 1024 * 1024 * 1024 &&
         asset.ArchiveSha256 is not null && Sha256Pattern.IsMatch(asset.ArchiveSha256) &&
         asset.ManifestSha256 is not null && Sha256Pattern.IsMatch(asset.ManifestSha256);
 
+    /// <summary>Match a runtime's pinned build, including the library sources shared across CLI revisions.</summary>
+    static bool CompatibleReleaseAsset(CertifiedReleaseAsset asset, string key,
+        SortedDictionary<string, string> sources) =>
+        ValidReleaseAsset(asset, key) && (asset.Provenance is not { } producer ||
+            producer.SourceKey == LibrarySourceKey(sources) &&
+            producer.LeanToolchain == File.ReadAllText(At("lean-toolchain")).Trim());
+
+    /// <summary>Validate the trusted pin against installed inputs before making a download request.</summary>
+    static CertifiedReleaseAsset ReadReleasePin(string descriptor, string key, SortedDictionary<string, string> sources)
+    {
+        var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(File.ReadAllBytes(descriptor));
+        if (asset is null || !CompatibleReleaseAsset(asset, key, sources) ||
+            asset.Provenance is { } producer && !producer.OfficialFor(asset.Tag))
+            throw new InvalidDataException(
+                "Certified library descriptor does not match the runtime, library inputs or release workflow");
+        return asset;
+    }
 
     void InstallReleasedLibrary(string archive, string staging, string cached, CertifiedReleaseAsset asset)
     {
-        var (key, _) = LibraryIdentity(CommonInputs(libraryOnly: true));
-        if (!ValidReleaseAsset(asset, key) || new FileInfo(archive).Length != asset.ArchiveBytes ||
+        var (key, sources) = LibraryIdentity(CommonInputs(libraryOnly: true));
+        if (!CompatibleReleaseAsset(asset, key, sources) || new FileInfo(archive).Length != asset.ArchiveBytes ||
             Sha(archive) != asset.ArchiveSha256)
             throw new InvalidDataException("Release archive identity or integrity mismatch");
         using (var zip = System.IO.Compression.ZipFile.OpenRead(archive))
@@ -1346,7 +1410,7 @@ partial class Program
                 libraryBuild = "cache";
                 TraceOpen();
             }
-            else if (!fresh && DownloadReleasedLibrary(cached, libraryKey))
+            else if (!fresh && DownloadReleasedLibrary(cached, libraryKey, sources))
             {
                 publishedEntry = true;
                 library = cached;

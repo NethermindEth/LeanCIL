@@ -43,7 +43,7 @@ partial class Program
     // A failed download never becomes a cache entry. The pinned archive digest (from the package-bundled
     // descriptor or LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR) is checked before extraction, then the producer
     // manifest and full kernel replay authorize local reuse.
-    bool DownloadReleasedLibrary(string cached, string key)
+    bool DownloadReleasedLibrary(string cached, string key, SortedDictionary<string, string> sources)
     {
         var (descriptor, explicitDescriptor) = ResolveReleaseDescriptor(Root,
             RuntimeInformation.RuntimeIdentifier,
@@ -55,10 +55,7 @@ partial class Program
         {
             if (!File.Exists(descriptor))
                 throw new FileNotFoundException("Certified library descriptor not found: " + descriptor);
-            var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(File.ReadAllBytes(descriptor));
-            if (asset is null || !ValidReleaseAsset(asset, key))
-                throw new InvalidDataException(
-                    "Certified library descriptor does not match this runtime or library key");
+            var asset = ReadReleasePin(descriptor, key, sources);
             Console.Error.WriteLine("Downloading certified Lean verification library");
             using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(3) };
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
