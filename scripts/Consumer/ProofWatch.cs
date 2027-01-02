@@ -26,7 +26,34 @@ partial class Program
     /// A watch run: `Goals` asks each verification for the goal at every `sorry` and failing tactic.
     /// </summary>
     sealed record WatchSettings(string Root, string[] Projects, string Configuration, bool Once, bool Json,
-        bool Goals);
+        bool Goals)
+    {
+        // A nearer file can appear or expose a parent on deletion. Keep candidates even while absent.
+        internal required IReadOnlySet<string> BuildFiles { get; init; }
+
+        /// <summary>A project source or an inherited setting makes the current build stale.</summary>
+        internal bool AffectsBuild(string path) => BuildFiles.Contains(path) || (ProjectSource(path) &&
+            Projects.Any(project => RelativeBelow(Path.GetDirectoryName(project)!, path) is not null));
+    }
+
+    const string EditorConfig = ".editorconfig";
+    const string GlobalConfig = ".globalconfig";
+
+    // The host, MSBuild, NuGet and Roslyn search ancestor directories. NuGet accepts three spellings.
+    static readonly string[] BuildConfigurationNames =
+    [
+        "global.json", "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp",
+        "Directory.Packages.props", "NuGet.Config", "NuGet.config", "nuget.config", EditorConfig, GlobalConfig
+    ];
+
+    /// <summary>Build and restore settings in the project directory and its ancestors.</summary>
+    static IEnumerable<string> ProjectBuildFiles(string project)
+    {
+        yield return project + ".user";
+        for (var directory = Directory.GetParent(project); directory is not null; directory = directory.Parent)
+            foreach (var name in BuildConfigurationNames)
+                yield return Path.Combine(directory.FullName, name);
+    }
 
     /// <summary>An MSBuild error: its C# location, compiler code and message.</summary>
     sealed record BuildDiagnostic(string File, int Line, int Column, string Code, string Message);
@@ -99,9 +126,7 @@ partial class Program
             var changed = current.Keys.Union(inputs.Keys).Where(path =>
                 !current.TryGetValue(path, out var stamp) || !inputs.TryGetValue(path, out var previous) ||
                 stamp != previous).ToArray();
-            buildPending |= changed.Any(path => ProjectSource(path) && settings.Projects.Any(project =>
-                path.StartsWith(Path.GetDirectoryName(project)! + Path.DirectorySeparatorChar,
-                    StringComparison.Ordinal)));
+            buildPending |= changed.Any(settings.AffectsBuild);
             inputs = current;
         }
     }
@@ -186,7 +211,10 @@ partial class Program
             }
         }
         root ??= Directory.GetCurrentDirectory();
-        return new(root, [.. projects], configuration ?? "Release", once, format == "json", goals);
+        return new(root, [.. projects], configuration ?? "Release", once, format == "json", goals)
+        {
+            BuildFiles = projects.SelectMany(ProjectBuildFiles).ToHashSet(StringComparer.Ordinal)
+        };
     }
 
     /// <summary>
@@ -197,6 +225,8 @@ partial class Program
         var stamps = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var project in settings.Projects)
             foreach (var path in ProjectSources(Path.GetDirectoryName(project)!)) ReadWatchFile(stamps, path);
+        foreach (var path in settings.BuildFiles)
+            if (!stamps.ContainsKey(path)) ReadWatchFile(stamps, path);
         var selections = EditorSelections(editor);
         foreach (var (key, selection) in selections)
         {
@@ -213,7 +243,9 @@ partial class Program
         return stamps;
     }
 
-    static bool ProjectSource(string path) => Path.GetExtension(path) is ".cs" or ".csproj" or ".props" or ".targets";
+    static bool ProjectSource(string path) =>
+        Path.GetExtension(path) is ".cs" or ".csproj" or ".props" or ".targets" ||
+        Path.GetFileName(path) is EditorConfig or GlobalConfig;
 
     static IEnumerable<string> ProjectSources(string directory)
     {

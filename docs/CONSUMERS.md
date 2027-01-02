@@ -954,6 +954,25 @@ unavailable, the watcher clears its saved results and certificates and exits. Re
    private copy of the generated sources and a manifest relative to that directory. The
    editable modules never supply verification inputs.
 
+For each `--project`, watch checks the project's `.csproj.user` file and three groups
+of build inputs.
+
+- Under the project directory it checks `.cs`, `.csproj`, `.props`, `.targets`,
+  `.editorconfig` and `.globalconfig` files. It skips directories named `bin`, `obj`,
+  `.git`, `.lake` and `.vs`.
+- In the project directory and each ancestor up to the filesystem root it checks
+  `global.json`, `Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`
+  and `Directory.Packages.props`.
+- In the same directories it checks `NuGet.Config`, `NuGet.config`, `nuget.config`,
+  `.editorconfig` and `.globalconfig`.
+
+Adding, deleting or changing a candidate triggers a rebuild even when a nearer file
+takes precedence. Replacing a file with identical contents leaves the build current.
+Watch does not follow arbitrary imports or linked files outside the project tree.
+Restart it after changes to untracked inputs such as resources, `AdditionalFiles`,
+`packages.lock.json`, generated imports in `obj`, SDK installations, user-level restore
+settings or build environment variables.
+
 A live watcher retains one extraction per selection within a 32 MiB budget for source,
 symbol and manifest text. A proof save can reuse it when the assembly and PDB hashes,
 selector, runtime profile, initialization assumptions, tool and toolchain still match.

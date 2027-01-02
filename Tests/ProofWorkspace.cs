@@ -1156,8 +1156,92 @@ try
     Console.WriteLine($"PASS a running watch rebuilds, refreshes and verifies the restored method " +
         $"{feedback.TotalSeconds:F1}s after the C# edit");
 
-    // The proof package is outside the project. Saving this proof changes no project input.
     int BuildCount() => File.ReadLines(Path.Combine(consumer, "watch-builds.txt")).Count();
+    void ExpectConfigBuild(string path, Action change)
+    {
+        var before = BuildCount();
+        change();
+        var cycle = Next();
+        if (!cycle.GetProperty("passed").GetBoolean() || BuildCount() != before + 1)
+            throw new InvalidOperationException($"Expected one successful rebuild after changing {path}: {cycle}");
+    }
+
+    // Publish complete input files between polls, including when replacing an existing setting.
+    static void InstallConfig(string path, string content)
+    {
+        var staged = path + ".tmp";
+        File.WriteAllText(staged, content);
+        File.Move(staged, path, overwrite: true);
+    }
+
+    void AddConfig(string path, string content) =>
+        ExpectConfigBuild(path, () => InstallConfig(path, content));
+
+    // Preserve the fixture's output path by importing the original props from their own directories.
+    foreach (var name in new[] { "Directory.Build.props", "Directory.Packages.props" })
+    {
+        var import = Path.GetRelativePath(root, At(name));
+        AddConfig(Path.Combine(root, name), $"<Project><Import Project=\"{import}\" /></Project>");
+    }
+    AddConfig(project + ".user", "<Project />");
+    AddConfig(Path.Combine(root, "Directory.Build.rsp"), "-p:WatchMarker=true");
+    AddConfig(Path.Combine(root, "NuGet.Config"), "<configuration />");
+    AddConfig(Path.Combine(root, ".editorconfig"), "# Parent settings");
+    var nested = Directory.CreateDirectory(Path.Combine(consumer, "Nested")).FullName;
+    AddConfig(Path.Combine(nested, ".editorconfig"), "# Project settings");
+    AddConfig(Path.Combine(root, ".globalconfig"), "# Parent analyzer settings");
+    AddConfig(Path.Combine(nested, ".globalconfig"), "# Project analyzer settings");
+
+    using var config = JsonDocument.Parse(File.ReadAllText(At("global.json")));
+    var sdk = config.RootElement.GetProperty("sdk");
+    var pin = JsonSerializer.Serialize(new { sdk = new
+    {
+        version = sdk.GetProperty("version").GetString(), rollForward = sdk.GetProperty("rollForward").GetString()
+    } });
+    var parentPin = Path.Combine(root, "global.json");
+    var projectPin = Path.Combine(consumer, "global.json");
+    AddConfig(parentPin, pin + " ");
+    AddConfig(projectPin, pin + " ");
+    ExpectConfigBuild(projectPin, () => File.Delete(projectPin));
+
+    // Replace the SDK pin without changing its length or timestamp. Use another spelling where it resolves.
+    var alias = Path.Combine(root, "GLOBAL.JSON");
+    var replacementPin = Path.Combine(root, "replacement.json");
+    File.WriteAllText(replacementPin, pin + "\t");
+    File.SetLastWriteTimeUtc(replacementPin, File.GetLastWriteTimeUtc(parentPin));
+    ExpectConfigBuild(parentPin, () => File.Move(replacementPin, File.Exists(alias) ? alias : parentPin, true));
+    Console.WriteLine("PASS watch rebuilds for inherited build settings and added, removed or replaced SDK pins");
+
+    // Only the inherited targets change. The alternate source lies outside both watched directories.
+    var alternateSource = Path.Combine(root, "Arith.cs");
+    File.Copy(arith, alternateSource);
+    Edit(alternateSource, changedTwiceBody, twiceBody);
+    var targets = Path.Combine(root, "Directory.Build.targets");
+    const string useAlternate = """
+        <Project>
+          <ItemGroup>
+            <Compile Remove="Arith.cs" />
+            <Compile Include="$(MSBuildThisFileDirectory)Arith.cs" />
+          </ItemGroup>
+        </Project>
+        """;
+    var beforeSwitch = BuildCount();
+    InstallConfig(targets, useAlternate);
+    Expect(Next(), "TwiceProof.lean", "failed", rechecked: true);
+    File.Delete(targets);
+    Expect(Next(), "TwiceProof.lean", "verified", rechecked: true);
+    if (BuildCount() != beforeSwitch + 2)
+        throw new InvalidOperationException("Switching sources through inherited targets must rebuild each time.");
+    Console.WriteLine("PASS changing only inherited targets changes the checked method and proof verdict");
+
+    Edit(alternateSource, twiceBody, brokenBody);
+    InstallConfig(targets, useAlternate);
+    ExpectBuildFailure(Next());
+    File.Delete(targets);
+    ExpectBuildRecovery(Next());
+    Console.WriteLine("PASS a failed inherited build invalidates results until the targets file is removed");
+
+    // A source failure also stays stale on a proof save until the project builds again.
     Edit(arith, changedTwiceBody, brokenBody);
     ExpectBuildFailure(Next());
     var failedBuilds = BuildCount();
@@ -1174,8 +1258,15 @@ try
     if (recoveredBuilds != retriedBuilds + 1)
         throw new InvalidOperationException("Verification resumed without a successful rebuild.");
 
+    // An identical SDK pin and a differently cased sibling on case-sensitive volumes leave the build current.
+    File.Copy(parentPin, replacementPin);
+    File.SetLastWriteTimeUtc(replacementPin, File.GetLastWriteTimeUtc(parentPin).AddMinutes(-1));
+    File.Move(replacementPin, parentPin, true);
+    if (!File.Exists(alias)) InstallConfig(alias, pin);
     Edit(twiceProof, " := by decide", " + 1 := by decide");
     Expect(Next(), "TwiceProof.lean", "failed", rechecked: true);
+    if (BuildCount() != recoveredBuilds)
+        throw new InvalidOperationException("Replacing a pin with identical contents rebuilt the project.");
     WriteTwiceProof(changedTwice);
     Expect(Next(), "TwiceProof.lean", "verified", rechecked: true);
     if (BuildCount() != recoveredBuilds)
