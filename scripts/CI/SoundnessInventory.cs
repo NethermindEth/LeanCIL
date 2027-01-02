@@ -15,7 +15,7 @@ internal static class SoundnessInventory
         "ExternalEffects", "Resumable.invoke", "Resumable.Ensures", "access",
         "TranslationValid", "MethodEvidenceValid.code_eq", "MethodEvidenceValid.modelsAgree",
         "MethodEvidenceValid.ofBody?", "decodedProgram?_eq_some", "TranslationValid.entry",
-        "BodiesBound", "MetadataRowsBound",
+        "BodiesBound", "MetadataRowsBound", "ImportedLayoutsChecked.physical",
         "ReplayCheckedModules", "AuditOleans", "CheckContractInterfaces", "RequireImplementationImports",
         "VerifyFullImports", "ProvedContract",
         "runModel", "FeatureProfile.Valid", "AuthenticatedSuccess", "RequireCertifiedLibraryContents",

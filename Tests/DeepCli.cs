@@ -803,6 +803,11 @@ void CheckLayoutContent()
                 public static int Read(ref Overlay row) => row.Value;
                 public static uint ReadPacked(ref Packed row) => row.Count;
             }
+            public interface IMarker { }
+            public struct Tagged : IMarker { public int Value; }
+            public struct Envelope { public Tagged Item; }
+            [System.Obsolete]
+            public struct Legacy : IMarker { public int Value; }
             """);
         assemblies.Add(assembly);
         var pins = Path.Combine(fixture.Root, build + ".sha256");

@@ -14,7 +14,14 @@ private def fieldLayoutTable := 0x10
 /-- CustomAttribute rows name the parent, constructor and serialized argument blob. -/
 private def customAttributeTable := 0x0c
 
-/-- A struct with interfaces still needs a separate audit of those interface identities. -/
+/-- Which layout claims the physical reader can reconfirm. -/
+inductive LayoutView where
+  /-- An artifact with interfaces needs independent evidence of their identities. -/
+  | artifact
+  /-- Published contracts carry only the layout and an empty interface list. -/
+  | published
+
+/-- A struct with interfaces needs a separate audit of their identities in the artifact. -/
 private def hasInterfaces (image : PreparedImage) (owner : Nat) : Except AuditError Bool := do
   let interfaceTable := 0x09
   for index in [:image.layout.rowCount interfaceTable] do
@@ -87,9 +94,10 @@ private def fieldStorage (images : List PreparedImage) (image : PreparedImage)
   return some (.aggregate index)
 
 /-- A nongeneric value layout with optional readonly marker and validated inline array blob.
-    Unmodeled attributes, interfaces, generics and unsupported fields leave coverage partial. -/
+    Generics, unknown attributes and unsupported fields leave coverage partial. Interfaces
+    also leave the artifact view partial. The published view omits them. -/
 def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
-    (identity : String) (levels : List CIL.TypeLevel) :
+    (identity : String) (levels : List CIL.TypeLevel) (view : LayoutView := .artifact) :
     Except AuditError (Option (RawLayout × Option (List Nat))) := do
   let some (scope, name) := namedType (.aggregate identity 0) | return none
   let some image := images.find? (·.identity == String.ofList scope) | return none
@@ -106,7 +114,8 @@ def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
   let layoutKind := flags &&& 0x18
   let explicit := layoutKind == 0x10
   unless explicit || layoutKind == 0x08 do return none
-  if ← hasInterfaces image owner then return none
+  if let .artifact := view then
+    if ← hasInterfaces image owner then return none
   let parent := owner * 32 + 3  -- HasCustomAttribute tag 3 is TypeDef.
   let mut inlineBlob : Option (List Nat) := none
   let mut readOnly := false
@@ -152,13 +161,13 @@ def layoutSource (images : List PreparedImage) (layouts : List RawLayout)
   if inlineBlob.isSome && (explicit || declaredSize > 0 || fields.size != 1) then
     throw (.layoutMismatch identity)
   return some ({ identity, declaration := levels, explicit, packing, declaredSize,
-                 fields := fields.toList }, inlineBlob)
+                 fields := fields.toList, interfaces := [] }, inlineBlob)
 
 /-- The physical layout includes the repeat count read from its defining TypeDef's attribute. -/
 def physicalLayout (images : List PreparedImage) (layouts : List RawLayout)
-    (identity : String) (levels : List CIL.TypeLevel) :
+    (identity : String) (levels : List CIL.TypeLevel) (view : LayoutView := .artifact) :
     Except AuditError (Option RawLayout) := do
-  let some (raw, blob) ← layoutSource images layouts identity levels | return none
+  let some (raw, blob) ← layoutSource images layouts identity levels view | return none
   let some bytes := blob | return some { raw with inlineLength := none }
   let some length := decodeInlineLength bytes | throw (.layoutMismatch identity)
   return some { raw with inlineLength := some length }

@@ -16,12 +16,14 @@ open CIL.Extraction
 def importedLayoutRows (imports : List CIL.ImportSlot) : List (CIL.ImportSlot × RawLayout) :=
   imports.flatMap fun slot => slot.layouts.actual.map (slot, ·)
 
-/-- The selected layout agrees with its image, with field indices local to this slot. -/
+/-- The selected row has the physical fields of its image, numbered within the slot, and
+    the empty interface list required by the published contract. -/
 private def checkImportedLayout (images : List PreparedImage)
     (row : CIL.ImportSlot × RawLayout) : Except AuditError Bool := do
-  let some actual ← physicalLayout images row.1.layouts.actual row.2.identity row.2.declaration
-    | return false
-  if actual = row.2 then return true
+  if row.2.interfaces = [] then
+    let some actual ← physicalLayout images row.1.layouts.actual row.2.identity row.2.declaration
+        .published | return false
+    if actual = row.2 then return true
   throw (.importedLayoutMismatch row.1.identity row.2.identity)
 
 /-- Check every selected layout of every slot, even after one leaves coverage partial; with no
@@ -42,14 +44,14 @@ instance (images : List PinnedImage) (imports : List CIL.ImportSlot) (complete :
     Decidable (ImportedLayoutsChecked images imports complete) :=
   inferInstanceAs (Decidable (_ = _))
 
-/-- Each selected layout of each slot, which the slot's published layouts equal, is the layout
-    its pinned image defines. -/
+/-- Each selected layout agrees with its pinned image in published form and supplies
+    no interface identities. -/
 theorem ImportedLayoutsChecked.physical {images : List PinnedImage}
     {imports : List CIL.ImportSlot} (checked : ImportedLayoutsChecked images imports true) :
     ∃ prepared, prepare images = .ok prepared ∧
       ∀ slot ∈ imports, ∀ layout ∈ slot.layouts.actual,
-        physicalLayout prepared slot.layouts.actual layout.identity layout.declaration =
-          .ok (some layout) := by
+        physicalLayout prepared slot.layouts.actual layout.identity layout.declaration
+          .published = .ok (some layout) ∧ layout.interfaces = [] := by
   have done : checkImportedLayouts images imports = .ok true := by
     cases result : checkImportedLayouts images imports with
     | error err => simp [ImportedLayoutsChecked, result, Except.toOption] at checked
@@ -67,13 +69,16 @@ theorem ImportedLayoutsChecked.physical {images : List PinnedImage}
     have yes : value = true := List.all_eq_true.mp (Except.ok.inj done) value found
     subst value
     unfold checkImportedLayout at result
-    obtain ⟨actual, physical, compared⟩ := CIL.Safety.except_bind_ok result
-    cases actual with
-    | none => cases compared
-    | some actual =>
-      by_cases same : actual = layout
-      · exact same ▸ physical
-      · simp [same, throw] at compared
+    split at result
+    · rename_i omitted
+      obtain ⟨actual, physical, compared⟩ := CIL.Safety.except_bind_ok result
+      cases actual with
+      | none => cases compared
+      | some actual =>
+        by_cases same : actual = layout
+        · exact ⟨same ▸ physical, omitted⟩
+        · simp [same, throw] at compared
+    · cases result
 #print axioms ImportedLayoutsChecked.physical
 
 end StrictBinding

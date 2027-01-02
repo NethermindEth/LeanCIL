@@ -588,9 +588,10 @@ even when an unrelated attribute on the struct leaves coverage partial.
 The same field and layout checks apply with or without the marker. This covers physical
 layout only and makes no claim about writes to fields. An attribute from another assembly
 or runtime version, or any other type attribute, leaves the layout uncovered.
-The audit compares each supported layout an import slot selected with the same rows of the
-image pinned under the recorded implementation digest. Each slot numbers its own selected
-layouts. A missing implementation pin leaves `imported-layouts` marked `not covered`.
+For `imported-layouts`, the audit compares each selected layout with the physical fields
+of the image pinned under the recorded implementation digest. Each slot numbers its own
+selected layouts. A missing implementation pin leaves this fact `not covered`. A struct
+that implements interfaces can be checked in its [published form](#typed-import-metadata).
 For a supported generic selection, Lean reads the GenericParam and GenericParamConstraint
 rows of each MethodDef and its declaring TypeDef. It resolves the constraint identities,
 including the primitive arguments of a closed local interface, and compares the InterfaceImpl
@@ -953,6 +954,14 @@ binds its body to a pin as well. An interface of an unpinned assembly fails reso
 byref aggregate layouts: raw catalog, selected entries, nested reindexing, computed layouts,
 uniqueness and signature coverage. Extraction also compares the pinned DLL metadata. These checks
 do not verify Cecil or remove runtime assumptions. See [typed imports](TYPED-IMPORTS.md).
+
+[`publishedForm`](../CIL/Extraction/LayoutProjection.lean) removes the implementation's
+interface list from each exported layout. With every selected implementation pinned, deep
+verification checks the entire selected row against the physical layout in that form.
+[`ImportedLayoutsChecked.physical`](../StrictBinding/ImportedLayouts.lean) requires an empty
+interface list, so a checked import supplies no interface evidence to
+[`genericConstraintValidWith`](../CIL/Extraction/Layout.lean). A direct `layout-content`
+check leaves a struct with interfaces uncovered.
 
 The extractor selects imported layout definitions and assigns layout indices using the assembly,
 namespace and simple name of each enclosing type and the type itself. Generic arguments are part

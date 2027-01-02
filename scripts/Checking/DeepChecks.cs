@@ -587,8 +587,7 @@ partial class Program
             "targets or an assembly whose metadata the evidence carries",
         BindingFact.ImportIdentities => "no complete check binds every generic call to its pinned producer and published contract",
         BindingFact.ImportedLayouts =>
-            "no import selected a layout, or a selected layout has interfaces, an unsupported field or " +
-            "another form the image reader does not reconstruct",
+            "no import selected a layout, or the image reader cannot reconstruct every selected layout",
         _ => throw new InvalidOperationException("Missing binding fact reason: " + fact)
     };
 
