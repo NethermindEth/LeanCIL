@@ -408,13 +408,19 @@ void CheckDeepRefusals(string artifact, string proof, string theorem, string pin
             return { item with body.metadata.own.blobs := blobs })
         """);
 
-    // Leaf precedes Pair. Both catalog copies claim a signed field of the same width.
-    Refuse("imported-layouts", ImportedLayoutsModule, "importedLayoutMismatch", "Extracted.imports", """
-        (Extracted.imports.map fun slot =>
-            let rows := slot.layouts.actual.modify 0 fun leaf =>
-              { leaf with fields := [⟨.signed64, none⟩] }
-            { slot with layouts := { slot.layouts with actual := rows, published := rows } })
-        """);
+    void RefuseLayout(int index, string change) =>
+        Refuse("imported-layouts", ImportedLayoutsModule, "importedLayoutMismatch", "Extracted.imports", $$"""
+            (Extracted.imports.map fun slot =>
+                let rows := slot.layouts.actual.modify {{index}} fun layout =>
+                  { layout with {{change}} }
+                { slot with layouts := { slot.layouts with actual := rows, published := rows } })
+            """);
+
+    // Leaf precedes Pair. Both field replacements keep the same width.
+    RefuseLayout(0, "fields := [⟨.signed64, none⟩]");
+    RefuseLayout(1, "fields := [⟨.unsigned64, none⟩]");
+    var marker = AssemblyName.GetAssemblyName(lib).FullName + "::TypedFixture.IMarker";
+    RefuseLayout(1, $"interfaces := [{JsonSerializer.Serialize(marker)}]");
 }
 
 foreach ((string name, string selector, string proof) in new[]
@@ -449,24 +455,24 @@ foreach ((string name, string selector, string proof) in new[]
     {
         if (name == "Forward")
         {
-            // Pair has interfaces, so only Leaf has physical coverage with the implementation pinned.
+            // Pair publishes its physical fields without claiming its two implementation interfaces.
             string pins = Path.Combine(root, "imported-layouts.sha256");
-            foreach (var (images, reason) in new[]
-            {
-                (new[] { app }, "the implementation digest"), (new[] { app, lib }, "has interfaces")
-            })
+            void CheckLayouts(string[] images, string status, string? theorem)
             {
                 File.WriteAllLines(pins, images.Select(image => Sha(image) + "  " + image));
                 Run([.. verify, "--deep-checks", pins]);
                 using var certificate = JsonDocument.Parse(File.ReadAllText(Path.Combine(artifact, "verified.json")));
                 var fact = certificate.RootElement.GetProperty("binding").GetProperty("facts").EnumerateArray()
                     .Single(entry => entry.GetProperty("id").GetString() == "imported-layouts");
-                if (fact.GetProperty("status").GetString() != "not covered" ||
-                    fact.GetProperty("theorem").ValueKind != JsonValueKind.Null ||
-                    fact.GetProperty("reason").GetString()?.Contains(reason, StringComparison.Ordinal) != true)
+                if (fact.GetProperty("status").GetString() != status ||
+                    fact.GetProperty("theorem").GetString() != theorem ||
+                    (theorem is null && fact.GetProperty("reason").GetString()?.Contains(
+                        "the implementation digest", StringComparison.Ordinal) != true))
                     throw new InvalidOperationException("Incorrect imported layout coverage: " + fact);
-                if (images.Length == 2) CheckDeepRefusals(artifact, author, proof + ".correctness", pins);
             }
+            CheckLayouts([app], "not covered", null);
+            CheckLayouts([app, lib], "reconfirmed", "BindingAudit.importedLayouts");
+            CheckDeepRefusals(artifact, author, proof + ".correctness", pins);
         }
         Run(verify);
         Run([.. verify, "--force-full-verify"]);

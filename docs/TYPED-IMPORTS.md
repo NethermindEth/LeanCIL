@@ -58,8 +58,8 @@ external field, so `ldflda` on the local fails resolution; a zero-initialized
 `Pair value = default` is rejected at its `initobj`. Its layouts join the App's layout table,
 computed from the selected module, and `ImportedLocalLayoutsBound` in
 `TranslationValid` requires each such entry to equal the selected layout of every
-slot that publishes its identity. Imported entries carry no interfaces, so they
-cannot satisfy a generic constraint.
+slot that publishes its identity. Imported entries supply no evidence for an
+interface constraint.
 
 The public catalog contains the layouts reached from the exported signature.
 The extractor matches each referenced struct to a unique definition in the pinned
@@ -77,8 +77,10 @@ apply unchanged.
 Default verification reports `imported-layouts` and `public-key-tokens` as `trusted`.
 [Deep verification](CLI.md#deep-verification) checks each supported layout against its
 TypeDef when every selected implementation is pinned under the digest its import records.
-A conflicting row fails verification even if another layout has unsupported fields or
-interfaces. A missing implementation leaves the entire layout check `not covered`.
+A struct that implements interfaces can have its physical layout reconfirmed. The slot
+must carry an empty interface list. A conflicting row fails verification even if another
+layout has unsupported fields. A missing implementation leaves the entire layout check
+`not covered`.
 For `public-key-tokens`, supply the target of each direct assembly reference of the selected
 assembly and its pinned references. Lean compares carried AssemblyRef tokens with the
 corresponding rows and derives the publisher token of each signed target from its key.

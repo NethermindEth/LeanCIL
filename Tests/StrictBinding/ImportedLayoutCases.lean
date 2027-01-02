@@ -63,6 +63,42 @@ theorem forged :
     (checkImportedLayouts images [slot []]).toOption = some false := by decide +kernel
 #print axioms forged
 
+/-- Tagged implements IMarker. Its published row contains only the physical layout. -/
+private def tagged : RawLayout := {
+  identity := Extracted.assembly0Scope ++ "::Gates.Tagged"
+  declaration := [⟨name!"Gates", name!"Tagged"⟩]
+  explicit := false, packing := -1, declaredSize := -1, fields := [⟨.signed32, none⟩] }
+
+/-- The imported row omits the interface. A direct row still requires interface evidence. -/
+theorem publishedFields :
+    let stated := { tagged with interfaces := [Extracted.assembly0Scope ++ "::Gates.IMarker"] }
+    LayoutContentChecked images [tagged] [] false ∧
+    LayoutContentChecked images [stated] [] false ∧
+    ImportedLayoutsChecked images [slot [tagged]] true ∧
+    refused (checkImportedLayouts images [slot [stated]]) ∧
+    refused (checkImportedLayouts images [slot [{ tagged with fields := [] }]]) := by
+  decide +kernel
+#print axioms publishedFields
+
+/-- A field selects Tagged by its slot-local index. An unsupported attribute on a struct
+    with interfaces still leaves coverage partial. -/
+theorem publishedNested :
+    let outer := { tagged with
+      identity := Extracted.assembly0Scope ++ "::Gates.Envelope"
+      declaration := [⟨name!"Gates", name!"Envelope"⟩]
+      fields := [⟨.aggregate 0, none⟩] }
+    let legacy := { tagged with
+      identity := Extracted.assembly0Scope ++ "::Gates.Legacy"
+      declaration := [⟨name!"Gates", name!"Legacy"⟩] }
+    let claimed := { legacy with interfaces := [Extracted.assembly0Scope ++ "::Gates.IMarker"] }
+    ImportedLayoutsChecked images [slot [tagged, outer]] true ∧
+    refused (checkImportedLayouts images [slot [tagged, { outer with
+      fields := [⟨.aggregate 1, none⟩] }]]) ∧
+    ImportedLayoutsChecked images [slot [legacy]] false ∧
+    refused (checkImportedLayouts images [slot [claimed]]) := by
+  decide +kernel
+#print axioms publishedNested
+
 /-- The fixture has a multi-byte repeat count and one signed 32-bit field. -/
 private def buffer : RawLayout := {
   identity := Extracted.assembly0Scope ++ "::Gates.Buffer"

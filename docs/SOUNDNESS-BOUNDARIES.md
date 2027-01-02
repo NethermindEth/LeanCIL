@@ -23,6 +23,7 @@ when the definition changes.
 | [`TranslationValid.entry`](../CIL/Runtime/ProgramEntry.lean) | Selects a closed executable entry for a supported target or returns none | Open imports and unsupported constructor packages cannot supply that entry | [`ProgramEntry.invoke`](../CIL/Runtime/ProgramEntry.lean) |
 | [`BodiesBound`](../StrictBinding/Evidence.lean) | Checks the method bytes against the pinned image at the claimed MethodDef token | The caller supplies the image digests and the deep check covers the carried bodies | [`bodyClaimBound`](../StrictBinding/Bind.lean) |
 | [`MetadataRowsBound`](../StrictBinding/Evidence.lean) | The deep check binds the carried metadata claims to pinned images | Applies to the rows covered by the supplied evidence | [`StrictBinding.sliceMatches_of_metadataRowsBound`](../StrictBinding/Evidence.lean) |
+| [`ImportedLayoutsChecked.physical`](../StrictBinding/ImportedLayouts.lean) | The deep check binds each selected struct's published layout to the pinned implementation | All selected implementations must be pinned. The check supplies no interface identities. | [Typed import metadata](SOUNDNESS-EVIDENCE.md#typed-import-metadata) |
 
 The extraction certificate checks consistency with the evidence the extractor supplies.
 The reconstruction equations identify the executable method and program under the listed

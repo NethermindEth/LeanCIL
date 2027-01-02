@@ -492,10 +492,11 @@ a malformed payload fails the audit.
 For `imported-layouts`, pin the implementation image for every selected layout under the digest
 the import records. With no selected layouts or any missing pin, the verifier skips this check
 and reports `not covered`. With all the pins, Lean reconstructs each supported layout from its
-TypeDef as for `layout-content`. A struct field index refers to the layout list for its slot.
+TypeDef. A struct field index refers to the layout list for its slot. Lean checks the physical
+layout even when the struct implements interfaces. The slot must omit those interfaces.
 The extraction certificate equates a slot's published layouts with its selected layouts, so
-the check covers both. An unsupported declaration leaves the fact `not covered`. A conflicting
-supported row fails the audit even if another declaration is unsupported.
+the check covers both. Other limits of `layout-content` still apply. A conflicting supported
+row fails the audit even if another declaration is unsupported.
 
 For `dispatch-catalogs`, supply the method images and the images defining the classes they
 test. For `isinst` and `castclass`, Lean reads the token at the original instruction offset.
