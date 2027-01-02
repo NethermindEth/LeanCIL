@@ -241,6 +241,7 @@ partial class Program
             Proofs = [.. (previous?.Proofs ?? []).Where(other => other.Proof != proof.Proof).Append(proof)
                 .OrderBy(other => other.Proof, StringComparer.Ordinal)]
         };
+        if (extraction.Names is null) RemoveEditorModules(root, [key], symbolsOnly: true);
         var modules = ApplyEditorExtraction(editor, key, extraction, selection);
 
         BuildEditorModules(root, modules, framework);
@@ -344,24 +345,21 @@ partial class Program
         var module = EditorModulePath(editor, "Extracted." + key);
         Directory.CreateDirectory(Path.GetDirectoryName(module)!);
         WriteIfChanged(module, extraction.Source);
+        if (extraction.Names is null) return ["Extracted." + key];
         var symbolsModule = EditorModulePath(editor, "ExtractedSymbols." + key);
-        // Without a PDB the import fails at its source instead of loading names of an older build.
-        if (extraction.Names is null)
-        {
-            File.Delete(symbolsModule);
-            return ["Extracted." + key];
-        }
         Directory.CreateDirectory(Path.GetDirectoryName(symbolsModule)!);
         WriteIfChanged(symbolsModule, extraction.Names);
         return ["Extracted." + key, "ExtractedSymbols." + key];
     }
 
-    /// <summary>Invalidate generated modules while retaining the selections for a retry.</summary>
-    static void RemoveEditorModules(string root, IEnumerable<string> keys, Action<string>? warn = null)
+    /// <summary>Remove generated sources and Lake outputs. PDB loss leaves the code modules intact.</summary>
+    static void RemoveEditorModules(string root, IEnumerable<string> keys, Action<string>? warn = null,
+        bool symbolsOnly = false)
     {
         void Delete(string path)
         {
             try { File.Delete(path); }
+            catch (DirectoryNotFoundException) { }
             catch (Exception error) when (warn is not null && error is IOException or UnauthorizedAccessException)
             {
                 warn($"Cannot remove stale editor file {CliPaths.Display(path)}: {error.Message}");
@@ -370,14 +368,14 @@ partial class Program
 
         var editor = Path.Combine(root, EditorSourceDirectory);
         var removed = keys.ToHashSet(StringComparer.Ordinal);
+        if (removed.Count == 0) return;
+        string[] modules = symbolsOnly ? ["ExtractedSymbols"] : ["Extracted", "ExtractedSymbols"];
         foreach (var key in removed)
-        {
-            Delete(EditorModulePath(editor, "Extracted." + key));
-            Delete(EditorModulePath(editor, "ExtractedSymbols." + key));
-        }
+        foreach (var name in modules)
+            Delete(EditorModulePath(editor, name + "." + key));
         foreach (var build in EditorBuildDirectories(root))
         foreach (var parent in new[] { Path.Combine(build, "lib", "lean"), Path.Combine(build, "ir") })
-        foreach (var name in new[] { "Extracted", "ExtractedSymbols" })
+        foreach (var name in modules)
         {
             var directory = Path.Combine(parent, name);
             foreach (var output in EditorOutputs(directory, warn))

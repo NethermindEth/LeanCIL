@@ -315,18 +315,40 @@ Console.WriteLine("PASS verify re-extracts a rebuilt assembly from its recorded 
     "importing another extraction's module");
 
 var pdb = Path.ChangeExtension(assembly, ".pdb");
-var savedPdb = File.ReadAllBytes(pdb);
-try
+void WithoutPdb(Action check)
 {
-    File.Delete(pdb);
+    var saved = File.ReadAllBytes(pdb);
+    try
+    {
+        File.Delete(pdb);
+        check();
+    }
+    finally { File.WriteAllBytes(pdb, saved); }
+}
+
+static void ExpectOnlyCode(string build, string id)
+{
+    var code = Path.Combine(build, "lib", "lean", "Extracted", id + ".olean");
+    if (!File.Exists(code) || Directory.EnumerateFiles(build, id + ".*", SearchOption.AllDirectories)
+        .Any(path => Path.GetFileName(Path.GetDirectoryName(path)) == "ExtractedSymbols"))
+        throw new InvalidOperationException($"Expected code and no symbol outputs for {id} in {build}");
+}
+
+WithoutPdb(() =>
+{
     Run(command);
+    ExpectOnlyCode(editorBuild, key);
+    // A plain Lean process can still import a compiled module when its source is gone.
+    var cached = Execute(["lake", "env", "lean", helper], package);
+    if (cached.Code == 0 || !cached.Output.Contains("ExtractedSymbols", StringComparison.Ordinal))
+        throw new InvalidOperationException("Lean could still import the old PDB names: " + cached.Output);
     var withoutSymbols = CheckProof(proof);
     if (File.Exists(Path.Combine(editor, "ExtractedSymbols", key + ".lean")) || withoutSymbols.Code == 0 ||
         !withoutSymbols.Output.Contains("ExtractedSymbols", StringComparison.Ordinal))
         throw new InvalidOperationException("A missing PDB left stale editor symbols: " + withoutSymbols.Output);
-}
-finally { File.WriteAllBytes(pdb, savedPdb); }
+});
 Run(command);
+Run(["lake", "env", "lean", helper], package);
 CheckedProof();
 Console.WriteLine("PASS a missing PDB removes ExtractedSymbols instead of keeping names of an older build");
 
@@ -641,6 +663,14 @@ void CheckCheckout(string checkout, string certified, Action<string> requireUnwr
         Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
         File.Copy(output, copy, overwrite: true);
     }
+    WithoutPdb(() =>
+    {
+        Run(open);
+        ExpectOnlyCode(viewBuild, key);
+        ExpectOnlyCode(checkoutBuild, key);
+        if (!File.Exists(Path.Combine(viewBuild, "lib", "lean", "ExtractedSymbols", selections[1] + ".olean")))
+            throw new InvalidOperationException("Refreshing one selection removed another method's symbols.");
+    });
     Run([.. cli, "workspace", "--remove", key, "--proof-root", checkout]);
     if (Directory.EnumerateFiles(checkoutBuild, key + ".*", SearchOption.AllDirectories).Any() ||
         Directory.EnumerateFiles(view, key + ".*", SearchOption.AllDirectories).Any() ||
@@ -674,10 +704,16 @@ try
     File.WriteAllText(scratchProof, "-- written once the module name is known\n");
     string[] open = [.. cli, "workspace", assembly, method, "--profile", "scalar", "--proof", scratchProof,
         "--assume-initialized", initializedType];
-    var opened = Run(open);
-    if (!opened.Contains("Created a Lake package beside the proof", StringComparison.Ordinal) ||
-        !File.Exists(Path.Combine(standalone, "lakefile.toml")) || KeyOf(opened) != key)
-        throw new InvalidOperationException("A standalone proof did not get a package beside it: " + opened);
+    WithoutPdb(() =>
+    {
+        var opened = Run(open);
+        if (!opened.Contains("Created a Lake package beside the proof", StringComparison.Ordinal) ||
+            !File.Exists(Path.Combine(standalone, "lakefile.toml")) || KeyOf(opened) != key)
+            throw new InvalidOperationException("A standalone proof did not get a package beside it: " + opened);
+        ExpectOnlyCode(Path.Combine(standalone, ".lake", "build"), key);
+        Run([.. cli, "workspace", "--remove", key, "--proof-root", standalone]);
+    });
+    Run(open);
     File.WriteAllText(scratchProof, $"""
         import Extracted.{key}
         import ExtractedSymbols.{key}
@@ -1116,6 +1152,7 @@ try
     var feedback = edit.Elapsed;
     Expect(noticed, "TwiceProof.lean", "verified", rechecked: true);
     Expect(noticed, "Proof.lean", "verified", rechecked: false);
+    ExpectEditorModules([]);
     Console.WriteLine($"PASS a running watch rebuilds, refreshes and verifies the restored method " +
         $"{feedback.TotalSeconds:F1}s after the C# edit");
 
@@ -1321,6 +1358,7 @@ void CheckWatchReuse()
         Expect(noSymbols, "ThriceProof.lean", "verified", rechecked: true);
         if (File.Exists(names) || !Refreshed(noSymbols).Contains("Extracted." + shared))
             throw new InvalidOperationException("Watch kept stale symbols after PDB removal: " + noSymbols);
+        ExpectOnlyCode(editorBuild, shared);
         CheckCopy(firstTheorem, withSymbols: false);
         CheckCopy(otherTheorem, withSymbols: false);
 

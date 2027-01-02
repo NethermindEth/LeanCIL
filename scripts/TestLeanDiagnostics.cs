@@ -371,13 +371,15 @@ Require(internalSummary == $"Internal errors (1):\n  {proof}:55:0 (building Lean
 // Goal displays can mention unrelated indices. Position data comes only from the observer's header.
 Directory.CreateDirectory(output);
 File.WriteAllText(Path.Combine(output, "identity.json"), """
-    {"methods":[{"signature":"Entry","instructions":["IL_0000: ret"]},
-      {"signature":"Helper","instructions":["IL_0000: ldarg.0","IL_000a: ret"]}]}
+    {"methods":[{"assembly":0,"signature":"Entry","instructions":["IL_0000: ret"]},
+      {"assembly":0,"signature":"Helper","instructions":["IL_0000: ldarg.0","IL_000a: ret"]},
+      {"assembly":1,"signature":"Library.Step","instructions":["IL_0000: ret"]}]}
     """);
 const string symbols = """
     def points := [
       [],
-      [(0, "Helper.cs", 42, 5)]
+      [(0, "Helper.cs", 42, 5)],
+      []
     ]
     """;
 const string display = "x : Nat\n⊢ run Extracted.program fuel 0 31337";
@@ -423,6 +425,23 @@ Require(locatedGoals[5]!["method"] is null && locatedGoals[5]!["cil"]?["pc"]?.Ge
     locatedGoals[7]!["unknown"]!["cil"]!.GetValue<string>().Contains("did not reduce to a numeral"),
     "goal positions keep independent fields and distinguish malformed numbers", goalReport.ToJsonString());
 Console.WriteLine("PASS goal locations use structured observations and explain unknown positions");
+// Only the selected assembly's PDB contributes sequence points, even if the library also has symbols.
+void CheckMissingSource(int method, string signature, string? checkedSource, string reason)
+{
+    var message = Program.GoalMarker + $$"""sorry {"method":{{method}},"pc":0}""" + "\n" + display;
+    var report = VerifyReports.Result("failed", unsolved, unsolved.theorem, proof, output, package,
+        "proof checking", null, null, [("info", 7, 1, message)], goalsRequested: true,
+        symbols: new("matched", checkedSource));
+    var goal = report["goals"]![0]!;
+    Require(goal["method"]!["signature"]!.GetValue<string>() == signature &&
+        goal["cil"]!["ilOffset"]!.GetValue<int>() == 0 && goal["cil"]!["source"] is null &&
+        goal["unknown"]!["cil.source"]!.GetValue<string>().Contains(reason, StringComparison.Ordinal),
+        $"the goal in {signature} should explain {reason}", goal.ToJsonString());
+}
+CheckMissingSource(0, "Entry", symbols, "no visible sequence point");
+CheckMissingSource(1, "Helper", null, "no Symbols.lean");
+CheckMissingSource(2, "Library.Step", symbols, "only for the selected assembly");
+Console.WriteLine("PASS goals distinguish missing symbol files, absent sequence points and referenced assemblies");
 Directory.Delete(work, true);
 Console.WriteLine("PASS failure reports classify stages and Lean diagnostics and map locations to the user's files");
 Console.WriteLine("PASS internal errors of Lean fail a successful run with their own kind, and ordinary output passes");

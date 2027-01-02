@@ -416,6 +416,7 @@ partial class Program
         buildPending = buildErrors.Length > 0;
         var refreshed = new List<string>();
         var pendingBuild = new List<string>();
+        var withoutSymbols = new List<string>();
         var checks = new List<WatchCheck>();
         var prepared = 0;
         var reused = 0;
@@ -485,6 +486,8 @@ partial class Program
                     RemoveEditorModules(root, [key], Console.Error.WriteLine);
                     continue;
                 }
+                // Lake outputs can outlive their sources, even for an unchanged extraction.
+                if (extraction.Names is null) withoutSymbols.Add(key);
                 if (EditorModulesDiffer(editor, key, extraction))
                 {
                     pendingBuild.Add(key);
@@ -510,6 +513,7 @@ partial class Program
             }
             if (Superseded()) return Stale(true);
             if (!settings.Once) Console.Error.WriteLine($"Watch cycle {cycle}: prepared {prepared}, reused {reused}");
+            RemoveEditorModules(root, withoutSymbols, Console.Error.WriteLine, symbolsOnly: true);
             BuildEditorModules(root, refreshed, framework);
             pendingBuild.Clear();
             // One worker shares a snapshot within a small group. An edit supersedes all later groups.

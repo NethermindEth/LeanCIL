@@ -153,13 +153,15 @@ internal static partial class VerifyReports
                 { } status => $"the assembly's portable PDB is {status}",
                 null => NoSymbols
             };
-            return identity?["methods"]?.AsArray().Select((method, index) => new ManifestMethod(
-                method?["signature"]?.GetValue<string>() ?? "",
-                method?["instructions"]?.AsArray().Select(line => line?.GetValue<string>() ?? "").ToArray() ?? [],
-                points is null ? null : index < points.Length ? points[index] : [],
-                method?["assembly"]?.GetValue<int>() > 0
-                    ? "the extraction reads symbols only for the selected assembly" : unavailable))
-                .ToArray() ?? [];
+            return identity?["methods"]?.AsArray().Select((method, index) =>
+            {
+                var reference = method?["assembly"]?.GetValue<int>() > 0;
+                var locations = reference || points is null ? null : points.ElementAtOrDefault(index) ?? [];
+                var reason = reference ? "the extraction reads symbols only for the selected assembly" : unavailable;
+                return new ManifestMethod(method?["signature"]?.GetValue<string>() ?? "",
+                    method?["instructions"]?.AsArray().Select(line => line?.GetValue<string>() ?? "").ToArray() ?? [],
+                    locations, locations is null ? reason : null);
+            }).ToArray() ?? [];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
             or InvalidOperationException)
