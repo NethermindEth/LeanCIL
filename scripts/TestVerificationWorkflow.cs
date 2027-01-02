@@ -146,6 +146,12 @@ void HelperChecks()
     var workflow = File.ReadAllText(".github/workflows/verification.yml").ReplaceLineEndings("\n");
     Require(workflow.Split("        env:\n          REPORT: *check-runner\n").Length == 3,
         "Both suite helper steps must reuse the report script in an explicit environment");
+    var select = workflow[workflow.IndexOf("- name: Test verification helpers", StringComparison.Ordinal)..];
+    var helpers = Block(select, "run: |\n", "          ");
+    var commandsBeforeSelection = helpers.Split('\n');
+    Require(commandsBeforeSelection.Contains("dotnet build scripts/CheckPublishedRelease.cs -c Release") &&
+        commandsBeforeSelection.Contains("dotnet run --file scripts/TestReleasePublication.cs"),
+        "Every verification run must build the release checker and run its offline tests");
     if (!OperatingSystem.IsLinux())
     {
         Console.WriteLine("SKIP concurrent helper checks: the steps use the Linux runner's xargs and flock");
@@ -184,13 +190,12 @@ void HelperChecks()
         process.WaitForExit();
         return (process.ExitCode, text);
     }
-    var select = workflow[workflow.IndexOf("- name: Test verification helpers", StringComparison.Ordinal)..];
-    foreach (var (text, header) in new[] { (select, "run: |\n"), (workflow, "run: &suite-helper-checks |\n") })
+    var suiteHelpers = Block(workflow, "run: &suite-helper-checks |\n", "          ");
+    foreach (var script in new[] { helpers, suiteHelpers })
     {
-        var script = Block(text, header, "          ");
         File.WriteAllText(step, script);
         static string[] Commands(string text) => [.. text.Split('\n')
-            .Where(line => line.Contains("dotnet run ", StringComparison.Ordinal))
+            .Where(line => line.Contains("dotnet ", StringComparison.Ordinal))
             .Select(line => line[line.IndexOf("dotnet ", StringComparison.Ordinal)..].TrimEnd('\''))];
         var commands = Commands(script);
         var alone = Commands(script[..script.IndexOf("xargs ", StringComparison.Ordinal)]);
