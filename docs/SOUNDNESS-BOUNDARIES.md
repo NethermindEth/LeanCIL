@@ -12,7 +12,7 @@ when the definition changes.
 | Owner | Guarantee | Required input or limit | Evidence |
 | --- | --- | --- | --- |
 | [`RawInstruction`](../CIL/Extraction/Generics.lean) | Records the byte offset, opcode and operand with branch targets as instruction indices | The decoder needs body bytes and token evidence. A C# `static volatile int` requires a [checked FieldDef](../CIL/Extraction/MetadataBinding.lean) and [a volatile prefix at every load or store](../CIL/Extraction/BodyDecoding.lean). Both instructions must be unreachable. | [Body decoding](SOUNDNESS-EVIDENCE.md#method-body-decoding) |
-| [`checkArrayAddressOperand`](../CIL/Extraction/MetadataBinding.lean) | Checks the intrinsic `int32[,]::Address` MemberRef and its TypeSpec parent | [Each use](../CIL/Extraction/BodyDecoding.lean) must be a `readonly. call` with [two unreachable holes](../CIL/Extraction/Prefixes.lean) | [Body decoding](SOUNDNESS-EVIDENCE.md#method-body-decoding) |
+| [`checkArrayAddressOperand`](../CIL/Extraction/MetadataBinding.lean) | Checks the rectangular array `Address` MemberRef against the primitive element and rank of its TypeSpec parent | [Each use](../CIL/Extraction/BodyDecoding.lean) must be a `readonly. call` with [two unreachable holes](../CIL/Extraction/Prefixes.lean) | [Body decoding](SOUNDNESS-EVIDENCE.md#method-body-decoding) |
 | [`Instruction`](../CIL/Instructions.lean) | Names a case of the executable CIL instruction set | A represented opcode may fault or be unreachable | [Opcode coverage](OPCODES.md) |
 | [`TranslationValid`](../CIL/Extraction/Translation.lean) | Checks the emitted program against supplied evidence. Full correspondence with raw CIL requires further proof. | The ordinary check takes raw rows, assembly pins and platform definitions as inputs | [Checked relations](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
 | [`MethodEvidenceValid.code_eq`](../CIL/Extraction/Translation.lean) | The whole instruction list equals the decoding of the closed body. The [span pointer fold](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) keeps a local's reference through `conv.u`. | Uses the validated record and its links. An unlinked external MethodSpec on an undescribed owner still requires its closed identity | [Decoding checks](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence) |
@@ -62,6 +62,12 @@ For [value-array null tests](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory),
 [`arrayNullTest`](../CIL/Safety/Execution.lean) checks the array extent. A comparison may
 observe nullness only. The model gives empty arrays fresh identities even when the runtime
 shares them.
+
+For [opaque class fields](SOUNDNESS-RUNTIME.md#class-instances),
+[`ScalarFlowValid`](../CIL/Extraction/Scalars.lean) checks both the stack transfer and
+the emitted instruction. A branch can test presence, and a comparison can test against a
+null literal. Comparing two opaque references is unsupported. The `generics` suite checks
+the decoded opcodes and compares checked execution with the CLR.
 
 ## Verification and reuse
 

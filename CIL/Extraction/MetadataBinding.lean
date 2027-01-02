@@ -1198,21 +1198,23 @@ def checkIndirectOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (resu
 
 /-- A rectangular array with no explicit sizes and only zero lower bounds. Its rank and
     counts fit in a single compressed byte. -/
-private def arrayAddressOwner : List Nat → Bool
-  | 0x14 :: 0x08 :: 2 :: 0 :: count :: bounds => count ≤ 2 && bounds == List.replicate count 0
+private def arrayAddressOwner (element rank : Nat) : List Nat → Bool
+  | 0x14 :: actual :: dimensions :: 0 :: count :: bounds =>
+    actual == element && dimensions == rank && count ≤ rank && bounds == List.replicate count 0
   | _ => false
 
-/-- A runtime-provided `int32[,]::Address` MemberRef with two Int32 indices and a byref result. -/
-private def checkArrayAddressOperand (env : MetadataEnv) (token : Nat) :
+/-- The instance Address member takes one Int32 per dimension and returns a byref to the
+    same primitive element named by the array TypeSpec. -/
+private def checkArrayAddressOperand (env : MetadataEnv) (token element rank : Nat) :
     Except MetadataError TokenFacts := do
+  unless arrayAddressShape element rank do throw (.operandMismatch token)
   let index ← env.slice 0 token
   let member ← index.memberRef token
   let owner ← index.signatureOf Table.typeSpec member.parent
-  -- HASTHIS, two parameters, BYREF I4, I4, I4.
-  let signature := [hasThisFlag, 2, 0x10, 0x08, 0x08, 0x08]
+  let signature := [hasThisFlag, rank, 0x10, element] ++ List.replicate rank 0x08
   if (index.link linkDefinition token).isSome || member.name == 0 || member.signature == 0 ||
       owner == 0 || (← index.string member.name) != bytesOf "Address" ||
-      !arrayAddressOwner (← index.blob owner) ||
+      !arrayAddressOwner element rank (← index.blob owner) ||
       (← index.blob member.signature) != signature then throw (.operandMismatch token)
   .ok {}
 
@@ -1228,7 +1230,7 @@ def checkEntryIn (env : MetadataEnv) (frame : Frame) (token : Nat) (operand : Ra
   | .field owner index fieldType name isStatic =>
     checkFieldOperand env frame token owner index fieldType name isStatic
   | .call site => checkCallOperand env frame token site
-  | .int32ArrayAddress => checkArrayAddressOperand env token
+  | .arrayAddress element rank => checkArrayAddressOperand env token element rank
   | .indirectCall result parameters hasThis explicitThis convention =>
     checkIndirectOperand env frame token result parameters hasThis explicitThis convention
   | .text text =>
@@ -1247,7 +1249,7 @@ def checkEntry (env : MetadataEnv) (arity : Nat) (token : Nat) (operand : RawOpe
     A static field access names a static field, and an instance access an instance field.
     `ldtoken` of a field takes the static form, and a platform constant field is only loaded. -/
 def checkSite (opcode : Nat) (facts : TokenFacts) : RawOperand → Bool
-  | .int32ArrayAddress => opcode == 0x28
+  | .arrayAddress .. => opcode == 0x28
   | .field owner index type name isStatic =>
     if (platformConstantKind? { owner, index, type, name }).isSome && opcode != 0x7E then false
     else if opcode == 0x7E || opcode == 0x7F || opcode == 0x80 then

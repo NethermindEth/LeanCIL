@@ -633,8 +633,10 @@ Such a field names a generic class instance as an `apply` chain over a class hea
 (`TypeExpr.objectConstructor`), which binding checks against a class, interface or delegate
 definition, and `object` as `System.Object` of the primitive assembly. A load of either pushes the
 stack kind `opaque`, which only a store into a field of either type, `castclass`, `isinst` and a
-null test take, so the reference reaches a receiver, an admitted class field or an array operation
-only through a type test, which checks its runtime type.
+null test take. A conditional branch can test the reference directly. Equality and inequality
+accept a null literal on either side. For `cgt.un`, the null literal must be the right operand.
+The reference reaches a receiver, an admitted class field or an array operation only through
+a type test, which checks its runtime type.
 
 `System.String` of `System.Runtime`, matched exactly, is the one such class that is also admitted
 as the type of an argument, a local and a result ([StringValues](../Examples/Proofs/StringValues.lean),

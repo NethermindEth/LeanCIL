@@ -272,14 +272,17 @@ internal static class NativeOperands
             {
                 var right = Pop();
                 var left = Pop();
-                if (left.IsValueArray || right.IsValueArray)
+                bool arrayOperand = left.IsValueArray || right.IsValueArray;
+                if (arrayOperand || left.Kind == Kind.Opaque || right.Kind == Kind.Opaque)
                 {
                     bool equality = code is Code.Ceq or Code.Beq or Code.Beq_S or Code.Bne_Un or Code.Bne_Un_S;
                     bool nullTest = right == Kind.NullObject && (equality || code == Code.Cgt_Un) ||
                         left == Kind.NullObject && equality;
                     if (!nullTest)
-                        throw new InvalidDataException("Value arrays support only comparisons with null. " +
-                            $"Array identity is not modelled: {instruction}");
+                        throw new InvalidDataException(arrayOperand
+                            ? "Value arrays support only comparisons with null. " +
+                                $"Array identity is not modelled: {instruction}"
+                            : $"Opaque field references support only comparisons with null: {instruction}");
                 }
                 var referenceOffset = code == Code.Add ? ReferenceAddition(left, right) :
                     code == Code.Sub && left == Kind.Reference && right.Kind is Kind.Word32 or Kind.Native;

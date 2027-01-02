@@ -62,6 +62,10 @@ def primitiveCodes : List Nat :=
   [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x18, 0x19,
    0x1C]
 
+/-- A non-void primitive element and a rectangular array rank within the CLR limit. -/
+def arrayAddressShape (element rank : Nat) : Bool :=
+  2 ≤ rank && rank ≤ 32 && element != 0x01 && primitiveCodes.contains element
+
 /-- The calling-convention flag of a method with a `this` argument. -/
 def hasThisFlag : Nat := 0x20
 

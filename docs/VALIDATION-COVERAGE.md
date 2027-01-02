@@ -561,9 +561,10 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   flag or element type, a final `readonly.`, a second `readonly.`, a `nop` or an `ldelem` after
   `readonly.`, and `ldelema` after `unaligned.`. A live `readonly. call` is refused at the
   prefix. Both run in the `evidence-memory` suite.
-- The `blocks` suite checks that an unreachable `readonly. call` to the intrinsic
-  `int32[,]::Address` leaves two holes. It rejects a live call, a branch past the prefix,
-  a bare reuse of the token and malformed member or array signatures. The `core` suite
+- The `blocks` suite checks unreachable `readonly. call` pairs for the rectangular array
+  `Address` method with Int32, Int64 and Object elements at ranks 2, 3 and 32. Each pair
+  leaves two holes. Live calls, branches past the prefix, bare token reuse and malformed
+  member or array signatures fail. The `core` suite checks distinct tokens in one body and
   changes the TypeSpec, MemberRef, definition link, uses and holes independently.
 - `Tests/ReadOnlyReturns.cs` gives a compiled array-element accessor the `ref readonly` return
   signature and proves that it returns the element's address and that a caller reading through it
@@ -602,6 +603,7 @@ below is relative to the `Tests` namespace.
 | Modules | Checks |
 | --- | --- |
 | `ArgumentSlotScaling`, `HomeEnumerationScaling` | Argument type and home lookups, and dense and sparse home discovery |
+| `BoundCallerScaling` | Kernel cost per added instruction when binding the constructor in callers of 57, 105 and 201 instructions |
 | `CallIndexScaling`, `DispatchScaling` | Constrained and managed call links, interface resolution and index collisions |
 | `CertificateFlowScaling`, `CertificateBranchScaling` | Feature and scalar validation for 512 nops or 512 branches followed by a return |
 | `ExtractionGenerics` | Specialization, constraints and metadata binding, also exercised by the `evidence` suite |
@@ -609,6 +611,10 @@ below is relative to the `Tests` namespace.
 | `LayoutAccumulationScaling`, `LayoutProjectionScaling` | Ordered field offsets and projection of published layouts |
 | `RegionScaling`, `StreamingValidationScaling` | Sequential region closure, constrained sites and opaque locals |
 | `SnapshotWriteScaling` | Kernel and stepped readback with mixed initialization flags, and compiled cell reads |
+
+The caller test compares the extra kernel heartbeats per instruction between successive
+caller sizes. The second rate must be at most 135% of the first. Run
+`lake env lean Tests/BoundCallerScaling.lean` to print both rates.
 
 The region test measures both checkers in the kernel at 128 and 512 instructions. At 2,048
 instructions the kernel reduces the indexed checker and verifies the reference result by
@@ -764,6 +770,7 @@ These tests cover preparation:
 | Integer span searches (`SpanSearch`) | Compiled wrappers call `IndexOfAnyExcept` on readonly and writable `byte` and `char` spans, on `sbyte`, `int` and `ulong` spans and on a slice, and compare results with the runtime for found, absent and empty cases, a null span and a short slice. Wider elements also start at odd offsets, where one byte of an element matches and another differs, and a negative `sbyte` value keeps only its low byte. Unreadable bytes and uninitialized bytes, including bytes after the first mismatch, and a view of another element width fault. Evidence mutations reject altered owners, names, arities, signatures, type arguments and targets. |
 | No-read view observations (`ViewAccessors`) | Span emptiness, pinnable references, `MemoryMarshal.GetReference` of writable and readonly spans and array data references cover empty/default/readonly views, empty and null arrays and observations without readable bytes or byte authority. Evidence mutations reject mismatched accessors and capabilities. |
 | Closed generic owners (`GenericOwners`) | Static helpers on closed same-assembly generic owners, nested owners and combined owner/method arguments certify through structural substitution; evidence mutations reject incorrect owner and argument bindings. Span indexer, `Length` and `Slice` calls on owners built from method (`!!0`), owner (`!0`) and nested owner (`!1`) parameters execute against caller views; unsubstituted, wrongly instantiated, swapped-member, wrong-owner and misspelled open targets fail instantiation. |
+| Opaque field null tests (`GenericClasses`) | The decoded opcodes and stack kinds cover equality, presence and both conditional branches. Checked execution agrees with the CLR on all four combinations of null and present generic class and Object fields. Comparing two opaque fields fails extraction. |
 | Instance members of closed generic types (`GenericClasses`) | Instance methods of a closed generic class run on a caller's object reference at each instantiation, folding their `typeof` tests and calling each other through `call` and a rewritten null-checking `callvirt`; an instance method of a closed generic struct is an entry on caller storage. Mutations of the open receiver, the closed receiver and a callee's receiver are rejected. Construction, fields, virtual methods, receivers loaded from fields, parameters of the class type and entries without owner arguments remain rejected. |
 | Native managed dispatch (`NativeManagedDispatch`, `NativeMethodTables`) | Supplied immutable native tables cover checked byte-offset loads, authenticated native target locals, separate numeric locals and tail dispatch. Fault and certificate controls reject invalid storage, target provenance and signature changes. |
 | Null managed references | `IsNullRef` of `NullRef` and of a live argument, reads and writes through `NullRef` (indirect and field) and an optional `ref` local: ten outcomes compared with .NET, each `NullReferenceException` matched to a located null-dereference fault; forged `NullRef`/`IsNullRef` translations rejected by the call binding; 22 malformed generic calls rejected |

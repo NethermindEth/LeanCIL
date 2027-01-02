@@ -190,17 +190,23 @@ theorem branch_to_a_prefix_decodes :
 
 /-! ## An unreachable readonly. call to a rectangular array's Address method -/
 
-/-- The TypeSpec and MemberRef of `int32& int32[,]::Address(int32,int32)`. -/
+/-- The TypeSpec, MemberRef and claimed operand of one array Address token. -/
 private structure AddressRows where
   shape : List Nat := [0x14, 8, 2, 0, 2, 0, 0]
   signature : List Nat := [0x20, 2, 0x10, 8, 8, 8]
   name : String := "Address"
   typeRef : Bool := false
   linked : Bool := false
+  operand : RawOperand := .arrayAddress 8 2
+
+/-- A declared element and rank with one explicit zero lower bound. -/
+private def primitiveAddress (element rank : Nat) : AddressRows :=
+  { shape := [0x14, element, rank, 0, 1, 0]
+    signature := [0x20, rank, 0x10, element] ++ List.replicate rank 8
+    operand := .arrayAddress element rank }
 
 /-- The MemberRef belongs to an array TypeSpec. A runtime-provided method has no MethodDef link. -/
-private def addressWorld (rows : AddressRows) : Step Nat := do
-  let _ ← ownWorld
+private def addressMember (rows : AddressRows) : Step Nat := do
   let parent ← row Table.typeSpec [← blob rows.shape]
   let encoded := (parent - 0x1B000000) * 8 + 4
   let member ← row Table.memberRef
@@ -208,16 +214,45 @@ private def addressWorld (rows : AddressRows) : Step Nat := do
   if rows.linked then link linkDefinition member 0 tokens.main
   return member
 
-/-- Decode the token at every use in the unreachable suffix, including a repeated use. -/
-private def addressUses (rows : AddressRows := {})
-    (sites : List (List Nat) := [[0xFE, 0x1E, 0x28]]) : Bool :=
-  let (slice, member) := build (addressWorld rows) (bytesOf "T")
-  let suffix := sites.flatMap fun site => site ++ token member
+/-- Decode the unreachable suffix against all declared array Address tokens. -/
+private def decodeAddresses (slice : MetadataSlice) (operands : List (Nat × RawOperand))
+    (suffix : List Nat) : Bool :=
   let bytes := (4 * (suffix.length + 1) + 2) :: 0x2A :: suffix
   let main := method 8 false [] []
   let metadata : MethodMetadata := { own := slice, others := [lib] }
-  let body := evidenceOf bytes [(member, .int32ArrayAddress)] metadata main worldPlatform
+  let body := evidenceOf bytes operands metadata main worldPlatform
   (checkBody body main []).toOption.isSome
+
+/-- Each instruction sequence ends in the same MemberRef token. -/
+private def addressUses (rows : AddressRows := {})
+    (sites : List (List Nat) := [[0xFE, 0x1E, 0x28]]) : Bool :=
+  let (slice, member) := build (do
+    let _ ← ownWorld
+    addressMember rows) (bytesOf "T")
+  let suffix := sites.flatMap fun site => site ++ token member
+  decodeAddresses slice [(member, rows.operand)] suffix
+
+/-- A valid Int32[,] Address call precedes the uses of a second MemberRef. -/
+private def addressPair (rows : AddressRows)
+    (sites : List (List Nat) := [[0xFE, 0x1E, 0x28]]) : Bool :=
+  let (slice, (first, second)) := build (do
+    let _ ← ownWorld
+    let first ← addressMember {}
+    return (first, ← addressMember rows)) (bytesOf "T")
+  let suffix := sites.flatMap fun site => site ++ token second
+  decodeAddresses slice [(first, .arrayAddress 8 2), (second, rows.operand)]
+    ([0xFE, 0x1E, 0x28] ++ token first ++ suffix)
+
+/-- Distinct tokens bind independently, even when their claims would both be valid shapes. -/
+theorem address_binds_each_shape :
+    let wide := primitiveAddress 10 3
+    addressPair wide && addressUses (primitiveAddress 0x1C 32) &&
+      !addressPair { wide with operand := .arrayAddress 8 2 } &&
+      !addressPair wide [] && !addressPair wide [[0x28]] &&
+      !addressUses (primitiveAddress 8 1) && !addressUses (primitiveAddress 8 33) &&
+      !addressUses (primitiveAddress 1 2) && !addressUses (primitiveAddress 0x16 2) = true := by
+  decide +kernel
+#print axioms address_binds_each_shape
 
 /-- Every occurrence must be a readonly. call, even if a valid use precedes the forgery. -/
 theorem address_needs_every_prefix :
@@ -242,10 +277,10 @@ theorem address_rejects_forged_rows :
 
 /-- Both sites require their exact holes. A branch may not bypass the modifier. -/
 theorem address_requires_holes :
-    let pair := [instr 0 0xFE1E, instr 2 0x28 .int32ArrayAddress]
+    let pair := [instr 0 0xFE1E, instr 2 0x28 (.arrayAddress 8 2)]
     let holes : List Instruction := [.unadmitted 0xFE1E, .unadmitted 0x28]
     let branch := fun target =>
-      [instr 0 0x2B (.target target), instr 2 0xFE1E, instr 4 0x28 .int32ArrayAddress]
+      [instr 0 0x2B (.target target), instr 2 0xFE1E, instr 4 0x28 (.arrayAddress 8 2)]
     rawPrefixesValid .void pair holes &&
     !rawPrefixesValid .void pair [.nop, .unadmitted 0x28] &&
     !rawPrefixesValid .void pair [.unadmitted 0xFE1E, .nop] &&

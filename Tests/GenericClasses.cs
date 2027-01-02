@@ -108,6 +108,56 @@ foreach (var (name, dll, receiver, result) in new[]
     evidence.Add(path, "PASS closed generic class receiver check: " + name);
 }
 
+// Generic class and System.Object fields both load as opaque references.
+{
+    var image = typeof(OpaqueHolder).Assembly.Location;
+    var source = Extract("Presence", "OpaqueHolder::Presence(OpaqueHolder)", image);
+    var path = Path.Combine(root, "Presence.lean");
+    var inputs = new[] { false, true };
+    var expected = from box in inputs
+                   from tag in inputs
+                   select OpaqueHolder.Presence(new OpaqueHolder
+                   {
+                       Box = box ? new() : null,
+                       Tag = tag ? new object() : null
+                   });
+    File.WriteAllText(path, source + $$"""
+
+        open CIL.Safety
+        /-- The compiled body tests opaque fields with `ceq`, `cgt.un`, `brfalse` and `brtrue`. -/
+        theorem opaque_field_opcodes :
+            (let sites := Extracted.method0Closed.code.zip Extracted.method0ScalarStates
+             let comparison := fun opcode => sites.any fun (op, stack) =>
+               op.opcode == opcode && (stack matches some (.nullObject :: .opaque :: _))
+             let branch := fun short long => sites.any fun (op, stack) =>
+               (op.opcode == short || op.opcode == long) && (stack matches some (.opaque :: _))
+             comparison 0xFE01 && comparison 0xFE03 && branch 0x2C 0x39 && branch 0x2D 0x3A) =
+              true := by decide +kernel
+        #print axioms opaque_field_opcodes
+
+        /-- Null tests on generic and object fields agree with the CLR for all four inputs. -/
+        theorem opaque_field_presence :
+            (let owner := objectMemory Memory.empty ⟨Extracted.Classes.OpaqueHolder.type, []⟩ 16
+             let box := objectMemory owner ⟨Extracted.fieldRef0.type, []⟩ 0
+             let heap := objectMemory box ⟨Extracted.fieldRef1.type, []⟩ 0
+             [false, true].flatMap fun hasBox => [false, true].map fun hasTag =>
+               let memory := { heap with slots := fun id offset =>
+                 if id != 0 then .null
+                 else if offset == 0 && hasBox then .address ⟨1, 0⟩
+                 else if offset == 8 && hasTag then .address ⟨2, 0⟩
+                 else .null }
+               (invoke Extracted.program 64 0 [.object (.address ⟨0, 0⟩)] memory).map Prod.snd) =
+              [{{string.Join(", ", expected)}}].map (fun n => .ok [.scalar (.i32 n)]) := by cil_kernel_rfl
+        #print axioms opaque_field_presence
+        """);
+    evidence.Add(path, "PASS opaque field null tests agree with the CLR");
+    var rejectedPair = Execute(["dotnet", ExtractorPath, "extract", image,
+        "OpaqueHolder::Same(OpaqueHolder,OpaqueHolder)", Path.Combine(root, "Same")]);
+    const string refusal = "Opaque field references support only comparisons with null";
+    if (rejectedPair.Code != 1 || !rejectedPair.Output.Contains(refusal, StringComparison.Ordinal))
+        throw new InvalidOperationException("Expected rejection of opaque field identity: " + rejectedPair.Output);
+}
+
 // An instance member of a closed generic struct is itself an entry; its receiver is the caller's address.
 {
     var source = Extract("PairSecond", "Examples.GenericPair`1::GetSecond()", assembly, "System.UInt64");
@@ -201,6 +251,24 @@ foreach (var (name, selector, arguments, expected) in new (string, string, strin
 }
 evidence.Check();
 rejected.Check();
+
+sealed class OpaqueBox<T>;
+
+sealed class OpaqueHolder
+{
+    public OpaqueBox<int>? Box;
+    public object? Tag;
+
+    public static int Presence(OpaqueHolder holder)
+    {
+        var result = holder.Box == null ? 1 : 0;
+        if (holder.Box != null) result |= 2;
+        if (holder.Tag is null) result |= 4;
+        return result | ((holder.Tag != null ? 1 : 0) << 3);
+    }
+
+    public static bool Same(OpaqueHolder left, OpaqueHolder right) => left.Box == right.Box;
+}
 
 partial class Program
 {

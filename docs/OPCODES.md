@@ -254,11 +254,14 @@ on a non-generic type in the same module. The FieldDef must carry exactly one re
 `Int32`. Every use of that token in the body must be one of these two prefixed operations.
 Bare loads and stores, field addresses, `ldtoken` and reachable volatile operations fail.
 
-An unreachable `readonly. call` can name the runtime-provided
-`instance int32& int32[,]::Address(int32,int32)`. The array must have no explicit sizes
-and only zero lower bounds. Each use of the member must have its own prefix. Both sites
-retain opcode-tagged holes. Reachable calls, other ranks and element types, and general
-array signatures elsewhere remain unsupported.
+An unreachable `readonly. call` can name the runtime-provided `Address` method on a
+rectangular array of rank 2 through 32. The element must have a single-byte non-void
+primitive signature (Boolean, Char, integer, native integer, floating point, String or
+Object). The array must have no explicit sizes and only zero lower bounds. The instance
+method takes one Int32 index per dimension and returns a reference to the element, as in
+`instance int32& int32[,]::Address(int32,int32)`. Each use needs its own prefix. Both
+sites retain opcode-tagged holes. Reachable calls and general array signatures elsewhere
+remain unsupported.
 
 Calls to `Unsafe.InitBlock`, `InitBlockUnaligned`, `CopyBlock` and `CopyBlockUnaligned` retain
 their call instruction. The runtime model accepts two static overloads per name, one taking byte

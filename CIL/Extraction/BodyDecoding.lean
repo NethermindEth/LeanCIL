@@ -330,7 +330,7 @@ private def typeTable (table : Nat) : Bool := table == 0x01 || table == 0x02 || 
 def tokenAdmits (kind : OperandKind) (table : Nat) (operand : RawOperand) : Bool :=
   match kind, operand with
   | .method, .call _ => methodTable table
-  | .method, .int32ArrayAddress => table == Table.memberRef
+  | .method, .arrayAddress .. => table == Table.memberRef
   | .field, .field .. => fieldTable table
   | .type, .type _ => typeTable table
   | .string, .text _ => table == 0x70
@@ -463,7 +463,7 @@ private def decodeInstructions (tokens : Std.TreeMap Nat (RawOperand × TokenFac
       decodeOperand tokens offset (offset + width) opcode kind afterOpcode
     let (rest, uses) ← decodeInstructions tokens fuel following (index + 1) remaining
     let instruction : RawInstruction := { offset := offset, opcode := opcode, operand := operand }
-    if operand matches .int32ArrayAddress then
+    if operand matches .arrayAddress .. then
       let (token, _) ← readUnsigned offset 4 afterOpcode
       return (instruction :: rest, { uses with addresses := (index, token) :: uses.addresses })
     match boundStaticToken tokens offset operand afterOpcode with
@@ -782,7 +782,7 @@ private def checkVolatileFields (entries : List (Nat × RawOperand)) (statics : 
 private def checkArrayAddressUses (entries : List (Nat × RawOperand))
     (addresses : List (Nat × Nat)) (code : List RawInstruction) : Except BodyError Unit := do
   let declared := entries.filterMap fun (token, operand) =>
-    if operand matches .int32ArrayAddress then some token else none
+    if operand matches .arrayAddress .. then some token else none
   if declared.isEmpty then return ()
   let instructions := code.toArray
   let mut used : Std.TreeSet Nat := {}
