@@ -742,6 +742,44 @@ void CheckProjectGate()
         Text(passed, "extraction") == "extracted" && Text(verified, "theorem") == theorem &&
         Path.GetFileName(Assembly(passed)) == Path.GetFileName(ordinary) && Assembly(passed) != ordinary &&
         File.Exists(Path.Combine(output, "identity.json")), "Direct gate did not verify the Release build", passed);
+
+    var analyzer = At("SourceDiagnostics/bin/Nethermind.LeanCIL.SourceDiagnostics.dll");
+    var targets = Path.Combine(library, "LeanCIL.methods.txt");
+    var boxed = implementation.Replace("unchecked(left + right)", "unchecked((ulong)(object)left + right)");
+    Expect(boxed != implementation, "The fixture did not add boxing to Methods.First");
+    Run(["dotnet", "build", At("SourceDiagnostics"), "-c", "Release"]);
+    File.WriteAllText(targets, "M:Methods.First(System.UInt64,System.UInt64)");
+    string WithDiagnostics(string xml, string folder, string dll) => xml.Replace("</Project>", $"""
+          <PropertyGroup>
+            <WarningsAsErrors>$(WarningsAsErrors);LCIL0001;CS8034;AD0001</WarningsAsErrors>
+          </PropertyGroup>
+          <ItemGroup>
+            <Analyzer Include="{Path.GetRelativePath(folder, dll)}" />
+            <AdditionalFiles Include="{Path.GetRelativePath(folder, targets)}" />
+          </ItemGroup>
+        </Project>
+        """);
+
+    void CheckSourceDiagnostics()
+    {
+        var broken = Path.Combine(directory, "BrokenAnalyzer.dll");
+        File.WriteAllText(project, WithDiagnostics(projectText, library, broken));
+        BuildFailure("error CS0006");
+        File.WriteAllText(broken, "Invalid analyzer assembly");
+        BuildFailure("error CS8034");
+        File.WriteAllText(project, WithDiagnostics(projectText, library, analyzer));
+        File.WriteAllText(source, boxed);
+        BuildFailure("error LCIL0001");
+        File.WriteAllText(source, implementation);
+        var analyzed = Direct(0);
+        var report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(certificate));
+        Expect(Text(analyzed, "status") == "verified" && Text(report, "theorem") == theorem &&
+            Text(report, "identitySha256") == Text(verified, "identitySha256") && Sha(ordinary) == original,
+            "The analyzer changed the certified extraction or ordinary build", analyzed);
+        File.WriteAllText(project, projectText);
+        Console.WriteLine("PASS project builds enforce source diagnostics and preserve the verified extraction");
+    }
+    CheckSourceDiagnostics();
     CheckDeclaredProofs();
     var failed = Direct(1, "First.absent");
     Expect(Text(failed, "status") == "failed" && Text(failed, "build") == "built" &&
@@ -910,6 +948,14 @@ void CheckProjectGate()
         File.WriteAllText(Path.Combine(nested, "lakefile.toml"), "name = \"other\"");
         File.Copy(proof, Path.Combine(nested, "Second.lean"));
         Reject(text.Replace("Package/Second.lean", "Other package/Second.lean"), "one Lake package");
+
+        File.WriteAllText(declared, WithDiagnostics(text, directory, analyzer));
+        File.WriteAllText(source, boxed);
+        Invalid(declared, "error LCIL0001", "--only", "first", "--format", "json");
+        File.WriteAllText(source, implementation);
+        var analyzed = JsonSerializer.Deserialize<JsonElement>(Run([.. cli, "gates", declared,
+            "--only", "first", "--format", "json"]));
+        Expect(analyzed.GetProperty("passed").GetInt32() == 1, "Expected the first proof with diagnostics", analyzed);
 
         File.WriteAllText(declared, text);
         var full = JsonSerializer.Deserialize<JsonElement>(Run([.. cli, "gates", declared, "--plan", "2",

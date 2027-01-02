@@ -52,7 +52,8 @@ leancil gates Library.csproj --framework net11.0 --method "Methods::Add(ulong,ul
 LeanCIL supports `net11.0`. You can omit `--framework` for a single target. LeanCIL reads
 the declared frameworks before selecting one. MSBuild restores and builds only the chosen
 target. That target must produce a DLL and have no project references. Its conditional
-`AssemblyName` determines the output name.
+`AssemblyName` determines the output name. To run [C# source diagnostics](#c-source-diagnostics)
+in this build, reference the prebuilt analyzer DLL.
 
 Each run builds under `.work/leancil/Library.csproj/build` beside the project, leaving the
 ordinary `bin` and `obj` directories in place. LeanCIL extracts the method with the scalar
@@ -762,21 +763,28 @@ inputs the precondition excludes and whether all intended outcomes are covered s
 ## C# source diagnostics
 
 C# projects built with the pinned .NET 11 SDK can opt into Roslyn warnings for methods
-they intend to verify. Add the following to the project file. Adjust the path to your
-LeanCIL checkout. The example selects two overloads of `Rate` in `Example.Quote`.
+they intend to verify. Build the analyzer from the root of your LeanCIL checkout.
+
+```sh
+dotnet build SourceDiagnostics -c Release
+```
+
+Add the following to the consumer project. Adjust the path to your LeanCIL checkout.
+This works with both [a single project proof](#run-a-project-proof) and
+[`LeanCILProof` items](#project-proof-items). Build the analyzer before running
+`leancil gates` on each machine, including in CI. Rebuild it after each update of
+the LeanCIL checkout. MSBuild uses the DLL at the given path without checking its age.
 
 ```xml
 <ItemGroup>
   <AdditionalFiles Include="LeanCIL.methods.txt" />
-  <ProjectReference Include="../LeanCIL/SourceDiagnostics/Nethermind.LeanCIL.SourceDiagnostics.csproj"
-                    OutputItemType="Analyzer" ReferenceOutputAssembly="false"
-                    SkipGetTargetFrameworkProperties="true"
-                    GlobalPropertiesToRemove="TargetFramework" />
+  <Analyzer Include="../LeanCIL/SourceDiagnostics/bin/Nethermind.LeanCIL.SourceDiagnostics.dll" />
 </ItemGroup>
 ```
 
 Put one case-sensitive XML documentation ID per line in `LeanCIL.methods.txt` next to
-your project file. Include the `M:` prefix. For example, a constructor uses `#ctor`.
+your project file. Include the `M:` prefix. A constructor uses `#ctor`. This example
+selects two overloads of `Rate` in `Example.Quote`.
 
 ```text
 M:Example.Quote.Rate(System.Int32)
@@ -784,15 +792,37 @@ M:Example.Quote.Rate(System.Int64)
 ```
 
 Run `dotnet build` with the same configuration and target framework you intend to extract.
-The compiler loads the analyzer from the project reference. It adds no runtime dependency
-or verification attributes. Editors using the same SDK compiler and analyzer configuration
-can display the warnings on the same source spans.
+The analyzer adds no runtime dependency or verification attributes. Editors using the same
+SDK compiler and analyzer configuration can display the warnings on the same source spans.
 
-The analyzer targets the .NET 11 compiler host. Keep both framework settings on the
-project reference so the analyzer builds for that host even when the consumer selects an
-earlier runtime with `dotnet build -f`. Hosts running on .NET Framework cannot load this
-analyzer. The analyzer skips generated code and methods without a matching ID. An empty
-list disables analysis.
+The compiler reports a missing analyzer DLL as error `CS0006`. To also fail the build on
+boxing in a selected method (`LCIL0001`), an analyzer load warning (`CS8034`) or an
+analyzer exception (`AD0001`), add this optional group to the consumer project.
+
+```xml
+<PropertyGroup>
+  <WarningsAsErrors>$(WarningsAsErrors);LCIL0001;CS8034;AD0001</WarningsAsErrors>
+</PropertyGroup>
+```
+
+These settings apply to ordinary builds and the private build that `leancil gates`
+runs before extraction. `CS8034` and `AD0001` apply to every analyzer in the project.
+
+For projects built separately from `leancil gates`, MSBuild can build the analyzer alongside
+the consumer. Keep `AdditionalFiles` and replace the `Analyzer` item with this project reference.
+Direct project gates reject all `ProjectReference` items, including analyzer references.
+Keep both framework settings on this reference so the analyzer builds for the .NET 11 compiler
+host even when the consumer selects an earlier runtime with `dotnet build -f`.
+
+```xml
+<ProjectReference Include="../LeanCIL/SourceDiagnostics/Nethermind.LeanCIL.SourceDiagnostics.csproj"
+                  OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                  SkipGetTargetFrameworkProperties="true"
+                  GlobalPropertiesToRemove="TargetFramework" />
+```
+
+The analyzer targets the .NET 11 compiler host. Hosts running on .NET Framework cannot load it.
+The analyzer skips generated code and methods without a matching ID. An empty list disables analysis.
 Conditional compilation determines which expressions the analyzer sees.
 
 | Warning | Source location | Suggested action |
