@@ -59,21 +59,44 @@ partial class Program
     sealed record BuildDiagnostic(string File, int Line, int Column, string Code, string Message);
 
     /// <summary>
+    /// Diagnostics can include absolute paths and depend on PDB metadata outside the editor's sequence points.
+    /// Embedded symbols belong to the assembly.
+    /// </summary>
+    sealed record WatchFailureInputs(string Root, string Assembly, string? AssemblyHash, string? PdbHash)
+    {
+        internal bool Matches(WatchState previous)
+        {
+            if (AssemblyHash is null || previous.FailureInputs is not { } saved ||
+                !LocationComparer.Equals(Root, saved.Root) || !LocationComparer.Equals(Assembly, saved.Assembly))
+                return false;
+            if (AssemblyHash == saved.AssemblyHash && PdbHash == saved.PdbHash) return true;
+            // A known pc can gain or lose a source location even when the generated modules stay identical.
+            static bool HasPosition(JsonArray? records) =>
+                records?.Any(item => item?["cil"]?["pc"] is not null) == true;
+            return !HasPosition(previous.Failures) && !HasPosition(previous.Goals);
+        }
+    }
+
+    /// <summary>
     /// What the last verification of a proof checked: the extraction's modules and the proof's sources, by hash,
     /// and its result. Equal inputs make a rerun redundant; a failed build deletes it. `Goals` holds the open
-    /// goals of a run that asked for them, null for one that did not.
+    /// goals of a run that asked for them, null for one that did not. Keep the diagnostics in order
+    /// because goals refer to them by index.
     /// </summary>
     sealed record WatchState(string Extracted, string? Symbols, SortedDictionary<string, string> Sources,
-        string Status, JsonArray? Goals = null, string? Message = null, string? Certificate = null);
+        string Status, JsonArray? Goals = null, string? Message = null, string? Certificate = null,
+        JsonArray? Failures = null, WatchFailureInputs? FailureInputs = null);
 
     /// <summary>
     /// One proof's outcome in a cycle: `verified` or `failed` by ordinary verification, `stale` when the build
     /// failed or inputs changed, `missing` when the method no longer extracts, `unverified` without a theorem.
     /// `Rechecked` is false when the earlier result stands. `Goals` is the proof's open
-    /// goals under `--goals`, also for a result that stands, and null when they were not read.
+    /// goals under `--goals`, also for a result that stands, and null when they were not read. Only a
+    /// fresh verification supplies a report. An unchanged failure carries the saved diagnostics.
     /// </summary>
     sealed record WatchResult(string Status, bool Rechecked, string Method, string Profile, string Module,
-        string Proof, string? Theorem, string? Message, JsonNode? Report, JsonArray? Goals = null);
+        string Proof, string? Theorem, string? Message, JsonNode? Report, JsonArray? Goals = null,
+        JsonArray? CachedFailures = null);
 
     internal static int Watch(string[] args)
     {
@@ -403,7 +426,7 @@ partial class Program
     }
 
     static WatchProof ReadWatchProof(WatchSettings settings, string editor, string key, EditorProof proof,
-        EditorFramework? framework, string extractor)
+        EditorFramework? framework, string extractor, WatchFailureInputs failureInputs)
     {
         var directory = WatchDirectory(editor, key, proof);
         var path = Path.GetFullPath(proof.Proof, settings.Root);
@@ -418,6 +441,7 @@ partial class Program
         var previous = File.Exists(state) ? JsonSerializer.Deserialize<WatchState>(File.ReadAllText(state)) : null;
         if (previous is not null && (!Same(previous.Sources, sources) ||
             (settings.Goals && previous.Goals is null))) previous = null;
+        if (previous?.Status == "failed" && !failureInputs.Matches(previous)) previous = null;
         if (previous?.Status == "verified" && !CurrentWatchCertificate(directory, previous)) previous = null;
         return new(proof, directory, sources, previous);
     }
@@ -491,10 +515,15 @@ partial class Program
             if (inputs.ContainsValue(UnavailableInput) || Superseded()) return Stale(true);
             var framework = ReadWatchConfiguration(root,
                 () => IsCheckout(root) ? CheckoutEditorFramework(root) : null);
+            var editorBuild = EditorBuildDirectory(root);
             foreach (var (key, selection) in selections)
             {
+                var assembly = selection.AssemblyPath;
+                var failureInputs = new WatchFailureInputs(root, assembly, inputs.GetValueOrDefault(assembly),
+                    inputs.GetValueOrDefault(Path.ChangeExtension(assembly, ".pdb")));
                 var proofs = selection.Proofs.Select(proof =>
-                    ReadWatchProof(settings, editor, key, proof, framework, inputs[ExtractorPath])).ToArray();
+                    ReadWatchProof(settings, editor, key, proof, framework, inputs[ExtractorPath], failureInputs))
+                    .ToArray();
                 EditorExtraction extraction;
                 try
                 {
@@ -519,12 +548,14 @@ partial class Program
                     continue;
                 }
                 // Lake outputs can outlive their sources, even for an unchanged extraction.
-                if (extraction.Names is null) withoutSymbols.Add(key);
+                var hasSymbols = extraction.Names is not null;
+                if (!hasSymbols) withoutSymbols.Add(key);
                 if (EditorModulesDiffer(editor, key, extraction))
                 {
                     pendingBuild.Add(key);
                     refreshed.AddRange(ApplyEditorExtraction(editor, key, extraction, selection));
                 }
+                else refreshed.AddRange(MissingEditorModules(editorBuild, key, hasSymbols));
                 var symbols = extraction.SymbolsHash;
                 foreach (var (proof, directory, sources, previous) in proofs)
                 {
@@ -532,7 +563,11 @@ partial class Program
                         previous.Symbols == symbols)
                     {
                         results.Add(WatchOutcome(key, selection, proof, previous.Status, false,
-                            previous.Message, null) with { Goals = settings.Goals ? previous.Goals : null });
+                            previous.Message, null) with
+                        {
+                            Goals = settings.Goals ? previous.Goals : null,
+                            CachedFailures = previous.Status == "failed" ? previous.Failures : null
+                        });
                         continue;
                     }
                     ForgetVerification(directory);
@@ -540,7 +575,7 @@ partial class Program
                     if (proof.Theorem is not null && framework?.EditedSource is null)
                         identity = StageWatchExtraction(directory, extraction);
                     checks.Add(new(key, selection, proof, directory, identity,
-                        new(extraction.SourceHash, symbols, sources, "")));
+                        new(extraction.SourceHash, symbols, sources, "", FailureInputs: failureInputs)));
                 }
             }
             if (Superseded()) return Stale(true);
@@ -593,9 +628,12 @@ partial class Program
                 throw new InvalidDataException("The verification no longer matches the watched extraction.");
             digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
         }
+        var failed = result.Status == "failed";
         var state = check.State with
         {
-            Status = result.Status, Goals = result.Goals, Message = result.Message, Certificate = digest
+            Status = result.Status, Goals = result.Goals, Message = result.Message, Certificate = digest,
+            Failures = failed ? result.Report?["failures"] as JsonArray : null,
+            FailureInputs = failed ? check.State.FailureInputs : null
         };
         WriteIfChanged(Path.Combine(check.Directory, WatchStateFile), JsonSerializer.Serialize(state, Json) + "\n");
     }
@@ -715,7 +753,7 @@ partial class Program
             Console.WriteLine($"  {result.Status.ToUpperInvariant()}{(result.Rechecked ? "" : " (unchanged)")} " +
                 $"{result.Proof}{(result.Theorem is null ? "" : " " + result.Theorem)} [{result.Module}]");
             foreach (var line in result.Message?.Split('\n') ?? []) Console.WriteLine("    " + line);
-            foreach (var failure in result.Report?["failures"]?.AsArray() ?? [])
+            foreach (var failure in result.Report?["failures"] as JsonArray ?? result.CachedFailures ?? [])
             {
                 var source = failure?["source"];
                 var csharp = failure?["cil"]?["source"];

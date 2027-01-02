@@ -1839,8 +1839,9 @@ the assembly, then restart the file in the editor.
 | `--assembly`, `--assume-initialized` | As for `extract`. |
 | `--remove` | Drop one recorded selection, named by KEY or by a method selector that names one recorded profile (add `--profile` when it names several), from the package given by `--proof-root`, by default the one holding the current directory. Its record, both modules and their Lake outputs are deleted; nothing is rebuilt. |
 
-`watch` rebuilds the C# on change, refreshes the extractions whose generated modules changed and
-runs `verify` for each recorded proof whose extraction or sources changed.
+`watch` rebuilds the C# on change, refreshes changed extractions and repairs missing
+editor imports and indexes. It runs `verify` for proofs whose inputs changed.
+See [watch results](CONSUMERS.md#watch) for the `refreshed` and `cachedFailures` fields.
 
 After a failed C# build, `watch` marks every proof stale and removes its generated extraction
 and symbol modules, including their Lake outputs. The proof files and selections stay in place.
