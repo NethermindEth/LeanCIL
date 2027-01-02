@@ -199,6 +199,9 @@ suite on ARM64 SHA3 hosts.
   body separately with its specific error, and compares the operand table with a static list
   generated once from the opcodes of Mono.Cecil. A branchless try/finally case checks that
   exception boundaries after a five-byte instruction resolve to the correct instruction indices.
+  In bodies without clauses, `Tests/Blocks.cs` and `Tests/BodyDecoding.lean` check the byte
+  offset and instruction index respectively for reachable and dead `endfinally` instructions.
+  Both include a case with the same byte in a preceding `ldc.i4` operand.
   For a C# `static volatile int`, `Tests/Blocks.cs` checks that the prefix and the load or store
   each retain their own opcode in unreachable code. It rejects reachable operations, bare uses,
   field addresses, generic owners and invalid modifiers. `Tests/BodyDecoding.lean` checks both

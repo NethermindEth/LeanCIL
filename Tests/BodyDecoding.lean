@@ -689,6 +689,15 @@ theorem malformed_catch_refused :
   decide +kernel
 #print axioms malformed_catch_refused
 
+/-- With no exception clauses, even a dead `endfinally` is invalid. The error names the
+    instruction index, ignoring the same byte in a preceding `ldc.i4` operand. -/
+theorem endfinally_without_handlers_refused :
+    failsWith (evidence [0x0A, 0xDC, 0x2A]) (.regions (.endsOutsideFinally 0)) = true ∧
+    failsWith (evidence [0x0E, 0x2A, 0xDC, 0x2A]) (.regions (.endsOutsideFinally 1)) = true ∧
+    failsWith (evidence [0x26, 0x2A, 0x20, 0xDC, 0, 0, 0, 0x26, 0xDC, 0x2A])
+      (.regions (.endsOutsideFinally 3)) = true := by decide +kernel
+#print axioms endfinally_without_handlers_refused
+
 /-- Clauses that decode but break a structural rule are refused: a return inside a handler, an
     `endfinally` in a catch, a branch out of a handler, a leave into the middle of a try and a
     try that falls through into code outside it. -/
