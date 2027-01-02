@@ -388,6 +388,8 @@ Paths under the current directory are displayed relative to it; paths outside it
 
 `check` reads the assembly path, method and profile from the manifest, regenerates the extraction
 in memory, and compares it with the saved files without overwriting them. It runs no Lean.
+`extract` and `new-proof` write negative integers with an ASCII minus sign regardless of the
+system's number format.
 The bytes of `identity.json` must match the regenerated UTF-8 manifest exactly, including the
 absence of a byte-order mark. Each verification certificate records the SHA-256 returned by the
 integrity check. Every check for that request must accept the same digest. Consumer compile checks

@@ -9,7 +9,7 @@ namespace Nethermind.LeanCIL;
 // and checks the entire fixed point, including every successor and emitted hole.
 internal static class FeatureEvidence
 {
-    static string Fact(int? value) => value is int word ? $"some (BitVec.ofInt 32 ({word}))" : "none";
+    static string Fact(int? value) => value is int word ? $"some ({LeanText.BitVecOfInt(32, word)})" : "none";
 
     internal static void Emit(StringBuilder lean, MethodDefinition method, int number,
         IReadOnlyDictionary<Instruction, FeatureConstants> incoming)
@@ -21,7 +21,8 @@ internal static class FeatureEvidence
             if (facts.IsEmpty) return "";
             if (!locals.TryGetValue(facts, out var text))
             {
-                text = string.Join(", ", facts.Select(entry => $"({entry.Key}, BitVec.ofInt 32 ({entry.Value}))"));
+                text = string.Join(", ", facts.Select(entry =>
+                    $"({entry.Key}, {LeanText.BitVecOfInt(32, entry.Value)})"));
                 locals.Add(facts, text);
             }
             return text;

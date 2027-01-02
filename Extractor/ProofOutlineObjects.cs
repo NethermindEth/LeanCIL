@@ -535,8 +535,8 @@ internal static partial class ProofOutline
                 }
                 else if (branchSite is { Kind: ILOpCode.Br } branch) pc = branch.Target - 1;
                 else if (emitted.ConstantAt(pc) is { Width: 32 or 64 } constant)
-                    stack.Add(new Word(constant.Numeral ? $"{constant.Value}" : $"({constant.Value})",
-                        constant.Width == 64 ? 8 : 4, constant.Value, constant.Numeral));
+                    stack.Add(new Word(ScalarLiteral(constant), constant.Width == 64 ? 8 : 4,
+                        constant.Value, constant.Numeral));
                 else if (ArithmeticSymbol(op) is { } symbol)
                 {
                     if (Pop() is not Word right || Pop() is not Word left || left.Width != right.Width)

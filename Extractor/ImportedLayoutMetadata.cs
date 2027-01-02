@@ -138,14 +138,14 @@ internal static class ImportedLayoutMetadata
         {
             var type = field.Storage == "aggregate" ? $".aggregate {indices[$"{field.Type.Scope}::{field.Type.Name}"]}"
                 : $".{field.Storage}";
-            var offset = field.Offset is int value ? $"some {value}" : "none";
+            var offset = field.Offset is int value ? $"some {LeanText.Integer(value)}" : "none";
             return $$"""{ type := {{type}}, offset := {{offset}} }""";
         }
         var rows = layouts.Select(layout =>
         {
             var identity = IdentityText.Quote(layout.Identity);
             var kind = $"explicit := {LeanText.Bool(layout.Explicit)}, auto := {LeanText.Bool(layout.Auto)}";
-            var size = $"packing := {layout.Packing}, declaredSize := {layout.DeclaredSize}";
+            var size = LeanText.LayoutSize(layout.Packing, layout.DeclaredSize);
             var fields = string.Join(", ", layout.Fields.Select(Field));
             var key = $"identity := {identity}, declaration := {ContractLayoutLevel.Lean(layout.Declaration)}";
             return $$"""{ {{key}}, {{kind}}, {{size}}, fields := [{{fields}}] }""";

@@ -7,6 +7,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include OutlinePatterns.cs
+#:include LeanNumberFormats.cs
 
 using System.Text.RegularExpressions;
 
@@ -86,10 +87,12 @@ foreach (var (method, expected) in new[] { ("SignedLiteral", "(-1 : W64)"),
     ("UnsignedLiteral", "(4294967295 : W64)") })
 {
     var literal = Path.Combine(root, method);
-    Run(Extract("extract", assembly, "Examples", $"OutlineCounters::{method}()", literal));
+    var extract = Extract("extract", assembly, "Examples", $"OutlineCounters::{method}()", literal);
+    Run(extract);
     var proof = Path.Combine(root, method + ".lean");
     File.Delete(proof);
     Run(Cli("new-proof", literal, proof));
+    if (method == "SignedLiteral") CheckNumberFormats(extract[2..], literal, proof);
     var literalSource = File.ReadAllText(proof);
     if (literalSource.Contains("-- not outlined:", StringComparison.Ordinal))
         throw new InvalidOperationException($"The {method} constant was not outlined:\n" + literalSource);
