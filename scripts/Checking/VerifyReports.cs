@@ -39,7 +39,10 @@ internal static partial class VerifyReports
     private static partial Regex SymbolPoint { get; }
 
     /// <summary>A visible sequence point of the PDB: the first pc it covers and its C# location.</summary>
-    internal sealed record SourcePoint(int Pc, string File, int Line, int Column);
+    internal sealed record SourcePoint(int Pc, string File, int Line, int Column)
+    {
+        internal required bool Ambiguous { get; init; }
+    }
 
     /// <summary>
     /// A method of the manifest: its signature, its instructions by pc, as `IL_0002: add`, and its sequence points
@@ -146,10 +149,12 @@ internal static partial class VerifyReports
         try
         {
             var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "identity.json")));
-            var points = symbols is { Status: "matched", Source: { } source } ? Points(source) : null;
+            var points = symbols is { Status: "matched", Source: { } source, AmbiguousFiles: { } files }
+                ? Points(source, files) : null;
             var unavailable = symbols?.Status switch
             {
-                "matched" => "the extraction has no Symbols.lean",
+                "matched" when symbols.Source is null => "the extraction has no Symbols.lean",
+                "matched" => "the portable PDB document paths could not be checked",
                 { } status => $"the assembly's portable PDB is {status}",
                 null => NoSymbols
             };
@@ -171,7 +176,7 @@ internal static partial class VerifyReports
     }
 
     // `ExtractedSymbols.points` of the checked snapshot, one line per method in program order.
-    static SourcePoint[][] Points(string source)
+    static SourcePoint[][] Points(string source, IReadOnlySet<string> ambiguousFiles)
     {
         static IEnumerable<string> Lines(string source)
         {
@@ -179,13 +184,16 @@ internal static partial class VerifyReports
             while (reader.ReadLine() is { } line) yield return line;
         }
 
+        SourcePoint ReadPoint(Match point)
+        {
+            var file = Nethermind.LeanCIL.IdentityText.ReadLiteral(point.Groups["file"].Value);
+            return new(int.Parse(point.Groups["pc"].Value), file, int.Parse(point.Groups["line"].Value),
+                int.Parse(point.Groups["column"].Value)) { Ambiguous = ambiguousFiles.Contains(file) };
+        }
+
         return Lines(source).SkipWhile(line => !line.StartsWith("def points ", StringComparison.Ordinal))
             .Skip(1).TakeWhile(line => line.StartsWith("  [", StringComparison.Ordinal))
-            .Select(line => SymbolPoint.Matches(line).Select(point => new SourcePoint(
-                int.Parse(point.Groups["pc"].Value),
-                Nethermind.LeanCIL.IdentityText.ReadLiteral(point.Groups["file"].Value),
-                int.Parse(point.Groups["line"].Value), int.Parse(point.Groups["column"].Value)))
-                .OrderBy(point => point.Pc).ToArray())
+            .Select(line => SymbolPoint.Matches(line).Select(ReadPoint).OrderBy(point => point.Pc).ToArray())
             .ToArray();
     }
 
@@ -312,7 +320,7 @@ internal static partial class VerifyReports
             ["ilOffset"] = line is { Success: true } ? Convert.ToInt32(line.Groups["offset"].Value, 16) : null,
             ["instruction"] = line is { Success: true } ? line.Groups["text"].Value : null,
             ["leanInstruction"] = instruction,
-            ["source"] = point is null ? null
+            ["source"] = point is null || point.Ambiguous ? null
                 : new JsonObject { ["file"] = point.File, ["line"] = point.Line, ["column"] = point.Column },
         };
         if (pc is not null && line is not { Success: true })
@@ -321,7 +329,9 @@ internal static partial class VerifyReports
             unknown["cil.ilOffset"] = missing;
             unknown["cil.instruction"] = missing;
         }
-        if (pc is not null && point is null)
+        if (point is { Ambiguous: true })
+            unknown["cil.source"] = "the portable PDB has an ambiguous document path";
+        else if (pc is not null && point is null)
             unknown["cil.source"] = known is null || line is not { Success: true }
                 ? unbound ?? "no manifest instruction was located for this pc"
                 : known.Points is null ? known.SourceUnavailable ?? NoSymbols

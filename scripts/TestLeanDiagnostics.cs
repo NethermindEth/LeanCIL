@@ -396,7 +396,7 @@ var goalReport = VerifyReports.Result("failed", unsolved, unsolved.theorem, proo
     "proof checking", null, null, [("info", 7, 1, observedGoal), ("info", 8, 2, invoked),
         ("info", 9, 3, unlocated), ("info", 10, 4, pastEnd), ("info", 11, 5, oversized),
         ("info", 12, 6, hugeMethod), ("info", 13, 7, hugeBoth), ("info", 14, 8, malformed)],
-    goalsRequested: true, symbols: new("matched", symbols.ReplaceLineEndings("\r\n")));
+    goalsRequested: true, symbols: new("matched", symbols.ReplaceLineEndings("\r\n"), new HashSet<string>()));
 var locatedGoals = goalReport["goals"]!.AsArray();
 var firstGoal = locatedGoals[0]!;
 Require(locatedGoals.Count == 8 && goalReport["messages"]!.AsArray().Count == 0 &&
@@ -431,7 +431,7 @@ void CheckMissingSource(int method, string signature, string? checkedSource, str
     var message = Program.GoalMarker + $$"""sorry {"method":{{method}},"pc":0}""" + "\n" + display;
     var report = VerifyReports.Result("failed", unsolved, unsolved.theorem, proof, output, package,
         "proof checking", null, null, [("info", 7, 1, message)], goalsRequested: true,
-        symbols: new("matched", checkedSource));
+        symbols: new("matched", checkedSource, checkedSource is null ? null : new HashSet<string>()));
     var goal = report["goals"]![0]!;
     Require(goal["method"]!["signature"]!.GetValue<string>() == signature &&
         goal["cil"]!["ilOffset"]!.GetValue<int>() == 0 && goal["cil"]!["source"] is null &&
@@ -442,6 +442,22 @@ CheckMissingSource(0, "Entry", symbols, "no visible sequence point");
 CheckMissingSource(1, "Helper", null, "no Symbols.lean");
 CheckMissingSource(2, "Library.Step", symbols, "only for the selected assembly");
 Console.WriteLine("PASS goals distinguish missing symbol files, absent sequence points and referenced assemblies");
+// The latest point can be ambiguous even when a preceding point in the same method is usable.
+const string mixedSymbols = """
+    def points := [
+      [],
+      [(0, "Helper.cs", 42, 5), (1, "Other.cs", 57, 3)],
+      []
+    ]
+    """;
+var mixedMethods = VerifyReports.Methods(output, new("matched", mixedSymbols, new HashSet<string> { "Other.cs" }));
+var unique = VerifyReports.Failure(unsolved.diagnostics[0], mixedMethods, new() { ["method"] = 1, ["pc"] = 0 });
+var duplicate = VerifyReports.Failure(unsolved.diagnostics[0], mixedMethods, new() { ["method"] = 1, ["pc"] = 1 });
+Require(unique["cil"]?["source"]?["file"]?.GetValue<string>() == "Helper.cs",
+    "a distinct document must retain its location", unique.ToJsonString());
+Require(duplicate["cil"]?["ilOffset"]?.GetValue<int>() == 10 && duplicate["cil"]?["source"] is null &&
+    duplicate["unknown"]?["cil.source"]?.GetValue<string>().Contains("ambiguous", StringComparison.Ordinal) == true,
+    "an ambiguous location must not reuse an earlier document", duplicate.ToJsonString());
 Directory.Delete(work, true);
 Console.WriteLine("PASS failure reports classify stages and Lean diagnostics and map locations to the user's files");
 Console.WriteLine("PASS internal errors of Lean fail a successful run with their own kind, and ordinary output passes");
@@ -466,7 +482,8 @@ var recordLine = new System.Text.Json.Nodes.JsonObject
 }.ToJsonString();
 // The C# statement of pc 1 starts at the sequence point of pc 0, the last at or before it.
 VerifyReports.ManifestMethod[] manifest =
-    [new("M", ["IL_0000: ldarg.0", "IL_0001: add"], [new(0, "Mix.cs", 12, 9), new(2, "Mix.cs", 13, 9)])];
+    [new("M", ["IL_0000: ldarg.0", "IL_0001: add"],
+        [new(0, "Mix.cs", 12, 9) { Ambiguous = false }, new(2, "Mix.cs", 13, 9) { Ambiguous = false }])];
 var diagnostic = new FailureReports.Diagnostic(FailureReports.ElaborationError, null, "Proof", proof, 3, 2,
     "cil_loop_steps: stuck");
 var records = VerifyReports.Records([("info", 3, 0, Program.FailureMarker + recordLine)]);

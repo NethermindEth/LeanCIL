@@ -1697,6 +1697,13 @@ If the PDB is missing, stale, unreadable or ambiguous, a saved `Symbols.lean` ca
 on disk. The report keeps the IL position, sets `cil.source` to `null` and explains the
 missing location in `unknown["cil.source"]`. For methods in referenced assemblies, the
 report explains that the extraction reads symbols only for the selected assembly.
+The shortened path in `cil.source.file` uses forward slashes for both path separators.
+If several PDB documents share a path after that conversion, a goal or failure at that
+path keeps its IL position and reports an ambiguous source location. Other documents
+in the same method remain available. The verifier never substitutes an earlier location
+for an ambiguous sequence point. An unreadable document table prevents source navigation
+even when local names are available. [Blocker spans](#locate-a-compiled-blocker) retain
+the full recorded path and distinguish the two separators.
 `missing.shape` names the fact the step lacks, such as `unsafeAdd`, `spanValidity` or `targetState`.
 A `call` or `callvirt` that enters a callee can report `calleeContract`.
 An unlinked `call`, `callvirt` or `newobj` reports the shape of its runtime model's step, or `linkOrModel` when the lookup finds no model.

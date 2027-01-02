@@ -56,18 +56,6 @@ internal sealed class BlockerSymbols : IDisposable
     static bool Unreadable(Exception error) =>
         Symbols.Malformed(error) || error is IOException or UnauthorizedAccessException;
 
-    static HashSet<string> AmbiguousPaths(MetadataReader reader)
-    {
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var handle in reader.Documents)
-        {
-            var name = reader.GetString(reader.GetDocument(handle).Name);
-            if (!paths.Add(name)) ambiguous.Add(name);
-        }
-        return ambiguous;
-    }
-
     static (string Status, SourceSpan? Span) Locate(Pdb? pdb, Blockers.Site site)
     {
         // Validation can reject the method itself for lying outside the pinned assemblies.
@@ -92,7 +80,7 @@ internal sealed class BlockerSymbols : IDisposable
             if (selected is not { } at) return ("noVisiblePoint", null);
             var document = reader.GetDocument(at.Document);
             var path = reader.GetString(document.Name);
-            pdb.AmbiguousPaths ??= AmbiguousPaths(reader);
+            pdb.AmbiguousPaths ??= Symbols.AmbiguousPaths(reader, normalizeSeparators: false);
             if (pdb.AmbiguousPaths.Contains(path)) return ("ambiguous", null);
             if (string.IsNullOrWhiteSpace(path) || at.StartLine < 1 || at.StartColumn < 1 ||
                 at.EndLine < at.StartLine || at.EndColumn < 1 ||

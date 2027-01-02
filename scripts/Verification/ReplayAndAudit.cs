@@ -457,8 +457,9 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             "  Method: " + identity.GetProperty("entry").GetString();
     }
 
-    // Only the matching, checked Symbols.lean snapshot can locate a proof diagnostic.
-    internal sealed record DiagnosticSymbols(string? Status, string? Source);
+    // Navigation requires a checked Symbols.lean and a checked document table. An empty set means unique paths.
+    internal sealed record DiagnosticSymbols(string? Status, string? Source,
+        IReadOnlySet<string>? AmbiguousFiles);
 
     internal sealed record ManifestCheck(Sha256Digest Digest, DiagnosticSymbols? Symbols = null);
 
