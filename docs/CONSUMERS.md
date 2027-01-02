@@ -442,6 +442,8 @@ paths select by file kind:
 - A sidecar or implementation selects the variants that name it or whose extraction imported it,
   including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
+  A change to `global.json` in an ancestor directory also selects those variants. The SDK
+  search starts in the project directory, so deleting a pin can change the compiler too.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant with missing debug information, unresolved source paths or referenced
   assemblies is selected. A deleted C# file selects every candidate.

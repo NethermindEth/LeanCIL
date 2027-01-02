@@ -483,6 +483,15 @@ void Expect(bool holds, string message, JsonElement? row = null)
 {
     if (!holds) throw new Exception(message + (row is { } shown ? ":\n" + shown : ""));
 }
+void ExpectSdkPlan(string catalog, string changed, params string[] expected)
+{
+    var result = Execute([.. cli, "gates", catalog, "--only", "first/scalar/production",
+        "--only", "second/scalar/production", "--changed", changed, "--plan", "1", "--format", "json"]);
+    Expect(result.Code == 0, "Planning after a global.json change failed:\n" + result.Output);
+    var plan = JsonSerializer.Deserialize<JsonElement>(result.Stdout);
+    var selected = plan.GetProperty("selected").EnumerateArray().Select(row => row.GetString()!);
+    Expect(selected.SequenceEqual(expected), "Unexpected selection for " + changed, plan);
+}
 void NoRejectedCertificates(IEnumerable<JsonElement> rows)
 {
     foreach (var row in rows.Where(row => Text(row, "expect") == "rejected"))
@@ -847,6 +856,7 @@ void CheckProjectGate()
         var full = JsonSerializer.Deserialize<JsonElement>(Run([.. cli, "gates", declared, "--plan", "2",
             "--format", "json"]));
         Expect(full.GetProperty("groups").GetArrayLength() == 2, "Expected both project proofs", full);
+        ExpectSdkPlan(declared, At("global.json"), "first/scalar/production", "second/scalar/production");
         var plans = Path.Combine(directory, "plans");
         var downloads = Path.Combine(directory, "downloads");
         var merged = Path.Combine(directory, "merged");
@@ -954,6 +964,14 @@ foreach (var (variant, profile, witness) in
         generated.Contains($"(input := ({witnesses[witness].Left}, {witnesses[witness].Right}))"),
         "A template was not instantiated with its witness: " + variant);
 }
+
+// The manifest builds First from Fixture/Gates.csproj but uses a prebuilt Second.dll.
+var sdkPin = Path.Combine(directory, "global.json");
+File.Copy(At("global.json"), sdkPin);
+ExpectSdkPlan(manifest, sdkPin, "first/scalar/production");
+File.Delete(sdkPin);
+ExpectSdkPlan(manifest, sdkPin, "first/scalar/production");
+ExpectSdkPlan(manifest, Path.Combine(second, "global.json"));
 
 var proofChanged = Gates(0, "--changed", Path.Combine(package, "FirstSupport.lean"), "--profile", "scalar");
 Expect(proofChanged.Length == 7 && proofChanged.All(row => Text(row, "gate") == "first"),
