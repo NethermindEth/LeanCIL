@@ -29,9 +29,17 @@ const string twiceBody = "x + x;";
 const string changedTwiceBody = "x + x + 1;";
 Directory.CreateDirectory(consumer);
 var project = Path.Combine(consumer, "Workspace.csproj");
-File.WriteAllText(project, """
+var analyzer = At("SourceDiagnostics/bin/Nethermind.LeanCIL.SourceDiagnostics.dll");
+File.WriteAllText(project, $"""
     <Project Sdk="Microsoft.NET.Sdk">
       <PropertyGroup><TargetFramework>net11.0</TargetFramework><Optimize>true</Optimize></PropertyGroup>
+      <PropertyGroup>
+        <WarningsAsErrors>$(WarningsAsErrors);LCIL0001;CS8034;AD0001</WarningsAsErrors>
+      </PropertyGroup>
+      <ItemGroup Condition="Exists('LeanCIL.methods.txt')">
+        <AdditionalFiles Include="LeanCIL.methods.txt" />
+        <Analyzer Include="{Path.GetRelativePath(consumer, analyzer)}" />
+      </ItemGroup>
       <Target Name="RecordWatchBuild" BeforeTargets="PrepareForBuild">
         <WriteLinesToFile File="$(MSBuildProjectDirectory)/watch-builds.txt" Lines="build" Overwrite="false" />
       </Target>
@@ -61,6 +69,7 @@ File.WriteAllText(arith, """
     public static class Arith
     {
         public static ulong Twice(ulong x) => x + x;
+        public static object Box(ulong x) => x;
     }
     """);
 // Compiled between the other two: editing the first body moves the later ones, whose evidence must not change.
@@ -1186,12 +1195,17 @@ void ExpectEditorModules(string[] missing, string? heldOutput = null)
                 throw new InvalidOperationException("Stale Lake output: " + path);
 }
 
-void ExpectBuildFailure(JsonElement cycle, string? heldOutput = null)
+void ExpectBuildFailure(JsonElement cycle, string? heldOutput = null, string? source = null,
+    bool boxing = false)
 {
+    // Roslyn localizes the text of CS1002. The missing token is always the semicolon.
+    var (line, column, code, detail) = boxing ? (6, 42, "LCIL0001", "'box'") : (5, 48, "CS1002", ";");
     var errors = cycle.GetProperty("build").EnumerateArray().ToArray();
-    if (cycle.GetProperty("passed").GetBoolean() || errors.Length == 0 ||
-        errors[0].GetProperty("line").GetInt32() != 5 ||
-        errors.Any(error => Path.GetFileName(error.GetProperty("file").GetString()) != "Arith.cs"))
+    if (cycle.GetProperty("passed").GetBoolean() || errors.Length != 1 ||
+        errors[0].GetProperty("file").GetString() != Path.GetFullPath(source ?? arith) ||
+        errors[0].GetProperty("line").GetInt32() != line || errors[0].GetProperty("column").GetInt32() != column ||
+        errors[0].GetProperty("code").GetString() != code ||
+        !errors[0].GetProperty("message").GetString()!.Contains(detail, StringComparison.Ordinal))
         throw new InvalidOperationException("The build failure is not located in the C# source: " + cycle);
     Expect(cycle, "Proof.lean", "stale", rechecked: true);
     Expect(cycle, "TwiceProof.lean", "stale", rechecked: true);
@@ -1215,7 +1229,7 @@ void ExpectBuildRecovery(JsonElement cycle)
         throw new InvalidOperationException("Recovery did not refresh all watched modules: " + cycle);
 }
 
-const string brokenBody = "x + x +;";
+const string brokenBody = "x + x";
 ExpectEditorModules([]);
 var codeImport = watchedModules.Single(module => module.Name == "Extracted." + twiceKey);
 var symbolIndex = watchedModules.Single(module => module.Name == "ExtractedSymbols." + thriceKey);
@@ -1346,6 +1360,19 @@ try
     AddConfig(Path.Combine(nested, ".editorconfig"), "# Project settings");
     AddConfig(Path.Combine(root, ".globalconfig"), "# Parent analyzer settings");
     AddConfig(Path.Combine(nested, ".globalconfig"), "# Project analyzer settings");
+    AddConfig(Path.Combine(nested, "Math.CS"), "// Mixed-case source");
+    foreach (var file in new[] { "Library.CsProj", "Shared.PROPS", "Build.Targets" })
+        AddConfig(Path.Combine(nested, file), "<Project />");
+
+    Run(["dotnet", "build", At("SourceDiagnostics"), "-c", "Release"]);
+    var methods = Path.Combine(consumer, "LeanCIL.methods.txt");
+    AddConfig(methods, "M:Workspace.Arith.Twice(System.UInt64)");
+    InstallConfig(methods, "M:Workspace.Arith.Box(System.UInt64)");
+    ExpectBuildFailure(Next(), boxing: true);
+    InstallConfig(methods, "M:Workspace.Arith.Twice(System.UInt64)");
+    ExpectBuildRecovery(Next());
+    ExpectConfigBuild(methods, () => File.Delete(methods));
+    Console.WriteLine("PASS watch rebuilds for mixed-case inputs and reports and clears selected analyzer errors");
 
     using var config = JsonDocument.Parse(File.ReadAllText(At("global.json")));
     var sdk = config.RootElement.GetProperty("sdk");
@@ -1368,15 +1395,18 @@ try
     Console.WriteLine("PASS watch rebuilds for inherited build settings and added, removed or replaced SDK pins");
 
     // Only the inherited targets change. The alternate source lies outside both watched directories.
-    var alternateSource = Path.Combine(root, "Arith.cs");
+    var alternateSource = Path.Combine(root, "Source (alternate)", "Arith.cs");
+    Directory.CreateDirectory(Path.GetDirectoryName(alternateSource)!);
     File.Copy(arith, alternateSource);
     Edit(alternateSource, changedTwiceBody, twiceBody);
     var targets = Path.Combine(root, "Directory.Build.targets");
+    // The compiler can print both ends of a span. Watch links to its start.
     const string useAlternate = """
         <Project>
+          <PropertyGroup><ErrorEndLocation>true</ErrorEndLocation></PropertyGroup>
           <ItemGroup>
             <Compile Remove="Arith.cs" />
-            <Compile Include="$(MSBuildThisFileDirectory)Arith.cs" />
+            <Compile Include="$(MSBuildThisFileDirectory)Source (alternate)/Arith.cs" />
           </ItemGroup>
         </Project>
         """;
@@ -1391,7 +1421,7 @@ try
 
     Edit(alternateSource, twiceBody, brokenBody);
     InstallConfig(targets, useAlternate);
-    ExpectBuildFailure(Next());
+    ExpectBuildFailure(Next(), source: alternateSource);
     File.Delete(targets);
     ExpectBuildRecovery(Next());
     Console.WriteLine("PASS a failed inherited build invalidates results until the targets file is removed");
