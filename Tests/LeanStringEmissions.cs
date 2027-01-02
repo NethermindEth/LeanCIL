@@ -101,10 +101,11 @@ partial class Program
             const string document = "Source\U00010401\"\b.cs";
             method.DebugInformation.SequencePoints.Add(new SequencePoint(instruction, new Document($"src/{document}"))
                 { StartLine = 2, StartColumn = 3 });
-            string symbols = Symbols.Emit([method], "embedded");
+            string symbols = Symbols.Emit([method], "embedded", new HashSet<string>(), out var ambiguousFiles);
             File.WriteAllText(Path.Combine(directory, "Symbols.lean"), symbols);
             File.WriteAllText(Path.Combine(directory, "identity.json"), """{"methods":[{"signature":"Read"}]}""");
-            var reported = IdentityExtractor::VerifyReports.Methods(directory, new("matched", symbols));
+            var reported = IdentityExtractor::VerifyReports.Methods(directory,
+                new("matched", symbols, ambiguousFiles));
             if (reported is not [{ Points: [{ File: document, Pc: 0, Line: 2, Column: 3 }] }])
                 throw new InvalidOperationException("The reported sequence point differs from the PDB.");
             Elaborate("SymbolValues", $"""

@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
@@ -7,7 +8,12 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
+using System.Reflection.Metadata.Ecma335;
 using System.Text.Json;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using DocumentHandle = System.Reflection.Metadata.DocumentHandle;
+using MetadataReaderProvider = System.Reflection.Metadata.MetadataReaderProvider;
 
 // Consumer packages reach ExtractedSymbols through their own modules. PDB names bind only the
 // proofs that import them, never Extracted, and a renamed local changes no theorem statement.
@@ -39,6 +45,7 @@ string Build(string name, string first, string debugType)
     <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
     <Optimize>true</Optimize><DebugType>{debugType}</DebugType></PropertyGroup></Project>
     """);
+    File.WriteAllText(Path.Combine(source, "Other.cs"), "static class Other { public static int Read() => 0; }");
     File.WriteAllText(Path.Combine(source, "Names.cs"), string.Join("\n",
         "namespace Names;",
         "public static class Calls",
@@ -256,9 +263,10 @@ File.WriteAllText(inspect, """
         ∃ fuel result, run Extracted.program fuel 0 0 [] frame [] memory = .ok result := by
       sorry
     """);
-void CheckSource(string? unavailable, params string[] options)
+void CheckSource(string output, string? unavailable, params string[] options)
 {
-    var result = Execute([.. cli, "verify", named, "--proof", inspect, "--goals", "--format", "json", .. options]);
+    var snapshot = output == named ? saved : File.ReadAllText(Names(output));
+    var result = Execute([.. cli, "verify", output, "--proof", inspect, "--goals", "--format", "json", .. options]);
     var goal = JsonSerializer.Deserialize<JsonElement>(result.Stdout).GetProperty("goals")[0];
     var cil = goal.GetProperty("cil");
     var source = cil.GetProperty("source");
@@ -268,20 +276,76 @@ void CheckSource(string? unavailable, params string[] options)
         : source.ValueKind == JsonValueKind.Null &&
             unknown.GetProperty("cil.source").GetString()!.Contains(unavailable);
     if (result.Code != 1 || cil.GetProperty("ilOffset").GetInt32() != 0 || !located ||
-        File.ReadAllText(Names(named)) != saved)
+        File.ReadAllText(Names(output)) != snapshot)
         throw new InvalidOperationException("Incorrect C# location for an open goal: " + result.Output);
+}
+void CheckDocument(string name, byte[] symbols, string reason)
+{
+    File.WriteAllBytes(pdb, symbols);
+    var output = Extraction(name, original);
+    // The first line identifies the exact PDB. Local names and visible sequence points stay the same.
+    var expected = saved.Replace(Sha(pdb + ".aside"), Sha(pdb), StringComparison.Ordinal);
+    if (Generated(output) != generated || File.ReadAllText(Names(output)) != expected)
+        throw new InvalidOperationException(name + " changed the program or PDB locals and locations.");
+    CheckSource(output, reason);
+}
+void CheckUnrelatedDocument()
+{
+    // Other.cs is outside the extracted call graph, but its Document row must still have a distinct path.
+    var bytes = File.ReadAllBytes(pdb + ".aside");
+    using var provider = MetadataReaderProvider.FromPortablePdbStream(new MemoryStream(bytes));
+    var reader = provider.GetMetadataReader();
+    string FileName(DocumentHandle row) => Path.GetFileName(reader.GetString(reader.GetDocument(row).Name));
+    var other = reader.Documents.Single(row => FileName(row) == "Other.cs");
+    var selected = reader.Documents.Single(row => FileName(row) == "Names.cs");
+    const TableIndex table = TableIndex.Document;
+    const int documentColumns = 4;
+    int size = reader.GetTableRowSize(table);
+    if (size != documentColumns * sizeof(ushort))
+        throw new InvalidOperationException("Expected four small Document indices.");
+    int NameIndex(DocumentHandle row) =>
+        reader.GetTableMetadataOffset(table) + (MetadataTokens.GetRowNumber(row) - 1) * size;
+    var duplicate = bytes.ToArray();
+    bytes.AsSpan(NameIndex(selected), sizeof(ushort)).CopyTo(duplicate.AsSpan(NameIndex(other)));
+    CheckDocument("Ambiguous", duplicate, "ambiguous");
+    // Document names start with a single ASCII separator after the length prefix.
+    var start = reader.GetHeapMetadataOffset(HeapIndex.Blob) +
+        MetadataTokens.GetHeapOffset(reader.GetDocument(other).Name);
+    const byte multiByteLength = 0x80;
+    if ((bytes[start] & multiByteLength) != 0)
+        throw new InvalidOperationException("Expected a one-byte Document name length.");
+    var unreadable = bytes.ToArray();
+    unreadable[start + 1] = byte.MaxValue;
+    CheckDocument("Unreadable", unreadable, "document paths could not be checked");
 }
 try
 {
     File.Move(pdb, pdb + ".aside");
-    CheckSource("missing");
+    CheckSource(named, "missing");
     File.Copy(Path.ChangeExtension(renamed, ".pdb"), pdb);
-    CheckSource("stale", "--proof-root", package);
+    CheckSource(named, "stale", "--proof-root", package);
+    CheckUnrelatedDocument();
 }
 finally
 {
     if (File.Exists(pdb + ".aside")) File.Move(pdb + ".aside", pdb, true);
 }
-CheckSource(null);
+CheckSource(named, null);
+// Two distinct recorded paths can become identical in the relative source locations in Symbols.lean.
+var mapped = Path.Combine(root, "Mapped", "Names.dll");
+Directory.CreateDirectory(Path.GetDirectoryName(mapped)!);
+using (var image = ModuleDefinition.ReadModule(original, new ReaderParameters { ReadSymbols = true }))
+{
+    var slash = new Document("Mapped/Names.cs");
+    var backslash = new Document(@"Mapped\Names.cs");
+    foreach (var method in image.GetType("Names.Calls").Methods)
+        foreach (var point in method.DebugInformation.SequencePoints)
+            point.Document = method.Name == "Sum" ? slash : backslash;
+    image.Write(mapped, new WriterParameters
+    {
+        WriteSymbols = true, SymbolWriterProvider = new EmbeddedPortablePdbWriterProvider()
+    });
+}
+CheckSource(Extraction("Mapped", mapped), "ambiguous");
 File.Delete(inspect);
-Console.WriteLine("PASS goals retain IL offsets and use source locations only while the PDB matches");
+Console.WriteLine("PASS goals retain IL offsets and use only unique locations in a matching PDB");

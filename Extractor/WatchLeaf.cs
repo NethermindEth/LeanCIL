@@ -43,7 +43,8 @@ internal static partial class Program
                 token = definition.MetadataToken.ToUInt32(),
                 rows,
                 body = pins.Body(definition).Bytes,
-                symbols = origin is null ? null : global::Program.EditorSymbols(Symbols.Emit(admitted, origin))
+                symbols = origin is null ? null :
+                    global::Program.EditorSymbols(Symbols.Emit(admitted, origin, null, out _))
             });
             return Convert.ToHexStringLower(SHA256.HashData(inputs));
         }

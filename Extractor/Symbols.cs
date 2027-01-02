@@ -6,6 +6,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Collections.Generic;
 using BlobContentId = System.Reflection.Metadata.BlobContentId;
+using MetadataReader = System.Reflection.Metadata.MetadataReader;
 using MetadataReaderProvider = System.Reflection.Metadata.MetadataReaderProvider;
 
 namespace Nethermind.LeanCIL;
@@ -90,11 +91,36 @@ internal static partial class Symbols
         }
     }
 
+    // Symbols.lean uses forward slashes for both separators. Blocker spans retain the recorded path.
+    static string SymbolPath(string path) => path.Replace('\\', '/');
+
+    /// <summary>Paths shared by multiple Document rows, including rows outside the extracted methods.</summary>
+    internal static HashSet<string> AmbiguousPaths(MetadataReader reader, bool normalizeSeparators)
+    {
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var handle in reader.Documents)
+        {
+            var name = reader.GetString(reader.GetDocument(handle).Name);
+            if (normalizeSeparators) name = SymbolPath(name);
+            if (!paths.Add(name)) ambiguous.Add(name);
+        }
+        return ambiguous;
+    }
+
     /// <summary>A matching portable PDB or the reason the image has no unambiguous source of symbols.</summary>
     internal sealed record Selection(string Status, string Source, MetadataReaderProvider? Provider = null,
         PdbFile? Adjacent = null, string? Reason = null) : IDisposable
     {
         public void Dispose() => Provider?.Dispose();
+
+        /// <summary>Null when document paths are unreadable even if PDB locals are usable.</summary>
+        internal IReadOnlySet<string>? AmbiguousSymbolPaths()
+        {
+            if (Provider is null) return null;
+            try { return AmbiguousPaths(Provider.GetMetadataReader(), normalizeSeparators: true); }
+            catch (Exception error) when (Malformed(error)) { return null; }
+        }
 
         internal string? Attach(ModuleDefinition module, string assemblyPath, out string? notice)
         {
@@ -196,7 +222,8 @@ internal static partial class Symbols
         InstructionOffset(message) is int offset && Location(method, offset, Path.GetFileName) is { } at
             ? "\n  Source: " + at : null;
 
-    internal static string Emit(MethodDefinition[] methods, string origin)
+    internal static string Emit(MethodDefinition[] methods, string origin, IReadOnlySet<string>? ambiguousPaths,
+        out IReadOnlySet<string>? ambiguousFiles)
     {
         var definitions = methods.Select(MethodSpecialization.Definition).ToArray();
         // Paths are relative to the documents' common directory, so output does not depend on the build machine.
@@ -205,6 +232,11 @@ internal static partial class Symbols
         var shared = directories.Length == 0 ? 0 : Enumerable.Range(0, directories.Min(d => d.Length))
             .TakeWhile(i => directories.All(d => d[i] == directories[0][i])).Count();
         string Display(string url) => string.Join('/', url.Split('/', '\\').Skip(shared));
+        // Diagnostic paths use the same shortening as the checked points. Keep proof inputs unchanged.
+        ambiguousFiles = ambiguousPaths is { Count: > 0 }
+            ? documents.Select(SymbolPath).Where(ambiguousPaths.Contains).Select(Display)
+                .ToHashSet(StringComparer.Ordinal)
+            : ambiguousPaths;
 
         var lean = new StringBuilder();
         lean.AppendLine($"-- Generated from the {(origin == "embedded" ? "embedded portable PDB" : "portable PDB with SHA-256 " + origin)}.");

@@ -29,9 +29,10 @@ internal sealed class OperandRewrites
 internal sealed class PinnedInputs(string assemblyPath, Program.ExtractionBatch.AssemblySnapshot image,
     IReadOnlyList<PinnedAssemblies.Source> references, Program.ExtractionBatch? batch) : IDisposable
 {
-    (string? Origin, string? Notice, string Status)? symbols;
+    (string? Origin, string? Notice, string Status, IReadOnlySet<string>? AmbiguousPaths)? symbols;
 
     internal string? SymbolStatus => symbols?.Status;
+    internal IReadOnlySet<string>? AmbiguousPaths => symbols?.AmbiguousPaths;
 
     internal PinnedAssemblies Pins { get; } = new(image, references, batch);
 
@@ -44,7 +45,7 @@ internal sealed class PinnedInputs(string assemblyPath, Program.ExtractionBatch.
             (pair.First.ExpectedSha256 ?? pair.Second.Pin.Sha256) == pair.Second.Pin.Sha256);
 
     /// <summary>Attaches the selected assembly's matching PDB, or says in the notice why it was not read.</summary>
-    internal string? ReadSymbols(out string? notice)
+    internal string? ReadSymbols(bool diagnostics, out string? notice)
     {
         if (symbols is not { } read)
         {
@@ -52,7 +53,10 @@ internal sealed class PinnedInputs(string assemblyPath, Program.ExtractionBatch.
                 batch is null ? Symbols.PdbFile.Load : batch.ReadPdb);
             var origin = selection.Attach(Pins.Selected, assemblyPath, out var reason);
             var status = origin is null && selection.Status == "matched" ? "unreadable" : selection.Status;
-            symbols = read = (origin, reason, status);
+            // A later check in the batch can reuse these same symbols even if this request only extracts.
+            var paths = origin is not null && (diagnostics || batch is not null)
+                ? selection.AmbiguousSymbolPaths() : null;
+            symbols = read = (origin, reason, status, paths);
         }
         notice = read.Notice;
         return read.Origin;

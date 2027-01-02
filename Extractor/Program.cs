@@ -380,7 +380,8 @@ internal static partial class Program
                     $"{CliPaths.Display(reference.Path)} is not the recorded " +
                     $"{record.GetProperty("assemblyIdentity").GetString()}.");
         string? symbolNotice = null;
-        var symbols = inputs is null ? admission!.Symbols : inputs.ReadSymbols(out symbolNotice);
+        bool diagnostics = args[0] == "check" && !refresh && checkedManifest is not null;
+        var symbols = inputs is null ? admission!.Symbols : inputs.ReadSymbols(diagnostics, out symbolNotice);
         var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
         stage = "contract import validation";
         List<ImportResolution.Source> importSources = [];
@@ -623,7 +624,9 @@ internal static partial class Program
         });
         string leanPath = Path.Combine(output, "Extracted.lean");
         string symbolPath = Path.Combine(output, "Symbols.lean");
-        string? symbolSource = symbols is null ? null : Symbols.Emit(methods, symbols);
+        IReadOnlySet<string>? ambiguousFiles = null;
+        string? symbolSource = symbols is null ? null :
+            Symbols.Emit(methods, symbols, inputs?.AmbiguousPaths, out ambiguousFiles);
         bool hasSymbolFile = false;
         if (args[0] == "check" && !refresh)
         {
@@ -711,7 +714,8 @@ internal static partial class Program
                 emitted.ClassFields.ToDictionary(access => (access.Method, access.Pc), access => access.Operation),
                 profile.Architecture, emitted.Layouts));
             var digest = Sha256Digest.Of(identityBytes);
-            checkedManifest?.Invoke(new(digest, new(inputs?.SymbolStatus, hasSymbolFile ? symbolSource : null)));
+            checkedManifest?.Invoke(new(digest, new(inputs?.SymbolStatus, hasSymbolFile ? symbolSource : null,
+                hasSymbolFile ? ambiguousFiles : null)));
             if (jsonResult)
                 Console.WriteLine(JsonSerializer.Serialize(new { identitySha256 = digest.ToString() }));
         }
