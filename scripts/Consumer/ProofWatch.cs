@@ -29,8 +29,7 @@ partial class Program
         bool Goals)
     {
         // A nearer file can appear or expose a parent on deletion. Keep candidates even while absent.
-        internal IReadOnlySet<string> BuildFiles { get; } =
-            Projects.SelectMany(ProjectBuildFiles).ToHashSet(StringComparer.Ordinal);
+        internal required IReadOnlySet<string> BuildFiles { get; init; }
 
         /// <summary>A project source or an inherited setting makes the current build stale.</summary>
         internal bool AffectsBuild(string path) => BuildFiles.Contains(path) || (ProjectSource(path) &&
@@ -212,7 +211,10 @@ partial class Program
             }
         }
         root ??= Directory.GetCurrentDirectory();
-        return new(root, [.. projects], configuration ?? "Release", once, format == "json", goals);
+        return new(root, [.. projects], configuration ?? "Release", once, format == "json", goals)
+        {
+            BuildFiles = projects.SelectMany(ProjectBuildFiles).ToHashSet(StringComparer.Ordinal)
+        };
     }
 
     /// <summary>
